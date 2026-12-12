@@ -82,6 +82,10 @@ jobs:
           xcodebuild -project HomeRollDrime.xcodeproj -scheme HomeRoll -configuration Debug \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO \
             build-for-testing > compile.log 2>&1 || { grep -E 'error:|BUILD FAILED' compile.log | tail -60; exit 1; }
+      - name: Grant access to the simulator fixtures
+        run: |
+          xcrun simctl install "$UDID" build-sim/Build/Products/Debug-iphonesimulator/HomeRoll.app
+          xcrun simctl privacy "$UDID" grant photos org.homeroll.drime
       - name: Walk through the app
         run: |
           rm -rf /tmp/hr-shots /tmp/hr-analysis.json /tmp/hr-share

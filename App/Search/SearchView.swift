@@ -66,6 +66,7 @@ struct SearchView: View {
     @State private var path = NavigationPath()
     @State private var confirmDelete = false
     @FocusState private var focused: Bool
+    @State private var searchPresented = false
     @AppStorage("recentQueries") private var recentRaw = ""
     /// Cover of each recent search (its top result), "query<TAB>assetID" per line
     @AppStorage("recentQueryThumbs") private var thumbsRaw = ""
@@ -99,16 +100,19 @@ struct SearchView: View {
             .navigationDestination(for: CollectionRoute.self) { r in CollectionDetail(route: r, model: model) }
         }
         // the system's search field in the tab bar (Search tab), with tokens for people, places, categories …
-        .searchable(text: $query, tokens: $tokens, placement: .automatic,
+        .searchable(text: $query, tokens: $tokens, isPresented: $searchPresented, placement: .automatic,
                     prompt: Text(String(localized: "Search your library…"))) { t in
             Label(t.title, systemImage: t.icon)
         }
         .searchFocused($focused)
         // Programmatic tab selection can precede installation of the system field.
         .task(id: app.showSearch) {
-            guard app.showSearch else { return }
-            await Task.yield()
-            guard !Task.isCancelled, app.showSearch else { return }
+            guard app.showSearch else { searchPresented = false; return }
+            // Tapping our glass button also unhides the system tab bar. Wait for
+            // that transition before asking the search tab to expand its field.
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, app.showSearch, !focused else { return }
+            searchPresented = true
             focused = true
         }
         .onSubmit(of: .search) { remember() }
