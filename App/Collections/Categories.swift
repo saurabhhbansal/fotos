@@ -257,6 +257,10 @@ struct LockGate<Content: View>: View {
             .overlay(alignment: .top) { ScreenHeader(title: title) }
             .toolbar(.hidden, for: .navigationBar)
             .task {
+                #if DEBUG && targetEnvironment(simulator)
+                // The UI test taps View Album to simulate a successful authentication.
+                if ProcessInfo.processInfo.environment["HR_TEST_ALBUM_AUTH"] == "manual" { return }
+                #endif
                 // erst nach dem Hereinschieben der Seite fragen – sonst brach iOS die Face-ID-Abfrage oft sofort ab
                 try? await Task.sleep(for: .milliseconds(450))
                 await unlock()
@@ -278,6 +282,12 @@ struct LockGate<Content: View>: View {
     /// Face ID mit Code als Ausweg (wie Fotos). Jede Abfrage mit frischem Kontext; abgebrochene System-Abfragen einmal wiederholen.
     private func unlock(retry: Bool = true) async {
         guard !Task.isCancelled, !app.privateUnlocked, !asking, UIApplication.shared.applicationState == .active else { return }
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["HR_TEST_ALBUM_AUTH"] == "manual" {
+            app.privateUnlocked = true
+            return
+        }
+        #endif
         asking = true; defer { asking = false }
         let ctx = LAContext()
         ctx.localizedCancelTitle = String(localized: "Abbrechen")
@@ -339,7 +349,7 @@ struct LargeVideosScreen: View {
             .padding(.top, 8)
         }
         .overlay {
-            if videos == nil { LoadingBar(label: loaded > 0 ? String(localized: "\(loaded) Videos geprüft …") : String(localized: "Videos werden geprüft …")) }
+            if videos == nil { LoadingIndicator(label: loaded > 0 ? String(localized: "\(loaded) Videos geprüft …") : String(localized: "Videos werden geprüft …")) }
             else if list.isEmpty { ContentUnavailableView(String(localized: "Keine Videos"), systemImage: "video") }
         }
         .navigationTitle(String(localized: "Große Videos"))

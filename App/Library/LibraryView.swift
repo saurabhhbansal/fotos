@@ -72,7 +72,7 @@ struct LibraryView: View {
         }
         .overlay {
             if timeline.buckets.isEmpty {
-                if timeline.loading { LoadingBar().tint(Color.primary) }
+                if timeline.loading { LoadingIndicator().tint(Color.primary) }
                 else if let e = timeline.error {
                     ContentUnavailableView {
                         Label(String(localized: "Server nicht erreichbar"), systemImage: "wifi.exclamationmark")
@@ -396,7 +396,7 @@ struct AllGrid: View {
             }
             .overlay {
                 if app.libraryCustomized {
-                    if query.list == nil { LoadingBar().tint(Color.primary) }
+                    if query.list == nil { LoadingIndicator().tint(Color.primary) }
                     else if query.list?.isEmpty == true {
                         ContentUnavailableView(String(localized: "Keine Objekte"), systemImage: app.filter.icon,
                                                description: Text(String(localized: "Für „\(app.filter.title)“ gibt es nichts.")))

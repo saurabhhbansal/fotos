@@ -231,6 +231,13 @@ final class MediaSource: @unchecked Sendable {
             return (try await cachedOriginal(record.entryHash, name: record.name, size: record.size, progress: progress), record.name, false)
         case .cloud:
             guard let hash = it.entryHash else { throw DrimeError.invalidResponse }
+            #if DEBUG && targetEnvironment(simulator)
+            // Hold only the generated sample long enough to inspect and cancel its progress dialog.
+            if let progress, id == PhotoIndex.cloudID(-1), ProcessInfo.processInfo.environment["HR_SLOW_SHARE"] == "1" {
+                progress(0.45)
+                try await Task.sleep(for: .seconds(30))
+            }
+            #endif
             let name = it.filename ?? ""
             return (try await cachedOriginal(hash, name: name, size: it.size, progress: progress), name, false)
         }

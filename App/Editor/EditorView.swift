@@ -51,7 +51,7 @@ struct EditorView: View {
                     }
                     .padding(.horizontal, 12)
                     if session.cleaning {
-                        VStack(spacing: 10) { LoadingBar().tint(.white); Text(String(localized: "Wird bereinigt …")).font(.headline) }
+                        VStack(spacing: 10) { LoadingIndicator().tint(.white); Text(String(localized: "Wird bereinigt …")).font(.headline) }
                             .padding(22).glassEffect(.regular, in: .rect(cornerRadius: 20))
                     }
                 } else if mode == .crop, let img = session.fullPreview {
@@ -80,12 +80,12 @@ struct EditorView: View {
                         .padding(.horizontal, 12)
                         .onLongPressGesture(minimumDuration: 0.15, perform: {}, onPressingChanged: { showOriginal = $0 })
                 } else if session.loading {
-                    LoadingBar().tint(.white)
+                    LoadingIndicator().tint(.white)
                 } else if let e = session.error {
                     ContentUnavailableView(e, systemImage: "exclamationmark.triangle")
                 }
                 if session.saving {
-                    VStack(spacing: 10) { LoadingBar().tint(.white); Text(String(localized: "Wird gesichert …")).font(.headline) }
+                    VStack(spacing: 10) { LoadingIndicator().tint(.white); Text(String(localized: "Wird gesichert …")).font(.headline) }
                         .padding(24).glassEffect(.regular, in: .rect(cornerRadius: 22))
                 }
             }
@@ -441,7 +441,7 @@ struct EditorView: View {
                 })
             }
             .frame(height: 60).padding(.horizontal, 20)
-            if session.liveFrames.isEmpty { LoadingBar().tint(.white) }
+            if session.liveFrames.isEmpty { LoadingIndicator().tint(.white) }
             Button(String(localized: "Original-Schlüsselbild")) { Task { await session.useKeyFrame(nil) } }
                 .font(.system(size: 13, weight: .semibold)).foregroundStyle(.yellow)
                 .disabled(session.state.keyFrame == nil)

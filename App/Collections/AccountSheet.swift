@@ -76,7 +76,7 @@ struct AccountSheet: View {
                         HStack {
                             Text(String(localized: "Aktualisieren")).foregroundStyle(.primary)
                             Spacer()
-                            if refreshing { LoadingBar().frame(width: 76) }
+                            if refreshing { LoadingIndicator(diameter: 22) }
                         }
                         .contentShape(.rect)
                     }

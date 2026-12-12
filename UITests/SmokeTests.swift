@@ -117,6 +117,9 @@ final class SmokeTests: XCTestCase {
         let cancel = app.buttons["library.cancel"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 5))
         shot("2a-select")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32)).tap()
+        XCTAssertTrue(app.buttons["library.selectionCount"].waitForExistence(timeout: 5))
+        shot("2a-selected")
         XCTAssertTrue(tapFirst([cancel]))
         XCTAssertTrue(select.waitForExistence(timeout: 5))
         shot("2b-cancel")
@@ -205,6 +208,7 @@ final class SmokeTests: XCTestCase {
         // Pin both protected albums so these checks do not depend on scroll position.
         app.terminate()
         app.launchArguments = ["-pinned", "hidden,trash,favorites"]
+        app.launchEnvironment["HR_TEST_ALBUM_AUTH"] = "manual"
         app.launch()
         _ = tapFirst([app.buttons["Not now"], app.buttons["Not Now"]], timeout: 4)
         let collections = tapFirst([collectionTab, tabs["Sammlungen"]], timeout: 8)
@@ -216,16 +220,22 @@ final class SmokeTests: XCTestCase {
             let pin = app.buttons["pin.\(key)"]
             guard tapFirst([pin]) else { XCTFail("Missing private album \(key)"); continue }
             XCTAssertTrue(app.buttons["collection.close"].waitForExistence(timeout: 5))
-            sleep(2)
-            shot("10a-\(key)")
-            if app.buttons["privateAlbum.unlock"].exists {
-                note("\(key) requires device authentication")
-            } else if key == "trash" {
-                XCTAssertTrue(app.staticTexts["trash.photos"].exists && app.staticTexts["trash.drime"].exists)
+            if key == "hidden" {
+                let unlock = app.buttons["privateAlbum.unlock"]
+                XCTAssertTrue(unlock.waitForExistence(timeout: 5))
+                XCTAssertFalse(app.descendants(matching: .any)["hidden.status"].exists)
+                shot("10a-locked")
+                XCTAssertTrue(tapFirst([unlock]))
+            }
+            if key == "trash" {
+                XCTAssertTrue(app.staticTexts["trash.drime"].waitForExistence(timeout: 8))
+                XCTAssertTrue(app.staticTexts["trash.photos"].exists)
                 XCTAssertFalse(app.buttons["trash.restore"].exists)
             } else {
-                XCTAssertTrue(app.descendants(matching: .any)["hidden.status"].exists)
+                XCTAssertTrue(app.descendants(matching: .any)["hidden.status"].waitForExistence(timeout: 8))
             }
+            sleep(1)
+            shot("10a-\(key)")
             XCTAssertTrue(tapFirst([app.buttons["collection.close"]]))
             sleep(1)
         }
@@ -296,6 +306,17 @@ final class SmokeTests: XCTestCase {
             sleep(1)
             shot("14a-saved-copy")
         }
+        app.launchEnvironment["HR_SLOW_SHARE"] = "1"
+        launchViewer("cloud")
+        XCTAssertTrue(tapFirst([app.buttons["viewer.share"]], timeout: 12))
+        let stop = app.buttons["share.cancel"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 8))
+        sleep(1)
+        shot("14b-share-progress")
+        XCTAssertTrue(tapFirst([stop]))
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        app.launchEnvironment["HR_SLOW_SHARE"] = nil
         launchViewer("cloud")
         XCTAssertTrue(tapFirst([app.buttons["viewer.share"]], timeout: 10))
         // A cold simulator may take several seconds to start the system activity service.
@@ -332,13 +353,13 @@ final class SmokeTests: XCTestCase {
         launchViewer("cloud")
         XCTAssertTrue(tapFirst([collectionTab, tabs["Sammlungen"]], timeout: 12))
         XCTAssertTrue(tapFirst([app.buttons["pin.hidden"]], timeout: 10))
-        sleep(2)
-        shot("16-hidden-after-relaunch")
-        if app.buttons["privateAlbum.unlock"].exists {
-            note("Device authentication required for the hide/unhide walkthrough")
-            return
-        }
         let fixture = app.images["fixture.cloudPhoto"]
+        XCTAssertTrue(app.buttons["privateAlbum.unlock"].waitForExistence(timeout: 8))
+        XCTAssertFalse(fixture.exists)
+        XCTAssertTrue(tapFirst([app.buttons["privateAlbum.unlock"]]))
+        XCTAssertTrue(fixture.waitForExistence(timeout: 10))
+        sleep(1)
+        shot("16-hidden-after-relaunch")
         guard tapFirst([fixture], timeout: 8), tapFirst([more], timeout: 8),
               tapFirst([app.buttons["Unhide"], app.buttons["Einblenden"]]) else {
             XCTFail("Expected the same Drime photo and its Unhide action")
