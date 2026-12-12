@@ -22,9 +22,9 @@ enum LocalCopy {
         return MediaSource.shared.phAsset(id)
     }
 
-    /// Video with its current edits (trim) from Photos, else streamed from Drime.
+    /// Video with its current edits (trim) from Photos, else the small copy kept by Free Up, else streamed from Drime.
     static func video(_ id: String) async -> AVURLAsset? {
-        await MediaSource.shared.avAsset(id)
+        await MediaSource.shared.playbackAsset(id)
     }
 
     static func image(_ id: String, edge: CGFloat) async -> UIImage? {

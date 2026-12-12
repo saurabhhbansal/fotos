@@ -59,7 +59,13 @@ final class VideoState {
         Task { [weak self] in
             let local = await LocalCopy.video(want)
             guard let self, self.id == want else { return }
-            if let local { self.source = "local copy on this iPhone"; self.note("source: local copy on this iPhone"); self.begin(asset, av: local, local: true) }
+            if let local {
+                // Photos and the kept small copy are files; a Drime stream keeps its fallback.
+                let file = local.url.isFileURL
+                self.source = file ? "local copy on this iPhone" : "Drime stream"
+                self.note("source: \(self.source)")
+                self.begin(asset, av: local, local: file)
+            }
             else { self.note("no local copy on this iPhone"); self.beginServer(asset) }
         }
     }
@@ -89,7 +95,16 @@ final class VideoState {
             // Normalfall sofort abspielen; erst wenn iOS die Datei nicht dekodieren kann, Ausweichweg suchen
             let playable = try? await av.load(.isPlayable)
             self?.note("playable: \(playable.map { String($0) } ?? "unknown")")
-            guard !local, playable == false else { return }
+            guard !local else { return }
+            if playable != false {
+                // A stream can report playable and still never deliver a frame. Give it a moment to get ready.
+                guard let item = self?.player?.currentItem else { return }
+                for _ in 0..<40 where item.status == .unknown {
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+                guard let self, self.id == want, self.player?.currentItem === item, item.status != .readyToPlay else { return }
+                self.note("stream not ready (status \(item.status.rawValue)), using the downloaded original")
+            }
             let alt = await ImmichClient.shared.playableFallback(for: want)
             guard let self, self.id == want, let p = self.player else { return }
             self.note("fallback: \(alt?.url.path() ?? "none found")")
