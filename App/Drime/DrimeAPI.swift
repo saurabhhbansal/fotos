@@ -5,7 +5,7 @@ import FoundationNetworking
 #endif
 
 /// A file or folder in Drime (`/drive/file-entries`, upload replies). Field names follow docs.drime.cloud.
-struct DrimeEntry: Codable, Sendable, Hashable {
+struct DrimeEntry: Identifiable, Codable, Sendable, Hashable {
     let id: Int64
     let name: String
     let type: String
@@ -339,8 +339,13 @@ final class DrimeAPI: @unchecked Sendable {
     }
 
     func restoreFromTrash(_ entry: DrimeEntry) async throws {
+        try await restoreFromTrash([entry])
+    }
+
+    func restoreFromTrash(_ entries: [DrimeEntry]) async throws {
+        guard !entries.isEmpty else { return }
         struct Response: Decodable { let status: String }
-        let response: Response = try await json("file-entries/restore", method: "POST", body: ["entryIds": [entry.id]])
+        let response: Response = try await json("file-entries/restore", method: "POST", body: ["entryIds": entries.map(\.id)])
         guard response.status == "success" else { throw DrimeError.invalidResponse }
     }
 

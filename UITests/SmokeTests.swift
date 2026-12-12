@@ -156,14 +156,19 @@ final class SmokeTests: XCTestCase {
         }
         // A scroll toward older photos should reveal the scale controls. A short reverse drag
         // should leave them in place until we actually reach the newest end.
-        let tabs = app.tabBars.buttons
-        let collectionTab = tabs["Collections"]
-        let years = app.segmentedControls.buttons["Years"]
+        let tabs = app.buttons
+        let collectionTab = tabs["tabs.collections"]
+        let years = app.buttons["library.scale.years"]
         XCTAssertTrue(collectionTab.waitForExistence(timeout: 5))
+        let searchButton = app.buttons["tabs.search"]
+        let searchCenter = searchButton.frame.midX
         app.swipeDown()
         XCTAssertTrue(years.waitForExistence(timeout: 6))
         sleep(1)
         shot("7a-scrolled")
+        XCTAssertFalse(collectionTab.exists)
+        XCTAssertEqual(searchButton.frame.midX, searchCenter, accuracy: 5)
+        XCTAssertLessThanOrEqual(years.frame.maxX, searchButton.frame.minX)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
             .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.54)), withVelocity: .slow, thenHoldForDuration: 0.3)
         sleep(1)
@@ -173,15 +178,15 @@ final class SmokeTests: XCTestCase {
             years.tap()
             sleep(2)
             shot("8-years")
-            XCTAssertTrue(tapFirst([app.segmentedControls.buttons["Months"]]))
+            XCTAssertTrue(tapFirst([app.buttons["library.scale.months"]]))
             sleep(1)
             shot("8a-months")
-            XCTAssertTrue(tapFirst([app.segmentedControls.buttons["All"]]))
+            XCTAssertTrue(tapFirst([app.buttons["library.scale.all"]]))
             sleep(1)
             XCTAssertTrue(tapFirst([app.buttons["library.newest"]]))
             XCTAssertTrue(collectionTab.waitForExistence(timeout: 6))
             shot("8b-newest")
-            XCTAssertTrue(tapFirst([tabs["Library"]]))
+            XCTAssertTrue(tapFirst([tabs["tabs.library"]]))
             XCTAssertTrue(collectionTab.exists)
         }
 
@@ -190,7 +195,7 @@ final class SmokeTests: XCTestCase {
 
         // On-device search: the seeded receipt is found by the text in it, and under Receipts
         // Type directly. A second tap on Search or the field would hide a focus regression.
-        XCTAssertTrue(tapFirst([tabs["Search"], tabs["Suchen"]]))
+        XCTAssertTrue(tapFirst([tabs["tabs.search"]]))
         let field = app.searchFields.firstMatch
         _ = tapFirst([app.buttons["Continue"]], timeout: 2)
         XCTAssertTrue(field.waitForExistence(timeout: 8))
@@ -209,9 +214,10 @@ final class SmokeTests: XCTestCase {
         app.terminate()
         app.launchArguments = ["-pinned", "hidden,trash,favorites"]
         app.launchEnvironment["HR_TEST_ALBUM_AUTH"] = "manual"
+        app.launchEnvironment["HR_TEST_TRASH"] = "sample"
         app.launch()
         _ = tapFirst([app.buttons["Not now"], app.buttons["Not Now"]], timeout: 4)
-        let collections = tapFirst([collectionTab, tabs["Sammlungen"]], timeout: 8)
+        let collections = tapFirst([collectionTab], timeout: 8)
         XCTAssertTrue(collections)
         note("collections tab: \(collections ? "opened" : "not found")")
         sleep(3)
@@ -228,9 +234,33 @@ final class SmokeTests: XCTestCase {
                 XCTAssertTrue(tapFirst([unlock]))
             }
             if key == "trash" {
-                XCTAssertTrue(app.staticTexts["trash.drime"].waitForExistence(timeout: 8))
-                XCTAssertTrue(app.staticTexts["trash.photos"].exists)
-                XCTAssertFalse(app.buttons["trash.restore"].exists)
+                let tiles = app.buttons.matching(identifier: "trash.item")
+                let recover = app.buttons["trash.restore"]
+                let confirm = [app.buttons["trash.confirm"], app.buttons["Recover to Drime"]]
+                guard tiles.firstMatch.waitForExistence(timeout: 12) else {
+                    XCTFail("Missing Drime grid"); return
+                }
+                XCTAssertEqual(tiles.count, 2)
+                XCTAssertFalse(recover.exists)
+                XCTAssertFalse(app.staticTexts["trash.photos"].exists)
+                shot("10a-trash-grid")
+                tiles.firstMatch.tap()
+                XCTAssertTrue(recover.waitForExistence(timeout: 8))
+                shot("10a-trash-preview")
+                XCTAssertTrue(tapFirst([recover]))
+                shot("10a-trash-confirm")
+                XCTAssertTrue(tapFirst([app.buttons["Cancel"], app.buttons["Abbrechen"]]))
+                XCTAssertTrue(tapFirst([recover]))
+                XCTAssertTrue(tapFirst(confirm))
+                XCTAssertTrue(app.buttons["trash.select"].waitForExistence(timeout: 8))
+                XCTAssertTrue(tapFirst([app.buttons["trash.select"]]))
+                XCTAssertEqual(tiles.count, 1)
+                XCTAssertTrue(tapFirst([tiles.firstMatch]))
+                shot("10a-trash-selected")
+                XCTAssertTrue(tapFirst([recover]))
+                XCTAssertTrue(tapFirst(confirm))
+                XCTAssertTrue(app.descendants(matching: .any)["trash.drime"].waitForExistence(timeout: 8))
+                XCTAssertFalse(tiles.firstMatch.exists)
             } else {
                 XCTAssertTrue(app.descendants(matching: .any)["hidden.status"].waitForExistence(timeout: 8))
             }
@@ -281,6 +311,32 @@ final class SmokeTests: XCTestCase {
         shot("12-portrait-video")
         sleep(3)
         shot("12a-playback")
+        let play = app.buttons["video.playback"], mute = app.buttons["video.mute"]
+        let progress = app.sliders["video.progress"]
+        guard play.isHittable, progress.waitForExistence(timeout: 6), mute.isEnabled else {
+            XCTFail("Expected playback, progress and sound on the seeded movie"); return
+        }
+        let beforePlay = play.label
+        play.tap()
+        XCTAssertNotEqual(play.label, beforePlay)
+        let beforeMute = mute.label
+        mute.tap()
+        XCTAssertNotEqual(mute.label, beforeMute)
+        let beforeSeek = progress.value as? String
+        progress.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.5)).tap()
+        sleep(1)
+        XCTAssertNotEqual(progress.value as? String, beforeSeek)
+        shot("12b-seek-sound")
+        mute.tap()
+        XCTAssertEqual(mute.label, beforeMute)
+        play.tap()
+        XCTAssertEqual(play.label, beforePlay)
+        let movie = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        movie.tap()
+        XCTAssertTrue(play.waitForNonExistence(timeout: 5))
+        shot("12c-fullscreen")
+        movie.tap()
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
 
         launchViewer("cloud")
         let edit = app.buttons["viewer.edit"]
@@ -351,7 +407,7 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(more.waitForNonExistence(timeout: 12))
         XCTAssertTrue(select.waitForExistence(timeout: 10))
         launchViewer("cloud")
-        XCTAssertTrue(tapFirst([collectionTab, tabs["Sammlungen"]], timeout: 12))
+        XCTAssertTrue(tapFirst([collectionTab], timeout: 12))
         XCTAssertTrue(tapFirst([app.buttons["pin.hidden"]], timeout: 10))
         let fixture = app.images["fixture.cloudPhoto"]
         XCTAssertTrue(app.buttons["privateAlbum.unlock"].waitForExistence(timeout: 8))

@@ -104,6 +104,13 @@ struct SearchView: View {
             Label(t.title, systemImage: t.icon)
         }
         .searchFocused($focused)
+        // Programmatic tab selection can precede installation of the system field.
+        .task(id: app.showSearch) {
+            guard app.showSearch else { return }
+            await Task.yield()
+            guard !Task.isCancelled, app.showSearch else { return }
+            focused = true
+        }
         .onSubmit(of: .search) { remember() }
         .actionSheets($sheet)
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
