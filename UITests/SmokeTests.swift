@@ -49,6 +49,18 @@ final class SmokeTests: XCTestCase {
         return false
     }
 
+    /// Popover actions can exist without reporting hittable; tap their centre.
+    private func tapChoice(_ q: [XCUIElement], timeout: TimeInterval = 5) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if let e = q.first(where: { $0.exists }) {
+                e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap(); return true
+            }
+            usleep(250_000)
+        }
+        return false
+    }
+
     /// Elements whose label contains one of the words (English UI, German as a fallback).
     private func labelled(_ query: XCUIElementQuery, _ words: [String]) -> [XCUIElement] {
         words.map { query.matching(NSPredicate(format: "label CONTAINS[c] %@", $0)).firstMatch }
@@ -277,7 +289,7 @@ final class SmokeTests: XCTestCase {
                 shot("10a-trash-confirm")
                 dismissConfirmation(confirm)
                 XCTAssertTrue(tapFirst([recover]))
-                XCTAssertTrue(tapFirst(confirm))
+                XCTAssertTrue(tapChoice(confirm))
                 XCTAssertTrue(app.buttons["trash.select"].waitForExistence(timeout: 8))
                 XCTAssertTrue(tapFirst([app.buttons["trash.select"]]))
                 XCTAssertEqual(tiles.count, 1)
@@ -292,7 +304,7 @@ final class SmokeTests: XCTestCase {
                 XCTAssertEqual(tiles.count, 1, "Cancelling must leave the selected item intact")
                 XCTAssertTrue(tapFirst([app.buttons["trash.more"]]))
                 XCTAssertTrue(tapFirst([recover, app.buttons["Recover"]]))
-                XCTAssertTrue(tapFirst(confirm))
+                XCTAssertTrue(tapChoice(confirm))
                 XCTAssertTrue(app.descendants(matching: .any)["trash.drime"].waitForExistence(timeout: 8))
                 XCTAssertFalse(tiles.firstMatch.exists)
             } else {
