@@ -71,10 +71,14 @@ final class VideoState {
     }
 
     private func beginServer(_ asset: Asset) {
-        guard let url = ImmichClient.shared.videoURL(asset.id) else { return }
-        source = url.path()
-        note("source: \(url.path())")
-        begin(asset, av: ImmichClient.shared.avAsset(url, id: asset.id), local: false)
+        let want = asset.id
+        Task { [weak self] in
+            guard let av = await MediaSource.shared.playbackAsset(want), let self, self.id == want else { return }
+            let file = av.url.isFileURL
+            self.source = file ? "local copy on this iPhone" : "Drime stream"
+            self.note("source: \(self.source)")
+            self.begin(asset, av: av, local: file)
+        }
     }
 
     private func begin(_ asset: Asset, av: AVURLAsset, local: Bool) {

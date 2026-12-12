@@ -435,7 +435,7 @@ private struct TrashMedia: View {
         #endif
         if entry.trashVideo {
             if !preview { image = await thumbnail() }
-            guard !Task.isCancelled, let asset = MediaSource.shared.stream(entry.hash, filename: entry.name) else { return }
+            guard !Task.isCancelled, let asset = await MediaSource.shared.stream(entry.hash, filename: entry.name) else { return }
             if preview {
                 guard (try? await asset.load(.isPlayable)) == true, !Task.isCancelled else {
                     image = await thumbnail()
