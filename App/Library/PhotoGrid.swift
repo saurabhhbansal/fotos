@@ -186,11 +186,12 @@ final class AssetCell: UICollectionViewCell {
         heart.tintColor = .white; heart.contentMode = .scaleAspectFit
         shared.tintColor = .white; shared.contentMode = .scaleAspectFit
         duration.font = .systemFont(ofSize: 12, weight: .semibold); duration.textColor = .white
-        dim.backgroundColor = UIColor(white: 1, alpha: 0.25)
+        dim.backgroundColor = UIColor(white: 0, alpha: 0.25)
         flash.backgroundColor = UIColor(white: 1, alpha: 0.35)
         check.image = UIImage(systemName: "checkmark.circle.fill")?
             .applyingSymbolConfiguration(.init(pointSize: 22, weight: .semibold))?
             .applyingSymbolConfiguration(.init(paletteColors: [.white, .systemBlue]))
+        check.backgroundColor = .white
         check.layer.shadowColor = UIColor.black.cgColor; check.layer.shadowOpacity = 0.4; check.layer.shadowRadius = 2; check.layer.shadowOffset = .zero
         cloud.tintColor = .white; cloud.contentMode = .scaleAspectFit
         cloud.layer.shadowColor = UIColor.black.cgColor; cloud.layer.shadowOpacity = 0.55; cloud.layer.shadowRadius = 2; cloud.layer.shadowOffset = .zero
@@ -219,7 +220,9 @@ final class AssetCell: UICollectionViewCell {
         let s: CGFloat = b.width < 80 ? 10 : 12
         heart.frame = CGRect(x: 5, y: b.maxY - s - 5, width: s, height: s)
         shared.frame = CGRect(x: b.maxX - s * 1.4 - 5, y: 5, width: s * 1.4, height: s)
-        check.frame = CGRect(x: b.maxX - 27, y: b.maxY - 27, width: 22, height: 22)
+        let diameter: CGFloat = b.width < 100 ? 16 : 22
+        check.layer.cornerRadius = diameter / 2
+        check.frame = CGRect(x: b.maxX - diameter - 6, y: b.maxY - diameter - 6, width: diameter, height: diameter)
         let c: CGFloat = b.width < 80 ? 13 : 16
         cloud.frame = CGRect(x: b.maxX - c - 5, y: 5, width: c, height: c)
         let r = CGRect(x: b.maxX - c - 7, y: 3, width: c + 4, height: c + 4)
@@ -296,7 +299,6 @@ final class AssetCell: UICollectionViewCell {
         id = a.id; self.size = size
         image.contentMode = fit ? .scaleAspectFit : .scaleAspectFill
         duration.text = a.isVideo ? Fmt.duration(a.durationMs) : nil
-        duration.isHidden = !a.isVideo
         heart.isHidden = !a.isFavorite
         shared.isHidden = !sharedFromOther
         update(selected: selected, highlighted: highlighted, hidden: hidden)
@@ -315,6 +317,7 @@ final class AssetCell: UICollectionViewCell {
         contentView.alpha = hidden ? 0 : 1
         dim.isHidden = selected != true
         check.isHidden = selected != true
+        duration.isHidden = selected == true || duration.text == nil
         flash.isHidden = !highlighted
         accessibilityTraits = selected == true ? [.image, .selected] : .image
     }

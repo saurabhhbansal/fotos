@@ -146,49 +146,54 @@ struct SearchView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(String(localized: "Suchen")).font(.system(size: 34, weight: .bold)).padding(.horizontal, 16).padding(.top, 20)
             if !recentItems.isEmpty { recents }
-            if !people.isEmpty {
-                heading(String(localized: "Personen"), inset: 16)
-                ScrollView(.horizontal) {
-                    HStack(spacing: 14) {
-                        ForEach(people.prefix(15)) { p in
-                            Button { add(.person(id: p.id, name: p.name)) } label: {
-                                VStack(spacing: 6) {
-                                    PersonThumb(id: p.id).frame(width: 76, height: 76).clipShape(Circle())
-                                    Text(p.name).font(.system(size: 13, weight: .medium)).foregroundStyle(.primary).lineLimit(1)
-                                }
-                                .frame(width: 80)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                }
-                .scrollIndicators(.hidden)
-            }
-            if !cities.isEmpty {
-                heading(String(localized: "Orte"), inset: 16)
-                ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
-                        ForEach(cities, id: \.id) { c in
-                            Button { add(.place(c.exifInfo?.city ?? "")) } label: { SmallCard(assetID: c.id, title: c.exifInfo?.city ?? "") }
-                                .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                }
-                .scrollIndicators(.hidden)
-            }
-            heading(String(localized: "Medienarten"), inset: 16)
-            FlowChips(items: [.receipts, .documents, .handwriting, .qrCodes, .screenshots, .selfies, .videos, .panoramas]) { c in
-                add(.category(c))
-            }
-            .padding(.horizontal, 16)
-            heading(String(localized: "Vorschläge"), inset: 16)
-            ForEach([String(localized: "Strand"), String(localized: "Essen"), String(localized: "Auto"), String(localized: "Berge"), String(localized: "Moschee"), String(localized: "Sonnenuntergang"), String(localized: "Hund")], id: \.self) { s in
-                row(icon: "magnifyingglass", s, inset: 16) { query = s }
-            }
+            if !focused { browseSuggestions }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .task(id: "\(people.count)|\(timeline.version)") { await buildIdeas() }
+    }
+
+    @ViewBuilder private var browseSuggestions: some View {
+        if !people.isEmpty {
+            heading(String(localized: "Personen"), inset: 16)
+            ScrollView(.horizontal) {
+                HStack(spacing: 14) {
+                    ForEach(people.prefix(15)) { p in
+                        Button { add(.person(id: p.id, name: p.name)) } label: {
+                            VStack(spacing: 6) {
+                                PersonThumb(id: p.id).frame(width: 76, height: 76).clipShape(Circle())
+                                Text(p.name).font(.system(size: 13, weight: .medium)).foregroundStyle(.primary).lineLimit(1)
+                            }
+                            .frame(width: 80)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            .scrollIndicators(.hidden)
+        }
+        if !cities.isEmpty {
+            heading(String(localized: "Orte"), inset: 16)
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(cities, id: \.id) { c in
+                        Button { add(.place(c.exifInfo?.city ?? "")) } label: { SmallCard(assetID: c.id, title: c.exifInfo?.city ?? "") }
+                            .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            .scrollIndicators(.hidden)
+        }
+        heading(String(localized: "Medienarten"), inset: 16)
+        FlowChips(items: [.receipts, .documents, .handwriting, .qrCodes, .screenshots, .selfies, .videos, .panoramas]) { c in
+            add(.category(c))
+        }
+        .padding(.horizontal, 16)
+        heading(String(localized: "Vorschläge"), inset: 16)
+        ForEach([String(localized: "Strand"), String(localized: "Essen"), String(localized: "Auto"), String(localized: "Berge"), String(localized: "Moschee"), String(localized: "Sonnenuntergang"), String(localized: "Hund")], id: \.self) { s in
+            row(icon: "magnifyingglass", s, inset: 16) { query = s }
+        }
     }
 
     // MARK: Recents (like Photos: a 3-column grid of cards, one row until expanded)

@@ -143,7 +143,7 @@ struct ViewerView: View {
             }
         }
         .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safe = $0 }
-        .statusBarHidden(!chrome)
+        .statusBarHidden(!chrome || video.scrubbing)
         .onChange(of: selection, initial: true) { _, id in
             app.zoomID = id   // beim Schließen zur gerade gezeigten Kachel zurückzoomen
             if stripScrubbing { video.stop(); return }
@@ -179,8 +179,8 @@ struct ViewerView: View {
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { barTop = $0.minY; barHeight = $0.height }
                 if a.isLivePhoto && a.isImage { liveMenu(a).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 18) }
             }
-            .opacity(chrome ? Double(1 - info) : 0)
-            .allowsHitTesting(chrome && info == 0)
+            .opacity(chrome && !video.scrubbing ? Double(1 - info) : 0)
+            .allowsHitTesting(chrome && info == 0 && !video.scrubbing)
             Spacer(minLength: 0)
             if a.isVideo, !video.unplayable {
                 VideoControls(video: video).id(a.id).padding(.bottom, 20)
@@ -199,7 +199,10 @@ struct ViewerView: View {
                 bottomBar(a)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { toolbarHeight = $0 }
             }
+            .opacity(video.scrubbing ? 0 : 1)
+            .allowsHitTesting(!video.scrubbing)
         }
+        .animation(.easeInOut(duration: 0.18), value: video.scrubbing)
         .ignoresSafeArea(.keyboard)   // the caption field in the info must not lift the toolbar
         .transition(.opacity)
         .opacity(shown)

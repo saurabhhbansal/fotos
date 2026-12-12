@@ -22,8 +22,7 @@ struct HiddenAlbum: View {
                             .accessibilityIdentifier("hidden.status")
                     }
                 }
-                .overlay(alignment: .top) { ScreenHeader(title: Category.hidden.title) }
-                .toolbar(.hidden, for: .navigationBar)
+                .modifier(PrivateAlbumHeader(title: Category.hidden.title))
             }
         }
         .task(id: index.version) {
@@ -37,12 +36,15 @@ struct HiddenAlbum: View {
 /// PhotoKit doesn't expose Recently Deleted. Keep the personal Drime trash outside the library index.
 struct RecentlyDeletedAlbum: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @State private var filter: TrashFilter = .all
+    @State private var info = false
     @State private var entries: [DrimeEntry]?
+    @State private var account: UUID?
     @State private var preview: DrimeEntry?
     @State private var selecting = false
     @State private var selected = Set<Int64>()
-    @State private var restoring = false
+    @State private var busy = false
     @State private var loading = false
     @State private var failed = false
 
@@ -59,7 +61,7 @@ struct RecentlyDeletedAlbum: View {
                 if entries.isEmpty {
                     status(String(localized: "No Recently Deleted Items"))
                 } else {
-                    grid(entries)
+                    grid(filter.apply(entries))
                 }
             } else if !DrimeAPI.shared.isConnected && !TrashSample.enabled {
                 status(String(localized: "Connect Drime"))
@@ -69,48 +71,41 @@ struct RecentlyDeletedAlbum: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.appBackground)
-        .navigationTitle(Category.trash.title)
-        .navigationBarTitleDisplayMode(.large)
-        .navigationBarBackButtonHidden()
-        .toolbar {
-            if entries?.isEmpty == false {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(selecting ? String(localized: "Abbrechen") : String(localized: "Auswählen")) {
-                        selecting.toggle()
-                        selected.removeAll()
-                    }
-                    .disabled(restoring || loading)
-                    .accessibilityIdentifier("trash.select")
-                }
-            }
-            if !selecting {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(role: .close) { dismiss() }
-                        .accessibilityIdentifier("collection.close")
-                }
-            }
-        }
+        .modifier(PrivateAlbumHeader(title: Category.trash.title, busy: busy))
+        .toolbar { actions }
         .safeAreaInset(edge: .bottom) {
             if selecting {
-                recoverButton((entries ?? []).filter { selected.contains($0.id) })
+                Text(selectionTitle)
+                    .font(.body.weight(.medium))
+                    .padding(.horizontal, 16).frame(minHeight: 44)
+                    .glassEffect(.regular, in: .capsule)
                     .padding(.bottom, 8)
             }
         }
         .onChange(of: selecting) { _, active in app.hideTabBar = active }
-        .onDisappear { if selecting { app.hideTabBar = false } }
+        .onAppear { if selecting { app.hideTabBar = true } }
+        .onDisappear {
+            if selecting {
+                app.hideTabBar = false
+                selecting = false
+                selected.removeAll()
+            }
+        }
         .fullScreenCover(item: $preview) { entry in
             if app.privateUnlocked {
                 NavigationStack {
                     TrashMedia(entry: entry, preview: true)
-                        .safeAreaInset(edge: .bottom) { recoverButton([entry]).padding(.vertical) }
+                        .safeAreaInset(edge: .bottom) { actionButton([entry]).padding(.vertical) }
+                        .privacySensitive()
+                        .overlay { if phase != .active { Color.black.ignoresSafeArea() } }
                         .toolbar {
                             ToolbarItem(placement: .topBarTrailing) {
                                 Button(role: .close) { preview = nil }
-                                    .disabled(restoring)
+                                    .disabled(busy)
                             }
                         }
                 }
-                .interactiveDismissDisabled(restoring)
+                .interactiveDismissDisabled(busy)
                 .preferredColorScheme(.dark)
             }
         }
@@ -123,6 +118,52 @@ struct RecentlyDeletedAlbum: View {
                 await load()
             }
         }
+    }
+
+    @ToolbarContentBuilder private var actions: some ToolbarContent {
+        if let entries, !entries.isEmpty {
+            if selecting {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    actionButton(entries.filter { selected.contains($0.id) }, menu: true)
+                    Button(role: .close) {
+                        selecting = false
+                        selected.removeAll()
+                    }
+                    .disabled(busy)
+                    .accessibilityIdentifier("trash.cancel")
+                }
+            } else {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Picker(String(localized: "Filter"), selection: $filter) {
+                            Text(String(localized: "Alle")).tag(TrashFilter.all)
+                            Text(String(localized: "Fotos")).tag(TrashFilter.photos)
+                            Text(String(localized: "Videos")).tag(TrashFilter.videos)
+                        }
+                    } label: {
+                        Image(systemName: "line.3.horizontal.decrease")
+                            .foregroundStyle(filter == .all ? Color.primary : Color.accentColor)
+                    }
+                    .accessibilityLabel(String(localized: "Filter"))
+                    .accessibilityIdentifier("trash.filter")
+                }
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(String(localized: "Auswählen")) { selecting = true }
+                        .disabled(loading || filter.apply(entries).isEmpty)
+                        .accessibilityIdentifier("trash.select")
+                }
+            }
+        }
+    }
+
+    private var selectionTitle: String {
+        let n = selected.count
+        guard n > 0 else { return String(localized: "Objekte auswählen") }
+        let videos = (entries ?? []).filter { selected.contains($0.id) && $0.trashVideo }.count
+        if videos == 0 { return n == 1 ? String(localized: "1 Foto ausgewählt") : String(localized: "\(n) Fotos ausgewählt") }
+        if videos == n { return n == 1 ? String(localized: "1 Video ausgewählt") : String(localized: "\(n) Videos ausgewählt") }
+        return String(localized: "\(n) Objekte ausgewählt")
     }
 
     private func status(_ title: String) -> some View {
@@ -141,7 +182,22 @@ struct RecentlyDeletedAlbum: View {
 
     private func grid(_ items: [DrimeEntry]) -> some View {
         ScrollView {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
+            HStack(spacing: 5) {
+                Image(systemName: "trash")
+                Text(items.count == 1 ? String(localized: "1 Objekt") : String(localized: "\(items.count) Objekte"))
+                Button(String(localized: "Info"), systemImage: "info.circle") { info = true }
+                    .labelStyle(.iconOnly)
+                    .popover(isPresented: $info) {
+                        Text(String(localized: "Recovered items return to their original folders in Drime."))
+                            .font(.callout).padding().frame(maxWidth: 280)
+                            .presentationCompactAdaptation(.popover)
+                    }
+            }
+            .font(.subheadline.weight(.medium))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16).padding(.bottom, 10)
+            .disabled(busy)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: 5), spacing: 1) {
                 ForEach(items, id: \.id) { entry in
                     let checked = selected.contains(entry.id)
                     Button {
@@ -150,14 +206,15 @@ struct RecentlyDeletedAlbum: View {
                         else { selected.insert(entry.id) }
                     } label: {
                         Color.clear.aspectRatio(1, contentMode: .fit)
-                            .overlay { TrashMedia(entry: entry, preview: false) }
+                            .overlay { TrashMedia(entry: entry, preview: false, checked: checked) }
                             .clipped()
-                            .overlay(alignment: .topTrailing) {
-                                if selecting {
-                                    Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                            .overlay(alignment: .bottomTrailing) {
+                                if checked {
+                                    Image(systemName: "checkmark.circle.fill")
                                         .symbolRenderingMode(.palette)
                                         .foregroundStyle(.white, Color.accentColor)
-                                        .font(.title2).shadow(radius: 2).padding(6)
+                                        .font(.system(size: 18)).background(.white, in: .circle)
+                                        .shadow(radius: 2).padding(5)
                                 }
                             }
                             .contentShape(.rect)
@@ -169,21 +226,24 @@ struct RecentlyDeletedAlbum: View {
                 }
             }
             .padding(.bottom, selecting ? 0 : 74)
-            .disabled(loading || restoring)
+            .disabled(loading || busy)
         }
-        .scrollDisabled(restoring)
+        .scrollDisabled(busy)
         .refreshable { await load() }
     }
 
-    private func recoverButton(_ items: [DrimeEntry]) -> some View {
-        TrashRecovery(count: items.count, restoring: restoring) {
-            try await recover(items)
+    private func actionButton(_ items: [DrimeEntry], menu: Bool = false) -> some View {
+        TrashActions(items: items, menu: menu, busy: busy) { confirmed, permanent in
+            try await perform(confirmed, permanent: permanent)
+        } dismissFailure: {
+            selecting = false
+            selected.removeAll()
         }
-        .disabled(items.isEmpty || restoring || loading)
+        .disabled(items.isEmpty || busy || loading)
     }
 
     private func load() async {
-        guard !loading, !restoring, app.privateUnlocked else { return }
+        guard !loading, !busy, app.privateUnlocked else { return }
         failed = false
         #if DEBUG && targetEnvironment(simulator)
         if TrashSample.enabled {
@@ -195,11 +255,14 @@ struct RecentlyDeletedAlbum: View {
         loading = true
         defer { loading = false }
         do {
+            let session = DrimeAPI.shared.accountSession
             let media = try await DrimeAPI.shared.trashedMedia()
+            guard session == DrimeAPI.shared.accountSession else { throw DrimeError.notConnected }
+            account = session
             guard !Task.isCancelled, app.privateUnlocked else { return }
             entries = media
             selected.formIntersection(media.map(\.id))
-            if media.isEmpty { selecting = false }
+            if filter.apply(media).isEmpty { filter = .all; selecting = false }
         } catch {
             if !Task.isCancelled {
                 failed = true
@@ -210,50 +273,109 @@ struct RecentlyDeletedAlbum: View {
         }
     }
 
-    private func recover(_ items: [DrimeEntry]) async throws {
-        guard app.privateUnlocked, !restoring, !loading, !items.isEmpty,
+    private func perform(_ items: [DrimeEntry], permanent: Bool) async throws {
+        guard app.privateUnlocked, !busy, !loading, !items.isEmpty,
               Set(items).isSubset(of: Set(entries ?? [])) else { return }
-        restoring = true
-        defer { restoring = false }
+        busy = true
+        defer { busy = false }
         if !TrashSample.enabled {
-            try await DrimeAPI.shared.restoreFromTrash(items)
+            let api = DrimeAPI.shared
+            guard let account, account == api.accountSession else { throw DrimeError.notConnected }
+            if permanent {
+                try await api.permanentlyDeleteFromTrash(items, account: account) {
+                    app.privateUnlocked && phase == .active && selecting && preview == nil &&
+                        selected == Set(items.map(\.id))
+                }
+            } else {
+                try await api.restoreFromTrash(items)
+            }
             BackupEngine.shared.invalidateListing()
         }
         guard app.privateUnlocked else { return }
         let ids = Set(items.map(\.id))
-        entries?.removeAll { ids.contains($0.id) }
+        withAnimation(.snappy) { entries?.removeAll { ids.contains($0.id) } }
+        if filter.apply(entries ?? []).isEmpty { filter = .all }
         preview = nil
         selecting = false
         selected.removeAll()
-        app.toast(String(localized: "Restored to Drime"))
+        if !permanent { app.toast(String(localized: "Restored to Drime")) }
     }
 }
 
-private struct TrashRecovery: View {
-    let count: Int
-    let restoring: Bool
-    let recover: () async throws -> Void
+private struct TrashActions: View {
+    let items: [DrimeEntry]
+    let menu: Bool
+    let busy: Bool
+    let perform: ([DrimeEntry], Bool) async throws -> Void
+    let dismissFailure: () -> Void
     @State private var confirming = false
+    @State private var deleting: [DrimeEntry]?
+    @State private var deleteFailed = false
     @State private var failed = false
 
     var body: some View {
-        Button { confirming = true } label: {
-            if restoring { LoadingIndicator(diameter: 22) }
-            else { Text(count > 1 ? String(localized: "Recover \(count) Items") : String(localized: "Recover")) }
+        Group {
+            if menu {
+                Menu {
+                    Button(String(localized: "Löschen"), systemImage: "trash", role: .destructive) { deleting = items }
+                        .accessibilityIdentifier("trash.delete")
+                    Button(String(localized: "Recover"), systemImage: "arrow.uturn.backward") { confirming = true }
+                        .accessibilityIdentifier("trash.restore")
+                } label: {
+                    if busy { LoadingIndicator(diameter: 22) }
+                    else { Image(systemName: "ellipsis") }
+                }
+                .accessibilityLabel(String(localized: "Mehr"))
+                .accessibilityIdentifier("trash.more")
+            } else {
+                Button { confirming = true } label: {
+                    if busy { LoadingIndicator(diameter: 22) }
+                    else { Text(String(localized: "Recover")) }
+                }
+                .buttonStyle(.glass)
+                .controlSize(.large)
+                .accessibilityIdentifier("trash.restore")
+            }
         }
-        .buttonStyle(.glass)
-        .controlSize(.large)
-        .accessibilityIdentifier("trash.restore")
         .confirmationDialog(String(localized: "Recover to Drime?"), isPresented: $confirming, titleVisibility: .visible) {
             Button(String(localized: "Recover to Drime")) {
                 Task {
-                    do { try await recover() }
+                    do { try await perform(items, false) }
                     catch { failed = true }
                 }
             }
             .accessibilityIdentifier("trash.confirm")
         }
-        .alert(String(localized: "Couldn’t confirm the restore. Refresh Drime Trash and try again."), isPresented: $failed) {}
+        .confirmationDialog(String(localized: "Delete Permanently from Drime?"),
+                            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible, presenting: deleting) { confirmed in
+            Button(String(localized: "Delete Permanently from Drime"), role: .destructive) {
+                Task {
+                    do { try await perform(confirmed, true) }
+                    catch { deleteFailed = true }
+                }
+            }
+            .accessibilityIdentifier("trash.delete.confirm")
+        } message: { _ in
+            Text(String(localized: "These items can’t be recovered."))
+        }
+        .alert(String(localized: "Couldn’t confirm deletion. Refresh Drime Trash and try again."), isPresented: $deleteFailed) {
+            Button("OK", action: dismissFailure)
+        }
+        .alert(String(localized: "Couldn’t confirm the restore. Refresh Drime Trash and try again."), isPresented: $failed) {
+            Button("OK", action: dismissFailure)
+        }
+    }
+}
+
+private enum TrashFilter: Hashable {
+    case all, photos, videos
+    func apply(_ entries: [DrimeEntry]) -> [DrimeEntry] {
+        switch self {
+        case .all: entries
+        case .photos: entries.filter { !$0.trashVideo }
+        case .videos: entries.filter(\.trashVideo)
+        }
     }
 }
 
@@ -265,6 +387,7 @@ private extension DrimeEntry {
 private struct TrashMedia: View {
     let entry: DrimeEntry
     let preview: Bool
+    var checked = false
     @State private var image: UIImage?
     @State private var duration: Int?
     @State private var player: AVPlayer?
@@ -286,7 +409,7 @@ private struct TrashMedia: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                if !preview && entry.trashVideo {
+                if !preview && !checked && entry.trashVideo {
                     Group {
                         if let duration { Text(Fmt.duration(duration)).monospacedDigit() }
                         else { Image(systemName: "video.fill") }
@@ -335,11 +458,7 @@ private struct TrashMedia: View {
             }
         } else {
             if !preview { image = await thumbnail() }
-            // Bound fallback downloads for entries without a usable server thumbnail.
-            if image == nil, let bytes = entry.fileSize, bytes <= (preview ? 40 : 5) << 20,
-               !Task.isCancelled, let data = try? await DrimeAPI.shared.data(entry.hash) {
-                image = await Self.decode(data, edge: preview ? 2000 : 400)
-            }
+            if image == nil { image = await TrashPhoto.load(entry, preview: preview) }
             if preview && image == nil { image = await thumbnail() }
         }
     }

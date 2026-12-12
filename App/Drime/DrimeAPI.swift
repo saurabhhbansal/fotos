@@ -127,7 +127,12 @@ final class DrimeAPI: @unchecked Sendable {
     static let multipartCutoff: Int64 = 5 * 1024 * 1024
 
     private let lock = NSLock()
-    private var cachedToken: String?
+    private var cachedToken: String? {
+        didSet { if oldValue != cachedToken { credentialGeneration = UUID() } }
+    }
+    private var credentialGeneration = UUID()
+    /// Binds a trash listing to its account without retaining the bearer token in SwiftUI.
+    var accountSession: UUID { lock.withLock { credentialGeneration } }
     /// Mobile data allowed for uploads (Wi-Fi only by default, like Drime's own app).
     var allowsCellular = false
 
@@ -200,13 +205,13 @@ final class DrimeAPI: @unchecked Sendable {
     }
 
     func json<T: Decodable>(_ path: String, query: [String: String] = [:], method: String = "GET",
-                            body: [String: Any]? = nil, token: String? = nil) async throws -> T {
+                            body: [String: Any]? = nil, token: String? = nil, retries: Int = 4) async throws -> T {
         var r = try request(path, query: query, method: method, token: token)
         if let body {
             r.httpBody = try JSONSerialization.data(withJSONObject: body)
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        let (d, _) = try await send(r)
+        let (d, _) = try await send(r, retries: retries)
         do { return try JSONDecoder().decode(T.self, from: d) } catch { throw DrimeError.invalidResponse }
     }
 
@@ -346,6 +351,30 @@ final class DrimeAPI: @unchecked Sendable {
         guard !entries.isEmpty else { return }
         struct Response: Decodable { let status: String }
         let response: Response = try await json("file-entries/restore", method: "POST", body: ["entryIds": entries.map(\.id)])
+        guard response.status == "success" else { throw DrimeError.invalidResponse }
+    }
+
+    /// Only the exact media selected in this personal trash session. Never replay a
+    /// destructive request after an ambiguous failure without a fresh confirmation.
+    @MainActor
+    func permanentlyDeleteFromTrash(_ items: [DrimeEntry], account: UUID,
+                                    stillAuthorized: () -> Bool) async throws {
+        let ids = items.map(\.id)
+        guard !items.isEmpty, Set(ids).count == items.count,
+              items.allSatisfy({ $0.id > 0 && !$0.hash.isEmpty && !$0.isFolder }),
+              let credential = token, account == accountSession, stillAuthorized() else {
+            throw DrimeError.invalidResponse
+        }
+        let trash = try await trashedMedia()
+        let hashes = Dictionary(uniqueKeysWithValues: trash.map { ($0.id, $0.hash) })
+        try Task.checkCancellation()
+        guard items.allSatisfy({ hashes[$0.id] == $0.hash }),
+              stillAuthorized(), account == accountSession, token == credential else {
+            throw DrimeError.invalidResponse
+        }
+        struct Response: Decodable { let status: String }
+        let response: Response = try await json("file-entries/delete", method: "POST",
+            body: ["entryIds": ids, "deleteForever": true], token: credential, retries: 0)
         guard response.status == "success" else { throw DrimeError.invalidResponse }
     }
 

@@ -201,11 +201,10 @@ struct PinnedScreen: View {
     }
 }
 
-/// Leerer Abschnitt wie bei Apple: Symbol, Titel, Erklärung, optional Knopf rechts oben.
+/// Leerer Abschnitt wie bei Apple: Symbol, Titel, optional Knopf rechts oben.
 struct EmptyCard: View {
     let icon: String
     let title: String
-    let text: String
     var action: (String, () -> Void)? = nil
 
     var body: some View {
@@ -220,9 +219,8 @@ struct EmptyCard: View {
                         .buttonStyle(.glass).buttonBorderShape(.capsule)
                 }
             }
-            .padding(.bottom, 26)
+            .padding(.bottom, 4)
             Text(title).font(.system(size: 17, weight: .semibold)).foregroundStyle(.secondary)
-            Text(text).font(.system(size: 15)).foregroundStyle(.secondary)
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -535,7 +535,7 @@ struct GridCell: View {
             }
             .clipped()
             .overlay(alignment: .bottomTrailing) {
-                if asset.isVideo {
+                if asset.isVideo && selected != true {
                     Text(Fmt.duration(asset.durationMs))
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.white)
@@ -550,7 +550,7 @@ struct GridCell: View {
                 }
             }
             .overlay {
-                if selected == true { Color.white.opacity(0.25) }
+                if selected == true { Color.black.opacity(0.25) }
             }
             .overlay(alignment: .bottomTrailing) {
                 if selected == true {
@@ -558,7 +558,8 @@ struct GridCell: View {
                         .font(.system(size: 22, weight: .semibold))
                         .symbolRenderingMode(.palette)
                         .foregroundStyle(.white, Color.blue)
-                        .shadow(radius: 2).padding(5)
+                        .background(.white, in: .circle)
+                        .shadow(radius: 2).padding(6)
                 }
             }
             .contentShape(Rectangle())
