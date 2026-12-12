@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 /// Walks through the app like a person on a simulator with sample photos and saves screenshots to /tmp/hr-shots
 /// (printed by the smoke-test workflow). No Drime account involved.
@@ -11,6 +12,25 @@ final class SmokeTests: XCTestCase {
     private func shot(_ name: String) {
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+    }
+
+    /// Both colored end bands must remain visible. They should move away from the
+    /// controls when fitted, reach the edges in full screen, and come back on tap.
+    private func checkBands(_ name: String, full: Bool = false, video: Bool = false) throws {
+        let img = try XCTUnwrap(UIImage(contentsOfFile: "\(dir)/\(name).png")?.cgImage)
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 100, height: 200, bitsPerComponent: 8, bytesPerRow: 400,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: 100, height: 200))
+        let pixels = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+        let bands = (0..<200).filter { y in
+            let i = 4 * (100 * y + 40)
+            let r = pixels[i], g = pixels[i+1], b = pixels[i+2]
+            return (r < 85 && g > 145 && b > 150) || (video && r > 180 && g > 85 && b < 110)
+        }
+        let lo = try XCTUnwrap(bands.first), hi = try XCTUnwrap(bands.last)
+        note("\(name) visible end bands at \(lo)–\(hi) of 200")
+        XCTAssertTrue(lo < 60 && hi > 140)
+        XCTAssertTrue(full ? lo < 8 && hi > 191 : lo > 14 && hi < 185, "Unexpected media bounds in \(name)")
     }
 
     /// One line for the workflow log (written to /tmp/hr-shots/summary.txt, printed with the screenshots).
@@ -156,7 +176,12 @@ final class SmokeTests: XCTestCase {
         // On-device search: the seeded receipt is found by the text in it, and under Receipts
         if tapFirst([app.buttons["tabs.search"], app.buttons["Search"], app.buttons["Suche"], app.buttons["Suchen"]], timeout: 5) {
             sleep(2)
-            let field = app.searchFields.firstMatch.exists ? app.searchFields.firstMatch : app.textFields.firstMatch
+            shot("9a-search-open")
+            let search = app.searchFields.firstMatch
+            if !search.waitForExistence(timeout: 4), !app.textFields.firstMatch.exists {
+                _ = tapFirst([app.tabBars.buttons["Search"], app.tabBars.buttons["Suchen"]], timeout: 2)
+            }
+            let field = search.waitForExistence(timeout: 4) ? search : app.textFields.firstMatch
             if field.waitForExistence(timeout: 5) {
                 field.tap()
                 _ = tapFirst([app.buttons["Continue"]], timeout: 2)   // keyboard tip
@@ -222,6 +247,7 @@ final class SmokeTests: XCTestCase {
         }
         launchViewer("video")
         XCTAssertTrue(app.buttons["video.playback"].waitForExistence(timeout: 10), "Portrait movie should open in the video viewer")
+        usleep(400_000)
         shot("12-portrait-video")
         sleep(3)
         shot("12a-playback")
@@ -252,8 +278,12 @@ final class SmokeTests: XCTestCase {
         }
         launchViewer("cloud")
         XCTAssertTrue(tapFirst([app.buttons["viewer.share"]], timeout: 10))
-        sleep(3)
+        // A cold simulator may take several seconds to start the system activity service.
+        let action = app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", ["Copy", "Copy Photo", "Save Image", "Save to Files", "Kopieren"])).firstMatch
+        let appeared = action.waitForExistence(timeout: 35)
+        sleep(1)
         shot("15-cloud-share")
+        note("Activity action detected: \(appeared)")
         // Don't send anything. Check the actual exported file while the activity sheet owns it.
         let folder = URL(fileURLWithPath: "/tmp/hr-share")
         let urls = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)
@@ -262,5 +292,9 @@ final class SmokeTests: XCTestCase {
         let original = try Data(contentsOf: URL(fileURLWithPath: "/tmp/hr-tall.png"))
         XCTAssertEqual(shared, original, "Default sharing must preserve every byte of the Drime file")
         note("Drime fixture shared byte-for-byte")
+        try checkBands("13-cloud-fit")
+        try checkBands("13a-fullscreen", full: true)
+        try checkBands("13b-restored")
+        try checkBands("12-portrait-video", video: true)
     }
 }

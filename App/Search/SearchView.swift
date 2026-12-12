@@ -97,21 +97,25 @@ struct SearchView: View {
             }
             .toolbar(.hidden, for: .navigationBar)
             .toolbar(selecting ? .hidden : .visible, for: .tabBar)
-            // the system's search field in the tab bar (Search tab), with tokens for people, places, categories …
-            .searchable(text: $query, tokens: $tokens, placement: .automatic,
-                        prompt: Text(String(localized: "Search your library…"))) { t in
-                Label(t.title, systemImage: t.icon)
-            }
-            .searchFocused($focused)
-            .onSubmit(of: .search) { remember() }
             .navigationDestination(for: CollectionRoute.self) { r in CollectionDetail(route: r, model: model) }
         }
+        // the system's search field in the tab bar (Search tab), with tokens for people, places, categories …
+        .searchable(text: $query, tokens: $tokens, placement: .automatic,
+                    prompt: Text(String(localized: "Search your library…"))) { t in
+            Label(t.title, systemImage: t.icon)
+        }
+        .searchFocused($focused)
+        .onSubmit(of: .search) { remember() }
         .actionSheets($sheet)
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .task { if !FolderStore.shared.loaded { await FolderStore.shared.load() } }
         .task { await ClipSearch.warm() }   // load the sentence model while the person starts typing
         .task {
-            focused = true
+            // Give the tab bar a layout pass to install its system field when arriving from the floating button.
+            try? await Task.sleep(for: .milliseconds(200))
+            if !Task.isCancelled { focused = true }
+        }
+        .task {
             async let c = try? ImmichClient.shared.cities()
             async let p = try? ImmichClient.shared.people()
             async let m: Void = model.reloadAlbums()
