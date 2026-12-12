@@ -83,6 +83,8 @@ jobs:
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO \
             build-for-testing > compile.log 2>&1 || { grep -E 'error:|BUILD FAILED' compile.log | tail -60; exit 1; }
       - name: Walk through the app
+        # Keep time for screenshot upload even if a simulator service hangs.
+        timeout-minutes: 22
         run: |
           rm -rf /tmp/hr-shots /tmp/hr-analysis.json /tmp/hr-share
           # XCTest can reinstall the target, invalidating permissions set before
@@ -129,6 +131,7 @@ jobs:
           result=0
           xcodebuild -project HomeRollDrime.xcodeproj -scheme HomeRoll -configuration Debug \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 960 \
             -only-testing:HomeRollUITests test-without-building >simulator.log 2>&1 || result=$?
           touch /tmp/hr-walkthrough-finished
           wait "$permission" || echo "::warning::Simulator permission setup failed"
@@ -142,6 +145,9 @@ jobs:
           ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i homeroll && head -60 ~/Library/Logs/DiagnosticReports/*HomeRoll* || echo "no crash report"
           if [ "$result" -ne 0 ]; then tail -60 simulator.log; exit "$result"; fi
           grep -q 'Test Case .*testWalkthrough.* passed' simulator.log
+      - name: Show last simulator activity
+        if: failure()
+        run: tail -60 simulator.log || true
       - name: Save walkthrough evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
