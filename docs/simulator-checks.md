@@ -9,7 +9,7 @@ gh run watch RUN_ID --exit-status
 gh run download RUN_ID --dir /tmp/photostest-RUN_ID
 ```
 
-Run in dark mode with seeded media only. CI grants the installed app access to the disposable simulator library before launch. Check first-launch permission prompts separately on a device. The simulator imports a 15-second portrait clip with a clock, colored end bands and a quiet audio track. A tall PNG goes into the Drime originals cache without being imported into Photos. Simulated cloud items, private album unlocks and the two-item Trash fixture are confined to debug simulator launches. No Drime account is used in the simulator.
+Run in dark mode with seeded media only. The test waits for the system prompt before granting access to the disposable simulator library. Check first-launch permission prompts separately on a device. The simulator imports a 15-second portrait clip with a clock, colored end bands and a quiet audio track. A tall PNG goes into the Drime originals cache without being imported into Photos. Simulated cloud items, private album unlocks and the two-item Trash fixture are confined to debug simulator launches. No Drime account is used in the simulator.
 
 CI keeps screenshots and a summary for 14 days. If available, review `selection.mp4` for the glass button transition and any overlap with the tabs. The Print screenshots step also includes compressed JPEGs. On failure, inspect the first failing assertion and the preceding screenshot before retrying.
 

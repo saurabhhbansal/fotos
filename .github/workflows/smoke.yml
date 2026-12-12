@@ -87,19 +87,7 @@ jobs:
         timeout-minutes: 22
         run: |
           rm -rf /tmp/hr-shots /tmp/hr-analysis.json /tmp/hr-share
-          # XCTest can reinstall the target, invalidating permissions set before
-          # test-without-building. Grant only this fresh simulator's test library.
-          rm -f /tmp/hr-walkthrough-finished /tmp/hr-installed /tmp/hr-granted
-          touch /tmp/hr-grant-requested
-          (
-            until [ -f /tmp/hr-installed ]; do
-              [ ! -f /tmp/hr-walkthrough-finished ] || exit 0
-              sleep 0.5
-            done
-            xcrun simctl privacy "$UDID" grant photos org.homeroll.drime
-            touch /tmp/hr-granted
-          ) &
-          permission=$!
+          rm -f /tmp/hr-walkthrough-finished
           # Record only the transition on the seeded library. The clip is optional evidence.
           (
             until [ -f /tmp/hr-shots/1-setup.png ]; do
@@ -134,8 +122,6 @@ jobs:
             -test-timeouts-enabled YES -default-test-execution-time-allowance 960 \
             -only-testing:HomeRollUITests test-without-building >simulator.log 2>&1 || result=$?
           touch /tmp/hr-walkthrough-finished
-          wait "$permission" || echo "::warning::Simulator permission setup failed"
-          rm -f /tmp/hr-grant-requested
           wait "$scrub" || echo "::warning::Scrubbing screenshot unavailable"
           wait "$clip" || echo "::warning::Selection clip unavailable"
           grep -E "error:|Test Case|failed|passed|\*\* TEST" simulator.log | tail -80 || true
