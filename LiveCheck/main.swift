@@ -24,6 +24,15 @@ func shape(_ path: String) -> String {
 }
 func sha(_ d: Data) -> String { SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined() }
 
+final class TransferProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seen = false
+    func observe(_ value: Double) {
+        if value > 0 && value <= 1 { lock.withLock { seen = true } }
+    }
+    var reported: Bool { lock.withLock { seen } }
+}
+
 var created: [Int64] = []
 do {
     do {
@@ -111,8 +120,25 @@ do {
         created.append(me2.id)
         check("multipart upload", me2.parentId == folder.id && me2.name == "IMG_0002.MOV")
         check("multipart verify-integrity", try await api.verify(me2.id, sha256: sha(big)))
-        let streamed = try await api.data(me2.hash)
-        check("multipart download matches", streamed == big)
+        let progress = TransferProbe()
+        let download = tmp.appendingPathComponent("download.mov")
+        try await api.download(me2.hash, to: download) { progress.observe($0) }
+        check("multipart download matches", try Data(contentsOf: download) == big)
+        check("share download reports progress", progress.reported)
+
+        // Restore only the exact synthetic upload created in this run. No other trash entry is touched.
+        guard e.parentId == folder.id, back == small else { throw DrimeError.invalidResponse }
+        try await api.trash([e.id])
+        let trash = try await api.trashedMedia()
+        guard let deleted = trash.first(where: { $0.id == e.id }) else {
+            check("temporary photo in Trash", false)
+            throw DrimeError.invalidResponse
+        }
+        check("Trash excludes active video", !trash.contains { $0.id == me2.id })
+        try await api.restoreFromTrash(deleted)
+        let restored = try await api.children(of: folder)
+        check("restored to original folder", restored.contains { $0.id == e.id })
+        check("restored bytes match", try await api.data(e.hash) == small)
 
         let sub = try await api.folder(named: "2026", in: folder)
         let sub2 = try await api.folder(named: "2026", in: folder)

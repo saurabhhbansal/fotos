@@ -687,9 +687,8 @@ struct NewAlbumSheet: View {
                 }
                 Button(String(localized: "Fotos hinzufügen")) { picker = true }
                     .font(.system(size: 16, weight: .semibold)).foregroundStyle(.blue)
-                    .padding(.horizontal, 18).frame(height: 38)
-                    .background(Capsule().fill(Color.appFill2))
-                    .buttonStyle(.plain)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+                    .buttonStyle(.glass)
                 TextField(String(localized: "Albumname"), text: $name)
                     .font(.system(size: 20))
                     .padding(.horizontal, 22).frame(height: 62)

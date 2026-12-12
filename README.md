@@ -2,7 +2,7 @@
 
 **Your iPhone photo library with Drime as its cloud – the way iCloud Photos works, with the look and feel of Apple's Photos app.**
 
-This is a fork of [HomeRoll](https://github.com/silentprovider423/HomeRoll) (an Apple-Photos-style client for Immich). The interface is HomeRoll's, unchanged: the pinch-to-zoom grid, the photo flying out of its tile, the viewer, the editor, memories, search, the fast scrubber. Underneath, the Immich server is replaced by the iPhone's own Photos library plus [Drime](https://drime.cloud). On the home screen the app is called **Photos**.
+This is a fork of [HomeRoll](https://github.com/silentprovider423/HomeRoll) (an Apple-Photos-style client for Immich). It keeps HomeRoll’s the pinch-to-zoom grid, the photo flying out of its tile, the viewer, the editor, memories, search, the fast scrubber. Underneath, the Immich server is replaced by the iPhone's own Photos library plus [Drime](https://drime.cloud). On the home screen the app is called **Photos**.
 
 <p align="center">
   <img src="docs/screenshots/1-library.png" width="160" alt="Library">
@@ -20,17 +20,19 @@ This is a fork of [HomeRoll](https://github.com/silentprovider423/HomeRoll) (an 
 | **No re-uploads** | Photos Drime's app (or this app) already uploaded are recognised by name and size in *Camera uploads*, and every file is checked against Drime by its SHA-256 before uploading. Switching from Drime's app – or another phone – costs no upload. |
 | **Free Up Space** | Like *Optimize iPhone Storage*: Drime hashes its stored copy and it must equal the file on the iPhone; then the iPhone keeps a small and a screen-size preview and iOS removes the original (after asking; *Recently Deleted* keeps it 30 days). The viewer can zoom the saved preview. Sharing and saving edits use the full file. |
 | **Editing** | HomeRoll's editor saves into Photos like Apple's editor: non-destructive, *Revert to Original* works, Live Photos stay live, video trims are saved in place. The new version is backed up automatically. |
-| **Albums, favorites, hidden** | Real Photos albums and flags (they show in Apple's Photos too). Items freed from the iPhone keep their albums. |
+| **Albums, favorites, hidden** | Local albums and flags use PhotoKit. Freed items keep their albums. Hiding a Drime-only item applies to this app on this device. iOS may reserve some hidden items for Apple Photos. |
 | **Search** | On the iPhone, like Photos: Apple's Vision framework recognises things and scenes (≈ 1 300 kinds), reads text in pictures (Live Text) and sorts out *Receipts*, *Documents*, *Handwriting*, *Illustrations*, *QR Codes* and *Pets*. Sentences such as "kids playing in the snow" are matched with Apple's MobileCLIP-S0. |
-| **People** | Faces are found by Vision and recognised with SFace (a MobileFaceNet from OpenCV Zoo) on the Neural Engine, then grouped into people. Name, merge, hide and favourite people, "Is this …?" suggestions and "Not this person" work as in Photos; what you set by hand is never undone. |
+| **People** | Faces are found by Vision and recognised with SFace (a MobileFaceNet from OpenCV Zoo) on the Neural Engine, then grouped into people. Automatic merges now preserve manual assignments and rejections. See the [People quality study](docs/people-quality.md) for recognition limits and test cases. |
 | **Analysis** | Runs at night on the charger (only the latest photos while the app is open on battery; never in Low Power Mode or when the iPhone is hot). The results – labels, text, faces, people and names – are also kept in Drime (`HomeRoll Drime/analysis-v1.lzfse`, keyed by file hash), so another iPhone or a reinstall knows everything at once. Switch it off under *Settings → On-Device Search*. |
 | **Battery** | Two uploads at a time while the app is open, one in the background. Small photos are handed to iOS' background transfer service, which sends them when it suits the system – also after the app is closed. The long run happens at night when iOS schedules it (optionally only while charging); Low Power Mode pauses background backup. |
 
-Deleting a photo works like iCloud Photos: it goes to *Recently Deleted* on the iPhone and its Drime copy to the Drime trash.
+Open **Collections → Recently Deleted** to restore individual files in Drime Trash. Recover iPhone copies separately in Apple Photos. The app cannot read the iPhone’s Recently Deleted album.
 
 iCloud Shared Albums are view-only. Clean Up, server sharing links and the locked folder are unavailable.
 
 ## Sharing and editing
+
+Tap Library again to jump to the newest row. Tap Search to start typing.
 
 Tap Share for a file. A photo on your phone comes from Photos. For a Drime-only item, the app reuses the cached full file or downloads it. A photo removed through Free Up Space uses its backed-up edit when available. Live Photos share the still image.
 

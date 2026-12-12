@@ -213,19 +213,17 @@ struct SearchView: View {
                 if !recentQueries.isEmpty {
                     Button { withAnimation(.snappy) { recentRaw = ""; thumbsRaw = "" } } label: {
                         Text(String(localized: "Clear")).font(.system(size: 15, weight: .semibold)).foregroundStyle(.blue)
-                            .padding(.horizontal, 12).frame(height: 29)
-                            .background(Capsule().fill(Color.appFill2))
+                            .lineLimit(1).fixedSize()
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.glass).controlSize(.small)
                 }
                 if items.count > 3 {
                     Button { withAnimation(.snappy) { recentsExpanded.toggle() } } label: {
                         Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold))
                             .rotationEffect(.degrees(recentsExpanded ? 90 : 0))
-                            .foregroundStyle(.blue).frame(width: 30, height: 30)
-                            .background(Circle().fill(Color.appFill2))
+                            .foregroundStyle(.blue)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.glass).buttonBorderShape(.circle)
                     .accessibilityLabel(recentsExpanded ? String(localized: "Show Less") : String(localized: "Show More"))
                 }
             }
@@ -516,9 +514,9 @@ struct SearchView: View {
         .padding(.horizontal, 20).padding(.bottom, 6)
         .confirmationDialog("", isPresented: $confirmDelete) {
             Button(String(localized: "\(AssetActions.noun(chosen)) löschen"), role: .destructive) {
-                AssetActions.delete(Array(selected), timeline: timeline); endSelection()
+                AssetActions.delete(Array(selected), app: app, timeline: timeline); endSelection()
             }
-        } message: { Text(String(localized: "Diese Objekte kommen in „Zuletzt gelöscht“ und bleiben dort 30 Tage wiederherstellbar.")) }
+        } message: { Text(String(localized: "iPhone copies move to Recently Deleted in Apple Photos. Drime copies move to Drime Trash.")) }
     }
 
     private func endSelection() {
@@ -754,10 +752,9 @@ struct FlowChips: View {
             ForEach(items) { c in
                 Button { action(c) } label: {
                     Label(c.title, systemImage: c.icon).font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(.primary).padding(.horizontal, 14).frame(height: 36)
-                        .background(Capsule().fill(Color.appFill2))
+                        .foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.75)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.glass)
             }
         }
     }

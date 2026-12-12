@@ -38,7 +38,7 @@ jobs:
         run: scripts/face-model.sh || echo "::warning::face model not built – People stays off in this build"
       - name: Check viewer geometry
         run: |
-          swiftc App/Viewer/ViewerFit.swift App/Library/LibraryScrollState.swift scripts/check-viewer.swift -o /tmp/check-viewer
+          swiftc App/Viewer/ViewerFit.swift App/Library/LibraryScrollState.swift App/Core/ShareProgress.swift scripts/check-viewer.swift -o /tmp/check-viewer
           /tmp/check-viewer
       - name: Generate project
         run: |

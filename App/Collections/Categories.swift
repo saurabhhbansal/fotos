@@ -242,7 +242,7 @@ struct LockGate<Content: View>: View {
                 Image(systemName: "lock.fill").font(.system(size: 44)).foregroundStyle(.secondary)
                 Text(Self.prompt).font(.system(size: 22, weight: .bold)).multilineTextAlignment(.center)
                 Button(String(localized: "Album anzeigen")) { Task { await unlock() } }
-                    .font(.system(size: 17)).foregroundStyle(.blue).disabled(asking)
+                    .font(.system(size: 17)).buttonStyle(.glass).disabled(asking)
                     .accessibilityIdentifier("privateAlbum.unlock")
                 if let hint {
                     Text(hint).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)

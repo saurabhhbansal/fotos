@@ -3,10 +3,10 @@ import Foundation
 import CoreGraphics
 #endif
 
-// Compile alongside ViewerFit.swift and LibraryScrollState.swift. Runs without a simulator.
+// Compile alongside ViewerFit.swift, LibraryScrollState.swift and ShareProgress.swift. Runs without a simulator.
 @main
 enum CheckViewer {
-    static func main() {
+    @MainActor static func main() {
         func close(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a-b) < 0.0001 }
         var n = 0
         for size in [CGSize(width: 375, height: 667), CGSize(width: 390, height: 844), CGSize(width: 428, height: 926), CGSize(width: 768, height: 1024)] {
@@ -51,5 +51,26 @@ enum CheckViewer {
         scroll(35, 35, travel: 0, tabs: true, end: true)
         precondition(!grid.canScroll)
         print("Passed library scroll checks")
+
+        let progress = ShareProgress(total: 2)
+        progress.received(.nan, for: 0)
+        precondition(progress.value == nil)
+        progress.received(0.5, for: 1)
+        progress.received(0.2, for: 1)
+        progress.received(0.25, for: 0)
+        precondition(progress.value == 0.75)
+        progress.finished(1)
+        progress.received(1, for: 1)
+        progress.finished(1)
+        precondition(progress.done == 1 && progress.value == 1.25)
+        progress.received(1, for: 0)
+        precondition(progress.value == 1.99) // validation still pending
+        progress.finished(0)
+        precondition(progress.done == 2 && progress.value == 2)
+        let cancelled = ShareProgress(total: 1)
+        cancelled.cancelling = true
+        cancelled.received(0.5, for: 0)
+        precondition(cancelled.value == nil)
+        print("Passed concurrent share progress, cancellation and late callback checks")
     }
 }

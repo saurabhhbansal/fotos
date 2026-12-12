@@ -15,19 +15,22 @@ Use seeded media only. The simulator imports a synthetic 15-second portrait clip
 
 | Area | Automated checks | Inspect in the screenshots |
 | --- | --- | --- |
-| Library and viewer | Open a grid cell and find Edit. | 2–4a. Check the newest row, the transition from its tile, the ordinary photo at normal width and inline info. |
+| Library and viewer | Enter and cancel selection. Open a grid cell and find Edit. | 2–4a. Check that Select changes into a single Close button, selection actions replace the tabs, and the original row comes back. Check the newest row, the transition from its tile, the ordinary photo at normal width and inline info. |
 | PhotoKit editing | Wait for a rendered image. Apply Auto and confirm the viewer returns. | 5–7. Check the edit, save prompt and return to the same library position. |
-| Bottom controls | Check short drags and bottom bounce. Scroll away, reverse a little, visit Years and Months, return to All and reselect All. Check the collapsed and expanded states. | 7a–8b. Check one floating row with separate Search, no stacked controls and no overlap with the last row. |
-| Search and People | Run analysis, search for text and a receipt, open Collections and record the person count. | 9–11. Confirm a receipt result and a person tile with the four matching portraits. Check the back path and keyboard. |
+| Bottom controls | Check short drags and bottom bounce. Scroll away, reverse a little, visit Years and Months, return to All, tap the compact Library button, then reselect Library on the tab bar. Check the collapsed and expanded states. | 7a–8b. Check one floating row with separate Search, no stacked controls and no overlap with the last row. |
+| Search and People | Run analysis. Tap Search once, type without tapping the field, search for text and a receipt, open Collections and record the person count. | 9–11. Confirm a receipt result and a person tile with the four matching portraits. Check the back path and keyboard. |
+| Private albums | Launch with Hidden and Recently Deleted pinned, open each and check for the authentication gate or the corresponding content. | 10a. Check that Recently Deleted distinguishes Apple Photos recovery from Drime Trash. Disconnected accounts must have no restore action. |
 | Portrait video | Open a local video and check both colored ends in the rendered frame. | 12–12a. Check aspect ratio, unobstructed playback controls and the transition to playback without controls. |
 | Tall Drime photo | Tap twice and check controls hide and return. Measure the two colored ends in all three screenshots. Exercise 160 layout cases using the production geometry. | 13–13b. Both colored ends should be visible, fit should expand on tap and restore without cropping. |
 | Drime editing | Render the simulated cloud image, apply Auto and return to the viewer after saving. | 14–14a. Check orientation and the save-as-copy notice. |
-| File sharing | Open Share and compare the staged PNG with the original byte for byte. No recipient is selected. | 15. Check the system activity sheet shows a file. |
+| File sharing | Open Share and compare the staged PNG with the original byte for byte. No recipient is selected. Unit checks cover concurrent transfer fractions, duplicate completions, cancellation and late updates. | 15. Check the system activity sheet shows a file. |
 
-The geometry test also runs on Linux or macOS with Swift installed.
+The [live Drime check](../.github/workflows/drime-live.yml) separately verifies transfer progress and a round trip through Trash. Only the synthetic upload made by that run may be restored. Confirm the same ID returns to the temporary folder, the bytes match, the active video was excluded from Trash and the test folder was moved to Trash.
+
+The geometry, scrolling and progress tests also run on Linux or macOS with Swift installed. On Swift 6.1 Linux use `-use-ld=lld` if the default linker cannot resolve the Observation runtime.
 
 ```sh
-swiftc App/Viewer/ViewerFit.swift App/Library/LibraryScrollState.swift scripts/check-viewer.swift -o /tmp/check-viewer
+swiftc App/Viewer/ViewerFit.swift App/Library/LibraryScrollState.swift App/Core/ShareProgress.swift scripts/check-viewer.swift -o /tmp/check-viewer
 /tmp/check-viewer
 ```
 
@@ -39,6 +42,11 @@ Use disposable test media. Record device, iOS version, commit and result. Mark u
 - Try large videos, mixed selections, two items with the same name and a cancelled share. Confirm that cancelling leaves Recently Shared unchanged. Verify an offline video proxy is never exported in place of the full file.
 - Open Edit from a saved preview while offline. Verify an unavailable original leaves adjustments on screen when saving fails. Reconnect, save and check full resolution. Verify in-place local edits can revert and cloud edits create a separate photo.
 - Check zoom, swiping between media of different shapes, rotation, short libraries, VoiceOver and Reduce Motion. Check Search, selection and Collections reordering hide the library controls when appropriate.
+
+- Check long captions and selection counts on the smallest supported iPhone, in German and English, at larger text sizes. Check selection and cancellation while scrolled, and tap Search from the compact controls. The field should accept typing immediately.
+- Hide and unhide a disposable local photo, a freed photo and a Drime-only photo. Relaunch, verify Library, album covers, Search, Memories and People exclude hidden items, then cancel authentication and background the viewer. Check Apple Photos when iOS withholds its Hidden album. Drime visibility is local to this installation.
+- Decline an iPhone deletion, disconnect Drime and simulate an interrupted deletion. Check that the app keeps unconfirmed records, never claims a failed operation succeeded and never trashes a file after a declined prompt. Use only test media. Check recovery separately on each service.
+- Check People corrections after a second analysis and after sync. Follow the [People quality study](people-quality.md) for cases that need a consented, labelled library.
 
 ## Growing the suite
 

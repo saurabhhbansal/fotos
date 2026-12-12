@@ -266,9 +266,22 @@ enum AssetActions {
         Task { try? await ImmichClient.shared.update(assets.map(\.id), ["isFavorite": on]) }
     }
 
-    static func delete(_ ids: [String], timeline: TimelineStore) {
-        ids.forEach(timeline.remove)
-        Task { try? await ImmichClient.shared.trash(ids) }
+    static func delete(_ ids: [String], app: AppModel, timeline: TimelineStore, done: @escaping () -> Void = {}) {
+        Task {
+            do {
+                try await ImmichClient.shared.trash(ids)
+                ids.forEach(timeline.remove)
+                done()
+            } catch Actions.DeleteFailure.disconnected {
+                app.toast(String(localized: "Connect Drime before deleting backed-up items."))
+            } catch Actions.DeleteFailure.unconfirmed(let removedLocal) {
+                app.toast(removedLocal
+                    ? String(localized: "iPhone copies moved to Recently Deleted. Check Drime Trash separately.")
+                    : String(localized: "Couldn’t confirm deletion. Check Drime Trash and try again."))
+            } catch {
+                app.toast(String(localized: "Deletion cancelled or unavailable."))
+            }
+        }
     }
 }
 
@@ -579,7 +592,7 @@ struct AssetMenu: View {
             ControlGroup {
                 Button(String(localized: "Teilen"), systemImage: "square.and.arrow.up") { Task { await ShareService.share(ids, app: app) } }
                 favButton
-                Button(String(localized: "Löschen"), systemImage: "trash", role: .destructive) { AssetActions.delete(ids, timeline: timeline); onDelete() }
+                Button(String(localized: "Löschen"), systemImage: "trash", role: .destructive) { AssetActions.delete(ids, app: app, timeline: timeline, done: onDelete) }
             }
             .controlGroupStyle(.menu)
             common
@@ -588,7 +601,7 @@ struct AssetMenu: View {
             ControlGroup {
                 Button(String(localized: "Diashow"), systemImage: "play.rectangle") { present(.slideshow(assets)) }
                 favButton
-                Button(String(localized: "Löschen"), systemImage: "trash", role: .destructive) { AssetActions.delete(ids, timeline: timeline); onDelete() }
+                Button(String(localized: "Löschen"), systemImage: "trash", role: .destructive) { AssetActions.delete(ids, app: app, timeline: timeline, done: onDelete) }
             }
             .controlGroupStyle(.menu)
             common
@@ -664,7 +677,7 @@ struct AssetMenu: View {
             }
         }
         Section {
-            Button(String(localized: "Löschen"), systemImage: "trash", role: .destructive) { AssetActions.delete(ids, timeline: timeline); onDelete() }
+            Button(String(localized: "Löschen"), systemImage: "trash", role: .destructive) { AssetActions.delete(ids, app: app, timeline: timeline, done: onDelete) }
         }
     }
 
@@ -781,7 +794,7 @@ enum AssetMenuUIKit {
                 AssetActions.setFavorite([a], !a.isFavorite, timeline: timeline)
             },
             UIAction(title: String(localized: "Löschen"), image: img("trash"), attributes: .destructive) { _ in
-                AssetActions.delete(ids, timeline: timeline); onRemove?()
+                AssetActions.delete(ids, app: app, timeline: timeline) { onRemove?() }
             },
         ])
         var common: [UIMenuElement] = []

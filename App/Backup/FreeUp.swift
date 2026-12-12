@@ -177,7 +177,7 @@ struct FreeUpSection: View {
                 }
                 LabeledContent(String(localized: "Ready Now")) {
                     HStack(spacing: 6) {
-                        if optimize.preparing { ProgressView().controlSize(.mini) }
+                        if optimize.preparing { LoadingBar().frame(width: 36) }
                         Text(optimize.ready.isEmpty ? String(localized: "Nothing yet")
                                                     : ByteCountFormatter.string(fromByteCount: optimize.readyBytes, countStyle: .file))
                     }
@@ -197,7 +197,7 @@ struct FreeUpSection: View {
             } label: {
                 HStack {
                     Label(String(localized: "Speicher freigeben …"), systemImage: "externaldrive.badge.checkmark")
-                    if free.phase == .checking { Spacer(); ProgressView() }
+                    if free.phase == .checking { Spacer(); LoadingBar().frame(width: 48) }
                 }
             }
             .disabled(free.phase == .checking)

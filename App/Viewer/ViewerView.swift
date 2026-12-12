@@ -549,7 +549,7 @@ struct ViewerView: View {
     private func localBar(_ a: Asset) -> some View {
         HStack(spacing: 8) {
             if case .uploading(let p) = LocalPending.shared.badges[a.id] {
-                ProgressView(value: p).progressViewStyle(.circular).controlSize(.small).tint(.white)
+                LoadingBar(value: Double(p)).frame(width: 70).tint(.white)
                 Text(String(localized: "Wird gesichert …"))
             } else if LocalPending.shared.badges[a.id] == .processing {
                 Image(systemName: "checkmark.icloud")
@@ -667,11 +667,7 @@ struct ViewerView: View {
 
     /// Removed from the screen only once it is really deleted ("Don't Allow" in iOS' prompt keeps it).
     private func trash(_ a: Asset) {
-        Task {
-            guard (try? await ImmichClient.shared.trash([a.id])) != nil else { return }
-            timeline.remove(a.id)
-            removeLocal(a)
-        }
+        AssetActions.delete([a.id], app: app, timeline: timeline) { removeLocal(a) }
     }
 
     /// Nach Löschen/Ausblenden zum nächsten Objekt springen.
