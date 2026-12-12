@@ -417,22 +417,28 @@ struct ViewerView: View {
     // MARK: Bars
 
     private func topBar(_ a: Asset) -> some View {
-        HStack {
+        HStack(spacing: 6) {
             Button { flyBack() } label: {
                 Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold))
                     .foregroundStyle(.white).frame(width: 32, height: 32).contentShape(.rect)
             }
             .buttonStyle(.glass).buttonBorderShape(.circle)   // the system glass button
-            Spacer()
+            Spacer(minLength: 0)
             VStack(spacing: 1) {
-                Text(Fmt.relativeDay(a.date)).font(.system(size: 17, weight: .semibold))
+                ViewThatFits(in: .horizontal) {
+                    Text(Fmt.relativeDay(a.date))
+                    Text(Fmt.relativeDay(a.date, fallback: Fmt.dayMonthYear)).minimumScaleFactor(0.8)
+                }
+                .font(.system(size: 17, weight: .semibold))
                 Text(Fmt.time.string(from: a.date) + (a.city.map { " · \($0)" } ?? ""))
                     .font(.system(size: 13)).opacity(0.8)
             }
+            .lineLimit(1)
             .foregroundStyle(.white)
-            .padding(.horizontal, 16).frame(minWidth: 160, minHeight: 44)
+            .padding(.horizontal, a.isVideo ? 10 : 16)
+            .frame(minWidth: a.isVideo ? nil : 160, minHeight: 44)
             .glassEffect(.regular, in: .capsule)
-            Spacer()
+            Spacer(minLength: 0)
             if a.isVideo {
                 Button { video.muted.toggle() } label: {
                     Image(systemName: video.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
@@ -489,9 +495,9 @@ struct ViewerView: View {
                 Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
             }
             .foregroundStyle(.white)
-            .padding(.horizontal, 12).frame(height: 30)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .lineLimit(1)
         }
+        .buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.small)
         .padding(.top, 4)
     }
 
@@ -520,11 +526,10 @@ struct ViewerView: View {
                 shareButton(a)
                 Spacer()
                 Button { setInfo(info < 0.5) } label: {
-                    Image(systemName: info > 0.5 ? "info.circle.fill" : "info.circle").frame(width: 44, height: 48).contentShape(.rect)
+                    Image(systemName: info > 0.5 ? "info.circle.fill" : "info.circle").frame(width: 36, height: 36)
                 }
+                .buttonStyle(.glass).buttonBorderShape(.capsule)
                 .accessibilityLabel(String(localized: "Info"))
-                .padding(.horizontal, 12).frame(height: 48)
-                .glassEffect(.regular.interactive(), in: .capsule)
                 Spacer()
                 Button { Task { await SharedItems.save([a.id], app: app) } } label: {
                     Image(systemName: "square.and.arrow.down").frame(width: 36, height: 36).contentShape(.rect)
@@ -555,30 +560,38 @@ struct ViewerView: View {
             }
         }
         .font(.system(size: 15, weight: .medium)).foregroundStyle(.white)
-        .padding(.horizontal, 18).frame(height: 46)
+        .lineLimit(1).minimumScaleFactor(0.8)
+        .padding(.horizontal, 18).frame(minHeight: 46)
         .glassEffect(.regular, in: .capsule)
         .padding(.bottom, 6)
     }
 
     /// In „Zuletzt gelöscht“ wie bei Apple: Löschen · verbleibende Tage · Wiederherstellen.
     private func trashBar(_ a: Asset) -> some View {
-        HStack {
-            Button(String(localized: "Löschen")) { sheet = .confirmDeleteForever([a]) { removeLocal(a) } }
-                .foregroundStyle(.red)
-                .padding(.horizontal, 18).frame(height: 48)
-                .glassEffect(.regular.interactive(), in: .capsule)
-            Spacer()
-            Text(TrashDays.text(a)).font(.system(size: 13)).foregroundStyle(.secondary)
-            Spacer()
-            Button(String(localized: "Wiederherstellen")) {
-                AssetActions.restore([a.id], app: app, timeline: timeline); removeLocal(a)
-            }
-            .padding(.horizontal, 18).frame(height: 48)
-            .glassEffect(.regular.interactive(), in: .capsule)
+        let delete = Button(String(localized: "Löschen")) { sheet = .confirmDeleteForever([a]) { removeLocal(a) } }
+            .foregroundStyle(.red)
+        let restore = Button(String(localized: "Wiederherstellen")) {
+            AssetActions.restore([a.id], app: app, timeline: timeline); removeLocal(a)
         }
-        .font(.system(size: 17, weight: .semibold))
+        let days = Text(TrashDays.text(a)).font(.footnote).foregroundStyle(.secondary)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                delete
+                Spacer(minLength: 0)
+                days
+                Spacer(minLength: 0)
+                restore
+            }
+            VStack(spacing: 8) {
+                days
+                HStack { delete; Spacer(minLength: 0); restore }
+            }
+            VStack(spacing: 8) { days; restore; delete }
+        }
+        .font(.body.weight(.semibold))
         .foregroundStyle(.white)
-        .buttonStyle(.plain)
+        .lineLimit(1)
+        .buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.large)
         .padding(.horizontal, 20)
         .padding(.bottom, 6)
     }
@@ -899,9 +912,9 @@ private struct ZoomableImage: View {
                 Button {
                     Task { spatial = await OriginalImages.shared.spatialLayers(asset.id); if spatial == nil { app.toast(String(localized: "Räumliche Szene nicht möglich")) } }
                 } label: {
-                    Image(systemName: "cube.transparent").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).frame(width: 44, height: 44).contentShape(.rect)
+                    Image(systemName: "cube.transparent").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).frame(width: 32, height: 32)
                 }
-                .glassEffect(.regular.interactive(), in: .circle)
+                .buttonStyle(.glass).buttonBorderShape(.circle)
                 .padding(.trailing, 16).padding(.top, 120)
                 .accessibilityLabel(String(localized: "Räumliche Szene"))
             }
@@ -936,7 +949,7 @@ private struct ZoomableImage: View {
                     LiveEffectPlayer(videoID: v, bounce: live == .bounce).id("\(v)\(live.rawValue)")
                 case .longExposure:
                     if let exposure { Image(uiImage: exposure).resizable().scaledToFit() }
-                    else { ProgressView().tint(.white) }
+                    else { LoadingBar().tint(.white) }
                 case .live:
                     if playLive { LoopingVideo(id: v) }
                     else if let f = vitality {

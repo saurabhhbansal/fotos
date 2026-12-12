@@ -185,8 +185,12 @@ final class AppModel {
         withAnimation(.snappy) { toastText = t }
         Task { try? await Task.sleep(for: .seconds(1.8)); withAnimation(.snappy) { if toastText == t { toastText = nil } } }
     }
-    /// Untere Leiste in der Mediathek aufgeklappt (Mediathek/Sammlungen wie bei Apple)
-    var tabsExpanded = false
+    func goToNewest() {
+        scrollTarget = nil
+        scale = .all
+        NotificationCenter.default.post(name: .scrollToNewest, object: nil)
+    }
+
     /// The grid keeps the full tabs through small drags near the newest end.
     var libraryShowsTabs = true
     /// Collections is being reordered in place: Photos hides the bottom tab bar meanwhile (RootView honours this).

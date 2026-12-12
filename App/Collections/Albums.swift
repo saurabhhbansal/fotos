@@ -136,7 +136,7 @@ struct AlbumScreen: View {
         .background(Color.appBackground)
         .overlay(alignment: .top) { topBar(list) }
         .overlay {
-            if assets == nil { ProgressView() }
+            if assets == nil { LoadingBar() }
             else if list.isEmpty {
                 ContentUnavailableView {
                     Label(name, systemImage: "rectangle.stack")
@@ -230,8 +230,8 @@ struct AlbumScreen: View {
                 .glassEffect(.regular.interactive(), in: .circle)
                 .disabled(app.selected.isEmpty)
                 Button(String(localized: "Fertig")) { withAnimation(.snappy) { app.endSelection() } }
-                    .font(.system(size: 17, weight: .semibold)).padding(.horizontal, 18).frame(height: 46)
-                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .font(.system(size: 17, weight: .semibold)).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                    .buttonStyle(.glass).controlSize(.large)
             } else {
                 Menu { albumMenu } label: {
                     Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold)).frame(width: 46, height: 46).contentShape(.rect)
@@ -239,8 +239,8 @@ struct AlbumScreen: View {
                 .glassEffect(.regular.interactive(), in: .circle)
                 if !list.isEmpty {
                     Button(String(localized: "Auswählen")) { withAnimation(.snappy) { app.selecting = true } }
-                        .font(.system(size: 17, weight: .semibold)).padding(.horizontal, 18).frame(height: 46)
-                        .glassEffect(.regular.interactive(), in: .capsule)
+                        .font(.system(size: 17, weight: .semibold)).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                        .buttonStyle(.glass).controlSize(.large)
                 }
             }
         }
@@ -709,7 +709,7 @@ struct NewAlbumSheet: View {
                     Button { dismiss() } label: { Image(systemName: "xmark") }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(String(localized: "Erstellen"), action: create).buttonStyle(.borderedProminent)
+                    Button(String(localized: "Erstellen"), action: create).buttonStyle(.glassProminent)
                 }
             }
         }
@@ -766,7 +766,7 @@ struct PhotoPicker: View {
                 ToolbarItem(placement: .topBarLeading) { Button { dismiss() } label: { Image(systemName: "xmark") } }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { onDone(order.filter(chosen.contains)); dismiss() } label: { Image(systemName: "checkmark") }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.glassProminent)
                         .disabled(chosen.isEmpty)
                 }
             }

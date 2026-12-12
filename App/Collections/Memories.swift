@@ -901,13 +901,13 @@ struct CreateMemorySheet: View {
                 Spacer()
             }
             .padding(20)
-            .overlay { if working { ProgressView(String(localized: "Rückblick wird erstellt …")).padding(24).glassEffect(.regular, in: .rect(cornerRadius: 20)) } }
+            .overlay { if working { LoadingBar(label: String(localized: "Rückblick wird erstellt …")).padding(24).glassEffect(.regular, in: .rect(cornerRadius: 20)) } }
             .navigationTitle(String(localized: "Rückblick erstellen"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button { dismiss() } label: { Image(systemName: "xmark") } }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(String(localized: "Erstellen")) { Task { await create() } }.buttonStyle(.borderedProminent)
+                    Button(String(localized: "Erstellen")) { Task { await create() } }.buttonStyle(.glassProminent)
                         .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty || working)
                 }
             }

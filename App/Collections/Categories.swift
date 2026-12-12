@@ -137,9 +137,7 @@ enum CategoryLoader {
             let have = Set(out.map(\.id))
             out += timeline.allLoaded.filter { $0.isLivePhoto && !have.contains($0.id) }
             return out
-        // Gelöschtes gehört nach „Zuletzt gelöscht“, nicht zusätzlich hierher
-        case .hidden: return await s(["visibility": ["eq": "archive"], "trashedAt": ["eq": NSNull()]])
-        case .trash: return await s(["trashedAt": ["ne": NSNull()]])
+        case .hidden, .trash: return []  // dedicated views behind LockGate
         case .recentlySaved:
             let since = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-30 * 86400))
             return await s(["createdAt": ["gte": since]], 1000)
@@ -195,6 +193,7 @@ struct CategoryRows: View {
                 ForEach(items) { c in
                     NavigationLink(value: CollectionRoute.category(c)) { CategoryTile(category: c) }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("collection.\(c.rawValue)")
                 }
             }
             .scrollTargetLayout()
@@ -215,6 +214,7 @@ struct CategoryListScreen: View {
                 Label { Text(c.title) } icon: { Image(systemName: c.icon) }
                     .badge(c.locked ? Text(Image(systemName: "lock.fill")) : nil)
             }
+            .accessibilityIdentifier("collection.\(c.rawValue)")
         }
         .navigationTitle(title)
         .scrollContentBackground(.hidden)
@@ -243,6 +243,7 @@ struct LockGate<Content: View>: View {
                 Text(Self.prompt).font(.system(size: 22, weight: .bold)).multilineTextAlignment(.center)
                 Button(String(localized: "Album anzeigen")) { Task { await unlock() } }
                     .font(.system(size: 17)).foregroundStyle(.blue).disabled(asking)
+                    .accessibilityIdentifier("privateAlbum.unlock")
                 if let hint {
                     Text(hint).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     Button(String(localized: "Einstellungen öffnen")) {
@@ -276,7 +277,7 @@ struct LockGate<Content: View>: View {
 
     /// Face ID mit Code als Ausweg (wie Fotos). Jede Abfrage mit frischem Kontext; abgebrochene System-Abfragen einmal wiederholen.
     private func unlock(retry: Bool = true) async {
-        guard !app.privateUnlocked, !asking else { return }
+        guard !Task.isCancelled, !app.privateUnlocked, !asking, UIApplication.shared.applicationState == .active else { return }
         asking = true; defer { asking = false }
         let ctx = LAContext()
         ctx.localizedCancelTitle = String(localized: "Abbrechen")
@@ -295,6 +296,7 @@ struct LockGate<Content: View>: View {
         }
         do {
             if try await ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: String(localized: "Geschützte Alben anzeigen")) {
+                guard !Task.isCancelled, UIApplication.shared.applicationState != .background else { return }
                 withAnimation(.snappy) { app.privateUnlocked = true }
             }
         } catch let e as LAError where retry && (e.code == .systemCancel || e.code == .appCancel) {
@@ -337,7 +339,7 @@ struct LargeVideosScreen: View {
             .padding(.top, 8)
         }
         .overlay {
-            if videos == nil { ProgressView(loaded > 0 ? String(localized: "\(loaded) Videos geprüft …") : String(localized: "Videos werden geprüft …")) }
+            if videos == nil { LoadingBar(label: loaded > 0 ? String(localized: "\(loaded) Videos geprüft …") : String(localized: "Videos werden geprüft …")) }
             else if list.isEmpty { ContentUnavailableView(String(localized: "Keine Videos"), systemImage: "video") }
         }
         .navigationTitle(String(localized: "Große Videos"))
@@ -449,6 +451,8 @@ struct ScreenHeader: View {
                     Image(systemName: "xmark").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44).contentShape(.rect)
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel(String(localized: "Close"))
+                .accessibilityIdentifier("collection.close")
             }
         }
         .foregroundStyle(.primary)

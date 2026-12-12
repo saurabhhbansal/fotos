@@ -72,6 +72,7 @@ struct ItemExtra: Codable, Sendable, Hashable {
     var caption: String?
     var ratio: Double?
     var favorite: Bool?
+    var hidden: Bool?   // local visibility for Drime-only items, including freed originals
     var metadata: [String: String] = [:]
 }
 

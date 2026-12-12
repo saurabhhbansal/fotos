@@ -309,10 +309,6 @@ final class ImmichClient: @unchecked Sendable {
     func trash(_ ids: [String]) async throws {
         try await raw("assets", method: "DELETE", body: json(["ids": ids, "force": false] as [String: Any]))
     }
-    func restore(_ ids: [String]) async throws {}
-    func deleteForever(_ ids: [String]) async throws {
-        try await raw("assets", method: "DELETE", body: json(["ids": ids, "force": true] as [String: Any]))
-    }
 
     // MARK: Media
 

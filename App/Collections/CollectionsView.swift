@@ -325,14 +325,12 @@ struct CollectionsView: View {
                     .foregroundStyle(.primary)
                 }
                 .buttonStyle(.plain)
-                Spacer()
+                Spacer(minLength: 0)
                 if edit {
-                    Button { editPinned = true } label: {
-                        Text(String(localized: "Bearbeiten")).font(.system(size: 15, weight: .semibold)).foregroundStyle(.blue)
-                            .padding(.horizontal, 12).frame(height: 28)
-                            .background(Capsule().fill(Color.appFill2))
-                    }
-                    .buttonStyle(.plain)
+                    Button(String(localized: "Bearbeiten")) { editPinned = true }
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(.blue)
+                        .lineLimit(1).layoutPriority(1)
+                        .buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.small)
                 }
                 Button {
                     withAnimation(.snappy) { toggle(title) }
@@ -341,10 +339,9 @@ struct CollectionsView: View {
                         .font(.system(size: 13, weight: .bold))
                         .rotationEffect(.degrees(collapsed ? -90 : 0))
                         .foregroundStyle(.blue)
-                        .frame(width: 28, height: 28)
-                        .background(Circle().fill(Color.appFill2))
+                        .frame(width: 16, height: 16)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.small)
             }
             .padding(.horizontal, 16)
             if collapsed {
@@ -656,15 +653,20 @@ struct CreateMemoryTile: View {
         .overlay { Color.black.opacity(0.12) }
         .clipShape(shape)
         .overlay(alignment: .bottom) {
-            HStack(spacing: 6) {
-                Image(systemName: "sparkles").font(.system(size: hero ? 17 : 14, weight: .semibold))
-                Text(label).font(.system(size: hero ? 17 : 15, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles").font(.system(size: hero ? 17 : 14, weight: .semibold))
+                    Text(label)
+                }
+                Text(label)
+                Text(String(localized: "Erstellen")).minimumScaleFactor(0.8)
             }
+            .font(.system(size: hero ? 17 : 15, weight: .semibold))
+            .lineLimit(1)
             .foregroundStyle(.white)
-            .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, alignment: size < 150 ? .center : .leading)
-            .frame(height: hero ? 34 : 30)
-            .glassEffect(.regular, in: .capsule)
+            .padding(.horizontal, size < 150 ? 8 : 12)
+            .frame(maxWidth: .infinity, minHeight: hero ? 34 : 30, alignment: size < 150 ? .center : .leading)
+            .glassEffect(.regular.interactive(), in: .capsule)
             .padding(8)
         }
         .contentShape(shape)

@@ -79,6 +79,10 @@ final class FreeUp {
             var bytes: Int64 = 0
             for a in assets {
                 guard var r = Ledger.shared.record(local: a.localIdentifier) else { continue }
+                // Once Photos no longer owns this item, its hidden flag must survive in our catalog.
+                if a.isHidden || Ledger.shared.extra(r.assetID).hidden == true {
+                    Ledger.shared.updateExtra(r.assetID) { $0.hidden = a.isHidden }
+                }
                 r.freed = true
                 r.snapshot = snapshots[a.localIdentifier]
                 Ledger.shared.save(r)

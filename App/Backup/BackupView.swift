@@ -20,7 +20,7 @@ struct BackupView: View {
                     }
                     .padding(.vertical, 4)
                     if engine.running, engine.total > 0 {
-                        ProgressView(value: Double(engine.finished), total: Double(engine.total))
+                        LoadingBar(value: Double(engine.finished), total: Double(engine.total))
                         if !engine.current.isEmpty { Text(engine.current).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
                     }
                     if engine.paused, let until = engine.pausedUntil {
@@ -120,7 +120,7 @@ private struct OfflineSection: View {
                 Text("2 GB").tag(2); Text("10 GB").tag(10); Text("30 GB").tag(30); Text(String(localized: "Alle")).tag(0)
             }
             if sync.running {
-                HStack { ProgressView(); Text(String(localized: "\(sync.note) werden geladen …")).foregroundStyle(.secondary) }
+                LoadingBar(label: String(localized: "\(sync.note) werden geladen …"))
             } else if !sync.note.isEmpty {
                 Text(sync.note).foregroundStyle(.orange)
             }

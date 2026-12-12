@@ -126,6 +126,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         let records = ledger.records, cloud = ledger.cloud, claimed = ledger.claimedEntries
         let ratios = ledger.extras.compactMapValues(\.ratio)
         let favorites = ledger.extras.compactMapValues(\.favorite)
+        let hidden = Set(ledger.extras.compactMap { $0.value.hidden == true ? $0.key : nil })
         let revision = ledger.revision
         let canRead = authorized
         builtAccess = canRead
@@ -134,7 +135,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             await previous?.value
             let built = await Task.detached(priority: .userInitiated) {
                 Self.build(canRead: canRead, records: records, cloud: cloud, claimed: claimed,
-                           ratios: ratios, favorites: favorites)
+                           ratios: ratios, favorites: favorites, hidden: hidden)
             }.value
             MediaSource.shared.update(built.items, shared: built.shared, sharedAssets: built.sharedAssets)
             CloudThumbs.shared.set(Dictionary(cloud.values.compactMap { c in c.thumbnail.map { (c.entryID, $0) } },
@@ -296,11 +297,13 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
     }
 
     nonisolated static func build(canRead: Bool, records: [String: BackupRecord], cloud: [Int64: CloudItem],
-                                  claimed: Set<Int64>, ratios: [String: Double], favorites: [String: Bool]) -> Built {
+                                  claimed: Set<Int64>, ratios: [String: Double], favorites: [String: Bool], hidden: Set<String>) -> Built {
         var b = Built()
-        func add(_ it: CatalogItem, hidden: Bool) {
+        func add(_ item: CatalogItem) {
+            var it = item
+            if !it.isLocal { it.asset.isHidden = hidden.contains(it.asset.id) }
             b.items[it.asset.id] = it
-            if hidden { b.hidden.append(it.asset.id); return }
+            if it.asset.isHidden { b.hidden.append(it.asset.id); return }
             b.months[monthKey(it.asset.date), default: []].append(it.asset.id)
             for t in it.tags { b.tags[t, default: []].append(it.asset.id) }
         }
@@ -318,8 +321,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
                     present.insert(lid)
                     let id = records[lid]?.assetID ?? assetID(forLocal: lid)
                     let rec = records[lid]
-                    add(localItem(a, id: id, record: rec, tags: tags(a, selfies: selfies, animated: animated, raw: raw)),
-                        hidden: a.isHidden)
+                    add(localItem(a, id: id, record: rec, tags: tags(a, selfies: selfies, animated: animated, raw: raw)))
                     b.byLocal[lid] = id
                 }
             }
@@ -337,7 +339,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             add(CatalogItem(asset: asset, source: .freed(r.localID), token: token(modified: r.modified), taken: s.date,
                             offset: s.offset, width: s.width, height: s.height, latitude: s.latitude, longitude: s.longitude,
                             filename: s.filename, size: r.size, mime: nil, entryID: r.entryID, entryHash: r.editedEntryHash ?? r.entryHash,
-                            liveHash: r.liveEntryHash, tags: t), hidden: false)
+                            liveHash: r.liveEntryHash, tags: t))
         }
         // Drime-only files: pair Live Photo stills with their video (same folder and name, like Drime's own gallery).
         var loose = cloud.values.filter { !claimed.contains($0.entryID) }
@@ -371,7 +373,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             if c.name.lowercased().hasPrefix("screenshot") || c.name.hasPrefix("Bildschirmfoto") { t.append(tagPrefix + "Bildschirmfotos") }
             add(CatalogItem(asset: asset, source: .cloud(c.entryID), token: "~c\(c.entryID)", taken: taken, offset: offset,
                             width: 0, height: 0, latitude: nil, longitude: nil, filename: c.name, size: c.size, mime: c.mime,
-                            entryID: c.entryID, entryHash: c.hash, liveHash: liveVideo?.hash, tags: t), hidden: false)
+                            entryID: c.entryID, entryHash: c.hash, liveHash: liveVideo?.hash, tags: t))
         }
         if canRead {
             let shared = buildShared(library: b.items, byLocal: b.byLocal)

@@ -39,18 +39,18 @@ struct VideoTrimView: View {
                 Spacer()
                 Button { Task { await save() } } label: {
                     Image(systemName: "checkmark").font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(changed ? Color.black : .white.opacity(0.4)).frame(width: 46, height: 46).contentShape(.rect)
-                        .background { if changed { Circle().fill(Color.yellow) } }
+                        .foregroundStyle(changed ? Color.black : .white).frame(width: 34, height: 34)
                 }
-                .glassEffect(.regular.interactive(), in: .circle)
+                .buttonStyle(.glassProminent).buttonBorderShape(.circle)
+                .tint(changed ? .yellow : .gray)
                 .disabled(!changed || saving != nil)
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 8)
             ZStack {
-                if let player { PlayerSurface(player: player) } else { ProgressView().tint(.white) }
+                if let player { PlayerSurface(player: player) } else { LoadingBar().tint(.white) }
                 if let s = saving {
-                    VStack(spacing: 10) { ProgressView().tint(.white); Text(s).font(.headline) }
+                    VStack(spacing: 10) { LoadingBar().tint(.white); Text(s).font(.headline) }
                         .padding(24).glassEffect(.regular, in: .rect(cornerRadius: 22))
                 }
             }
@@ -168,9 +168,9 @@ struct VideoTrimView: View {
     }
 
     private func circle(_ icon: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: icon).font(.system(size: 18, weight: .semibold)).frame(width: 50, height: 50) }
+        Button(action: action) { Image(systemName: icon).font(.system(size: 18, weight: .semibold)).frame(width: 38, height: 38) }
             .foregroundStyle(.white)
-            .glassEffect(.regular.interactive(), in: .circle)
+            .buttonStyle(.glass).buttonBorderShape(.circle)
     }
 
     // MARK: Ablauf

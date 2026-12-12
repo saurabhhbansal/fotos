@@ -15,23 +15,25 @@ struct SelectionBar: View {
                 Button(String(localized: "Datei senden"), systemImage: "doc") { Task { await ShareService.share(ids, app: app) } }
                 Button(String(localized: "Teilen-Optionen …"), systemImage: "slider.horizontal.3") { app.sheet = .shareOptions(ids) }
             } label: {
-                Image(systemName: "square.and.arrow.up").frame(width: 58, height: 58).contentShape(.rect)
+                Image(systemName: "square.and.arrow.up").frame(width: 32, height: 32).contentShape(.rect)
             } primaryAction: { Task { await ShareService.share(ids, app: app) } }
-            .glassEffect(.regular.interactive(), in: .circle)
             .disabled(ids.isEmpty)
             Text(SelectionText.make(app.selected, timeline))
                 .font(.system(size: 17, weight: .semibold))
+                .lineLimit(1).minimumScaleFactor(0.7)
                 .frame(maxWidth: .infinity)
+                .accessibilityIdentifier("library.selectionCount")
                 .shadow(color: Color.appBackground.opacity(0.5), radius: 6)
             Button { confirmDelete = true } label: {
-                Image(systemName: "trash").frame(width: 58, height: 58).contentShape(.rect)
+                Image(systemName: "trash").frame(width: 32, height: 32).contentShape(.rect)
             }
-            .glassEffect(.regular.interactive(), in: .circle)
             .disabled(ids.isEmpty)
         }
         .font(.system(size: 21, weight: .medium))
         .foregroundStyle(.primary)
-        .buttonStyle(.plain)
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .controlSize(.large)
         .confirmationDialog("", isPresented: $confirmDelete) {
             Button(SelectionText.deleteTitle(app.selected, timeline), role: .destructive) {
                 AssetActions.delete(ids, timeline: timeline)

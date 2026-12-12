@@ -248,7 +248,7 @@ struct ShareLinkSheet: View {
                 }
             }
             .disabled(working)
-            .overlay { if working { ProgressView().controlSize(.large) } }
+            .overlay { if working { LoadingBar() } }
             .navigationTitle(String(localized: "Link-Optionen"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -348,7 +348,7 @@ struct ShareLinkEditView: View {
             }
         }
         .disabled(working)
-        .overlay { if working { ProgressView().controlSize(.large) } }
+        .overlay { if working { LoadingBar() } }
         .navigationTitle(String(localized: "Link bearbeiten"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

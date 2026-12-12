@@ -180,7 +180,7 @@ final class LocalServer {
             let ids = ((f["groups"] as? [[String: Any]]) ?? []).flatMap { $0["trashAssetIds"] as? [String] ?? [] }
             try await Actions.delete(ids)
             return ok
-        case "trash/restore/assets", "trash/restore", "trash/empty": return ok
+        case "trash/restore/assets", "trash/restore", "trash/empty": throw Failure.unsupported
         case "people":
             let person = FaceStore.shared.createPerson(f["name"] as? String ?? "")
             return try json(personJSON(person))
@@ -272,7 +272,11 @@ final class LocalServer {
     private func delete(_ p: [String], _ f: [String: Any]) async throws -> Data {
         if p.count >= 2, p[0] == "albums", index.sharedAlbum(p[1]) != nil { throw Failure.readOnly }
         if p.count >= 2, p[0] == "assets", index.isShared(p[1]) { throw Failure.readOnly }
-        if p == ["assets"] { try await Actions.delete(f["ids"] as? [String] ?? []); return ok }
+        if p == ["assets"] {
+            guard f["force"] as? Bool != true else { throw Failure.unsupported }
+            try await Actions.delete(f["ids"] as? [String] ?? [])
+            return ok
+        }
         if p.count == 3, p[0] == "assets", p[2] == "edits" { try await Actions.revert(p[1]); return ok }
         if p.count >= 2, p[0] == "albums", let a = Albums.album(p[1]) {
             if p.count == 3 { try await Albums.remove(f["ids"] as? [String] ?? [], from: a) } else { try await Albums.delete(a) }
@@ -466,8 +470,9 @@ final class LocalServer {
         for k in ["city", "country", "state", "make", "model", "lensModel"] where filter[k] != nil { return [] }
         if filter["trashedAt"] as? [String: Any] != nil, (filter["trashedAt"] as? [String: Any])?["ne"] != nil { return [] }
         let visibility = eq("visibility") as? String ?? "timeline"
-        if visibility == "locked" { return [] }
-        var ids: [String] = visibility == "archive" ? index.hiddenIDs : index.months.values.flatMap { $0 }
+        // Hidden is read directly from the catalog behind LockGate, never via search or smart albums.
+        guard visibility == "timeline" else { return [] }
+        var ids = index.months.values.flatMap { $0 }
         if let tag = ((filter["tagIds"] as? [String: Any])?["any"] as? [String])?.first {
             var set = Set(index.tagged[tag] ?? []).union(edited(tag))
             if tag.hasPrefix(PhotoIndex.tagPrefix) { set.formUnion(VisionStore.shared.members(String(tag.dropFirst(PhotoIndex.tagPrefix.count)))) }
@@ -478,10 +483,8 @@ final class LocalServer {
             for a in albums.compactMap(Albums.album) { set.formUnion(Albums.members(a)) }
             ids = ids.filter { set.contains($0) }
             // the items of a shared album are not in the library: only an album's own grid lists them
-            if visibility != "archive" {
-                var seen = Set(ids)
-                for a in albums.compactMap({ index.sharedAlbum($0) }) { ids += a.members.filter { seen.insert($0).inserted } }
-            }
+            var seen = Set(ids)
+            for a in albums.compactMap({ index.sharedAlbum($0) }) { ids += a.members.filter { seen.insert($0).inserted } }
         }
         if let has = eq("hasAlbums") as? Bool {
             let set = Albums.allMembers()

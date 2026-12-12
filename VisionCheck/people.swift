@@ -63,6 +63,49 @@ func peopleChecks(model: String?, faces dir: String?) throws {
     }
     store.reset()
 
+    // Identical centroids force the automatic merge path. Corrections outside the visible
+    // library still matter because merging a person changes every one of their faces.
+    let vector: [Float] = [1] + Array(repeating: 0, count: 127)
+    let face = DetectedFace(x: 0.3, y: 0.3, w: 0.2, h: 0.2, quality: 0.9, embedding: vector)
+    func add(_ asset: String, to person: PersonRecord) {
+        store.put(asset: asset, [face])
+        var record = store.faces(of: asset)[0]
+        record.person = person.id
+        store.update([record])
+    }
+    func mergeCase(_ setup: (PersonRecord, PersonRecord) -> Void) -> (target: String, source: String, merged: Int) {
+        store.reset()
+        let target = store.createPerson("Named"), source = store.createPerson()
+        add("base", to: target)
+        add("candidate", to: source)
+        setup(target, source)
+        let result = PeopleClusterer.run(store, library: ["base", "candidate"])
+        return (target.id, source.id, result.merged)
+    }
+    let confirmed = mergeCase { _, source in
+        add("offscreen", to: source)
+        store.assign("offscreen#0", to: source.id)
+    }
+    check("automatic merge preserves a manually confirmed unnamed person", confirmed.merged == 0
+          && store.person(confirmed.source) != nil && store.face("offscreen#0")?.person == confirmed.source)
+    let excluded = mergeCase { _, source in
+        add("offscreen", to: source)
+        store.reject(asset: "offscreen", person: source.id)
+    }
+    check("a rejected person ID remains valid", excluded.merged == 0 && store.person(excluded.source) != nil)
+    let rejected = mergeCase { target, source in
+        add("conflict", to: target)
+        store.reject(asset: "conflict", person: target.id)
+        add("conflict", to: source)
+    }
+    check("rejection blocks the entire merge without leaving a dangling person ID",
+          rejected.merged == 0 && store.person(rejected.source) != nil
+          && store.assets(of: rejected.source) == ["conflict", "candidate"])
+    let duplicate = mergeCase { _, _ in }
+    check("an uncorrected duplicate still merges", duplicate.merged == 1 && store.person(duplicate.source) == nil
+          && store.face("candidate#0")?.person == duplicate.target && store.face("candidate#0")?.manual == false)
+    store.reset()
+
     // 2. The face model on real photos
     guard let model, let dir else { print("SKIP face model (no model given)"); return }
     let compiled = try MLModel.compileModel(at: URL(fileURLWithPath: model))
