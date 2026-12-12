@@ -336,9 +336,9 @@ struct VideoControls: View {
             Button { video.toggle() } label: {
                 Image(systemName: video.playing ? "pause.fill" : "play.fill")
                     .font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
-                    .frame(width: 40, height: 40).contentShape(.rect)
+                    .frame(width: 32, height: 32)
             }
-            .glassEffect(.regular.interactive(), in: .circle)
+            .buttonStyle(.glass).buttonBorderShape(.circle)
             .accessibilityLabel(video.playing ? String(localized: "Pause") : String(localized: "Wiedergabe"))
             .accessibilityIdentifier("video.playback")
             Spacer()

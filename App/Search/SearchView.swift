@@ -46,7 +46,6 @@ enum SearchToken: Hashable, Identifiable {
 /// Freitext geht an die Texterkennung und die KI-Suche des Servers (mehrsprachiges Bild-Text-Modell).
 struct SearchView: View {
     @Environment(AppModel.self) private var app
-    private func dismiss() { focused = false; app.showSearch = false }
     @Environment(TimelineStore.self) private var timeline
     @State private var query = ""
     @State private var tokens: [SearchToken] = []
@@ -110,11 +109,6 @@ struct SearchView: View {
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .task { if !FolderStore.shared.loaded { await FolderStore.shared.load() } }
         .task { await ClipSearch.warm() }   // load the sentence model while the person starts typing
-        .task {
-            // Give the tab bar a layout pass to install its system field when arriving from the floating button.
-            try? await Task.sleep(for: .milliseconds(200))
-            if !Task.isCancelled { focused = true }
-        }
         .task {
             async let c = try? ImmichClient.shared.cities()
             async let p = try? ImmichClient.shared.people()
@@ -249,7 +243,7 @@ struct SearchView: View {
     private func recentCard(_ item: RecentItem, thumbs: [String: String]) -> some View {
         let cover: String?, title: String
         switch item {
-        case .query(let q): cover = thumbs[q.lowercased()]; title = "\u{201C}\(q)\u{201D}"
+        case .query(let q): cover = thumbs[q.lowercased()].flatMap { timeline.asset($0)?.id }; title = "\u{201C}\(q)\u{201D}"
         case .viewed: cover = recentViewed.first?.id; title = Category.recentlyViewed.title
         case .shared: cover = recentSharedCover; title = Category.recentlyShared.title
         }
@@ -387,7 +381,7 @@ struct SearchView: View {
         }
         out += model.albums.filter { hit($0.albumName) }.prefix(3).map { .album(id: $0.id, name: $0.albumName) }
         out += FolderStore.shared.allDirectories.filter { hit(FolderStore.name($0)) }.prefix(3).map { .folder($0) }
-        out += Category.allCases.filter { c in c != .map && (hit(c.title) || c.synonyms.contains { $0.hasPrefix(q) }) }
+        out += Category.allCases.filter { c in !c.locked && c != .map && (hit(c.title) || c.synonyms.contains { $0.hasPrefix(q) }) }
             .prefix(3).map { .category($0) }
         if q.allSatisfy(\.isNumber), q.count >= 2 {
             out += timeline.years.reversed().filter { String($0).hasPrefix(q) }.prefix(4).map { .year($0) }
@@ -424,8 +418,8 @@ struct SearchView: View {
                         withAnimation(.snappy) { selecting.toggle(); selected = [] }
                     }
                     .font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary)
-                    .padding(.horizontal, 18).frame(height: 44)
-                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                    .buttonStyle(.glass).controlSize(.large)
                 }
             }
             .padding(.horizontal, 20).padding(.top, 20)
@@ -458,7 +452,7 @@ struct SearchView: View {
                 }
                 if resultKey == key, result.next != nil {
                     Button { Task { await loadMore() } } label: {
-                        if loadingMore { ProgressView() }
+                        if loadingMore { LoadingBar() }
                         else { Text(String(localized: "Mehr laden")).font(.headline) }
                     }
                     .buttonStyle(.glass).disabled(loadingMore).padding(.vertical, 16).frame(maxWidth: .infinity)
@@ -479,7 +473,7 @@ struct SearchView: View {
                 }
             }
         }
-        .overlay(alignment: .top) { if searching && resultKey != key { ProgressView().padding(.top, 240) } }
+        .overlay(alignment: .top) { if searching && resultKey != key { LoadingBar().padding(.top, 240) } }
     }
 
     private func grid(_ list: [Asset], all: [Asset]) -> some View {
@@ -501,19 +495,19 @@ struct SearchView: View {
     private var selectionBar: some View {
         HStack(spacing: 12) {
             Button { Task { await ShareService.share(Array(selected), app: app) } } label: {
-                Image(systemName: "square.and.arrow.up").frame(width: 54, height: 54).contentShape(.rect)
+                Image(systemName: "square.and.arrow.up").frame(width: 30, height: 30).contentShape(.rect)
             }
-            .glassEffect(.regular.interactive(), in: .circle)
+            .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
             .disabled(selected.isEmpty)
             Menu {
                 AssetMenu(assets: chosen, style: .selection, present: { sheet = $0 }) { endSelection() }
             } label: {
                 Text(SelectionText.make(chosen, count: selected.count))
-                    .font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 54)
+                    .font(.system(size: 17, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity).frame(minHeight: 54)
             }
             .disabled(selected.isEmpty)
-            Button { confirmDelete = true } label: { Image(systemName: "trash").frame(width: 54, height: 54) }
-                .glassEffect(.regular.interactive(), in: .circle)
+            Button { confirmDelete = true } label: { Image(systemName: "trash").frame(width: 30, height: 30) }
+                .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
                 .disabled(selected.isEmpty)
         }
         .font(.system(size: 20, weight: .medium))
@@ -716,7 +710,6 @@ struct SearchPlan {
                 case .videos: filter["type"] = ["eq": "VIDEO"]
                 case .favorites: filter["isFavorite"] = ["eq": true]
                 case .livePhotos: filter["isMotion"] = ["eq": true]
-                case .hidden: filter["visibility"] = ["eq": "archive"]
                 default:
                     if let tag = c.tag, let id = await CategoryLoader.tagID(tag) { filter["tagIds"] = ["any": [id]] }
                     else if c.tag != nil { filter["tagIds"] = ["any": ["00000000-0000-4000-8000-000000000000"]] }

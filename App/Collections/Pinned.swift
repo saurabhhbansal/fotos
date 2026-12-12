@@ -69,6 +69,7 @@ struct PinCard: View {
 
     var body: some View {
         NavigationLink(value: route) { card }
+            .accessibilityIdentifier("pin.\(item.key)")
             .buttonStyle(.plain)
             .task(id: item) { cover = await coverID() }
     }
@@ -211,10 +212,9 @@ struct EmptyCard: View {
                 Spacer()
                 if let action {
                     Button(action.0, action: action.1)
-                        .font(.system(size: 16, weight: .semibold)).foregroundStyle(.blue)
-                        .padding(.horizontal, 14).frame(height: 34)
-                        .background(Capsule().fill(Color.appFill2))
-                        .buttonStyle(.plain)
+                        .font(.callout.weight(.semibold)).foregroundStyle(.blue)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .buttonStyle(.glass).buttonBorderShape(.capsule)
                 }
             }
             .padding(.bottom, 26)

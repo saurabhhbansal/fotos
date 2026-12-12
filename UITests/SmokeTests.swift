@@ -112,6 +112,14 @@ final class SmokeTests: XCTestCase {
         _ = tapFirst([app.buttons["Not now"], app.buttons["Not Now"]], timeout: 10)
         sleep(5)
         shot("2-library")
+        let select = app.buttons["library.select"]
+        XCTAssertTrue(tapFirst([select]))
+        let cancel = app.buttons["library.cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        shot("2a-select")
+        XCTAssertTrue(tapFirst([cancel]))
+        XCTAssertTrue(select.waitForExistence(timeout: 5))
+        shot("2b-cancel")
         do {
             // grid tiles are accessibility images, not cells: tap the middle tile of the second row
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32)).tap()
@@ -145,8 +153,10 @@ final class SmokeTests: XCTestCase {
         }
         // A scroll toward older photos should reveal the scale controls. A short reverse drag
         // should leave them in place until we actually reach the newest end.
-        let years = app.buttons["scale.years"]
-        XCTAssertTrue(app.buttons["tabs.collections"].waitForExistence(timeout: 5))
+        let tabs = app.tabBars.buttons
+        let collectionTab = tabs["Collections"]
+        let years = app.segmentedControls.buttons["Years"]
+        XCTAssertTrue(collectionTab.waitForExistence(timeout: 5))
         app.swipeDown()
         XCTAssertTrue(years.waitForExistence(timeout: 6))
         sleep(1)
@@ -160,55 +170,65 @@ final class SmokeTests: XCTestCase {
             years.tap()
             sleep(2)
             shot("8-years")
-            XCTAssertTrue(tapFirst([app.buttons["scale.months"]]))
+            XCTAssertTrue(tapFirst([app.segmentedControls.buttons["Months"]]))
             sleep(1)
             shot("8a-months")
-            XCTAssertTrue(tapFirst([app.buttons["scale.all"]]))
+            XCTAssertTrue(tapFirst([app.segmentedControls.buttons["All"]]))
             sleep(1)
-            if app.buttons["scale.all"].exists { app.buttons["scale.all"].tap() }
-            XCTAssertTrue(app.buttons["tabs.collections"].waitForExistence(timeout: 6))
+            XCTAssertTrue(tapFirst([app.buttons["library.newest"]]))
+            XCTAssertTrue(collectionTab.waitForExistence(timeout: 6))
             shot("8b-newest")
+            XCTAssertTrue(tapFirst([tabs["Library"]]))
+            XCTAssertTrue(collectionTab.exists)
         }
 
         // On-device analysis of the sample photos (labels, Live Text, faces, picture vectors), then People
         let analysis = waitForAnalysis(timeout: 300)
 
         // On-device search: the seeded receipt is found by the text in it, and under Receipts
-        if tapFirst([app.buttons["tabs.search"], app.buttons["Search"], app.buttons["Suche"], app.buttons["Suchen"]], timeout: 5) {
-            sleep(2)
-            shot("9a-search-open")
-            let search = app.searchFields.firstMatch
-            if !search.waitForExistence(timeout: 4), !app.textFields.firstMatch.exists {
-                _ = tapFirst([app.tabBars.buttons["Search"], app.tabBars.buttons["Suchen"]], timeout: 2)
-            }
-            let field = search.waitForExistence(timeout: 4) ? search : app.textFields.firstMatch
-            if field.waitForExistence(timeout: 5) {
-                field.tap()
-                _ = tapFirst([app.buttons["Continue"]], timeout: 2)   // keyboard tip
-                field.typeText("grand total")
-                sleep(12)   // the sentence model loads on the first search (CPU-only simulator)
-                shot("9-search-text")
-                field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12))
-                field.typeText("receipt")
-                sleep(8)
-                shot("9b-search-receipt")
-            }
+        // Type directly. A second tap on Search or the field would hide a focus regression.
+        XCTAssertTrue(tapFirst([tabs["Search"], tabs["Suchen"]]))
+        let field = app.searchFields.firstMatch
+        _ = tapFirst([app.buttons["Continue"]], timeout: 2)
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        shot("9a-search-open")
+        if field.exists {
+            field.typeText("grand total")
+            sleep(12)
+            shot("9-search-text")
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 11))
+            field.typeText("receipt")
+            sleep(8)
+            shot("9b-search-receipt")
         }
 
-        // People: start again (Collections loads People once per launch) and open the person found in the faces
+        // Pin both protected albums so these checks do not depend on scroll position.
         app.terminate()
+        app.launchArguments = ["-pinned", "hidden,trash,favorites"]
         app.launch()
         _ = tapFirst([app.buttons["Not now"], app.buttons["Not Now"]], timeout: 4)
-        var collections = tapFirst([app.buttons["tabs.collections"]] + labelled(app.buttons, ["Collections", "Sammlungen"]), timeout: 8)
-        if !collections {
-            // away from the newest photos the tabs fold into the round Library button (bottom left)
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.94)).tap()
-            collections = tapFirst(labelled(app.buttons, ["Collections", "Sammlungen"]), timeout: 4)
-        }
+        let collections = tapFirst([collectionTab, tabs["Sammlungen"]], timeout: 8)
         XCTAssertTrue(collections)
         note("collections tab: \(collections ? "opened" : "not found")")
         sleep(3)
         shot("10-collections")
+        for key in ["hidden", "trash"] {
+            let pin = app.buttons["pin.\(key)"]
+            guard tapFirst([pin]) else { XCTFail("Missing private album \(key)"); continue }
+            XCTAssertTrue(app.buttons["collection.close"].waitForExistence(timeout: 5))
+            sleep(2)
+            shot("10a-\(key)")
+            if app.buttons["privateAlbum.unlock"].exists {
+                note("\(key) requires device authentication")
+            } else if key == "trash" {
+                XCTAssertTrue(app.staticTexts["trash.photos"].exists && app.staticTexts["trash.drime"].exists)
+                XCTAssertFalse(app.buttons["trash.restore"].exists)
+            } else {
+                XCTAssertTrue(app.descendants(matching: .any)["hidden.status"].exists)
+            }
+            XCTAssertTrue(tapFirst([app.buttons["collection.close"]]))
+            sleep(1)
+        }
         // scroll (in short, controlled steps) until a person's tile – or the empty People card – is on screen
         let people = (analysis?["people"] as? Int) ?? -1
         let tiles = labelled(app.buttons, ["Unnamed", "Unbenannt"])   // unnamed people show "Unnamed" on their tile

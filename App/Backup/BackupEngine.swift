@@ -490,6 +490,12 @@ final class BackupEngine {
 
     @ObservationIgnored private var lastListing = UserDefaults.standard.object(forKey: "backup.lastListing") as? Date
 
+    /// A recovered file may be back under Camera uploads. Include it at the next normal sync.
+    func invalidateListing() {
+        lastListing = nil
+        UserDefaults.standard.removeObject(forKey: "backup.lastListing")
+    }
+
     /// List "Camera uploads" (every phone's folder) at most every 6 hours and link iPhone items to the files there.
     func reconcileIfDue(force: Bool = false) async throws {
         if !force, let l = lastListing, Date().timeIntervalSince(l) < 6 * 3600 { return }

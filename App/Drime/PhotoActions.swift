@@ -65,7 +65,7 @@ enum Albums {
     /// Album membership of items no longer on the iPhone (collection localIdentifier → asset IDs).
     static func freedMembers() -> [String: Set<String>] {
         var out: [String: Set<String>] = [:]
-        for r in Ledger.shared.records.values where r.freed {
+        for r in Ledger.shared.records.values where r.freed && PhotoIndex.shared.item(r.assetID)?.asset.isHidden == false {
             for a in r.snapshot?.albums ?? [] { out[a, default: []].insert(r.assetID) }
         }
         return out
@@ -87,7 +87,7 @@ enum Albums {
     }
 
     static func cover(_ a: PhotoAlbum) -> String? {
-        if let c = UserDefaults.standard.string(forKey: "album.cover.\(a.id)"), PhotoIndex.shared.item(c) != nil { return c }
+        if let c = UserDefaults.standard.string(forKey: "album.cover.\(a.id)"), PhotoIndex.shared.item(c)?.asset.isHidden == false { return c }
         let o = PhotoIndex.fetchOptions(hidden: false)
         o.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         o.fetchLimit = 1
@@ -174,7 +174,10 @@ enum Actions {
         }
         let favorite = f["isFavorite"] as? Bool
         let visibility = f["visibility"] as? String
-        if visibility == "locked" { throw LocalServer.Failure.unsupported }
+        if let visibility {
+            guard visibility == "archive" || visibility == "timeline" else { throw LocalServer.Failure.unsupported }
+            guard !ids.isEmpty, ids.count == items.count, assets.count == local.count else { throw LocalServer.Failure.notFound }
+        }
         if assets.count > 0, favorite != nil || visibility != nil || date != nil || location != nil {
             try await PHPhotoLibrary.shared().performChanges {
                 assets.enumerateObjects { a, _, _ in
@@ -188,12 +191,17 @@ enum Actions {
         }
         var touched = false
         for it in items where !it.isLocal {
+            if let visibility { Ledger.shared.updateExtra(it.asset.id) { $0.hidden = visibility == "archive" } }
             if let favorite { Ledger.shared.updateExtra(it.asset.id) { $0.favorite = favorite }; touched = true }
         }
         if let caption = f["description"] as? String {
             for id in ids { Ledger.shared.updateExtra(id) { $0.caption = caption.isEmpty ? nil : caption } }
         }
-        if touched { PhotoIndex.shared.rebuildSoon(after: 0.2) }
+        if visibility != nil {
+            // Refresh both grids together, even for edits that don't trigger a PhotoKit notification.
+            PhotoIndex.shared.rebuild()
+            await PhotoIndex.shared.settled()
+        } else if touched { PhotoIndex.shared.rebuildSoon(after: 0.2) }
     }
 
     /// Like iCloud Photos: removed from the iPhone (Photos asks; "Recently Deleted" keeps it 30 days) and the Drime

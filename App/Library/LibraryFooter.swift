@@ -85,8 +85,7 @@ struct LibraryFooter: View {
 
     /// Dünner Balken wie bei Apple.
     private func bar(_ value: Double, dimmed: Bool) -> some View {
-        ProgressView(value: value)
-        .progressViewStyle(.linear)
+        LoadingBar(value: value)
         .tint(dimmed ? Color.primary.opacity(0.45) : Color.primary)
         .frame(maxWidth: 260)
     }

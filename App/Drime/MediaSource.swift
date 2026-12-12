@@ -194,7 +194,7 @@ final class MediaSource: @unchecked Sendable {
     }
 
     /// Sharing needs the name and file from the same resource, without a separate EXIF lookup.
-    func namedOriginal(_ id: String, edited: Bool) async throws -> (url: URL, name: String, temporary: Bool) {
+    func namedOriginal(_ id: String, edited: Bool, progress: (@Sendable (Double) -> Void)? = nil) async throws -> (url: URL, name: String, temporary: Bool) {
         guard let it = item(id) else { throw DrimeError.invalidResponse }
         switch it.source {
         case .local:
@@ -207,7 +207,7 @@ final class MediaSource: @unchecked Sendable {
             guard let r = want.lazy.compactMap({ t in res.first { $0.type == t } }).first else { throw DrimeError.invalidResponse }
             let ext = (r.originalFilename as NSString).pathExtension
             let f = FileManager.default.temporaryDirectory.appendingPathComponent("original-\(UUID().uuidString).\(ext.isEmpty ? "bin" : ext)")
-            try await Self.write(r, to: f, network: true)
+            try await Self.write(r, to: f, network: true, progress: progress)
             let name = res.first { $0.type == (video ? .video : .photo) }?.originalFilename ?? r.originalFilename
             return (f, name, true)
         case .freed(let localID):
@@ -218,7 +218,7 @@ final class MediaSource: @unchecked Sendable {
             }
             guard let record, record.assetID == id else { throw DrimeError.invalidResponse }
             if edited, let hash = record.editedEntryHash {
-                let file = try await cachedOriginal(hash, name: record.name, size: rendition?.size)
+                let file = try await cachedOriginal(hash, name: record.name, size: rendition?.size, progress: progress)
                 // Keep the capture name, with the actual format of the edited resource (e.g. HEIC → JPEG).
                 var ext = ((rendition?.name ?? "") as NSString).pathExtension
                 if ext.isEmpty, it.asset.isImage, let src = CGImageSourceCreateWithURL(file as CFURL, nil),
@@ -228,16 +228,16 @@ final class MediaSource: @unchecked Sendable {
                 let stem = (record.name as NSString).deletingPathExtension
                 return (file, ext.isEmpty ? record.name : "\(stem).\(ext)", false)
             }
-            return (try await cachedOriginal(record.entryHash, name: record.name, size: record.size), record.name, false)
+            return (try await cachedOriginal(record.entryHash, name: record.name, size: record.size, progress: progress), record.name, false)
         case .cloud:
             guard let hash = it.entryHash else { throw DrimeError.invalidResponse }
             let name = it.filename ?? ""
-            return (try await cachedOriginal(hash, name: name, size: it.size), name, false)
+            return (try await cachedOriginal(hash, name: name, size: it.size, progress: progress), name, false)
         }
     }
 
     /// A Drime entry hash identifies the file. Keep the existing cache paths used by video playback.
-    private func cachedOriginal(_ hash: String, name: String, size: Int64?) async throws -> URL {
+    private func cachedOriginal(_ hash: String, name: String, size: Int64?, progress: (@Sendable (Double) -> Void)?) async throws -> URL {
         guard !hash.isEmpty, !hash.contains("/") else { throw DrimeError.invalidResponse }
         let fm = FileManager.default
         let ext = (name as NSString).pathExtension
@@ -253,7 +253,7 @@ final class MediaSource: @unchecked Sendable {
         // Publish only a complete file. Concurrent preview, share and edit requests can use the same entry.
         let tmp = fm.temporaryDirectory.appendingPathComponent("original-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: tmp) }
-        try await DrimeAPI.shared.download(hash, to: tmp)
+        try await DrimeAPI.shared.download(hash, to: tmp, progress: progress)
         guard complete(tmp) else { throw DrimeError.integrity }
         try fm.createDirectory(at: originals, withIntermediateDirectories: true)
         if rename(tmp.path, file.path) != 0 { throw CocoaError(.fileWriteUnknown) }
@@ -296,9 +296,10 @@ final class MediaSource: @unchecked Sendable {
         }
     }
 
-    static func write(_ r: PHAssetResource, to url: URL, network: Bool) async throws {
+    static func write(_ r: PHAssetResource, to url: URL, network: Bool, progress: (@Sendable (Double) -> Void)? = nil) async throws {
         let o = PHAssetResourceRequestOptions()
         o.isNetworkAccessAllowed = network
+        o.progressHandler = progress
         try? FileManager.default.removeItem(at: url)
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
             PHAssetResourceManager.default().writeData(for: r, toFile: url, options: o) { err in

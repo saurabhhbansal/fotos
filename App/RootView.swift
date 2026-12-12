@@ -9,7 +9,11 @@ struct RootView: View {
     @Environment(\.scenePhase) private var phase
 
     @State private var optimize = OptimizeStorage.shared
-    @State private var libraryCanScroll = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var compactLibrary: Bool {
+        app.tab == .library && !app.showSearch && (app.scale != .all || !app.libraryShowsTabs)
+    }
 
     /// The tab bar's selection: Search is a tab of its own, Library/Collections are the app's `tab`.
     private var rootTab: Binding<RootTab> {
@@ -17,7 +21,10 @@ struct RootView: View {
                 set: { v in
                     switch v {
                     case .search: app.showSearch = true
-                    case .library: app.showSearch = false; app.tab = .library
+                    case .library:
+                        if app.tab == .library && !app.showSearch { app.goToNewest() }
+                        app.showSearch = false
+                        app.tab = .library
                     case .collections: app.showSearch = false; app.tab = .collections
                     }
                 })
@@ -26,39 +33,48 @@ struct RootView: View {
     var body: some View {
         @Bindable var app = app
         @Bindable var optimize = optimize
-        // Keep the tab stacks and the system Search field. The Library controls depend on distance
-        // from the newest row, which direction-based tab bar minimisation cannot express.
+        // iOS owns the tab lens, tab re-selection, Search and the transition into the field.
+        // The time scale replaces the tabs only while browsing older items.
         TabView(selection: rootTab) {
             SwiftUI.Tab(String(localized: "Mediathek"), systemImage: "photo.on.rectangle.angled", value: RootTab.library) {
-                LibraryView(canScroll: $libraryCanScroll)
+                LibraryView()
                     .environment(\.zoomNamespace, zoom)
-                    .toolbar(.hidden, for: .tabBar)
+                    .toolbar(compactLibrary || app.selecting ? .hidden : .visible, for: .tabBar)
+                    .overlay(alignment: .bottom) {
+                        if !app.showSearch && !app.hideTabBar {
+                            VStack(spacing: 10) {
+                                if !app.selecting {
+                                    if optimize.showsCard {
+                                        OptimizeCard().transition(.move(edge: .bottom).combined(with: .opacity))
+                                    }
+                                    if compactLibrary {
+                                        LibraryScaleBar().transition(.blurReplace)
+                                    }
+                                }
+                            }
+                            .frame(maxWidth: 600)
+                            .padding(.bottom, compactLibrary && !app.selecting ? 0 : 6)
+                            .animation(reduceMotion ? nil : .smooth(duration: compactLibrary ? 0.23 : 0.16), value: compactLibrary)
+                            .animation(reduceMotion ? nil : .snappy, value: optimize.showsCard)
+                        }
+                    }
             }
             SwiftUI.Tab(String(localized: "Sammlungen"), systemImage: "square.stack.fill", value: RootTab.collections) {
                 CollectionsView()
                     .environment(\.zoomNamespace, zoom)
-                    .toolbar(.hidden, for: .tabBar)
+                    .toolbar(app.hideTabBar || app.selecting ? .hidden : .visible, for: .tabBar)
             }
             SwiftUI.Tab(value: RootTab.search, role: .search) {
                 SearchView()
             }
         }
+        .tabViewSearchActivation(.searchTabSelection)
+        .tabBarMinimizeBehavior(.never)
         .overlay(alignment: .bottom) {
-            if !app.showSearch && !app.hideTabBar {
-                if app.selecting {
-                    SelectionBar().padding(.horizontal, 22).padding(.bottom, 4)
-                } else {
-                    VStack(spacing: 10) {
-                        if optimize.showsCard, app.tab == .library {
-                            OptimizeCard().transition(.move(edge: .bottom).combined(with: .opacity))
-                        }
-                        LibraryTabBar(canScroll: libraryCanScroll).frame(height: 62)
-                    }
-                    .frame(maxWidth: 600, maxHeight: .infinity, alignment: .bottom)
-                    .padding(.bottom, 21)  // both bar shapes centre 52 pt from the screen edge
-                    .ignoresSafeArea(.container, edges: .bottom)
-                    .animation(.snappy, value: optimize.showsCard)
-                }
+            if app.selecting && !app.showSearch && !app.hideTabBar {
+                SelectionBar().frame(maxWidth: 600)
+                    .padding(.horizontal, 22).padding(.bottom, 4)
+                    .transition(.blurReplace)
             }
         }
         .sheet(isPresented: $optimize.reviewing) { OptimizeReview() }
@@ -109,7 +125,7 @@ struct RootView: View {
             guard !app.userID.isEmpty else { return }
             Task { await timeline.reload(); LocalPending.shared.refresh() }
         }
-        .onChange(of: app.tab) { app.endSelection(); app.tabsExpanded = false }
+        .onChange(of: app.tab) { app.endSelection() }
         .onChange(of: perfScreen, initial: true) { _, s in PerfLog.setScreen(s) }
         .onChange(of: phase) { _, p in
             // erst nachladen, wenn das Konto feststeht (beim Start erledigt das .task)
@@ -129,7 +145,6 @@ struct RootView: View {
             Task { await LockedFolder.lock() }   // Immich-Sitzung wieder sperren (GitHub #68)
             if app.viewer?.assets.contains(where: { $0.isHidden || $0.isLocked || $0.trashedAt != nil }) == true { app.viewer = nil }
         }
-        .onChange(of: app.showSearch) { app.tabsExpanded = false }
         .fullScreenCover(item: $app.viewer) { req in
             // ohne Apples Zoom-Übergang: der verkleinerte das Raster dahinter (weiße Ränder, GitHub #63);
             // das Foto fliegt selbst aus seiner Kachel bzw. die Ansicht blendet ein
@@ -166,12 +181,13 @@ struct RootView: View {
                     await timeline.loadAll()
                     // war schon ein Foto offen: erst schließen lassen, sonst bleibt die alte Einzelansicht stehen
                     try? await Task.sleep(for: .milliseconds(450))
-                    let all = timeline.allLoaded
+                    guard index.item(id)?.asset.isHidden != true else { return }
+                    let all = timeline.allLoaded.filter { !$0.isHidden && index.item($0.id)?.asset.isHidden != true }
                     #if DEBUG
                     if id == "latest", !all.isEmpty { app.open(all, at: all.count - 1); return }   // simulator smoke test
                     #endif
                     if let i = all.firstIndex(where: { $0.id == id }) { app.open(all, at: i) }
-                    else if let dto = try? await ImmichClient.shared.asset(id) { app.open([dto.asset], at: 0) }
+                    else if let dto = try? await ImmichClient.shared.asset(id), !dto.asset.isHidden { app.open([dto.asset], at: 0) }
                 }
             }
     }
@@ -212,8 +228,7 @@ private struct SpringLoad: ViewModifier {
                         try? await Task.sleep(for: .milliseconds(600))
                         guard hovering == t, app.tab != t else { return }
                         UISelectionFeedbackGenerator().selectionChanged()
-                        // like Photos: the content cuts over; only the selection lens slides (TabSwitcher)
-                        app.tab = t; app.tabsExpanded = false
+                        app.tab = t
                     }
                 }
             }
@@ -267,22 +282,17 @@ final class SpringLoadWindow: NSObject, UIDropInteractionDelegate {
     }
 }
 
-extension Color {
-    /// Selected tab / scale: a darker capsule inside the glass in dark mode (as in Photos), a light one in light mode.
-    static let selectionFill = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.black.withAlphaComponent(0.32)
-                                                                               : UIColor.black.withAlphaComponent(0.08) })
-}
-
 /// Kleine Glas-Kapsel oben, solange etwas vorbereitet wird (Teilen, Sichern …).
 struct BusyBadge: View {
     @Environment(AppModel.self) private var app
     var body: some View {
         if let text = app.busy {
-            HStack(spacing: 10) {
-                ProgressView().tint(.white)
-                Text(text).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+            VStack(spacing: 6) {
+                Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+                LoadingBar().tint(.white)
             }
-            .padding(.horizontal, 18).frame(height: 44)
+            .padding(.horizontal, 24).padding(.vertical, 12)
             .glassEffect(.regular.tint(.black.opacity(0.45)), in: .capsule)   // auf hellen Fotos lesbar
             .padding(.top, 8)
             .transition(.move(edge: .top).combined(with: .opacity))
@@ -301,163 +311,54 @@ extension Notification.Name {
 
 enum RootTab: Hashable { case library, collections, search }
 
-/// A single row throughout the transition. Reversing scroll direction doesn't expand the tabs.
-private struct LibraryTabBar: View {
-    let canScroll: Bool
+/// Keep the compact controls on one line. The system segmented picker handles
+/// the selection lens, dragging, VoiceOver and right-to-left layouts.
+private struct LibraryScaleBar: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    @Namespace private var glass
     @State private var hovering: Tab?
-    @State private var showScalesForShortGrid = false
-
-    private var collapsed: Bool {
-        app.tab == .library && !app.tabsExpanded &&
-            (app.scale != .all || !app.libraryShowsTabs || showScalesForShortGrid)
-    }
 
     var body: some View {
-        GlassEffectContainer(spacing: 6) {
-            HStack(spacing: 13) {
-                if collapsed {
-                    Button {
-                        showScalesForShortGrid = false
-                        app.tabsExpanded = app.scale != .all || !app.libraryShowsTabs
-                    } label: {
-                        Image(systemName: "photo.on.rectangle.angled")
-                            .font(.system(size: 20, weight: .medium))
-                            .foregroundStyle(.blue)
-                            .frame(width: 48, height: 48)
-                    }
-                    .accessibilityLabel(String(localized: "Mediathek"))
-                    .accessibilityIdentifier("tabs.expand")
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    .glassEffectID("tabs", in: glass)
-                    .springLoaded(to: .collections, hovering: $hovering)
-
-                    ScaleSwitcher {
-                        showScalesForShortGrid = false
-                    }
-                    .glassEffect(.regular.interactive(), in: .capsule)
-                    .transition(.opacity.combined(with: .blurReplace))
-                } else {
-                    TabSwitcher {
-                        // A library that fits on screen has no scroll gesture to reveal the scales.
-                        if !canScroll { showScalesForShortGrid = true }
-                    }
-                    .glassEffect(.regular.interactive(), in: .capsule)
-                    .glassEffectID("tabs", in: glass)
-                    .springLoaded(to: app.tab == .library ? .collections : .library, hovering: $hovering)
-                    Spacer(minLength: 0)
+        GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 12) {
+                Button { app.goToNewest() } label: {
+                    Label(String(localized: "Mediathek"), systemImage: "photo.on.rectangle.angled")
+                        .labelStyle(.iconOnly)
                 }
+                .tint(.blue)
+                .accessibilityIdentifier("library.newest")
+                .contextMenu {
+                    Button(String(localized: "Sammlungen"), systemImage: "square.stack.fill") { app.tab = .collections }
+                }
+                .springLoaded(to: .collections, hovering: $hovering)
+
+                Picker(String(localized: "Mediathek"), selection: Binding(
+                    get: { app.scale },
+                    set: { value in
+                        if value == .all && app.scale == .all { app.goToNewest() }
+                        else { app.scale = value }
+                    }
+                )) {
+                    ForEach(LibraryScale.allCases) { scale in
+                        Text(L(scale.rawValue)).tag(scale)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("library.scale")
+                .padding(5)
+                .glassEffect(.regular, in: .capsule)
 
                 Button { app.showSearch = true } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: collapsed ? 20 : 22, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .frame(width: collapsed ? 49 : 62, height: collapsed ? 49 : 62)
+                    Label(String(localized: "Suchen"), systemImage: "magnifyingglass")
+                        .labelStyle(.iconOnly)
                 }
-                .accessibilityLabel(String(localized: "Suchen"))
                 .accessibilityIdentifier("tabs.search")
-                .glassEffect(.regular.interactive(), in: .circle)
             }
-            .buttonStyle(.plain)
-            .padding(.horizontal, collapsed ? 28 : 21)
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .controlSize(.large)
+            .padding(.horizontal, 24)
         }
-        .animation(reduceMotion ? nil : .smooth(duration: collapsed ? 0.23 : 0.16), value: collapsed)
         .onDisappear { SpringLoadWindow.shared.frames.removeAll() }
-        .onChange(of: canScroll) { showScalesForShortGrid = false }
-        .onChange(of: app.tab) { showScalesForShortGrid = false }
-        .task(id: app.tabsExpanded) {
-            guard app.tabsExpanded, !voiceOver else { return }
-            do { try await Task.sleep(for: .seconds(6)) } catch { return }
-            app.tabsExpanded = false
-        }
-    }
-}
-
-private struct ScaleSwitcher: View {
-    let returnToGrid: () -> Void
-    @Environment(AppModel.self) private var app
-    @Namespace private var selection
-
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(LibraryScale.allCases) { scale in
-                Button {
-                    if scale == .all {
-                        if app.scale == .all { NotificationCenter.default.post(name: .scrollToNewest, object: nil) }
-                        returnToGrid()
-                    }
-                    app.scale = scale
-                } label: {
-                    Text(L(scale.rawValue))
-                        .font(.system(size: 17))
-                        .lineLimit(1).minimumScaleFactor(0.65)
-                        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 42)
-                        .background {
-                            if app.scale == scale {
-                                Capsule().fill(Color.selectionFill).matchedGeometryEffect(id: "scale", in: selection)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .accessibilityIdentifier("scale.\(scale)")
-                .accessibilityAddTraits(app.scale == scale ? .isSelected : [])
-                .accessibilityShowsLargeContentViewer()
-            }
-        }
-        .padding(3)
-        .animation(.smooth(duration: 0.2), value: app.scale)
-    }
-}
-
-private struct TabSwitcher: View {
-    let reselectLibrary: () -> Void
-    @Environment(AppModel.self) private var app
-    @Environment(\.layoutDirection) private var direction
-    @Namespace private var selection
-    @GestureState private var sliding: Tab?
-
-    var body: some View {
-        HStack(spacing: 0) {
-            item(.library, "photo.on.rectangle.angled", String(localized: "Mediathek"))
-            item(.collections, "square.stack.fill", String(localized: "Sammlungen"))
-        }
-        .padding(.horizontal, 1).padding(.vertical, 4)
-        .animation(.smooth(duration: 0.25), value: sliding ?? app.tab)
-        .simultaneousGesture(DragGesture(minimumDistance: 8)
-            .updating($sliding) { drag, tab, _ in tab = target(at: drag.location.x) }
-            .onEnded { drag in app.tab = target(at: drag.location.x); app.tabsExpanded = false })
-    }
-
-    private func target(at x: CGFloat) -> Tab {
-        (x < 96) == (direction == .leftToRight) ? .library : .collections
-    }
-
-    private func item(_ tab: Tab, _ symbol: String, _ title: String) -> some View {
-        let selected = (sliding ?? app.tab) == tab
-        return Button {
-            if app.tab == .library && tab == .library { reselectLibrary() }
-            app.tab = tab
-            app.tabsExpanded = false
-        } label: {
-            VStack(spacing: 3) {
-                Image(systemName: symbol).font(.system(size: 21, weight: .medium))
-                Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7)
-            }
-            .foregroundStyle(selected ? Color.blue : Color.primary)
-            .frame(width: 95, height: 54)
-            .background {
-                if selected {
-                    Capsule().fill(Color.selectionFill).matchedGeometryEffect(id: "tab", in: selection)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .accessibilityLabel(title)
-        .accessibilityIdentifier("tabs.\(tab)")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityShowsLargeContentViewer()
     }
 }

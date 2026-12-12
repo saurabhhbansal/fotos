@@ -315,6 +315,33 @@ final class DrimeAPI: @unchecked Sendable {
                                                         body: ["entryIds": ids, "deleteForever": false])
     }
 
+    /// The personal trash spans the entire workspace, including files outside Camera uploads.
+    func trashedMedia() async throws -> [DrimeEntry] {
+        var result: [DrimeEntry] = []
+        var seen = Set<Int64>()
+        var page = 1
+        while true {
+            try Task.checkCancellation()
+            let p: Page = try await json("drive/file-entries", query: [
+                "workspaceId": "0", "deletedOnly": "true", "perPage": "250", "page": String(page)
+            ])
+            for e in p.data where !e.isFolder && seen.insert(e.id).inserted {
+                if e.type == "image" || e.type == "video" || e.mime?.hasPrefix("image/") == true || e.mime?.hasPrefix("video/") == true {
+                    result.append(e)
+                }
+            }
+            if page >= (p.lastPage ?? 1) || p.data.isEmpty { break }
+            page += 1
+        }
+        return result
+    }
+
+    func restoreFromTrash(_ entry: DrimeEntry) async throws {
+        struct Response: Decodable { let status: String }
+        let response: Response = try await json("file-entries/restore", method: "POST", body: ["entryIds": [entry.id]])
+        guard response.status == "success" else { throw DrimeError.invalidResponse }
+    }
+
     // MARK: Downloads
 
     func downloadRequest(_ entryHash: String) throws -> URLRequest {
@@ -328,9 +355,13 @@ final class DrimeAPI: @unchecked Sendable {
         return (Self.base.appendingPathComponent("file-entries/download/\(entryHash)"), ["Authorization": "Bearer \(t)"])
     }
 
-    func download(_ entryHash: String, to file: URL) async throws {
+    func download(_ entryHash: String, to file: URL, progress: (@Sendable (Double) -> Void)? = nil) async throws {
         let r = try downloadRequest(entryHash)
+        #if canImport(Darwin)
+        let (tmp, resp) = try await session.download(for: r, delegate: progress.map(DownloadProgress.init))
+        #else
         let (tmp, resp) = try await session.download(for: r)
+        #endif
         defer { try? FileManager.default.removeItem(at: tmp) }
         guard let h = resp as? HTTPURLResponse, h.statusCode == 200 else {
             throw DrimeError.http((resp as? HTTPURLResponse)?.statusCode ?? 0, "")
@@ -507,3 +538,19 @@ enum Log {
     static let logger = Logger(subsystem: "org.homeroll.drime", category: "library")
     static func note(_ s: String) { logger.notice("\(s, privacy: .public)") }
 }
+
+#if canImport(Darwin)
+/// Observe only this request. The async URLSession API still owns redirects, cancellation and cleanup.
+private final class DownloadProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let report: @Sendable (Double) -> Void
+    private var observation: NSKeyValueObservation?
+
+    init(_ report: @escaping @Sendable (Double) -> Void) { self.report = report }
+
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        observation = task.progress.observe(\.fractionCompleted) { [report] progress, _ in
+            if progress.totalUnitCount > 0 { report(progress.fractionCompleted) }
+        }
+    }
+}
+#endif

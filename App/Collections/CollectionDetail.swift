@@ -21,7 +21,8 @@ struct CollectionDetail: View {
         case .category(.duplicates): DuplicatesScreen()
         case .category(.largeVideos): LargeVideosScreen()
         case .category(.lockedFolder): LockGate(title: Category.lockedFolder.title) { LockedFolderScreen() }
-        case .category(let c) where c.locked: LockGate(title: c.title) { grid }
+        case .category(.hidden): LockGate(title: Category.hidden.title) { HiddenAlbum() }
+        case .category(.trash): LockGate(title: Category.trash.title) { RecentlyDeletedAlbum() }
         case .allMemories: MemoriesScreen()
         case .allMediaTypes: CategoryListScreen(title: String(localized: "Medienarten"), items: Category.mediaTypes)
         case .allOthers: CategoryListScreen(title: String(localized: "Sonstige"), items: Category.others)
@@ -45,11 +46,6 @@ struct CollectionDetail: View {
             .task {
                 guard loaded == nil else { return }
                 if case .person(let p) = route { await streamPerson(p.id) } else { loaded = await load() }
-            }
-            // nach Einblenden/Wiederherstellen in der Einzelansicht die Liste auffrischen
-            .onChange(of: app.viewer == nil) { _, closed in
-                guard closed, case .category(let c) = route, c.locked else { return }
-                Task { loaded = await load() }
             }
     }
 
@@ -163,7 +159,7 @@ struct AssetGridScreen: View {
         }
         .onDisappear { app.endSelection() }
         .overlay {
-            if loading { ProgressView() }
+            if loading { LoadingBar() }
             else if assets.isEmpty { ContentUnavailableView(String(localized: "Keine Fotos oder Videos"), systemImage: "photo.on.rectangle") }
         }
         .toolbar(.hidden, for: .navigationBar)
@@ -182,16 +178,16 @@ struct AssetGridScreen: View {
             .glassEffect(.regular.interactive(), in: .circle)
             .disabled(app.selected.isEmpty)
             Button(String(localized: "Fertig")) { withAnimation(.snappy) { app.endSelection() } }
-                .font(.system(size: 17, weight: .semibold)).lineLimit(1).fixedSize().padding(.horizontal, 16).frame(height: 44)
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .font(.system(size: 17, weight: .semibold)).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                .buttonStyle(.glass).controlSize(.large)
         } else {
             sortMenu
             if let menu { menu }
             // „Zuletzt gelöscht“ hat sein eigenes Raster ohne Auswahl
             if !list.isEmpty, !list.contains(where: { $0.trashedAt != nil }) {
                 Button(String(localized: "Auswählen")) { withAnimation(.snappy) { app.selecting = true } }
-                    .font(.system(size: 17, weight: .semibold)).lineLimit(1).fixedSize().padding(.horizontal, 16).frame(height: 44)
-                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .font(.system(size: 17, weight: .semibold)).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                    .buttonStyle(.glass).controlSize(.large)
             }
         }
     }
@@ -499,9 +495,9 @@ struct FaceReviewSheet: View {
                     Text(String(localized: "Ist das \(name)?")).font(.title2.bold())
                     HStack(spacing: 14) {
                         Button { answer(false) } label: { Text(String(localized: "Nein")).frame(maxWidth: .infinity).frame(height: 50) }
-                            .buttonStyle(.bordered).tint(.primary)
+                            .buttonStyle(.glass).tint(.primary)
                         Button { answer(true) } label: { Text("Ja").bold().frame(maxWidth: .infinity).frame(height: 50) }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.glassProminent)
                     }
                     .padding(.horizontal, 30)
                 } else if queue != nil {
@@ -509,7 +505,7 @@ struct FaceReviewSheet: View {
                                            systemImage: "person.crop.circle.badge.checkmark",
                                            description: Text(String(localized: "Sobald der Server weitere Gesichter erkannt hat, erscheinen hier neue Vorschläge.")))
                 } else {
-                    ProgressView(String(localized: "Ähnliche Gesichter werden gesucht …"))
+                    LoadingBar(label: String(localized: "Ähnliche Gesichter werden gesucht …"))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

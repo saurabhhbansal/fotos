@@ -2,7 +2,6 @@ import SwiftUI
 import CoreImage
 
 struct LibraryView: View {
-    @Binding var canScroll: Bool
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
     @State private var gridSubtitle = ""
@@ -27,7 +26,7 @@ struct LibraryView: View {
                 .opacity(current == .all ? 0 : 1)
             // Das Raster bleibt bestehen und wird nur ausgeblendet: es jedes Mal neu aufzubauen (80 000 Kacheln) ließ
             // das Umschalten Jahre/Monate/Alle ruckeln (GitHub #37) – und so bleibt auch die Scrollposition erhalten
-            AllGrid(subtitle: $gridSubtitle, canScroll: $canScroll)
+            AllGrid(subtitle: $gridSubtitle)
                 .modifier(look(.all))
                 .allowsHitTesting(current == .all)
                 .accessibilityHidden(current != .all)
@@ -73,7 +72,7 @@ struct LibraryView: View {
         }
         .overlay {
             if timeline.buckets.isEmpty {
-                if timeline.loading { ProgressView().tint(Color.primary) }
+                if timeline.loading { LoadingBar().tint(Color.primary) }
                 else if let e = timeline.error {
                     ContentUnavailableView {
                         Label(String(localized: "Server nicht erreichbar"), systemImage: "wifi.exclamationmark")
@@ -143,6 +142,8 @@ struct LibraryHeader: View {
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
     @State private var confirmSignOut = false
+    @Namespace private var headerGlass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Wie Apple („2 Objekte synchronisieren …“): Backup bzw. fehlende Verbindung statt Datum.
     private var status: String? {
@@ -162,43 +163,48 @@ struct LibraryHeader: View {
                 Text(app.filter != .all ? app.filter.title : status ?? subtitle)
                     .font(.system(size: 15, weight: .semibold))
             }
+            .lineLimit(1).minimumScaleFactor(0.7)
             .foregroundStyle(.primary)
             .shadow(color: Color.appBackground.opacity(0.35), radius: 6)
             Spacer()
-            GlassEffectContainer {
+            GlassEffectContainer(spacing: 8) {
                 HStack(spacing: 12) {
-                    if app.selecting {
-                        HStack(spacing: 0) {
-                            Menu { libraryMenu } label: {
-                                Image(systemName: "line.3.horizontal.decrease").font(.system(size: 18, weight: .semibold))
-                                    .foregroundStyle(.primary).frame(width: 50, height: 46).contentShape(.rect)
-                            }
-                            SelectionMenuButton()
-                        }
-                        .padding(.horizontal, 4)
-                        .glassEffect(.regular.interactive(), in: .capsule)
-                        Button(role: .close) { withAnimation(.snappy) { app.endSelection() } }
-                            .buttonStyle(.glass)
-                            .buttonBorderShape(.circle)
-                            .controlSize(.large)
-                    } else {
-                        // the system's glass buttons (iOS 26), like Photos' own header
+                    HStack(spacing: 0) {
                         Menu { libraryMenu } label: {
                             Image(systemName: "line.3.horizontal.decrease")
                                 .font(.system(size: 17, weight: .semibold))
-                                .frame(width: 30, height: 32)
+                                .foregroundStyle(app.libraryCustomized ? Color.blue : Color.primary)
+                                .frame(width: 46, height: 46).contentShape(.rect)
                         }
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.circle)
-                        .tint(app.libraryCustomized ? .blue : nil)
-                        Button(String(localized: "Auswählen")) { withAnimation(.snappy) { app.selecting = true } }
-                            .font(.system(size: 17, weight: .semibold))
+                        .accessibilityLabel(String(localized: "Sortieren und Zoomen"))
+                        if app.selecting { SelectionMenuButton().transition(.blurReplace) }
+                    }
+                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .glassEffectID("filters", in: headerGlass)
+
+                    if app.selecting {
+                        Button(role: .close) { app.endSelection() }
+                            .buttonStyle(.glass)
+                            .buttonBorderShape(.circle)
+                            .controlSize(.large)
+                            .accessibilityIdentifier("library.cancel")
+                            .glassEffectID("selection", in: headerGlass)
+                            .glassEffectTransition(.matchedGeometry)
+                    } else {
+                        Button(String(localized: "Auswählen")) { app.selecting = true }
+                            .font(.body.weight(.semibold))
+                            .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                             .buttonStyle(.glass)
                             .controlSize(.large)
+                            .accessibilityIdentifier("library.select")
+                            .glassEffectID("selection", in: headerGlass)
+                            .glassEffectTransition(.matchedGeometry)
                     }
                 }
             }
+            .layoutPriority(1)
         }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: app.selecting)
         .padding(.horizontal, 16)
         .padding(.top, 2)
         .padding(.bottom, 30)
@@ -219,6 +225,10 @@ struct LibraryHeader: View {
         }
         .pickerStyle(.inline)
         Menu {
+            // Small libraries may have too few rows to reveal the time scale by scrolling.
+            Picker(String(localized: "Mediathek"), selection: $app.scale) {
+                ForEach(LibraryScale.allCases) { Text(L($0.rawValue)).tag($0) }
+            }
             Button(String(localized: "Vergrößern"), systemImage: "plus.magnifyingglass") { step(-1) }.disabled(app.columns <= 1)
             Button(String(localized: "Verkleinern"), systemImage: "minus.magnifyingglass") { step(1) }.disabled(app.columns >= GridZoom.steps.last!)
             Toggle(isOn: $app.aspectGrid) { Label(String(localized: "Seitenverhältnisraster"), systemImage: "aspectratio") }
@@ -282,7 +292,6 @@ struct BottomBlur: View {
 
 struct AllGrid: View {
     @Binding var subtitle: String
-    @Binding var canScroll: Bool
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
     @State private var query = LibraryQuery()
@@ -381,10 +390,8 @@ struct AllGrid: View {
                   },
                   onRange: { lo, hi, scroll in
                       guard lo < items.count, hi < items.count else { return }
-                      if canScroll != scroll.canScroll { canScroll = scroll.canScroll }
                       if app.libraryShowsTabs != scroll.showTabs {
                           app.libraryShowsTabs = scroll.showTabs
-                          app.tabsExpanded = false
                       }
                       guard app.columns < GridZoom.dense else { return }
                       // like Photos: "4,600 Items" at the newest end, the dates of the visible rows while scrolling
@@ -413,7 +420,7 @@ struct AllGrid: View {
             }
             .overlay {
                 if app.libraryCustomized {
-                    if query.list == nil { ProgressView().tint(Color.primary) }
+                    if query.list == nil { LoadingBar().tint(Color.primary) }
                     else if query.list?.isEmpty == true {
                         ContentUnavailableView(String(localized: "Keine Objekte"), systemImage: app.filter.icon,
                                                description: Text(String(localized: "Für „\(app.filter.title)“ gibt es nichts.")))
@@ -430,10 +437,10 @@ struct AllGrid: View {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                         }
                         .foregroundStyle(.primary)
-                        .padding(.horizontal, 16).frame(height: 40)
-                        .glassEffect(.regular.interactive(), in: .capsule)
+                        .lineLimit(1).minimumScaleFactor(0.75)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.glass)
+                    .controlSize(.large)
                     .padding(.bottom, 118)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }

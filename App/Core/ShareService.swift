@@ -94,15 +94,15 @@ enum ShareService {
             var next = 0
             while next < min(Self.parallel, ids.count) {
                 let i = next
-                g.addTask { let u = await Self.prepareOne(ids[i], i, o, dir); return (i, u) }
+                g.addTask { let u = await Self.prepareOne(ids[i], i, o, dir, progress); return (i, u) }
                 next += 1
             }
             while let r = await g.next() {
                 out[r.0] = r.1
-                progress.done += 1
+                progress.finished(r.0)
                 if next < ids.count, !Task.isCancelled {
                     let i = next
-                    g.addTask { let u = await Self.prepareOne(ids[i], i, o, dir); return (i, u) }
+                    g.addTask { let u = await Self.prepareOne(ids[i], i, o, dir, progress); return (i, u) }
                     next += 1
                 }
             }
@@ -112,9 +112,14 @@ enum ShareService {
 
     /// One item as a file in the share folder: the original from Photos (written as a file) or from Drime (the
     /// cached download, cloned), named like the original, rewritten when the options ask for it.
-    private static func prepareOne(_ id: String, _ n: Int, _ o: ShareOptions, _ dir: URL) async -> URL? {
-        guard !Task.isCancelled,
-              let (source, name, temporary) = try? await MediaSource.shared.namedOriginal(id, edited: !o.unedited) else { return nil }
+    private static func prepareOne(_ id: String, _ n: Int, _ o: ShareOptions, _ dir: URL, _ progress: ShareProgress) async -> URL? {
+        guard !Task.isCancelled else { return nil }
+        let report: @Sendable (Double) -> Void = { fraction in
+            Task { @MainActor in progress.received(fraction, for: n) }
+        }
+        guard let (source, name, temporary) = try? await MediaSource.shared.namedOriginal(
+            id, edited: !o.unedited, progress: report
+        ) else { return nil }
         let fm = FileManager.default
         guard !Task.isCancelled else {
             if temporary { try? fm.removeItem(at: source) }
@@ -262,7 +267,7 @@ enum ShareService {
         let host = UIHostingController(rootView: ShareProgressView(progress: p))
         host.isModalInPresentation = true
         if let sheet = host.sheetPresentationController {
-            sheet.detents = [.custom { _ in 170 }]
+            sheet.detents = [.custom { _ in 190 }, .medium()]
             sheet.prefersGrabberVisible = false
         }
         progressSheet = host
@@ -286,7 +291,27 @@ enum ShareService {
 @MainActor @Observable
 final class ShareProgress {
     let total: Int
-    var done = 0
+    private(set) var done = 0
+    private var partial: [Int: Double] = [:]
+    @ObservationIgnored private var completed = Set<Int>()
+    var value: Double? {
+        guard done > 0 || !partial.isEmpty else { return nil }
+        return Double(done) + partial.values.reduce(0, +)
+    }
+
+    func received(_ fraction: Double, for index: Int) {
+        guard !cancelling, !completed.contains(index), fraction.isFinite else { return }
+        // Coalesce byte callbacks. The final step includes validation and any conversion.
+        let next = min(0.99, fraction)
+        if next - (partial[index] ?? 0) >= 0.01 { partial[index] = next }
+    }
+
+    func finished(_ index: Int) {
+        partial[index] = nil
+        completed.insert(index)
+        done = completed.count
+    }
+
     var cancelling = false
     @ObservationIgnored var cancel: () -> Void = {}
     init(total: Int) { self.total = total }
@@ -298,14 +323,15 @@ private struct ShareProgressView: View {
     var body: some View {
         VStack(spacing: 16) {
             Text(title).font(.headline).monospacedDigit()
-            ProgressView(value: Double(progress.done), total: Double(max(1, progress.total)))
+            LoadingBar(value: progress.value, total: Double(progress.total))
+                .accessibilityIdentifier("share.progress")
             Button(role: .cancel) {
                 progress.cancelling = true
                 progress.cancel()
             } label: {
                 Text(String(localized: "Cancel")).frame(maxWidth: .infinity)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.glass).controlSize(.large)
             .disabled(progress.cancelling)
         }
         .padding(.horizontal, 24)
