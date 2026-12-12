@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import AppKit
 
 // Live check of the app's Drime client against a real account. Prints only counts and yes/no results (public logs):
 // no names, emails, file names or hashes. Reads "Camera uploads" without changing it; writes only inside a temporary
@@ -87,7 +88,17 @@ do {
         check("create temp folder", folder.isFolder)
         created = [folder.id]
         let tmp = FileManager.default.temporaryDirectory
-        let small = Data((0..<4096).map { _ in UInt8.random(in: 0...255) })
+        // Use a decodable and unique photo so the test also exercises the private album preview.
+        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 240, pixelsHigh: 180,
+                                           bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false,
+                                           isPlanar: false, colorSpaceName: .deviceRGB,
+                                           bytesPerRow: 0, bitsPerPixel: 0), let pixels = bitmap.bitmapData else {
+            throw DrimeError.invalidResponse
+        }
+        arc4random_buf(pixels, bitmap.bytesPerRow * bitmap.pixelsHigh)
+        guard let small = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.75]) else {
+            throw DrimeError.invalidResponse
+        }
         let sf = tmp.appendingPathComponent("small.jpg"); try small.write(to: sf)
         let taken = Int64(Date(timeIntervalSince1970: 1_700_000_000).timeIntervalSince1970 * 1000)
         let up = DrimeAPI.Upload(file: sf, name: "IMG_0001.JPG", size: Int64(small.count), mime: "image/jpeg",
@@ -135,6 +146,12 @@ do {
             throw DrimeError.invalidResponse
         }
         check("Trash excludes active video", !trash.contains { $0.id == me2.id })
+        let preview = try? await api.data(deleted.hash)
+        let image = preview.flatMap { NSBitmapImageRep(data: $0) }
+        let thumbnail = if let path = deleted.thumbnailURL { try? await api.thumbnail(path) } else { nil as Data? }
+        let thumbnailWorks = thumbnail.flatMap { NSBitmapImageRep(data: $0) } != nil
+        print("INFO Trash image available: \(image != nil), thumbnail available: \(thumbnailWorks)")
+        check("decodable Trash preview", (image != nil && preview == small) || thumbnailWorks)
         try await api.restoreFromTrash(deleted)
         let restored = try await api.children(of: folder)
         check("restored to original folder", restored.contains { $0.id == e.id })
