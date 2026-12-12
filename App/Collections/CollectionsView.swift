@@ -49,7 +49,7 @@ final class CollectionsModel {
               let d = UserDefaults.standard.data(forKey: "featured.cache.\(account)"),
               let saved = try? JSONDecoder().decode([Asset].self, from: d) else { return }
         let removed = Set(UserDefaults.standard.stringArray(forKey: "featured.removed") ?? [])
-        featured = saved.filter { !removed.contains($0.id) }
+        featured = saved.filter { !removed.contains($0.id) && PhotoIndex.shared.item($0.id)?.asset.isHidden == false }
     }
 
     func reloadAlbums() async {
@@ -83,7 +83,7 @@ final class CollectionsModel {
         for a in random where a.isImage && !sensitive.contains(a.id) && !removed.contains(a.id) {
             if await !TextHeavy.check(a) { picks.append(a) }
         }
-        featured = picks
+        featured = picks.filter { PhotoIndex.shared.item($0.id)?.asset.isHidden == false }
         markers = await mk ?? []
         await folders
         userName = (await me)?.name ?? ""
@@ -158,6 +158,7 @@ struct CollectionsView: View {
         }
         .environment(\.cardSide, Self.side(cardSize))
         .task {
+            await PhotoIndex.shared.settled()
             model.restore(account: timeline.account)
             memories.restore(account: timeline.account)
             if !model.loaded { await model.load() }
@@ -173,6 +174,10 @@ struct CollectionsView: View {
             app.pendingRoute = nil
             if reordering { endReorder() }
             path = NavigationPath(); path.append(r)
+        }
+        .onChange(of: PhotoIndex.shared.version) {
+            model.featured.removeAll { PhotoIndex.shared.item($0.id)?.asset.isHidden != false }
+            memories.removeUnavailable()
         }
         .onChange(of: timeline.totalCount) { Task { await memories.rebuild(timeline: timeline, server: model.memories) } }
         .task(id: timeline.version) { await rebuildDerived() }

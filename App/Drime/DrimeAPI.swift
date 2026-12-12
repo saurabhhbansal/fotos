@@ -311,8 +311,10 @@ final class DrimeAPI: @unchecked Sendable {
     /// Moves entries to the Drime trash (restorable there).
     func trash(_ ids: [Int64]) async throws {
         guard !ids.isEmpty else { return }
-        let _: [String: AnyDecodable] = try await json("file-entries/delete", method: "POST",
-                                                        body: ["entryIds": ids, "deleteForever": false])
+        struct Response: Decodable { let status: String }
+        let response: Response = try await json("file-entries/delete", method: "POST",
+                                                body: ["entryIds": ids, "deleteForever": false])
+        guard response.status == "success" else { throw DrimeError.invalidResponse }
     }
 
     /// The personal trash spans the entire workspace, including files outside Camera uploads.

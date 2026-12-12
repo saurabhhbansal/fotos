@@ -486,7 +486,7 @@ struct FaceReviewSheet: View {
                 if let queue, let f = current {
                     Text(String(localized: "\(index + 1) von \(queue.count)")).font(.subheadline).foregroundStyle(.secondary)
                     ZStack {
-                        if let face { Image(uiImage: face).resizable().scaledToFill() } else { Color.appFill2; ProgressView() }
+                        if let face { Image(uiImage: face).resizable().scaledToFill() } else { Color.appFill2; LoadingBar().frame(width: 120) }
                     }
                     .frame(width: 220, height: 220).clipShape(Circle())
                     .overlay(Circle().stroke(Color.primary.opacity(0.2), lineWidth: 1))

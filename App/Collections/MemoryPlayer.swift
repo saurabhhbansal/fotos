@@ -590,11 +590,10 @@ struct MemoryPlayer: View {
                     ForEach(MemoryMood.allCases) { m in
                         Button { mood = m } label: {
                             Label(m.title, systemImage: m.icon).font(.system(size: 15, weight: .semibold))
-                                .padding(.horizontal, 14).frame(height: 40)
-                                .background(Capsule().fill(mood == m ? Color.white : Color(white: 0.18)))
-                                .foregroundStyle(mood == m ? .black : .white)
+                                .lineLimit(1).fixedSize()
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.glass)
+                        .tint(mood == m ? .blue : nil)
                     }
                 }
             }

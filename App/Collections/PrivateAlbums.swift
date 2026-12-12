@@ -105,7 +105,7 @@ struct RecentlyDeletedAlbum: View {
             }
             Spacer()
             if restoring == entry.id {
-                ProgressView()
+                LoadingBar().frame(width: 64)
             } else {
                 Button(String(localized: "Restore")) { pending = entry }
                     .buttonStyle(.glass).disabled(restoring != nil || loading)

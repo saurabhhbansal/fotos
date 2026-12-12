@@ -156,7 +156,9 @@ private struct AnalysisSection: View {
             if indexer.enabled {
                 LabeledContent(String(localized: "Analysed")) {
                     HStack(spacing: 6) {
-                        if indexer.running { ProgressView().controlSize(.mini) }
+                        if indexer.running {
+                            LoadingBar(value: Double(indexer.analyzed), total: Double(indexer.total)).frame(width: 54)
+                        }
                         Text(String(localized: "\(indexer.analyzed.formatted()) of \(indexer.total.formatted())")).monospacedDigit()
                     }
                 }
@@ -166,7 +168,8 @@ private struct AnalysisSection: View {
                 }
                 // People at a glance (to tell whether faces are found and recognised on this iPhone)
                 LabeledContent(String(localized: "Faces")) {
-                    let faces = FaceStore.shared.allFaces()
+                    let visible = LocalServer.shared.visibleIDs
+                    let faces = FaceStore.shared.allFaces().filter { visible.contains($0.asset) }
                     Text(String(localized: "\(faces.count.formatted()) found · \(faces.filter { $0.face.usable }.count.formatted()) recognisable · \(indexer.peopleShown.formatted()) people"))
                         .monospacedDigit()
                 }
@@ -174,7 +177,7 @@ private struct AnalysisSection: View {
                 if let p = indexer.faceProgress {
                     LabeledContent(String(localized: "Recognising Faces")) {
                         HStack(spacing: 6) {
-                            ProgressView().controlSize(.mini)
+                            LoadingBar(value: Double(p.done), total: Double(p.total)).frame(width: 54)
                             Text(String(localized: "\(p.done.formatted()) of \(p.total.formatted())")).monospacedDigit()
                         }
                     }

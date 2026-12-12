@@ -206,32 +206,50 @@ enum Actions {
 
     /// Like iCloud Photos: removed from the iPhone (Photos asks; "Recently Deleted" keeps it 30 days) and the Drime
     /// copy moves to the Drime trash (restorable there).
+    enum DeleteFailure: Error {
+        case disconnected
+        case unconfirmed(removedLocal: Bool)
+    }
+
     static func delete(_ ids: [String]) async throws {
         if ids.contains(where: { PhotoIndex.shared.isShared($0) }) { throw LocalServer.Failure.readOnly }
         let items = ids.compactMap { PhotoIndex.shared.item($0) }
+        guard items.count == ids.count else { throw LocalServer.Failure.notFound }
         let local = items.compactMap(\.localID)
-        if !local.isEmpty {
-            let assets = PHAsset.fetchAssets(withLocalIdentifiers: local, options: PhotoIndex.fetchOptions(hidden: true))
-            try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.deleteAssets(assets) }
-        }
         var entries: [Int64] = []
+        var records: [BackupRecord] = []
         for it in items {
             switch it.source {
             case .local(let lid), .freed(let lid):
                 if let r = Ledger.shared.record(local: lid) {
                     entries += [r.entryID] + [r.liveEntryID, r.editedEntryID].compactMap { $0 }
-                    Ledger.shared.remove(local: lid)
-                }
+                    records.append(r)
+                } else if !it.isLocal { throw LocalServer.Failure.notFound }
             case .cloud(let e):
                 entries.append(e)
-                if let pair = PhotoIndex.shared.item(it.asset.id)?.liveHash,
+                if let pair = it.liveHash,
                    let v = Ledger.shared.cloud.values.first(where: { $0.hash == pair }) { entries.append(v.entryID) }
             }
         }
+        guard entries.isEmpty || DrimeAPI.shared.isConnected else { throw DeleteFailure.disconnected }
+        // The system prompt comes first. Cancelling must leave the cloud copy untouched.
+        if !local.isEmpty {
+            let assets = PHAsset.fetchAssets(withLocalIdentifiers: local, options: PhotoIndex.fetchOptions(hidden: true))
+            guard assets.count == local.count else { throw LocalServer.Failure.notFound }
+            try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.deleteAssets(assets) }
+        }
         guard !entries.isEmpty else { return }
+        do {
+            try await DrimeAPI.shared.trash(entries)
+        } catch {
+            throw DeleteFailure.unconfirmed(removedLocal: !local.isEmpty)
+        }
+        // Keep the ledger intact until Drime confirms, including any newer backup made while waiting.
+        for record in records where Ledger.shared.record(local: record.localID) == record {
+            Ledger.shared.remove(local: record.localID)
+        }
         Ledger.shared.removeCloud(entries)
         PhotoIndex.shared.rebuildSoon(after: 0.2)
-        try? await DrimeAPI.shared.trash(entries)
     }
 
     /// "Revert to Original" (Photos keeps the original under every edit).

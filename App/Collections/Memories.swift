@@ -195,8 +195,16 @@ final class MemoryCenter {
         else { return }
         let prefs = MemoryPrefs.shared
         items = saved.filter { !prefs.deleted.contains($0.id) }
+        removeUnavailable()
         builtAccount = account
         settled = true
+    }
+
+    /// A cached cover or member can have been hidden or removed since this memory was built.
+    func removeUnavailable() {
+        guard PhotoIndex.shared.ready else { return }
+        let visible = LocalServer.shared.visibleIDs
+        items.removeAll { !visible.contains($0.key.id) || $0.assets.contains { !visible.contains($0.id) } }
     }
 
     private func store(account: String) {
@@ -210,7 +218,8 @@ final class MemoryCenter {
     }
 
     func rebuild(timeline: TimelineStore, server: [MemoryDTO], force: Bool = false) async {
-        let all = timeline.allLoaded
+        let visible = LocalServer.shared.visibleIDs
+        let all = timeline.allLoaded.filter { visible.contains($0.id) }
         let account = timeline.account
         // anderes Konto: alte Rückblicke sofort weg (sonst zeigt das neue Konto Fotos des vorigen)
         if account != builtAccount { items = []; settled = false; builtAccount = account; builtFor = ""; generation += 1 }
@@ -227,7 +236,7 @@ final class MemoryCenter {
         }
         skip.formUnion(await SensitiveFilter.ids())
         skip.formUnion(await NotFeatured.assetIDs())   // „Diese Person nicht vorschlagen“ (GitHub #65)
-        let serverSets = server.map { ($0.data.year, $0.assets.map(\.asset).filter { !skip.contains($0.id) }) }
+        let serverSets = server.map { ($0.data.year, $0.assets.map(\.asset).filter { visible.contains($0.id) && !skip.contains($0.id) }) }
         let prefs = MemoryPrefs.shared
         let pool = all.filter { !skip.contains($0.id) }
         let built = await Task.detached(priority: .utility) { MemoryEngine.build(all: pool, server: serverSets, prefs: prefs) }.value
@@ -248,6 +257,7 @@ final class MemoryCenter {
         if let early { shown = Self.without(early, shown) }
         let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         items = shown.map { Self.applyEdits($0, prefs: prefs, byID: byID) }
+        removeUnavailable()
         settled = true
         await addBirthdays(skip: skip, prefs: prefs, gen: gen)
         guard gen == generation else { return }
@@ -893,8 +903,8 @@ struct CreateMemorySheet: View {
                 FlowLayout(spacing: 8) {
                     ForEach(ideas, id: \.self) { i in
                         Button(i) { text = i }.font(.system(size: 15, weight: .medium)).foregroundStyle(.primary)
-                            .padding(.horizontal, 14).frame(height: 36).background(Capsule().fill(Color.appFill2))
-                            .buttonStyle(.plain)
+                            .lineLimit(1).minimumScaleFactor(0.75)
+                            .buttonStyle(.glass)
                     }
                 }
                 if failed { Text(String(localized: "Dazu habe ich keine passenden Fotos gefunden.")).foregroundStyle(.orange) }

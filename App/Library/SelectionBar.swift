@@ -36,11 +36,11 @@ struct SelectionBar: View {
         .controlSize(.large)
         .confirmationDialog("", isPresented: $confirmDelete) {
             Button(SelectionText.deleteTitle(app.selected, timeline), role: .destructive) {
-                AssetActions.delete(ids, timeline: timeline)
+                AssetActions.delete(ids, app: app, timeline: timeline)
                 withAnimation(.snappy) { app.endSelection() }
             }
         } message: {
-            Text(String(localized: "Diese Objekte kommen in „Zuletzt gelöscht“ und bleiben dort 30 Tage wiederherstellbar."))
+            Text(String(localized: "iPhone copies move to Recently Deleted in Apple Photos. Drime copies move to Drime Trash."))
         }
     }
 }

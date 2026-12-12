@@ -183,7 +183,9 @@ struct LibraryHeader: View {
                     .glassEffectID("filters", in: headerGlass)
 
                     if app.selecting {
-                        Button(role: .close) { app.endSelection() }
+                        Button(role: .close) {
+                            withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { app.endSelection() }
+                        }
                             .buttonStyle(.glass)
                             .buttonBorderShape(.circle)
                             .controlSize(.large)
@@ -191,7 +193,9 @@ struct LibraryHeader: View {
                             .glassEffectID("selection", in: headerGlass)
                             .glassEffectTransition(.matchedGeometry)
                     } else {
-                        Button(String(localized: "Auswählen")) { app.selecting = true }
+                        Button(String(localized: "Auswählen")) {
+                            withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { app.selecting = true }
+                        }
                             .font(.body.weight(.semibold))
                             .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                             .buttonStyle(.glass)
@@ -204,7 +208,6 @@ struct LibraryHeader: View {
             }
             .layoutPriority(1)
         }
-        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: app.selecting)
         .padding(.horizontal, 16)
         .padding(.top, 2)
         .padding(.bottom, 30)
