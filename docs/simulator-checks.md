@@ -19,8 +19,8 @@ Use seeded media only. The simulator imports a synthetic 15-second portrait clip
 | PhotoKit editing | Wait for a rendered image. Apply Auto and confirm the viewer returns. | 5–7. Check the edit, save prompt and return to the same library position. |
 | Bottom controls | Check short drags and bottom bounce. Scroll away, reverse a little, visit Years and Months, return to All and reselect All. Check the collapsed and expanded states. | 7a–8b. Check one floating row with separate Search, no stacked controls and no overlap with the last row. |
 | Search and People | Run analysis, search for text and a receipt, open Collections and record the person count. | 9–11. Confirm a receipt result and a person tile with the four matching portraits. Check the back path and keyboard. |
-| Portrait video | Launch with a seeded local recording. | 12–12a. Check aspect ratio, unobstructed playback controls and the transition to playback without controls. |
-| Tall Drime photo | Tap twice and check controls hide and return. Exercise 160 layout cases using the production geometry. | 13–13b. Both colored ends should be visible, fit should expand on tap and restore without cropping. |
+| Portrait video | Open a local video and check both colored ends in the rendered frame. | 12–12a. Check aspect ratio, unobstructed playback controls and the transition to playback without controls. |
+| Tall Drime photo | Tap twice and check controls hide and return. Measure the two colored ends in all three screenshots. Exercise 160 layout cases using the production geometry. | 13–13b. Both colored ends should be visible, fit should expand on tap and restore without cropping. |
 | Drime editing | Render the simulated cloud image, apply Auto and return to the viewer after saving. | 14–14a. Check orientation and the save-as-copy notice. |
 | File sharing | Open Share and compare the staged PNG with the original byte for byte. No recipient is selected. | 15. Check the system activity sheet shows a file. |
 

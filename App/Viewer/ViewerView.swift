@@ -48,8 +48,8 @@ struct ViewerView: View {
     @State private var safe = EdgeInsets()
     /// Top edge of the top bar = the safe area's top (measured; the proxy's insets are only the fallback)
     @State private var barTop: CGFloat = 0
-    @State private var barBottom: CGFloat = 0
-    @State private var stripTop: CGFloat = 0
+    @State private var barHeight: CGFloat = 44
+    @State private var toolbarHeight: CGFloat = 42
     private var safeTop: CGFloat { barTop > 0 ? barTop : safe.top }
     /// Closing via back: the bars go at once (Photos: in one frame)
     @State private var closing = false
@@ -87,7 +87,7 @@ struct ViewerView: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(blackLevel * Double(max(0, 1 - dragProgress * 2.5))).ignoresSafeArea()   // Raster scheint schnell durch (#63)
+            Color.black.opacity(blackLevel * Double(max(0, 1 - dragProgress * 2.5)))   // Raster scheint schnell durch (#63)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
                     screen = size
                     if flyInPending {
@@ -97,6 +97,7 @@ struct ViewerView: View {
                     }
                     else if shown == 0 { withAnimation(.easeOut(duration: 0.22)) { shown = 1; blackLevel = 1 } }
                 }
+                .ignoresSafeArea()  // measure the same full canvas as the pager, including the safe areas
             TabView(selection: $selection) {
                 ForEach(assets) { a in
                     let t = infoTransform(a)
@@ -183,7 +184,7 @@ struct ViewerView: View {
         VStack(spacing: 0) {
             VStack(spacing: 8) {
                 topBar(a)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { barTop = $0.minY; barBottom = $0.maxY }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { barTop = $0.minY; barHeight = $0.height }
                 if a.isLivePhoto && a.isImage { liveMenu(a).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 18) }
             }
             .opacity(chrome ? Double(1 - info) : 0)
@@ -204,8 +205,8 @@ struct ViewerView: View {
                     .opacity(Double(1 - info)).allowsHitTesting(info == 0)
                 }
                 bottomBar(a)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { toolbarHeight = $0 }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { stripTop = $0 }
         }
         .ignoresSafeArea(.keyboard)   // the caption field in the info must not lift the toolbar
         .transition(.opacity)
@@ -322,10 +323,13 @@ struct ViewerView: View {
         // Reserve the extra rows per page, so the next video is already fitted during a swipe.
         let live: CGFloat = a.isLivePhoto && a.isImage ? 42 : 0  // 8 spacing + 34 Live menu
         let playback: CGFloat = a.isVideo && !(video.id == a.id && video.unplayable) ? 48 : 0
-        let top = barBottom > 0 ? barBottom : safeTop + 44
-        let bottom = stripTop > 0 ? stripTop : screen.height - safe.bottom - (assets.count > 1 || a.isVideo ? 92 : 42)
-        return ViewerFit(screen: screen, top: top + live, bottom: bottom - playback,
-                         videoToolbarInset: a.isVideo ? max(0, screen.height - bottom - 50) : nil)
+        // The bars lay out in the safe area. Use their heights, not a window position
+        // captured during presentation, to reserve space inside the full page.
+        let top = max(safe.top, safeTop) + barHeight
+        let actions = max(76, safe.bottom + toolbarHeight)
+        let strip: CGFloat = assets.count > 1 || a.isVideo ? 50 : 0
+        return ViewerFit(screen: screen, top: top + live, bottom: screen.height - actions - strip - playback,
+                         videoToolbarInset: a.isVideo ? actions : nil)
     }
 
     private func baseRect(_ a: Asset) -> CGRect { fit(a).frame(ratio: ratio(a)) }
@@ -993,9 +997,9 @@ private extension View {
     /// Keep the zoomed image full-size even when the user brings the controls back.
     /// Taps in the margins beside a fitted image still toggle the controls.
     func restingFit(_ fit: PageFit, zoomed: Bool, chrome: Binding<Bool>) -> some View {
-        ignoresSafeArea()
-            .scaleEffect(zoomed ? 1 : fit.scale)
+        scaleEffect(zoomed ? 1 : fit.scale)
             .offset(zoomed ? .zero : fit.offset)
+            .ignoresSafeArea()
             .animation(.easeInOut(duration: 0.2), value: zoomed)
             .background {
                 Color.clear.contentShape(.rect).ignoresSafeArea().onTapGesture {
