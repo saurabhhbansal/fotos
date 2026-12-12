@@ -93,6 +93,16 @@ struct ViewerDismissGesture: UIViewRepresentable {
             if let root, let s = find(root) { s.isScrollEnabled = enabled }
         }
 
+        // Keep a diagonal drag on the playback slider from opening info or closing the viewer.
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            var view = touch.view
+            while let current = view {
+                if current is UISlider { return false }
+                view = current.superview
+            }
+            return true
+        }
+
         /// Nur senkrecht und nur ungezoomt – seitlich bleibt Blättern, gezoomt bleibt Schieben.
         /// Without `begin`: only downwards (close).
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {

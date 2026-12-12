@@ -149,14 +149,6 @@ struct ViewerView: View {
             if stripScrubbing { video.stop(); return }
             settled(id)
         }
-        // Während ein Video läuft, blenden sich die Leisten nach kurzer Zeit aus; angehalten kommen sie zurück
-        .task(id: "\(video.playing)\(chrome)\(info == 0)") {
-            if video.playing, chrome, info == 0 {
-                try? await Task.sleep(for: .seconds(2.5))
-                if video.playing, info == 0, !Task.isCancelled { withAnimation(.easeInOut(duration: 0.25)) { chrome = false } }
-            }
-        }
-        .onChange(of: video.playing) { _, p in if !p { withAnimation(.easeInOut(duration: 0.2)) { chrome = true } } }
         .onDisappear { video.stop(); Orientation.set(.portrait) }
         // Quer drehen nur in der Einzelansicht selbst – Bearbeiten, Info und Teilen bleiben im Hochformat
         .onAppear { Orientation.set(.allButUpsideDown); ViewerZoom.zoomed = false }
@@ -191,13 +183,13 @@ struct ViewerView: View {
             .allowsHitTesting(chrome && info == 0)
             Spacer(minLength: 0)
             if a.isVideo, !video.unplayable {
-                VideoControls(video: video).padding(.bottom, 8)
+                VideoControls(video: video).id(a.id).padding(.bottom, 20)
                     .opacity(Double(1 - info)).allowsHitTesting(info == 0)
             }
             VStack(spacing: 0) {
                 if assets.count > 1 || a.isVideo {
                     // Photos: 30 pt high, 20 pt above the toolbar
-                    ScrubberStrip(assets: assets, selection: $selection, video: video) { on in
+                    ScrubberStrip(assets: assets, selection: $selection) { on in
                         stripScrubbing = on
                         if !on { settled(selection) }
                     }
@@ -322,7 +314,7 @@ struct ViewerView: View {
         }
         // Reserve the extra rows per page, so the next video is already fitted during a swipe.
         let live: CGFloat = a.isLivePhoto && a.isImage ? 42 : 0  // 8 spacing + 34 Live menu
-        let playback: CGFloat = a.isVideo && !(video.id == a.id && video.unplayable) ? 48 : 0
+        let playback: CGFloat = a.isVideo && !(video.id == a.id && video.unplayable) ? VideoControls.height + 20 : 0
         // The bars lay out in the safe area. Use their heights, not a window position
         // captured during presentation, to reserve space inside the full page.
         let top = max(safe.top, safeTop) + barHeight
@@ -425,27 +417,27 @@ struct ViewerView: View {
             .buttonStyle(.glass).buttonBorderShape(.circle)   // the system glass button
             Spacer(minLength: 0)
             VStack(spacing: 1) {
-                ViewThatFits(in: .horizontal) {
-                    Text(Fmt.relativeDay(a.date))
-                    Text(Fmt.relativeDay(a.date, fallback: Fmt.dayMonthYear)).minimumScaleFactor(0.8)
+                if let city = a.city, !city.isEmpty {
+                    Text(city).font(.system(size: 17, weight: .semibold))
+                        .minimumScaleFactor(0.8)
+                    Text(Fmt.relativeDay(a.date, fallback: Fmt.dayMonthYear) + "  " + Fmt.time.string(from: a.date))
+                        .font(.system(size: 13)).minimumScaleFactor(0.8)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        Text(Fmt.relativeDay(a.date))
+                        Text(Fmt.relativeDay(a.date, fallback: Fmt.dayMonthYear)).minimumScaleFactor(0.8)
+                    }
+                    .font(.system(size: 17, weight: .semibold))
+                    Text(Fmt.time.string(from: a.date)).font(.system(size: 13))
                 }
-                .font(.system(size: 17, weight: .semibold))
-                Text(Fmt.time.string(from: a.date) + (a.city.map { " · \($0)" } ?? ""))
-                    .font(.system(size: 13)).opacity(0.8)
             }
             .lineLimit(1)
             .foregroundStyle(.white)
-            .padding(.horizontal, a.isVideo ? 10 : 16)
-            .frame(minWidth: a.isVideo ? nil : 160, minHeight: 44)
+            .padding(.horizontal, 16)
+            .frame(minWidth: a.isVideo && video.routesAvailable ? nil : 160, minHeight: 44)
             .glassEffect(.regular, in: .capsule)
             Spacer(minLength: 0)
-            if a.isVideo {
-                Button { video.muted.toggle() } label: {
-                    Image(systemName: video.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .font(.system(size: 16, weight: .semibold)).foregroundStyle(.white).frame(width: 32, height: 32).contentShape(.rect)
-                }
-                .buttonStyle(.glass).buttonBorderShape(.circle)   // the system glass button
-                .accessibilityLabel(video.muted ? String(localized: "Ton an") : String(localized: "Ton aus"))
+            if a.isVideo, video.routesAvailable {
                 AirPlayButton().frame(width: 44, height: 44).glassEffect(.regular.interactive(), in: .circle)
             }
             if !a.isLocalOnly {

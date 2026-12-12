@@ -1,8 +1,7 @@
 import SwiftUI
 import AVKit
 
-/// Video der Einzelansicht wie bei Apple: eigene Leiste (Filmstreifen zum Spulen, Ton, AirPlay) statt der
-/// AVKit-Standardknöpfe. Ein Player für das gerade gezeigte Video; Seite und Leisten lesen denselben Zustand.
+/// One player for the selected clip. Keep the sound preference across swipes.
 @MainActor @Observable
 final class VideoState {
     private(set) var id = ""
@@ -10,23 +9,28 @@ final class VideoState {
     /// The player's oriented size supersedes a missing or approximate poster.
     private(set) var presentationRatio: CGFloat?
     private(set) var playing = false
-    var muted = false { didSet {
-        player?.isMuted = muted
-        if playing { muted ? PlaybackAudioSession.release() : PlaybackAudioSession.activate() }
-    } }
+    var muted = true { didSet { updateAudio() } }
+    private(set) var hasAudio = false { didSet { updateAudio() } }
+    private(set) var routesAvailable = false
+    @ObservationIgnored private let routes = AVRouteDetector()
+
+    private func updateAudio() {
+        let audible = hasAudio && !muted
+        if playing && audible { PlaybackAudioSession.activate() }
+        player?.isMuted = !audible
+        if !audible { PlaybackAudioSession.release() }
+    }
+
     private(set) var time: Double = 0
     private(set) var duration: Double = 0
-    /// Standbilder für den Filmstreifen (vom Server-Video, in kleiner Größe)
-    private(set) var frames: [UIImage] = []
     /// Zeitlupe (120/240 fps): wird verlangsamt abgespielt wie bei Apple
     private(set) var slowMo: SlowMo?
     /// Weder Wiedergabedatei noch Ausweichweg sind auf dem iPhone abspielbar → Hinweis statt schwarzem Bild
     private(set) var unplayable = false
-    /// Beim Ziehen am Filmstreifen nicht vom Player überschreiben lassen
-    @ObservationIgnored var scrubbing = false
+    /// Ignore periodic time updates while seeking.
+    @ObservationIgnored private var scrubbing = false
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var endObserver: NSObjectProtocol?
-    @ObservationIgnored private var framesTask: Task<Void, Never>?
     /// play() kam, bevor der Player stand (lokale Kopie wird noch gesucht)
     @ObservationIgnored private var pendingPlay = false
     // Video-Diagnose (… → „Video-Diagnose kopieren“, GitHub-Issue #1): was wann passiert ist
@@ -65,18 +69,17 @@ final class VideoState {
 
     private func begin(_ asset: Asset, av: AVURLAsset, local: Bool) {
         let p = AVPlayer(playerItem: AVPlayerItem(asset: av))
-        p.isMuted = muted
+        p.isMuted = true
         player = p
         timeObserver = p.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
             MainActor.assumeIsolated {
-                guard let self, !self.scrubbing else { return }
+                guard let self, self.player === p, !self.scrubbing, !self.seeking, t.seconds.isFinite else { return }
                 self.time = t.seconds
                 if let d = p.currentItem?.duration.seconds, d.isFinite, d > 0 { self.duration = d }
             }
         }
         observeEnd(p)
         watch(p)
-        loadFrames(av)
         let want = asset.id
         Task { [weak self] in
             // Normalfall sofort abspielen; erst wenn iOS die Datei nicht dekodieren kann, Ausweichweg suchen
@@ -90,7 +93,6 @@ final class VideoState {
             guard let alt else { self.unplayable = true; self.pause(); return }
             p.replaceCurrentItem(with: AVPlayerItem(asset: alt))
             self.observeEnd(p)
-            self.framesTask?.cancel(); self.frames = []; self.loadFrames(alt)
             if self.playing { p.play() }
         }
         Task { [weak self] in
@@ -120,6 +122,13 @@ final class VideoState {
     }
 
     private func observeEnd(_ p: AVPlayer) {
+        if let item = p.currentItem {
+            Task { [weak self, weak p] in
+                let audio = try? await item.asset.loadTracks(withMediaType: .audio)
+                guard let self, let p, self.player === p, p.currentItem === item else { return }
+                self.hasAudio = audio?.isEmpty != true
+            }
+        }
         if let e = endObserver { NotificationCenter.default.removeObserver(e) }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: p.currentItem, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.playing = false; PlaybackAudioSession.release() }
@@ -128,36 +137,28 @@ final class VideoState {
 
     func play() {
         guard let p = player else { pendingPlay = true; return }
-        if !muted { PlaybackAudioSession.activate() }
+        if !muted && hasAudio { PlaybackAudioSession.activate() }
         // am Ende: von vorn (wie Apple)
         if duration > 0, time >= duration - 0.15 { p.seek(to: .zero); time = 0 }
         p.play(); playing = true
     }
-    func pause() { player?.pause(); playing = false; PlaybackAudioSession.release() }
+    func pause() { pendingPlay = false; player?.pause(); playing = false; PlaybackAudioSession.release() }
     func toggle() { playing ? pause() : play() }
 
-    func seek(fraction f: Double) {
-        guard let p = player, duration > 0 else { return }
-        let t = max(0, min(1, f)) * duration
-        time = t
-        p.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-    }
-
-    // MARK: Spulen aus der Vorschau-Leiste (wie PXVideoScrubberController: höchstens eine Suche läuft,
-    // neuere warten und nur die letzte zählt – sonst stauen sich Bereichsanfragen ans Server-Video und es hängt)
-
+    // Coalesce intermediate seeks and finish exactly at the released position.
+    @ObservationIgnored private var seekRevision = 0
     @ObservationIgnored private var seeking = false
     @ObservationIgnored private var pendingSeek: Double?
 
     func beginScrub() {
-        guard player != nil else { return }
+        guard player != nil, !scrubbing else { return }
         scrubbing = true
         player?.pause()
         playing = false
     }
 
     func scrub(to fraction: Double) {
-        guard duration > 0 else { return }
+        guard scrubbing, duration > 0 else { return }
         let t = max(0, min(1, fraction)) * duration
         time = t
         if seeking { pendingSeek = t } else { startSeek(t, exact: false) }
@@ -169,17 +170,20 @@ final class VideoState {
         let t = pendingSeek ?? time
         pendingSeek = nil
         startSeek(t, exact: true)
-        if resume { player?.play(); playing = true }
+        if resume && t < duration { playing = true; updateAudio(); player?.play() }
+        else { pause() }
     }
 
     private func startSeek(_ t: Double, exact: Bool) {
         guard let p = player else { return }
         seeking = true
+        seekRevision += 1
+        let revision = seekRevision
         // beim Ziehen reicht das nächste Schlüsselbild in der Nähe (schnell), am Ende genau
         let tol = exact ? CMTime.zero : CMTime(seconds: 0.15, preferredTimescale: 600)
         p.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: tol, toleranceAfter: tol) { [weak self] _ in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.seekRevision == revision else { return }
                 self.seeking = false
                 if let next = self.pendingSeek { self.pendingSeek = nil; self.startSeek(next, exact: !self.scrubbing) }
             }
@@ -191,9 +195,12 @@ final class VideoState {
         if let o = timeObserver { player?.removeTimeObserver(o) }
         if let e = endObserver { NotificationCenter.default.removeObserver(e) }
         timeObserver = nil; endObserver = nil
-        framesTask?.cancel(); framesTask = nil
+        seekRevision += 1
+        routes.isRouteDetectionEnabled = false
+        routesAvailable = false
+        hasAudio = false
         presentationRatio = nil
-        player = nil; playing = false; time = 0; frames = []; id = ""; slowMo = nil; unplayable = false; pendingPlay = false
+        player = nil; playing = false; time = 0; duration = 0; id = ""; slowMo = nil; unplayable = false; pendingPlay = false
         seeking = false; pendingSeek = nil; scrubbing = false
         watchers = []
         if let o = stallObserver { NotificationCenter.default.removeObserver(o) }
@@ -209,7 +216,14 @@ final class VideoState {
 
     /// Mitschreiben, wann der Player bereit ist, wartet, spielt oder hängt.
     private func watch(_ p: AVPlayer) {
+        routes.isRouteDetectionEnabled = true
         watchers = [
+            routes.observe(\.multipleRoutesDetected, options: [.initial, .new]) { [weak self] detector, _ in
+                Task { @MainActor in
+                    guard let self, self.routes.isRouteDetectionEnabled else { return }
+                    self.routesAvailable = detector.multipleRoutesDetected
+                }
+            },
             p.observe(\.currentItem?.presentationSize, options: [.initial, .new]) { [weak self] p, _ in
                 Task { @MainActor in
                     guard let self, self.player === p, let size = p.currentItem?.presentationSize,
@@ -280,36 +294,6 @@ final class VideoState {
         // Pfade enthalten nur die Objekt-ID; trotzdem keine Serveradresse mitgeben
         return "```\n" + out.joined(separator: "\n") + "\n```"
     }
-
-    /// ~14 Standbilder gleichmäßig über das Video (Bereichsanfragen an den Server, nicht das ganze Video).
-    private func loadFrames(_ av: AVURLAsset) {
-        let want = id, count = 14
-        framesTask = Task { [weak self] in
-            let gen = AVAssetImageGenerator(asset: av)
-            gen.appliesPreferredTrackTransform = true
-            gen.maximumSize = CGSize(width: 160, height: 160)
-            gen.requestedTimeToleranceBefore = CMTime(seconds: 0.5, preferredTimescale: 600)
-            gen.requestedTimeToleranceAfter = CMTime(seconds: 0.5, preferredTimescale: 600)
-            guard let d = try? await av.load(.duration).seconds, d.isFinite, d > 0 else { return }
-            let times = (0..<count).map { CMTime(seconds: d * (Double($0) + 0.5) / Double(count), preferredTimescale: 600) }
-            var out: [UIImage] = []
-            for await r in gen.images(for: times) {
-                if Task.isCancelled { return }
-                if let img = try? r.image { out.append(UIImage(cgImage: img)) }
-                if out.count % 4 == 0 || out.count == count {
-                    guard let self, self.id == want else { return }
-                    self.frames = out
-                }
-            }
-            // keine Standbilder (z. B. HLS-Ausweichweg, daraus liest AVAssetImageGenerator nichts): wenigstens das
-            // Vorschaubild zeigen statt leerem Streifen (GitHub-Issue #1)
-            if out.isEmpty, let img = await ImageCache.shared.load(want, .preview) {
-                out = Array(repeating: img, count: count)
-                if let self, self.id == want { self.frames = out }
-            }
-            if let self, self.id == want { self.frames = out }
-        }
-    }
 }
 
 /// Bildfläche für den Player (ohne AVKit-Knöpfe).
@@ -326,28 +310,110 @@ struct PlayerSurface: UIViewRepresentable {
     }
 }
 
-/// Über der Vorschau-Leiste beim Video: Wiedergabe/Pause und Restzeit. Gespult wird in der Leiste selbst
-/// (das Video ist dort eingebettet, die Mitte ist der Abspielkopf – siehe ScrubberStrip).
+/// A single native glass surface, with the full row height available for touch.
 struct VideoControls: View {
-    @Bindable var video: VideoState
+    static let height: CGFloat = 48
+    let video: VideoState
 
     var body: some View {
-        HStack {
+        let silent = video.muted || !video.hasAudio
+        HStack(spacing: 0) {
             Button { video.toggle() } label: {
                 Image(systemName: video.playing ? "pause.fill" : "play.fill")
-                    .font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
-                    .frame(width: 32, height: 32)
+                    .frame(width: Self.height, height: Self.height).contentShape(.rect)
             }
-            .buttonStyle(.glass).buttonBorderShape(.circle)
             .accessibilityLabel(video.playing ? String(localized: "Pause") : String(localized: "Wiedergabe"))
+            .accessibilityValue(video.playing ? String(localized: "Wiedergabe") : String(localized: "Pause"))
             .accessibilityIdentifier("video.playback")
-            Spacer()
-            Text(Fmt.duration(Int(max(0, video.duration - video.time) * 1000)))
-                .font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundStyle(.white)
-                .padding(.horizontal, 10).frame(height: 28)
-                .glassEffect(.regular, in: .capsule)
+            PlaybackSlider(video: video)
+                .frame(maxWidth: .infinity, minHeight: Self.height)
+            Button { video.muted.toggle() } label: {
+                Image(systemName: silent ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                    .frame(width: Self.height, height: Self.height).contentShape(.rect)
+            }
+            .disabled(!video.hasAudio)
+            .accessibilityLabel(silent ? String(localized: "Ton an") : String(localized: "Ton aus"))
+            .accessibilityValue(silent ? String(localized: "Ton aus") : String(localized: "Ton an"))
+            .accessibilityIdentifier("video.mute")
         }
-        .padding(.horizontal, 16)
+        .font(.system(size: 18, weight: .semibold))
+        .foregroundStyle(.white)
+        .buttonStyle(.plain)
+        .frame(height: Self.height)
+        .glassEffect(.regular, in: .capsule)
+        .padding(.horizontal, 26)
+        .disabled(video.player == nil)
+    }
+}
+
+/// Use UISlider for native adjustable accessibility and touch cancellation.
+/// The track itself is the seek target, including taps far from the current time.
+private struct PlaybackSlider: UIViewRepresentable {
+    let video: VideoState
+
+    func makeUIView(context: Context) -> Track {
+        let slider = Track()
+        slider.video = video
+        slider.accessibilityIdentifier = "video.progress"
+        slider.accessibilityLabel = String(localized: "Wiedergabe")
+        slider.minimumTrackTintColor = .white
+        slider.maximumTrackTintColor = .white.withAlphaComponent(0.25)
+        let thumb = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { _ in }
+        slider.setThumbImage(thumb, for: .normal)
+        slider.setThumbImage(thumb, for: .highlighted)
+        slider.addTarget(slider, action: #selector(Track.adjusted), for: .valueChanged)
+        return slider
+    }
+
+    func updateUIView(_ slider: Track, context: Context) {
+        slider.isEnabled = video.duration > 0 && video.player != nil
+        if !slider.isTracking {
+            slider.value = video.duration > 0 ? Float(video.time / video.duration) : 0
+        }
+    }
+
+    final class Track: UISlider {
+        weak var video: VideoState?
+        private var resume = false
+
+        override func trackRect(forBounds bounds: CGRect) -> CGRect {
+            CGRect(x: 0, y: bounds.midY - 3.5, width: bounds.width, height: 7)
+        }
+
+        override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+            resume = video?.playing == true
+            video?.beginScrub()
+            move(to: touch)
+            return true
+        }
+
+        override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+            move(to: touch)
+            return true
+        }
+
+        private func move(to touch: UITouch) {
+            let fraction = touch.location(in: self).x / max(bounds.width, 1)
+            value = Float(effectiveUserInterfaceLayoutDirection == .rightToLeft ? 1 - fraction : fraction)
+            video?.scrub(to: Double(value))
+        }
+
+        override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+            video?.endScrub(resume: resume)
+        }
+
+        override func cancelTracking(with event: UIEvent?) {
+            video?.endScrub(resume: resume)
+        }
+
+        // VoiceOver changes the value without a touch sequence.
+        @objc func adjusted() {
+            guard !isTracking, let video else { return }
+            let playing = video.playing
+            video.beginScrub()
+            video.scrub(to: Double(value))
+            video.endScrub(resume: playing)
+        }
     }
 }
 

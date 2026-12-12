@@ -269,6 +269,11 @@ struct LockGate<Content: View>: View {
     }
 
     static var prompt: String {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["HR_TEST_ALBUM_AUTH"] == "manual" {
+            return String(localized: "Code eingeben, um dieses Album anzuzeigen")
+        }
+        #endif
         let ctx = LAContext()
         _ = ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
         switch ctx.biometryType {

@@ -49,6 +49,7 @@ jobs:
           UDID=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | test("iOS-26")) | .value[] | select(.name | startswith("iPhone"))] | first | .udid')
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl ui "$UDID" appearance dark
           echo "UDID=$UDID" >> "$GITHUB_ENV"
       - name: Seed photos and portrait recording
         run: |

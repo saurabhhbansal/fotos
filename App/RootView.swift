@@ -33,36 +33,18 @@ struct RootView: View {
     var body: some View {
         @Bindable var app = app
         @Bindable var optimize = optimize
-        // iOS owns the tab lens, tab re-selection, Search and the transition into the field.
-        // The time scale replaces the tabs only while browsing older items.
+        // Keep the native Search tab and its token field. The two browsing tabs
+        // share one glass bar outside TabView so scrolling never swaps toolbars.
         TabView(selection: rootTab) {
             SwiftUI.Tab(String(localized: "Mediathek"), systemImage: "photo.on.rectangle.angled", value: RootTab.library) {
                 LibraryView()
                     .environment(\.zoomNamespace, zoom)
-                    .toolbar(compactLibrary || app.selecting ? .hidden : .visible, for: .tabBar)
-                    .overlay(alignment: .bottom) {
-                        if !app.showSearch && !app.hideTabBar {
-                            VStack(spacing: 10) {
-                                if !app.selecting {
-                                    if optimize.showsCard {
-                                        OptimizeCard().transition(.move(edge: .bottom).combined(with: .opacity))
-                                    }
-                                    if compactLibrary {
-                                        LibraryScaleBar().transition(.blurReplace)
-                                    }
-                                }
-                            }
-                            .frame(maxWidth: 600)
-                            .padding(.bottom, compactLibrary && !app.selecting ? 0 : 6)
-                            .animation(reduceMotion ? nil : .smooth(duration: compactLibrary ? 0.23 : 0.16), value: compactLibrary)
-                            .animation(reduceMotion ? nil : .snappy, value: optimize.showsCard)
-                        }
-                    }
+                    .toolbar(.hidden, for: .tabBar)
             }
             SwiftUI.Tab(String(localized: "Sammlungen"), systemImage: "square.stack.fill", value: RootTab.collections) {
                 CollectionsView()
                     .environment(\.zoomNamespace, zoom)
-                    .toolbar(app.hideTabBar || app.selecting ? .hidden : .visible, for: .tabBar)
+                    .toolbar(.hidden, for: .tabBar)
             }
             SwiftUI.Tab(value: RootTab.search, role: .search) {
                 SearchView()
@@ -71,10 +53,21 @@ struct RootView: View {
         .tabViewSearchActivation(.searchTabSelection)
         .tabBarMinimizeBehavior(.never)
         .overlay(alignment: .bottom) {
-            if app.selecting && !app.showSearch && !app.hideTabBar {
-                SelectionBar().frame(maxWidth: 600)
-                    .padding(.horizontal, 22).padding(.bottom, 4)
-                    .transition(.blurReplace)
+            if !app.showSearch && !app.hideTabBar {
+                if app.selecting {
+                    SelectionBar().frame(maxWidth: 600)
+                        .padding(.horizontal, 22).padding(.bottom, 4)
+                        .transition(.blurReplace)
+                } else {
+                    VStack(spacing: 10) {
+                        if app.tab == .library && optimize.showsCard {
+                            OptimizeCard().transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+                        LibraryScaleBar(compact: compactLibrary, selection: rootTab)
+                    }
+                    .frame(maxWidth: 600)
+                    .animation(reduceMotion ? nil : .snappy, value: optimize.showsCard)
+                }
             }
         }
         .sheet(isPresented: $optimize.reviewing) { OptimizeReview() }
@@ -204,20 +197,12 @@ extension RootView {
     }
 }
 
-private extension View {
-    /// Während ein Foto darüber gezogen wird, nach 0,6 s zum Tab `to` wechseln (Ablegen selbst passiert nicht hier).
-    func springLoaded(to tab: Tab, hovering: Binding<Tab?>) -> some View {
-        modifier(SpringLoad(tab: tab, hovering: hovering))
-    }
-}
-
+/// Collect both tab frames before publishing the drag destinations to UIKit.
 private struct SpringLoad: ViewModifier {
-    let tab: Tab
     @Binding var hovering: Tab?
     @Environment(AppModel.self) private var app
     func body(content: Content) -> some View {
         content
-            .background { GeometryReader { g in Color.clear.preference(key: SpringFrames.self, value: [tab: g.frame(in: .global)]) } }
             .onPreferenceChange(SpringFrames.self) { frames in SpringLoadWindow.shared.frames = frames }
             .background { SpringLoadWindow.Attach() }
             .onAppear {
@@ -311,54 +296,167 @@ extension Notification.Name {
 
 enum RootTab: Hashable { case library, collections, search }
 
-/// Keep the compact controls on one line. The system segmented picker handles
-/// the selection lens, dragging, VoiceOver and right-to-left layouts.
+/// The two leading surfaces form a single capsule at the newest row.
+/// As the gap opens, Library contracts and the Collections surface widens
+/// to hold the time scale. Only the labels change inside the glass.
 private struct LibraryScaleBar: View {
+    let compact: Bool
+    @Binding var selection: RootTab
     @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var glass
+    @Namespace private var lens
+    @Environment(\.layoutDirection) private var direction
+    @State private var scaleWidth: CGFloat = 0
+    @GestureState private var slidingScale: LibraryScale?
+    @GestureState private var slidingTab: Tab?
     @State private var hovering: Tab?
 
+    private var height: CGFloat { compact ? 48 : 62 }
+    private let tabWidth: CGFloat = 94
+
     var body: some View {
-        GlassEffectContainer(spacing: 8) {
-            HStack(spacing: 12) {
-                Button { app.goToNewest() } label: {
-                    Label(String(localized: "Mediathek"), systemImage: "photo.on.rectangle.angled")
-                        .labelStyle(.iconOnly)
-                }
-                .tint(.blue)
-                .accessibilityIdentifier("library.newest")
-                .contextMenu {
-                    Button(String(localized: "Sammlungen"), systemImage: "square.stack.fill") { app.tab = .collections }
-                }
-                .springLoaded(to: .collections, hovering: $hovering)
-
-                Picker(String(localized: "Mediathek"), selection: Binding(
-                    get: { app.scale },
-                    set: { value in
-                        if value == .all && app.scale == .all { app.goToNewest() }
-                        else { app.scale = value }
+        GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 0) {
+                tabButton(.library, title: String(localized: "Mediathek"), symbol: "photo.on.rectangle.angled")
+                    .contextMenu {
+                        if compact {
+                            Button(String(localized: "Sammlungen"), systemImage: "square.stack.fill") {
+                                selection = .collections
+                            }
+                        }
                     }
-                )) {
-                    ForEach(LibraryScale.allCases) { scale in
-                        Text(L(scale.rawValue)).tag(scale)
+                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .glassEffectID("library", in: glass)
+                    .glassEffectUnion(id: compact ? nil : "tabs", namespace: glass)
+
+                ZStack {
+                    if compact {
+                        scaleButtons
+                    } else {
+                        tabButton(.collections, title: String(localized: "Sammlungen"), symbol: "square.stack.fill")
                     }
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("library.scale")
-                .padding(5)
-                .glassEffect(.regular, in: .capsule)
+                .frame(width: compact ? nil : tabWidth)
+                .frame(height: height)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .glassEffectID("collections-scale", in: glass)
+                .glassEffectUnion(id: compact ? nil : "tabs", namespace: glass)
+                .padding(.leading, compact ? 12 : 0)
 
-                Button { app.showSearch = true } label: {
-                    Label(String(localized: "Suchen"), systemImage: "magnifyingglass")
-                        .labelStyle(.iconOnly)
+                Spacer(minLength: 12).frame(maxWidth: compact ? 12 : .infinity)
+
+                Button { selection = .search } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: compact ? 20 : 23, weight: .medium))
+                        .frame(width: height, height: height)
+                        .contentShape(.circle)
                 }
+                .accessibilityLabel(String(localized: "Suchen"))
                 .accessibilityIdentifier("tabs.search")
+                .glassEffect(.regular.interactive(), in: .circle)
+                .glassEffectID("search", in: glass)
             }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .controlSize(.large)
-            .padding(.horizontal, 24)
+            .buttonStyle(.plain)
+            .padding(.horizontal, compact ? 26 : 20)
+            .frame(height: 62)
         }
-        .onDisappear { SpringLoadWindow.shared.frames.removeAll() }
+        .animation(reduceMotion ? nil : .smooth(duration: compact ? 0.24 : 0.18), value: compact)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: slidingTab ?? app.tab)
+        .modifier(SpringLoad(hovering: $hovering))
+        .onDisappear {
+            SpringLoadWindow.shared.frames.removeAll()
+            SpringLoadWindow.shared.onHover = { _ in }
+            hovering = nil
+        }
+    }
+
+    private func tabButton(_ tab: Tab, title: String, symbol: String) -> some View {
+        let selected = (slidingTab ?? app.tab) == tab
+        func destination(_ drag: DragGesture.Value) -> Tab {
+            let x = direction == .leftToRight ? drag.location.x : tabWidth - drag.location.x
+            return x + (tab == .library ? 0 : tabWidth) < tabWidth ? .library : .collections
+        }
+        return Button { selection = tab == .library ? .library : .collections } label: {
+            VStack(spacing: 2) {
+                Image(systemName: symbol).font(.system(size: 22, weight: .medium))
+                if !compact {
+                    Text(title).font(.caption2.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
+                }
+            }
+            .foregroundStyle(selected ? Color.accentColor : Color.primary)
+            .frame(width: compact ? height : tabWidth, height: height)
+            .background {
+                if selected && !compact {
+                    selectionLens("tab").padding(4)
+                }
+            }
+            .contentShape(.rect)
+        }
+        .simultaneousGesture(DragGesture(minimumDistance: 10)
+            .updating($slidingTab) { drag, target, _ in
+                if !compact { target = destination(drag) }
+            }
+            .onEnded { drag in
+                guard !compact, destination(drag) != app.tab else { return }
+                selection = destination(drag) == .library ? .library : .collections
+            })
+        .accessibilityLabel(title)
+        .accessibilityIdentifier(compact ? "library.newest" : "tabs.\(tab)")
+        .accessibilityAddTraits(selected && !compact ? .isSelected : [])
+        .accessibilityShowsLargeContentViewer()
+        .background {
+            GeometryReader { g in
+                Color.clear.preference(key: SpringFrames.self, value: [(compact ? .collections : tab): g.frame(in: .global)])
+            }
+        }
+    }
+
+    // Give the selection its own container so it never joins the outer capsule.
+    private func selectionLens(_ id: String) -> some View {
+        GlassEffectContainer {
+            Color.clear.glassEffect(.clear, in: .capsule)
+        }
+        .matchedGeometryEffect(id: id, in: lens)
+        .allowsHitTesting(false)
+    }
+
+    private var scaleButtons: some View {
+        HStack(spacing: 0) {
+            ForEach(LibraryScale.allCases) { scale in
+                Button {
+                    if scale == .all && app.scale == .all { app.goToNewest() }
+                    else { app.scale = scale }
+                } label: {
+                    Text(L(scale.rawValue))
+                        .font(.body.weight(.medium))
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 44)
+                        .background {
+                            if (slidingScale ?? app.scale) == scale {
+                                selectionLens("scale")
+                            }
+                        }
+                        .contentShape(.rect)
+                }
+                .accessibilityAddTraits(app.scale == scale ? .isSelected : [])
+                .accessibilityIdentifier("library.scale.\(scale)")
+                .accessibilityShowsLargeContentViewer()
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { scaleWidth = $0 }
+        .simultaneousGesture(DragGesture(minimumDistance: 10)
+            .updating($slidingScale) { drag, target, _ in target = scale(at: drag.location.x) }
+            .onEnded { drag in app.scale = scale(at: drag.location.x) })
+        .padding(.horizontal, 3)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: slidingScale ?? app.scale)
+    }
+
+    private func scale(at position: CGFloat) -> LibraryScale {
+        guard scaleWidth > 0 else { return app.scale }
+        let scales = LibraryScale.allCases
+        let x = direction == .leftToRight ? position : scaleWidth - position
+        let index = Int(x / scaleWidth * CGFloat(scales.count))
+        return scales[min(max(index, 0), scales.count - 1)]
     }
 }
