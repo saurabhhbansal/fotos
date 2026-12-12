@@ -54,7 +54,7 @@ final class SmokeTests: XCTestCase {
         let end = Date().addingTimeInterval(timeout)
         while Date() < end {
             if let e = q.first(where: { $0.exists }) {
-                e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap(); return true
+                e.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap(); return true
             }
             usleep(250_000)
         }
@@ -262,7 +262,7 @@ final class SmokeTests: XCTestCase {
                 let tiles = app.buttons.matching(identifier: "trash.item")
                 // The preview's glass button can surface by its label only.
                 let recover = app.buttons.matching(NSPredicate(format: "identifier == 'trash.restore' OR label == 'Recover'")).firstMatch
-                let confirm = [app.buttons["trash.confirm"], app.buttons["Recover to Drime"]]
+                let confirm = [app.buttons["trash.confirm"].firstMatch, app.buttons["Recover to Drime"].firstMatch]
                 guard tiles.firstMatch.waitForExistence(timeout: 12) else {
                     XCTFail("Missing Drime grid"); return
                 }
