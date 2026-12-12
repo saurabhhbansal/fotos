@@ -391,31 +391,19 @@ final class DrimeAPI: @unchecked Sendable {
         return (Self.base.appendingPathComponent("file-entries/download/\(entryHash)"), ["Authorization": "Bearer \(t)"])
     }
 
-    /// AVURLAsset address and options for streaming a video. Drime redirects to signed storage that answers
-    /// with application/octet-stream; AVFoundation would carry our Authorization header to it and cannot tell
-    /// the container. Resolve the redirect here, stream the signed address without the header, and name the type.
-    func streamOptions(_ entryHash: String, filename: String?) async -> (URL, [String: Any])? {
+    /// AVURLAsset address and options for streaming a video. AVFoundation cannot open the Drime download
+    /// address itself (live check: "format not recognized"); it plays the signed storage address Drime
+    /// redirects to. Resolve the redirect here and stream that address without our Authorization header.
+    func streamOptions(_ entryHash: String) async -> (URL, [String: Any])? {
         guard let (url, headers) = streamURL(entryHash) else { return nil }
-        let mime = Self.videoMIME(filename)
         var r = URLRequest(url: url)
         for (k, v) in headers { r.setValue(v, forHTTPHeaderField: k) }
         r.setValue("bytes=0-0", forHTTPHeaderField: "Range")
         guard let (_, resp) = try? await session.data(for: r), let h = resp as? HTTPURLResponse,
               (200..<300).contains(h.statusCode), let final = h.url else {
-            return (url, ["AVURLAssetHTTPHeaderFieldsKey": headers, "AVURLAssetOverrideMIMETypeKey": mime])
+            return (url, ["AVURLAssetHTTPHeaderFieldsKey": headers])
         }
-        if final.host == url.host {
-            return (final, ["AVURLAssetHTTPHeaderFieldsKey": headers, "AVURLAssetOverrideMIMETypeKey": mime])
-        }
-        return (final, ["AVURLAssetOverrideMIMETypeKey": mime])
-    }
-
-    static func videoMIME(_ filename: String?) -> String {
-        switch ((filename ?? "") as NSString).pathExtension.lowercased() {
-        case "mp4", "m4v": "video/mp4"
-        case "3gp": "video/3gpp"
-        default: "video/quicktime"
-        }
+        return (final, final.host == url.host ? ["AVURLAssetHTTPHeaderFieldsKey": headers] : [:])
     }
 
     func download(_ entryHash: String, to file: URL, progress: (@Sendable (Double) -> Void)? = nil) async throws {
