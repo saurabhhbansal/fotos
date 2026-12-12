@@ -383,7 +383,6 @@ struct CollectionsView: View {
     @ViewBuilder private var memoriesRow: some View {
         if memories.items.isEmpty && memories.settled {
             EmptyCard(icon: "clock.arrow.circlepath", title: String(localized: "Keine Rückblicke verfügbar"),
-                      text: String(localized: "Rückblicke erscheinen hier, wenn mehr Fotos und Videos zur Mediathek hinzugefügt werden."),
                       action: (String(localized: "Erstellen"), { createMemory = true }))
         } else {
             row {
@@ -431,14 +430,12 @@ struct CollectionsView: View {
     @ViewBuilder private var albumsRow: some View {
         if model.albums.isEmpty {
             EmptyCard(icon: "rectangle.stack", title: String(localized: "Keine Alben verfügbar"),
-                      text: String(localized: "Hier werden Alben angezeigt, sobald du eines erstellst oder Fotos hinzufügst."),
                       action: (String(localized: "Erstellen"), { albumName = ""; newAlbum = true }))
         } else { albumsList }
     }
 
     private var albumsList: some View {
         row {
-            Button { albumName = ""; newAlbum = true } label: { NewAlbumCard() }.buttonStyle(.plain)
             ForEach((AlbumSort(rawValue: albumSortRaw) ?? .modified).apply(model.albums)) { a in
                 NavigationLink(value: CollectionRoute.album(AlbumRef(id: a.id, name: a.albumName))) {
                     SmallCard(assetID: a.albumThumbnailAssetId, title: a.albumName)
@@ -446,6 +443,7 @@ struct CollectionsView: View {
                 .buttonStyle(.plain)
                 .albumContextMenu(a)
             }
+            Button { albumName = ""; newAlbum = true } label: { NewAlbumCard() }.buttonStyle(.plain)
         }
     }
 
@@ -476,8 +474,7 @@ struct CollectionsView: View {
 
     @ViewBuilder private var peopleRow: some View {
         if model.people.isEmpty {
-            EmptyCard(icon: "person.crop.circle", title: String(localized: "Noch keine Personen"),
-                      text: String(localized: "People appear here once this iPhone has recognised faces in your photos – mostly while it is charging."))
+            EmptyCard(icon: "person.crop.circle", title: String(localized: "Noch keine Personen"))
         } else { peopleList }
     }
 

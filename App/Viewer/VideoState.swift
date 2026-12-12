@@ -28,7 +28,7 @@ final class VideoState {
     /// Weder Wiedergabedatei noch Ausweichweg sind auf dem iPhone abspielbar → Hinweis statt schwarzem Bild
     private(set) var unplayable = false
     /// Ignore periodic time updates while seeking.
-    @ObservationIgnored private var scrubbing = false
+    private(set) var scrubbing = false
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var endObserver: NSObjectProtocol?
     /// play() kam, bevor der Player stand (lokale Kopie wird noch gesucht)
@@ -130,8 +130,14 @@ final class VideoState {
             }
         }
         if let e = endObserver { NotificationCenter.default.removeObserver(e) }
-        endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: p.currentItem, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.playing = false; PlaybackAudioSession.release() }
+        endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: p.currentItem, queue: .main) { [weak self, weak p] _ in
+            MainActor.assumeIsolated {
+                // Loop only a playing clip. Seeking to the end while paused must stay there.
+                guard let self, let p, self.player === p, self.playing else { return }
+                self.time = 0
+                self.startSeek(0, exact: true)
+                p.play()
+            }
         }
     }
 
@@ -317,32 +323,59 @@ struct VideoControls: View {
 
     var body: some View {
         let silent = video.muted || !video.hasAudio
+        let expanded = video.scrubbing
+        let inset: CGFloat = expanded ? 20 : Self.height
         HStack(spacing: 0) {
             Button { video.toggle() } label: {
                 Image(systemName: video.playing ? "pause.fill" : "play.fill")
-                    .frame(width: Self.height, height: Self.height).contentShape(.rect)
+                    .frame(width: inset, height: Self.height).contentShape(.rect)
             }
             .accessibilityLabel(video.playing ? String(localized: "Pause") : String(localized: "Wiedergabe"))
             .accessibilityValue(video.playing ? String(localized: "Wiedergabe") : String(localized: "Pause"))
             .accessibilityIdentifier("video.playback")
+            .opacity(expanded ? 0 : 1).allowsHitTesting(!expanded)
             PlaybackSlider(video: video)
                 .frame(maxWidth: .infinity, minHeight: Self.height)
             Button { video.muted.toggle() } label: {
                 Image(systemName: silent ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                    .frame(width: Self.height, height: Self.height).contentShape(.rect)
+                    .frame(width: inset, height: Self.height).contentShape(.rect)
             }
             .disabled(!video.hasAudio)
             .accessibilityLabel(silent ? String(localized: "Ton an") : String(localized: "Ton aus"))
             .accessibilityValue(silent ? String(localized: "Ton aus") : String(localized: "Ton an"))
             .accessibilityIdentifier("video.mute")
+            .opacity(expanded ? 0 : 1).allowsHitTesting(!expanded)
         }
         .font(.system(size: 18, weight: .semibold))
-        .foregroundStyle(.white)
         .buttonStyle(.plain)
         .frame(height: Self.height)
+        .padding(.top, expanded ? 22 : 0)
+        .overlay(alignment: .top) {
+            if expanded {
+                ScrubTimes(video: video)
+                    .padding(.horizontal, 20).padding(.top, 14)
+                    .allowsHitTesting(false)
+            }
+        }
+        .foregroundStyle(.white)
         .glassEffect(.regular, in: .capsule)
         .padding(.horizontal, 26)
         .disabled(video.player == nil)
+    }
+}
+
+private struct ScrubTimes: View {
+    let video: VideoState
+
+    var body: some View {
+        let elapsed = Int((video.time * 100).rounded())
+        let remaining = max(0, Int((video.duration - video.time).rounded()))
+        HStack {
+            Text(verbatim: String(format: "%02d:%02d.%02d", elapsed / 6000, elapsed / 100 % 60, elapsed % 100))
+            Spacer()
+            Text(verbatim: String(format: "%02d:%02d", remaining / 60, remaining % 60))
+        }
+        .font(.system(size: 13, weight: .semibold).monospacedDigit())
     }
 }
 
@@ -375,12 +408,16 @@ private struct PlaybackSlider: UIViewRepresentable {
     final class Track: UISlider {
         weak var video: VideoState?
         private var resume = false
+        private var touchTrack = CGRect.zero
 
         override func trackRect(forBounds bounds: CGRect) -> CGRect {
-            CGRect(x: 0, y: bounds.midY - 3.5, width: bounds.width, height: 7)
+            let height: CGFloat = video?.scrubbing == true ? 15 : 7
+            return CGRect(x: 0, y: bounds.midY - height / 2, width: bounds.width, height: height)
         }
 
         override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+            // Keep the time under a stationary finger unchanged as the track expands.
+            touchTrack = convert(bounds, to: nil)
             resume = video?.playing == true
             video?.beginScrub()
             move(to: touch)
@@ -393,7 +430,7 @@ private struct PlaybackSlider: UIViewRepresentable {
         }
 
         private func move(to touch: UITouch) {
-            let fraction = touch.location(in: self).x / max(bounds.width, 1)
+            let fraction = (touch.location(in: nil).x - touchTrack.minX) / max(touchTrack.width, 1)
             value = Float(effectiveUserInterfaceLayoutDirection == .rightToLeft ? 1 - fraction : fraction)
             video?.scrub(to: Double(value))
         }

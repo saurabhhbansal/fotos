@@ -222,6 +222,27 @@ struct CategoryListScreen: View {
     }
 }
 
+struct PrivateAlbumHeader: ViewModifier {
+    let title: String
+    var busy = false
+    @Environment(\.dismiss) private var dismiss
+
+    func body(content: Content) -> some View {
+        content
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.large)
+            .navigationBarBackButtonHidden()
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(String(localized: "Zurück"), systemImage: "chevron.left") { dismiss() }
+                        .labelStyle(.iconOnly)
+                        .disabled(busy)
+                        .accessibilityIdentifier("collection.close")
+                }
+            }
+    }
+}
+
 /// Face ID / Code vor „Ausgeblendet“ und „Zuletzt gelöscht“ – wie in Fotos:
 /// Sperrseite mit „Album anzeigen“, Face ID startet von selbst, der Code nur auf Knopfdruck.
 /// Einmal entsperrt bleiben beide Alben offen, bis die App in den Hintergrund geht.
@@ -229,6 +250,7 @@ struct LockGate<Content: View>: View {
     let title: String
     @ViewBuilder let content: () -> Content
     @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var phase
     @State private var hint: String?
     @State private var asking = false
 
@@ -237,12 +259,16 @@ struct LockGate<Content: View>: View {
         // „inaktiv“ – das ließ die Ansicht zwischen Sperre und Inhalt springen und die Abfrage abbrechen (GitHub #69)
         if app.privateUnlocked {
             content()
+                .privacySensitive()
+                .overlay {
+                    if phase != .active { Color.appBackground.ignoresSafeArea() }
+                }
         } else {
             VStack(spacing: 16) {
                 Image(systemName: "lock.fill").font(.system(size: 44)).foregroundStyle(.secondary)
                 Text(Self.prompt).font(.system(size: 22, weight: .bold)).multilineTextAlignment(.center)
                 Button(String(localized: "Album anzeigen")) { Task { await unlock() } }
-                    .font(.system(size: 17)).buttonStyle(.glass).disabled(asking)
+                    .font(.body).buttonStyle(.borderless).disabled(asking)
                     .accessibilityIdentifier("privateAlbum.unlock")
                 if let hint {
                     Text(hint).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -254,8 +280,7 @@ struct LockGate<Content: View>: View {
             .padding(.horizontal, 44)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.appBackground)
-            .overlay(alignment: .top) { ScreenHeader(title: title) }
-            .toolbar(.hidden, for: .navigationBar)
+            .modifier(PrivateAlbumHeader(title: title))
             .task {
                 #if DEBUG && targetEnvironment(simulator)
                 // The UI test taps View Album to simulate a successful authentication.

@@ -65,7 +65,10 @@ struct RootView: View {
                         }
                         LibraryScaleBar(compact: compactLibrary, selection: rootTab)
                     }
-                    .frame(maxWidth: 600)
+                    // Both layouts share a centerline 52 pt above the screen edge.
+                    .padding(.bottom, 21)
+                    .frame(maxWidth: 600, maxHeight: .infinity, alignment: .bottom)
+                    .ignoresSafeArea(.container, edges: .bottom)
                     .animation(reduceMotion ? nil : .snappy, value: optimize.showsCard)
                 }
             }
@@ -313,7 +316,7 @@ private struct LibraryScaleBar: View {
     @State private var hovering: Tab?
 
     private var height: CGFloat { compact ? 48 : 62 }
-    private let tabWidth: CGFloat = 94
+    private let tabWidth: CGFloat = 95
 
     var body: some View {
         GlassEffectContainer(spacing: 10) {
@@ -342,13 +345,13 @@ private struct LibraryScaleBar: View {
                 .glassEffect(.regular.interactive(), in: .capsule)
                 .glassEffectID("collections-scale", in: glass)
                 .glassEffectUnion(id: compact ? nil : "tabs", namespace: glass)
-                .padding(.leading, compact ? 12 : 0)
+                .padding(.leading, compact ? 14 : 0)
 
-                Spacer(minLength: 12).frame(maxWidth: compact ? 12 : .infinity)
+                Spacer(minLength: 14).frame(maxWidth: compact ? 14 : .infinity)
 
                 Button { selection = .search } label: {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: compact ? 20 : 23, weight: .medium))
+                        .font(.system(size: 23, weight: .medium))
                         .frame(width: height, height: height)
                         .contentShape(.circle)
                 }
@@ -358,7 +361,7 @@ private struct LibraryScaleBar: View {
                 .glassEffectID("search", in: glass)
             }
             .buttonStyle(.plain)
-            .padding(.horizontal, compact ? 26 : 20)
+            .padding(.horizontal, compact ? 28 : 21)
             .frame(height: 62)
         }
         .animation(reduceMotion ? nil : .smooth(duration: compact ? 0.24 : 0.18), value: compact)
@@ -429,12 +432,12 @@ private struct LibraryScaleBar: View {
                     else { app.scale = scale }
                 } label: {
                     Text(L(scale.rawValue))
-                        .font(.body.weight(.medium))
+                        .font(.callout)
                         .lineLimit(1).minimumScaleFactor(0.7)
                         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 44)
                         .background {
                             if (slidingScale ?? app.scale) == scale {
-                                selectionLens("scale")
+                                selectionLens("scale").padding(.horizontal, 4).padding(.vertical, 2)
                             }
                         }
                         .contentShape(.rect)
@@ -448,7 +451,6 @@ private struct LibraryScaleBar: View {
         .simultaneousGesture(DragGesture(minimumDistance: 10)
             .updating($slidingScale) { drag, target, _ in target = scale(at: drag.location.x) }
             .onEnded { drag in app.scale = scale(at: drag.location.x) })
-        .padding(.horizontal, 3)
         .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: slidingScale ?? app.scale)
     }
 
