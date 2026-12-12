@@ -106,6 +106,27 @@ func peopleChecks(model: String?, faces dir: String?) throws {
           && store.face("candidate#0")?.person == duplicate.target && store.face("candidate#0")?.manual == false)
     store.reset()
 
+    // A local assignment or rejection can exist before the face has an embedding.
+    let local = store.createPerson("Local"), remote = store.createPerson("Remote")
+    var pending = face
+    pending.embedding = nil
+    func adopt(_ asset: String) -> Bool {
+        store.adopt(asset: asset, [FaceRecord(id: "\(asset)#0", asset: asset, face: face, person: remote.id)])
+    }
+    store.put(asset: "manual", [pending])
+    store.assign("manual#0", to: local.id)
+    check("import preserves a local confirmation without a vector",
+          !adopt("manual") && store.face("manual#0")?.person == local.id)
+    store.put(asset: "rejected", [pending])
+    store.assign("rejected#0", to: remote.id)
+    store.reject(asset: "rejected", person: remote.id)
+    check("import preserves a local rejection without a vector",
+          !adopt("rejected") && store.face("rejected#0")?.rejected.contains(remote.id) == true)
+    store.put(asset: "missing", [pending])
+    check("import still fills missing vectors once",
+          adopt("missing") && store.face("missing#0")?.face.embedding == vector && !adopt("missing"))
+    store.reset()
+
     // 2. The face model on real photos
     guard let model, let dir else { print("SKIP face model (no model given)"); return }
     let compiled = try MLModel.compileModel(at: URL(fileURLWithPath: model))

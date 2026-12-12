@@ -142,8 +142,6 @@ struct LibraryHeader: View {
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
     @State private var confirmSignOut = false
-    @Namespace private var headerGlass
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Wie Apple („2 Objekte synchronisieren …“): Backup bzw. fehlende Verbindung statt Datum.
     private var status: String? {
@@ -167,44 +165,19 @@ struct LibraryHeader: View {
             .foregroundStyle(.primary)
             .shadow(color: Color.appBackground.opacity(0.35), radius: 6)
             Spacer()
-            GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 12) {
-                    HStack(spacing: 0) {
-                        Menu { libraryMenu } label: {
-                            Image(systemName: "line.3.horizontal.decrease")
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(app.libraryCustomized ? Color.blue : Color.primary)
-                                .frame(width: 46, height: 46).contentShape(.rect)
-                        }
-                        .accessibilityLabel(String(localized: "Sortieren und Zoomen"))
-                        if app.selecting { SelectionMenuButton().transition(.blurReplace) }
+            HStack(spacing: 12) {
+                HStack(spacing: 0) {
+                    Menu { libraryMenu } label: {
+                        Image(systemName: "line.3.horizontal.decrease")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(app.libraryCustomized ? Color.blue : Color.primary)
+                            .frame(width: 46, height: 46).contentShape(.rect)
                     }
-                    .glassEffect(.regular.interactive(), in: .capsule)
-                    .glassEffectID("filters", in: headerGlass)
-
-                    if app.selecting {
-                        Button(role: .close) {
-                            withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { app.endSelection() }
-                        }
-                            .buttonStyle(.glass)
-                            .buttonBorderShape(.circle)
-                            .controlSize(.large)
-                            .accessibilityIdentifier("library.cancel")
-                            .glassEffectID("selection", in: headerGlass)
-                            .glassEffectTransition(.matchedGeometry)
-                    } else {
-                        Button(String(localized: "Auswählen")) {
-                            withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { app.selecting = true }
-                        }
-                            .font(.body.weight(.semibold))
-                            .lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                            .buttonStyle(.glass)
-                            .controlSize(.large)
-                            .accessibilityIdentifier("library.select")
-                            .glassEffectID("selection", in: headerGlass)
-                            .glassEffectTransition(.matchedGeometry)
-                    }
+                    .accessibilityLabel(String(localized: "Sortieren und Zoomen"))
+                    if app.selecting { SelectionMenuButton().transition(.blurReplace) }
                 }
+                .glassEffect(.regular.interactive(), in: .capsule)
+                SelectionToggle()
             }
             .layoutPriority(1)
         }

@@ -105,19 +105,25 @@ final class FaceStore: @unchecked Sendable {
         exec("COMMIT")
     }
 
-    /// Faces taken over from another device's analysis (same file content).
-    func replace(asset: String, _ records: [FaceRecord]) {
-        let old = faces(of: asset)
-        lock.withLock {
+    /// Only fill missing analysis. A local correction is authoritative even before the
+    /// face model loads. Check and replace together so an intervening edit wins.
+    func adopt(asset: String, _ records: [FaceRecord]) -> Bool {
+        guard !records.isEmpty else { return false }
+        let accepted = lock.withLock {
+            let old = (byAsset[asset] ?? []).compactMap { faces[$0] }
+            guard old.allSatisfy({ $0.face.embedding == nil && !$0.manual && $0.rejected.isEmpty }) else { return false }
             for o in old { faces[o.id] = nil }
             byAsset[asset] = records.map(\.id)
             for r in records { faces[r.id] = r }
             byPerson = nil; revision += 1
+            return true
         }
+        guard accepted else { return false }
         exec("BEGIN")
         delete("DELETE FROM face WHERE asset = ?", asset)
         for r in records { write(face: r) }
         exec("COMMIT")
+        return true
     }
 
     /// Analyzed before the face model was there: the faces need their identity vectors. (Faces the model already

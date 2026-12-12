@@ -229,20 +229,13 @@ struct AlbumScreen: View {
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
                 .disabled(app.selected.isEmpty)
-                Button(String(localized: "Fertig")) { withAnimation(.snappy) { app.endSelection() } }
-                    .font(.system(size: 17, weight: .semibold)).lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                    .buttonStyle(.glass).controlSize(.large)
             } else {
                 Menu { albumMenu } label: {
                     Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold)).frame(width: 46, height: 46).contentShape(.rect)
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
-                if !list.isEmpty {
-                    Button(String(localized: "Auswählen")) { withAnimation(.snappy) { app.selecting = true } }
-                        .font(.system(size: 17, weight: .semibold)).lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                        .buttonStyle(.glass).controlSize(.large)
-                }
             }
+            if app.selecting || !list.isEmpty { SelectionToggle() }
         }
         .foregroundStyle(.primary)
         .buttonStyle(.plain)

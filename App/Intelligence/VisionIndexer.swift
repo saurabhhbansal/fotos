@@ -403,7 +403,8 @@ enum VisionSync {
             await PhotoIndex.shared.settled()
             var bySHA: [String: [String]] = [:]
             for it in PhotoIndex.shared.items.values { if let s = VisionIndexer.sha(it) { bySHA[s, default: []].append(it.asset.id) } }
-            let n = await Task.detached(priority: .utility) { adopt(file, bySHA: bySHA) }.value
+            let library = VisionIndexer.library()
+            let n = await Task.detached(priority: .utility) { adopt(file, bySHA: bySHA, library: library) }.value
             UserDefaults.standard.set(Date(), forKey: "analysis.imported")
             Log.note("analysis import: \(n) adopted of \(file.items.count)")
             if n > 0 { VisionIndexer.shared.refreshCounts() }
@@ -415,7 +416,7 @@ enum VisionSync {
     nonisolated static func decode(_ packed: Data) throws -> File { try AnalysisFile.decode(packed) }
 
     /// Takes over analysis, faces and people for the items this iPhone has (matched by content hash).
-    nonisolated static func adopt(_ file: File, bySHA: [String: [String]]) -> Int {
+    nonisolated static func adopt(_ file: File, bySHA: [String: [String]], library: Set<String>) -> Int {
         var take: [(id: String, sha: String, analysis: ContentAnalysis)] = []
         for (sha, a) in file.items where a.version >= VisionAnalyzer.version {
             for id in bySHA[sha] ?? [] { take.append((id, sha, a)) }
@@ -434,17 +435,16 @@ enum VisionSync {
         }
         var adopted = 0
         for (sha, list) in remoteFaces {
-            for id in bySHA[sha] ?? [] where faces.faces(of: id).allSatisfy({ $0.face.embedding == nil }) {
+            for id in bySHA[sha] ?? [] {
                 let records = list.enumerated().map { i, f in
                     FaceRecord(id: "\(id)#\(i)", asset: id,
                                face: DetectedFace(x: f.x, y: f.y, w: f.w, h: f.h, quality: f.q, embedding: f.e.flatMap(unpack)),
                                person: f.p, manual: f.m ?? false, rejected: f.r ?? [])
                 }
-                faces.replace(asset: id, records)
-                adopted += 1
+                if faces.adopt(asset: id, records) { adopted += 1 }
             }
         }
-        if adopted > 0 { PeopleClusterer.run() }
+        if adopted > 0 { PeopleClusterer.run(library: library) }
         var vectors = 0
         for (sha, b64) in file.clip ?? [:] {
             guard let d = Data(base64Encoded: b64) else { continue }
