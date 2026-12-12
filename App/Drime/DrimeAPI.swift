@@ -391,21 +391,6 @@ final class DrimeAPI: @unchecked Sendable {
         return (Self.base.appendingPathComponent("file-entries/download/\(entryHash)"), ["Authorization": "Bearer \(t)"])
     }
 
-    /// AVURLAsset address and options for streaming a video. AVFoundation cannot open the Drime download
-    /// address itself (live check: "format not recognized"); it plays the signed storage address Drime
-    /// redirects to. Resolve the redirect here and stream that address without our Authorization header.
-    func streamOptions(_ entryHash: String) async -> (URL, [String: Any])? {
-        guard let (url, headers) = streamURL(entryHash) else { return nil }
-        var r = URLRequest(url: url)
-        for (k, v) in headers { r.setValue(v, forHTTPHeaderField: k) }
-        r.setValue("bytes=0-0", forHTTPHeaderField: "Range")
-        guard let (_, resp) = try? await session.data(for: r), let h = resp as? HTTPURLResponse,
-              (200..<300).contains(h.statusCode), let final = h.url else {
-            return (url, ["AVURLAssetHTTPHeaderFieldsKey": headers])
-        }
-        return (final, final.host == url.host ? ["AVURLAssetHTTPHeaderFieldsKey": headers] : [:])
-    }
-
     func download(_ entryHash: String, to file: URL, progress: (@Sendable (Double) -> Void)? = nil) async throws {
         let r = try downloadRequest(entryHash)
         #if canImport(Darwin)
@@ -601,6 +586,28 @@ private final class DownloadProgress: NSObject, URLSessionTaskDelegate, @uncheck
     func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
         observation = task.progress.observe(\.fractionCompleted) { [report] progress, _ in
             if progress.totalUnitCount > 0 { report(progress.fractionCompleted) }
+        }
+    }
+}
+#endif
+
+#if canImport(AVFoundation)
+import AVFoundation
+
+extension DrimeAPI {
+    /// Drime serves downloads as application/octet-stream from an address without an extension, which
+    /// AVFoundation cannot identify (live check: "format not recognized"). Name the container from the file name.
+    func streamAsset(_ entryHash: String, filename: String?) -> AVURLAsset? {
+        guard let (url, headers) = streamURL(entryHash) else { return nil }
+        return AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers,
+                                              AVURLAssetOverrideMIMETypeKey: Self.videoMIME(filename)])
+    }
+
+    static func videoMIME(_ filename: String?) -> String {
+        switch ((filename ?? "") as NSString).pathExtension.lowercased() {
+        case "mp4", "m4v": "video/mp4"
+        case "3gp": "video/3gpp"
+        default: "video/quicktime"
         }
     }
 }

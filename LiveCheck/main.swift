@@ -155,27 +155,14 @@ do {
             print("INFO stream range: status \(h?.statusCode ?? 0), bytes \(pd.count), accept-ranges \(h?.value(forHTTPHeaderField: "Accept-Ranges") ?? "none"), "
                   + "type \(h?.value(forHTTPHeaderField: "Content-Type") ?? "none"), redirected \(h?.url?.host != url.host)")
             check("stream honours byte ranges", h?.statusCode == 206 && pd.count == 2)
-            let bare = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
-            print("INFO stream as before (Drime address with header) playable: \((try? await bare.load(.isPlayable)) ?? false)")
-            guard let (resolved, options) = await api.streamOptions(ce.hash) else { throw DrimeError.invalidResponse }
-            print("INFO stream resolved to storage: \(resolved.host != url.host), sends Drime header: \(options["AVURLAssetHTTPHeaderFieldsKey"] != nil)")
             func why(_ e: Error?) -> String {
                 guard let ns = e as NSError? else { return "none" }
                 let u = ns.userInfo[NSUnderlyingErrorKey] as? NSError
                 return "\(ns.domain) \(ns.code)" + (u.map { ", under \($0.domain) \($0.code)" } ?? "")
             }
-            func tracks(_ name: String, _ u: URL, _ o: [String: Any]) async {
-                do { let t = try await AVURLAsset(url: u, options: o).load(.tracks); print("INFO \(name): tracks \(t.count)") }
-                catch { print("INFO \(name): \(why(error))") }
-            }
-            await tracks("drime+header", url, ["AVURLAssetHTTPHeaderFieldsKey": headers])
-            await tracks("drime+header+mp4", url, ["AVURLAssetHTTPHeaderFieldsKey": headers, AVURLAssetOverrideMIMETypeKey: "video/mp4"])
-            await tracks("drime+header+mov", url, ["AVURLAssetHTTPHeaderFieldsKey": headers, AVURLAssetOverrideMIMETypeKey: "video/quicktime"])
-            await tracks("storage", resolved, [:])
-            await tracks("storage+mp4", resolved, [AVURLAssetOverrideMIMETypeKey: "video/mp4"])
-            await tracks("storage+mov", resolved, [AVURLAssetOverrideMIMETypeKey: "video/quicktime"])
-            print("INFO storage address has an extension: \(!resolved.pathExtension.isEmpty)")
-            let av = AVURLAsset(url: resolved, options: options)
+            let bare = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+            print("INFO stream without a named container playable: \((try? await bare.load(.isPlayable)) ?? false)")
+            guard let av = api.streamAsset(ce.hash, filename: "IMG_0003.MP4") else { throw DrimeError.invalidResponse }
             let playable = (try? await av.load(.isPlayable)) ?? false
             let seconds = (try? await av.load(.duration).seconds) ?? 0
             check("streamed video is playable", playable, String(format: "%.1f s", seconds))
