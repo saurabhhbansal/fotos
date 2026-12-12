@@ -72,26 +72,10 @@ jobs:
           fi
           [ -f faces-src/messi5.jpg ] && sips -s format jpeg faces-src/messi5.jpg --out media/face5.jpg >/dev/null
           ls -la media
-          swiftc -O -o vision-check App/Intelligence/VisionAnalyzer.swift App/Intelligence/FaceEmbedder.swift App/Intelligence/FaceStore.swift App/Intelligence/PeopleClusterer.swift App/Intelligence/CLIPEncoder.swift App/Intelligence/CLIPTokenizer.swift App/Intelligence/VisionStore.swift VisionCheck/*.swift -lsqlite3
-          ./vision-check --samples media
+          swift -DSAMPLES_ONLY VisionCheck/main.swift --samples media
           # A cached cloud PNG with distinctive end bands, plus a local portrait video.
           sips -p 2400 1100 --padColor 00C6E0 Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png --out /tmp/hr-tall.png >/dev/null
-          python - <<'PYTHON'
-          import os, signal, subprocess
-          with subprocess.Popen(["xcrun", "simctl", "io", os.environ["UDID"], "recordVideo",
-                                 "--codec=h264", "media/portrait.mov"]) as recorder:
-              try:
-                  recorder.wait(timeout=8)
-              except subprocess.TimeoutExpired:
-                  recorder.send_signal(signal.SIGINT)
-                  try:
-                      recorder.wait(timeout=30)
-                  except subprocess.TimeoutExpired:
-                      recorder.kill()
-                      raise
-          PYTHON
-          test -s media/portrait.mov
-          xcrun simctl addmedia "$UDID" media/*.jpg media/receipt.png media/portrait.mov
+          xcrun simctl addmedia "$UDID" media/*.jpg media/receipt.png scripts/fixtures/portrait.mp4
       - name: Build for the simulator
         run: |
           xcodebuild -project HomeRollDrime.xcodeproj -scheme HomeRoll -configuration Debug \

@@ -9,7 +9,7 @@ gh run watch RUN_ID --exit-status
 gh run download RUN_ID --dir /tmp/photostest-RUN_ID
 ```
 
-Use seeded media only. The simulator generates a short portrait recording and a tall PNG. It places the PNG in the Drime originals cache without importing it into Photos. The simulated cloud item exists only in a debug simulator process launched for that test. No Drime account is used. CI keeps screenshots and the summary for 14 days. On failure, inspect the first failing assertion and the preceding screenshot before retrying.
+Use seeded media only. The simulator imports a synthetic 15-second portrait clip with a clock and colored end bands and generates a tall PNG. It places the PNG in the Drime originals cache without importing it into Photos. The simulated cloud item exists only in a debug simulator process launched for that test. No Drime account is used. CI keeps screenshots and the summary for 14 days. On failure, inspect the first failing assertion and the preceding screenshot before retrying.
 
 ## Checks for every iteration
 
