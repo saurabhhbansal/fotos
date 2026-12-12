@@ -84,10 +84,31 @@ jobs:
       - name: Walk through the app
         run: |
           rm -rf /tmp/hr-shots /tmp/hr-analysis.json /tmp/hr-share
+          # Record only the transition on the seeded library. The clip is optional evidence.
+          rm -f /tmp/hr-walkthrough-finished
+          (
+            until [ -f /tmp/hr-shots/1-setup.png ]; do
+              [ ! -f /tmp/hr-walkthrough-finished ] || exit 0
+              sleep 1
+            done
+            xcrun simctl io "$UDID" recordVideo --codec=h264 --force /tmp/hr-shots/selection.mp4 &
+            recording=$!
+            for second in {1..45}; do
+              [ ! -f /tmp/hr-shots/2b-cancel.png ] && [ ! -f /tmp/hr-walkthrough-finished ] || break
+              sleep 1
+            done
+            kill -INT "$recording" 2>/dev/null || true
+            for second in {1..8}; do kill -0 "$recording" 2>/dev/null || break; sleep 1; done
+            kill -TERM "$recording" 2>/dev/null || true
+            wait "$recording" || true
+          ) &
+          clip=$!
           result=0
           xcodebuild -project HomeRollDrime.xcodeproj -scheme HomeRoll -configuration Debug \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO \
             -only-testing:HomeRollUITests test-without-building >simulator.log 2>&1 || result=$?
+          touch /tmp/hr-walkthrough-finished
+          wait "$clip" || echo "::warning::Selection clip unavailable"
           grep -E "error:|Test Case|failed|passed|\*\* TEST" simulator.log | tail -80 || true
           xcrun simctl spawn "$UDID" log show --last 15m --style compact --predicate 'subsystem == "org.homeroll.drime"' > app.log || true
           echo "=====analysis and people log"; grep -E "analysis|people|face" app.log | tail -40 || true

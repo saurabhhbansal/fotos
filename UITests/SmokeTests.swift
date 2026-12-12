@@ -316,5 +316,35 @@ final class SmokeTests: XCTestCase {
         try checkBands("13a-fullscreen", full: true)
         try checkBands("13b-restored")
         try checkBands("12-portrait-video", video: true)
+
+        // The simulated Drime file is the only item in this viewer. Hide it through the
+        // actual menu, restart, and find it through the protected album, never a deep link.
+        launchViewer("cloud")
+        let more = app.buttons["viewer.more"]
+        guard tapFirst([more], timeout: 12),
+              tapFirst([app.buttons["Hide"], app.buttons["Ausblenden"]]),
+              tapFirst([app.buttons["Hide Photo"], app.buttons["Foto ausblenden"]]) else {
+            XCTFail("Expected the Hide action for the synthetic Drime photo")
+            return
+        }
+        XCTAssertTrue(more.waitForNonExistence(timeout: 12))
+        XCTAssertTrue(select.waitForExistence(timeout: 10))
+        launchViewer("cloud")
+        XCTAssertTrue(tapFirst([collectionTab, tabs["Sammlungen"]], timeout: 12))
+        XCTAssertTrue(tapFirst([app.buttons["pin.hidden"]], timeout: 10))
+        sleep(2)
+        shot("16-hidden-after-relaunch")
+        if app.buttons["privateAlbum.unlock"].exists {
+            note("Device authentication required for the hide/unhide walkthrough")
+            return
+        }
+        let fixture = app.images["fixture.cloudPhoto"]
+        guard tapFirst([fixture], timeout: 8), tapFirst([more], timeout: 8),
+              tapFirst([app.buttons["Unhide"], app.buttons["Einblenden"]]) else {
+            XCTFail("Expected the same Drime photo and its Unhide action")
+            return
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["hidden.status"].waitForExistence(timeout: 10))
+        shot("16a-unhidden")
     }
 }

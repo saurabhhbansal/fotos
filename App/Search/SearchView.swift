@@ -412,12 +412,10 @@ struct SearchView: View {
                 Text(String(localized: "Suchen")).font(.system(size: 34, weight: .bold))
                 Spacer()
                 if tab == 0 && !photos.isEmpty {
-                    Button(selecting ? String(localized: "Fertig") : String(localized: "Auswählen")) {
-                        withAnimation(.snappy) { selecting.toggle(); selected = [] }
-                    }
-                    .font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary)
-                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                    .buttonStyle(.glass).controlSize(.large)
+                    SelectionToggle(localSelection: Binding(
+                        get: { selecting },
+                        set: { selecting = $0; selected = []; focused = false }
+                    ))
                 }
             }
             .padding(.horizontal, 20).padding(.top, 20)
@@ -503,6 +501,7 @@ struct SearchView: View {
                 Text(SelectionText.make(chosen, count: selected.count))
                     .font(.system(size: 17, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity).frame(minHeight: 54)
             }
+            .glassEffect(.regular.interactive(), in: .capsule)
             .disabled(selected.isEmpty)
             Button { confirmDelete = true } label: { Image(systemName: "trash").frame(width: 30, height: 30) }
                 .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
@@ -514,7 +513,7 @@ struct SearchView: View {
         .padding(.horizontal, 20).padding(.bottom, 6)
         .confirmationDialog("", isPresented: $confirmDelete) {
             Button(String(localized: "\(AssetActions.noun(chosen)) löschen"), role: .destructive) {
-                AssetActions.delete(Array(selected), app: app, timeline: timeline); endSelection()
+                AssetActions.delete(Array(selected), app: app, timeline: timeline, done: endSelection)
             }
         } message: { Text(String(localized: "iPhone copies move to Recently Deleted in Apple Photos. Drime copies move to Drime Trash.")) }
     }

@@ -19,10 +19,10 @@ struct HiddenAlbum: View {
                     } else {
                         ContentUnavailableView {
                             Label(String(localized: "No hidden photos available here"), systemImage: "eye.slash")
-                                .accessibilityIdentifier("hidden.status")
                         } description: {
                             Text(String(localized: "iOS can limit access to hidden photos. In Apple Photos, open Collections → Utilities → Hidden and unlock the album to see all hidden items on this iPhone."))
                         }
+                        .accessibilityIdentifier("hidden.status")
                     }
                 }
                 .overlay(alignment: .top) { ScreenHeader(title: Category.hidden.title) }

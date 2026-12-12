@@ -475,7 +475,8 @@ struct ViewerView: View {
                 Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(.white).frame(width: 32, height: 32).contentShape(.rect)
             }
-            .buttonStyle(.glass).buttonBorderShape(.circle)   // the system glass button
+            .buttonStyle(.glass).buttonBorderShape(.circle)
+            .accessibilityIdentifier("viewer.more")
             }
         }
         .padding(.horizontal, 16)

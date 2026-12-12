@@ -1,5 +1,45 @@
 import SwiftUI
 
+/// Keep the same glass identity while iOS changes the Select capsule into a Close button.
+struct SelectionToggle: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var glass
+    var localSelection: Binding<Bool>? = nil
+
+    private var selecting: Bool { localSelection?.wrappedValue ?? app.selecting }
+    private func toggle() {
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) {
+            if let localSelection { localSelection.wrappedValue.toggle() }
+            else if app.selecting { app.endSelection() }
+            else { app.selecting = true }
+        }
+    }
+
+    var body: some View {
+        GlassEffectContainer {
+            if selecting {
+                Button(role: .close, action: toggle)
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
+                    .controlSize(.large)
+                    .accessibilityIdentifier("library.cancel")
+                    .glassEffectID("selection", in: glass)
+                    .glassEffectTransition(.matchedGeometry)
+            } else {
+                Button(String(localized: "Auswählen"), action: toggle)
+                    .font(.body.weight(.semibold))
+                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                    .buttonStyle(.glass)
+                    .controlSize(.large)
+                    .accessibilityIdentifier("library.select")
+                    .glassEffectID("selection", in: glass)
+                    .glassEffectTransition(.matchedGeometry)
+            }
+        }
+    }
+}
+
 /// Untere Leiste im Auswahlmodus: Teilen · „N Fotos ausgewählt“ · Löschen (wie Fotos in iOS 26).
 /// Weitere Aktionen stecken im „…“-Menü oben (`SelectionMenuButton`).
 struct SelectionBar: View {
@@ -21,9 +61,10 @@ struct SelectionBar: View {
             Text(SelectionText.make(app.selected, timeline))
                 .font(.system(size: 17, weight: .semibold))
                 .lineLimit(1).minimumScaleFactor(0.7)
+                .padding(.horizontal, 14).frame(minHeight: 46)
+                .glassEffect(.regular, in: .capsule)
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("library.selectionCount")
-                .shadow(color: Color.appBackground.opacity(0.5), radius: 6)
             Button { confirmDelete = true } label: {
                 Image(systemName: "trash").frame(width: 32, height: 32).contentShape(.rect)
             }

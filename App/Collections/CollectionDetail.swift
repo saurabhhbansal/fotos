@@ -177,18 +177,12 @@ struct AssetGridScreen: View {
             }
             .glassEffect(.regular.interactive(), in: .circle)
             .disabled(app.selected.isEmpty)
-            Button(String(localized: "Fertig")) { withAnimation(.snappy) { app.endSelection() } }
-                .font(.system(size: 17, weight: .semibold)).lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                .buttonStyle(.glass).controlSize(.large)
         } else {
             sortMenu
             if let menu { menu }
-            // „Zuletzt gelöscht“ hat sein eigenes Raster ohne Auswahl
-            if !list.isEmpty, !list.contains(where: { $0.trashedAt != nil }) {
-                Button(String(localized: "Auswählen")) { withAnimation(.snappy) { app.selecting = true } }
-                    .font(.system(size: 17, weight: .semibold)).lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                    .buttonStyle(.glass).controlSize(.large)
-            }
+        }
+        if app.selecting || (!list.isEmpty && !list.contains(where: { $0.trashedAt != nil })) {
+            SelectionToggle()
         }
     }
 

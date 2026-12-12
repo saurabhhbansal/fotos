@@ -9,7 +9,7 @@ gh run watch RUN_ID --exit-status
 gh run download RUN_ID --dir /tmp/photostest-RUN_ID
 ```
 
-Use seeded media only. The simulator imports a synthetic 15-second portrait clip with a clock and colored end bands and generates a tall PNG. It places the PNG in the Drime originals cache without importing it into Photos. The simulated cloud item exists only in a debug simulator process launched for that test. No Drime account is used. CI keeps screenshots and the summary for 14 days. On failure, inspect the first failing assertion and the preceding screenshot before retrying.
+Use seeded media only. The simulator imports a synthetic 15-second portrait clip with a clock and colored end bands and generates a tall PNG. It places the PNG in the Drime originals cache without importing it into Photos. The simulated cloud item exists only in a debug simulator process launched for that test. No Drime account is used. CI keeps screenshots, a brief selection recording and the summary for 14 days. Review `selection.mp4` for the glass button transition and any overlap with the tabs. On failure, inspect the first failing assertion and the preceding screenshot before retrying.
 
 ## Checks for every iteration
 
@@ -24,6 +24,7 @@ Use seeded media only. The simulator imports a synthetic 15-second portrait clip
 | Tall Drime photo | Tap twice and check controls hide and return. Measure the two colored ends in all three screenshots. Exercise 160 layout cases using the production geometry. | 13–13b. Both colored ends should be visible, fit should expand on tap and restore without cropping. |
 | Drime editing | Render the simulated cloud image, apply Auto and return to the viewer after saving. | 14–14a. Check orientation and the save-as-copy notice. |
 | File sharing | Open Share and compare the staged PNG with the original byte for byte. No recipient is selected. Unit checks cover concurrent transfer fractions, duplicate completions, cancellation and late updates. | 15. Check the system activity sheet shows a file. |
+| Hidden state | Hide the simulated Drime photo, relaunch and open Hidden. On an unlocked simulator, open the photo and unhide it. | 16–16a. Check the photo survives relaunch inside Hidden and disappears from that album after unhiding. |
 
 The [live Drime check](../.github/workflows/drime-live.yml) separately verifies transfer progress and a round trip through Trash. Only the synthetic upload made by that run may be restored. Confirm the same ID returns to the temporary folder, the bytes match, the active video was excluded from Trash and the test folder was moved to Trash.
 

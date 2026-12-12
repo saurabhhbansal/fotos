@@ -72,6 +72,9 @@ struct PinCard: View {
             .accessibilityIdentifier("pin.\(item.key)")
             .buttonStyle(.plain)
             .task(id: item) { cover = await coverID() }
+            .onChange(of: PhotoIndex.shared.version) {
+                if let id = cover, PhotoIndex.shared.item(id)?.asset.isHidden != false { cover = nil }
+            }
     }
 
     private var route: CollectionRoute {

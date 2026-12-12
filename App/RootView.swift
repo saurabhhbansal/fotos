@@ -97,7 +97,7 @@ struct RootView: View {
                 await index.settled()
                 let item = sample == "cloud" ? index.item(PhotoIndex.cloudID(-1))
                     : index.items.values.first { $0.asset.isVideo && $0.asset.ratio < 0.6 }
-                if let item { app.open([item.asset], at: 0) }
+                if let item, !item.asset.isHidden { app.open([item.asset], at: 0) }
             }
             #endif
             #if DEBUG

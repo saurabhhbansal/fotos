@@ -2,7 +2,7 @@
 
 **Your iPhone photo library with Drime as its cloud – the way iCloud Photos works, with the look and feel of Apple's Photos app.**
 
-This is a fork of [HomeRoll](https://github.com/silentprovider423/HomeRoll) (an Apple-Photos-style client for Immich). It keeps HomeRoll’s the pinch-to-zoom grid, the photo flying out of its tile, the viewer, the editor, memories, search, the fast scrubber. Underneath, the Immich server is replaced by the iPhone's own Photos library plus [Drime](https://drime.cloud). On the home screen the app is called **Photos**.
+This is a fork of [HomeRoll](https://github.com/silentprovider423/HomeRoll) (an Apple-Photos-style client for Immich). It keeps HomeRoll’s pinch-to-zoom grid, photo transitions, viewer, editor, memories, search and fast scrubber. Underneath, the Immich server is replaced by the iPhone's own Photos library plus [Drime](https://drime.cloud). On the home screen the app is called **Photos**.
 
 <p align="center">
   <img src="docs/screenshots/1-library.png" width="160" alt="Library">
