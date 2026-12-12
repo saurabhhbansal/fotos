@@ -15,13 +15,14 @@ struct HiddenAlbum: View {
                 ZStack {
                     Color.appBackground.ignoresSafeArea()
                     if assets == nil {
-                        LoadingBar()
+                        LoadingIndicator()
                     } else {
                         ContentUnavailableView {
                             Label(String(localized: "No hidden photos available here"), systemImage: "eye.slash")
                         } description: {
                             Text(String(localized: "iOS can limit access to hidden photos. In Apple Photos, open Collections → Utilities → Hidden and unlock the album to see all hidden items on this iPhone."))
                         }
+                        .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("hidden.status")
                     }
                 }
@@ -73,7 +74,7 @@ struct RecentlyDeletedAlbum: View {
                         Divider()
                     }
                 } else {
-                    LoadingBar().frame(maxWidth: .infinity)
+                    LoadingIndicator().frame(maxWidth: .infinity)
                 }
             }
             .padding(.horizontal, 20).padding(.top, 84).padding(.bottom, 120)
@@ -105,7 +106,7 @@ struct RecentlyDeletedAlbum: View {
             }
             Spacer()
             if restoring == entry.id {
-                LoadingBar().frame(width: 64)
+                LoadingIndicator(diameter: 22)
             } else {
                 Button(String(localized: "Restore")) { pending = entry }
                     .buttonStyle(.glass).disabled(restoring != nil || loading)

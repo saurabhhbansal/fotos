@@ -550,7 +550,7 @@ struct ViewerView: View {
     private func localBar(_ a: Asset) -> some View {
         HStack(spacing: 8) {
             if case .uploading(let p) = LocalPending.shared.badges[a.id] {
-                LoadingBar(value: Double(p)).frame(width: 70).tint(.white)
+                LoadingIndicator(value: p, diameter: 22)
                 Text(String(localized: "Wird gesichert …"))
             } else if LocalPending.shared.badges[a.id] == .processing {
                 Image(systemName: "checkmark.icloud")
@@ -946,7 +946,7 @@ private struct ZoomableImage: View {
                     LiveEffectPlayer(videoID: v, bounce: live == .bounce).id("\(v)\(live.rawValue)")
                 case .longExposure:
                     if let exposure { Image(uiImage: exposure).resizable().scaledToFit() }
-                    else { LoadingBar().tint(.white) }
+                    else { LoadingIndicator().tint(.white) }
                 case .live:
                     if playLive { LoopingVideo(id: v) }
                     else if let f = vitality {

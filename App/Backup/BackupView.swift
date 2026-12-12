@@ -20,7 +20,7 @@ struct BackupView: View {
                     }
                     .padding(.vertical, 4)
                     if engine.running, engine.total > 0 {
-                        LoadingBar(value: Double(engine.finished), total: Double(engine.total))
+                        LoadingIndicator(value: Double(engine.finished), total: Double(engine.total))
                         if !engine.current.isEmpty { Text(engine.current).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
                     }
                     if engine.paused, let until = engine.pausedUntil {
@@ -120,7 +120,7 @@ private struct OfflineSection: View {
                 Text("2 GB").tag(2); Text("10 GB").tag(10); Text("30 GB").tag(30); Text(String(localized: "Alle")).tag(0)
             }
             if sync.running {
-                LoadingBar(label: String(localized: "\(sync.note) werden geladen …"))
+                LoadingIndicator(label: String(localized: "\(sync.note) werden geladen …"))
             } else if !sync.note.isEmpty {
                 Text(sync.note).foregroundStyle(.orange)
             }
@@ -157,7 +157,7 @@ private struct AnalysisSection: View {
                 LabeledContent(String(localized: "Analysed")) {
                     HStack(spacing: 6) {
                         if indexer.running {
-                            LoadingBar(value: Double(indexer.analyzed), total: Double(indexer.total)).frame(width: 54)
+                            LoadingIndicator(value: Double(indexer.analyzed), total: Double(indexer.total), diameter: 22)
                         }
                         Text(String(localized: "\(indexer.analyzed.formatted()) of \(indexer.total.formatted())")).monospacedDigit()
                     }
@@ -177,7 +177,7 @@ private struct AnalysisSection: View {
                 if let p = indexer.faceProgress {
                     LabeledContent(String(localized: "Recognising Faces")) {
                         HStack(spacing: 6) {
-                            LoadingBar(value: Double(p.done), total: Double(p.total)).frame(width: 54)
+                            LoadingIndicator(value: Double(p.done), total: Double(p.total), diameter: 22)
                             Text(String(localized: "\(p.done.formatted()) of \(p.total.formatted())")).monospacedDigit()
                         }
                     }

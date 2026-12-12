@@ -290,7 +290,7 @@ struct BusyBadge: View {
             VStack(spacing: 6) {
                 Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                     .lineLimit(1).minimumScaleFactor(0.75)
-                LoadingBar().tint(.white)
+                LoadingIndicator().tint(.white)
             }
             .padding(.horizontal, 24).padding(.vertical, 12)
             .glassEffect(.regular.tint(.black.opacity(0.45)), in: .capsule)   // auf hellen Fotos lesbar

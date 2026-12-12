@@ -90,7 +90,7 @@ struct LockedFolderScreen: View {
                     state = .open; return true
                 }
             case nil:
-                LoadingBar().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.appBackground)
+                LoadingIndicator().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.appBackground)
             }
         }
         .task { if state == nil { state = await LockedFolder.prepare() } }
@@ -137,7 +137,7 @@ private struct PinEntry: View {
             if let error { Text(error).font(.footnote).foregroundStyle(.red) }
             Button(String(localized: "Weiter")) { Task { await go(pin) } }
                 .buttonStyle(.glassProminent).disabled(pin.count != 6 || busy)
-            if busy { LoadingBar() }
+            if busy { LoadingIndicator() }
         }
         .padding(.horizontal, 40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

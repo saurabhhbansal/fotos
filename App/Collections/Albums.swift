@@ -136,7 +136,7 @@ struct AlbumScreen: View {
         .background(Color.appBackground)
         .overlay(alignment: .top) { topBar(list) }
         .overlay {
-            if assets == nil { LoadingBar() }
+            if assets == nil { LoadingIndicator() }
             else if list.isEmpty {
                 ContentUnavailableView {
                     Label(name, systemImage: "rectangle.stack")

@@ -159,7 +159,7 @@ struct AssetGridScreen: View {
         }
         .onDisappear { app.endSelection() }
         .overlay {
-            if loading { LoadingBar() }
+            if loading { LoadingIndicator() }
             else if assets.isEmpty { ContentUnavailableView(String(localized: "Keine Fotos oder Videos"), systemImage: "photo.on.rectangle") }
         }
         .toolbar(.hidden, for: .navigationBar)
@@ -480,7 +480,7 @@ struct FaceReviewSheet: View {
                 if let queue, let f = current {
                     Text(String(localized: "\(index + 1) von \(queue.count)")).font(.subheadline).foregroundStyle(.secondary)
                     ZStack {
-                        if let face { Image(uiImage: face).resizable().scaledToFill() } else { Color.appFill2; LoadingBar().frame(width: 120) }
+                        if let face { Image(uiImage: face).resizable().scaledToFill() } else { Color.appFill2; LoadingIndicator() }
                     }
                     .frame(width: 220, height: 220).clipShape(Circle())
                     .overlay(Circle().stroke(Color.primary.opacity(0.2), lineWidth: 1))
@@ -499,7 +499,7 @@ struct FaceReviewSheet: View {
                                            systemImage: "person.crop.circle.badge.checkmark",
                                            description: Text(String(localized: "Sobald der Server weitere Gesichter erkannt hat, erscheinen hier neue Vorschläge.")))
                 } else {
-                    LoadingBar(label: String(localized: "Ähnliche Gesichter werden gesucht …"))
+                    LoadingIndicator(label: String(localized: "Ähnliche Gesichter werden gesucht …"))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

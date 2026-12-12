@@ -48,9 +48,9 @@ struct VideoTrimView: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 8)
             ZStack {
-                if let player { PlayerSurface(player: player) } else { LoadingBar().tint(.white) }
+                if let player { PlayerSurface(player: player) } else { LoadingIndicator().tint(.white) }
                 if let s = saving {
-                    VStack(spacing: 10) { LoadingBar().tint(.white); Text(s).font(.headline) }
+                    VStack(spacing: 10) { LoadingIndicator().tint(.white); Text(s).font(.headline) }
                         .padding(24).glassEffect(.regular, in: .rect(cornerRadius: 22))
                 }
             }

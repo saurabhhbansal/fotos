@@ -261,15 +261,14 @@ enum ShareService {
     private static var progressSheet: UIViewController?
     private static var progressAppearing = false
 
-    /// Small sheet with the progress and Cancel (stays responsive: the work runs off the main thread).
+    /// Centred progress dialog with Cancel (stays responsive: the work runs off the main thread).
     private static func showProgress(_ p: ShareProgress) {
         guard progressSheet == nil, let top = topController() else { return }
         let host = UIHostingController(rootView: ShareProgressView(progress: p))
         host.isModalInPresentation = true
-        if let sheet = host.sheetPresentationController {
-            sheet.detents = [.custom { _ in 190 }, .medium()]
-            sheet.prefersGrabberVisible = false
-        }
+        host.modalPresentationStyle = .overFullScreen
+        host.modalTransitionStyle = .crossDissolve
+        host.view.backgroundColor = .clear
         progressSheet = host
         progressAppearing = true
         top.present(host, animated: true) { Self.progressAppearing = false }
@@ -291,27 +290,33 @@ private struct ShareProgressView: View {
     let progress: ShareProgress
 
     var body: some View {
-        VStack(spacing: 16) {
-            Text(title).font(.headline).monospacedDigit()
-            LoadingBar(value: progress.value, total: Double(progress.total))
-                .accessibilityIdentifier("share.progress")
-            Button(role: .cancel) {
-                progress.cancelling = true
-                progress.cancel()
-            } label: {
-                Text(String(localized: "Cancel")).frame(maxWidth: .infinity)
+        ZStack {
+            Color.black.opacity(0.45).ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 0) {
+                Text(progress.cancelling ? String(localized: "Cancelling…") : String(localized: "Preparing…"))
+                    .font(.headline)
+                    .padding(.horizontal, 14).padding(.top, 28)
+                LoadingIndicator(value: progress.value, total: Double(progress.total))
+                    .accessibilityIdentifier("share.progress")
+                    .accessibilityLabel(String(localized: "Preparing files"))
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 40).padding(.bottom, 49)
+                Button(role: .cancel) {
+                    progress.cancelling = true
+                    progress.cancel()
+                } label: {
+                    Text(String(localized: "Cancel")).lineLimit(1).minimumScaleFactor(0.75)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glass).controlSize(.large)
+                .disabled(progress.cancelling)
+                .accessibilityIdentifier("share.cancel")
             }
-            .buttonStyle(.glass).controlSize(.large)
-            .disabled(progress.cancelling)
+            .padding([.horizontal, .bottom], 16)
+            .frame(maxWidth: 320)
+            .glassEffect(.regular, in: .rect(cornerRadius: 34))
+            .padding(.horizontal, 20)
         }
-        .padding(.horizontal, 24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var title: String {
-        if progress.cancelling { return String(localized: "Cancelling…") }
-        if progress.total > 1 { return String(localized: "Preparing \(min(progress.done + 1, progress.total)) of \(progress.total)…") }
-        return String(localized: "Preparing…")
     }
 }
 

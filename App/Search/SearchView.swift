@@ -448,7 +448,7 @@ struct SearchView: View {
                 }
                 if resultKey == key, result.next != nil {
                     Button { Task { await loadMore() } } label: {
-                        if loadingMore { LoadingBar() }
+                        if loadingMore { LoadingIndicator() }
                         else { Text(String(localized: "Mehr laden")).font(.headline) }
                     }
                     .buttonStyle(.glass).disabled(loadingMore).padding(.vertical, 16).frame(maxWidth: .infinity)
@@ -469,7 +469,7 @@ struct SearchView: View {
                 }
             }
         }
-        .overlay(alignment: .top) { if searching && resultKey != key { LoadingBar().padding(.top, 240) } }
+        .overlay(alignment: .top) { if searching && resultKey != key { LoadingIndicator().padding(.top, 240) } }
     }
 
     private func grid(_ list: [Asset], all: [Asset]) -> some View {

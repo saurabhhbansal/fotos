@@ -19,7 +19,11 @@ struct SelectionToggle: View {
     var body: some View {
         GlassEffectContainer {
             if selecting {
-                Button(role: .close, action: toggle)
+                Button(role: .close, action: toggle) {
+                    Label(String(localized: "Abbrechen"), systemImage: "xmark")
+                        .labelStyle(.iconOnly)
+                        .font(.body.weight(.semibold))
+                }
                     .buttonStyle(.glass)
                     .buttonBorderShape(.circle)
                     .controlSize(.large)
@@ -58,13 +62,25 @@ struct SelectionBar: View {
                 Image(systemName: "square.and.arrow.up").frame(width: 32, height: 32).contentShape(.rect)
             } primaryAction: { Task { await ShareService.share(ids, app: app) } }
             .disabled(ids.isEmpty)
-            Text(SelectionText.make(app.selected, timeline))
-                .font(.system(size: 17, weight: .semibold))
-                .lineLimit(1).minimumScaleFactor(0.7)
-                .padding(.horizontal, 14).frame(minHeight: 46)
-                .glassEffect(.regular, in: .capsule)
-                .frame(maxWidth: .infinity)
-                .accessibilityIdentifier("library.selectionCount")
+            Group {
+                if app.selected.isEmpty {
+                    Text(SelectionText.make(app.selected, timeline))
+                        .padding(.horizontal, 14).frame(minHeight: 46)
+                        .glassEffect(.regular, in: .capsule)
+                } else {
+                    Button(String(localized: "Show Selected (\(app.selected.count))")) {
+                        let selected = app.selected.compactMap { PhotoIndex.shared.anyItem($0)?.asset }
+                            .filter { !$0.isHidden || app.privateUnlocked }
+                            .sorted { $0.date < $1.date }
+                        app.open(selected, at: 0)
+                    }
+                    .buttonBorderShape(.capsule)
+                }
+            }
+            .font(.system(size: 17, weight: .semibold))
+            .lineLimit(1).minimumScaleFactor(0.7)
+            .frame(maxWidth: .infinity)
+            .accessibilityIdentifier("library.selectionCount")
             Button { confirmDelete = true } label: {
                 Image(systemName: "trash").frame(width: 32, height: 32).contentShape(.rect)
             }

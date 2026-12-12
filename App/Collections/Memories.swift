@@ -911,7 +911,7 @@ struct CreateMemorySheet: View {
                 Spacer()
             }
             .padding(20)
-            .overlay { if working { LoadingBar(label: String(localized: "Rückblick wird erstellt …")).padding(24).glassEffect(.regular, in: .rect(cornerRadius: 20)) } }
+            .overlay { if working { LoadingIndicator(label: String(localized: "Rückblick wird erstellt …")).padding(24).glassEffect(.regular, in: .rect(cornerRadius: 20)) } }
             .navigationTitle(String(localized: "Rückblick erstellen"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
