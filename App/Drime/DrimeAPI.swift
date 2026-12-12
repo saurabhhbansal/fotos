@@ -391,6 +391,21 @@ final class DrimeAPI: @unchecked Sendable {
         return (Self.base.appendingPathComponent("file-entries/download/\(entryHash)"), ["Authorization": "Bearer \(t)"])
     }
 
+    /// AVURLAsset options for streaming a video. Drime answers with application/octet-stream from an address
+    /// without an extension, so AVFoundation cannot tell the container: name it from the file name.
+    func streamOptions(_ entryHash: String, filename: String?) -> (URL, [String: Any])? {
+        guard let (url, headers) = streamURL(entryHash) else { return nil }
+        return (url, ["AVURLAssetHTTPHeaderFieldsKey": headers, "AVURLAssetOverrideMIMETypeKey": Self.videoMIME(filename)])
+    }
+
+    static func videoMIME(_ filename: String?) -> String {
+        switch ((filename ?? "") as NSString).pathExtension.lowercased() {
+        case "mp4", "m4v": "video/mp4"
+        case "3gp": "video/3gpp"
+        default: "video/quicktime"
+        }
+    }
+
     func download(_ entryHash: String, to file: URL, progress: (@Sendable (Double) -> Void)? = nil) async throws {
         let r = try downloadRequest(entryHash)
         #if canImport(Darwin)

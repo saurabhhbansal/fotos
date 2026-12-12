@@ -155,7 +155,10 @@ do {
             print("INFO stream range: status \(h?.statusCode ?? 0), bytes \(pd.count), accept-ranges \(h?.value(forHTTPHeaderField: "Accept-Ranges") ?? "none"), "
                   + "type \(h?.value(forHTTPHeaderField: "Content-Type") ?? "none"), redirected \(h?.url?.host != url.host)")
             check("stream honours byte ranges", h?.statusCode == 206 && pd.count == 2)
-            let av = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+            let bare = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+            print("INFO stream without a named container playable: \((try? await bare.load(.isPlayable)) ?? false)")
+            guard let (_, options) = api.streamOptions(ce.hash, filename: "IMG_0003.MP4") else { throw DrimeError.invalidResponse }
+            let av = AVURLAsset(url: url, options: options)
             let playable = (try? await av.load(.isPlayable)) ?? false
             let seconds = (try? await av.load(.duration).seconds) ?? 0
             check("streamed video is playable", playable, String(format: "%.1f s", seconds))

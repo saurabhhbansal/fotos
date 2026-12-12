@@ -341,7 +341,7 @@ final class MediaSource: @unchecked Sendable {
             let small = VideoCopies.url(id)
             let offline = await MainActor.run { Connectivity.shared.serverOffline }
             if offline, FileManager.default.fileExists(atPath: small.path) { return AVURLAsset(url: small) }
-            return stream(hash) ?? (FileManager.default.fileExists(atPath: small.path) ? AVURLAsset(url: small) : nil)
+            return stream(hash, filename: it.filename) ?? (FileManager.default.fileExists(atPath: small.path) ? AVURLAsset(url: small) : nil)
         }
     }
 
@@ -354,9 +354,9 @@ final class MediaSource: @unchecked Sendable {
         return await avAsset(id)
     }
 
-    func stream(_ hash: String) -> AVURLAsset? {
-        guard let (url, headers) = DrimeAPI.shared.streamURL(hash) else { return nil }
-        return AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+    func stream(_ hash: String, filename: String?) -> AVURLAsset? {
+        guard let (url, options) = DrimeAPI.shared.streamOptions(hash, filename: filename) else { return nil }
+        return AVURLAsset(url: url, options: options)
     }
 
     /// Video or Live Photo motion ("live-<id>"), ready for AVPlayer.
