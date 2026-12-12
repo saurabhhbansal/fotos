@@ -248,7 +248,8 @@ final class SmokeTests: XCTestCase {
             }
             if key == "trash" {
                 let tiles = app.buttons.matching(identifier: "trash.item")
-                let recover = app.buttons["trash.restore"]
+                // The preview's glass button can surface by its label only.
+                let recover = app.buttons.matching(NSPredicate(format: "identifier == 'trash.restore' OR label == 'Recover'")).firstMatch
                 let confirm = [app.buttons["trash.confirm"], app.buttons["Recover to Drime"]]
                 guard tiles.firstMatch.waitForExistence(timeout: 12) else {
                     XCTFail("Missing Drime grid"); return
