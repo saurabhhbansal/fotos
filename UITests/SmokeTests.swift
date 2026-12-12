@@ -333,7 +333,14 @@ final class SmokeTests: XCTestCase {
         progress.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.5)).tap()
         sleep(1)
         XCTAssertNotEqual(progress.value as? String, beforeSeek)
+        let paused = play.label
+        let tappedPosition = progress.value as? String
+        let from = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.5))
+        let to = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.55))
         shot("12b-seek-sound")
+        from.press(forDuration: 0.5, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 2.5)
+        XCTAssertNotEqual(progress.value as? String, tappedPosition)
+        XCTAssertEqual(play.label, paused, "Dragging a paused video must leave it paused")
         mute.tap()
         XCTAssertEqual(mute.label, beforeMute)
         play.tap()

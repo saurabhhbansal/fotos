@@ -664,7 +664,10 @@ struct PhotoGrid: UIViewRepresentable {
             PerfLog.motionBegan("Scrollen \(columns) Spalten")
             OfflineSync.shared.userBusy(true)
         }
-        func scrollViewDidEndDragging(_ sv: UIScrollView, willDecelerate d: Bool) { if !d { motionEnded() } }
+        func scrollViewDidEndDragging(_ sv: UIScrollView, willDecelerate d: Bool) {
+            checkRange() // A slow release can have no further layout callbacks.
+            if !d { motionEnded() }
+        }
         func scrollViewDidEndDecelerating(_ sv: UIScrollView) { motionEnded() }
         func scrollViewDidEndScrollingAnimation(_ sv: UIScrollView) { motionEnded() }
         private func motionEnded() { PerfLog.motionEnded(); OfflineSync.shared.userBusy(false); updateAutoplay() }
@@ -835,7 +838,8 @@ struct PhotoGrid: UIViewRepresentable {
             guard let report = parent.onRange, let v = view, v.bounds.height > 0 else { return }
             let maxY = v.contentSize.height + v.contentInset.bottom - v.bounds.height
             scrollState.update(distance: maxY - v.contentOffset.y, travel: maxY + v.contentInset.top,
-                               pull: (dragStart ?? maxY) - v.contentOffset.y, height: v.bounds.height)
+                               pull: (dragStart ?? maxY) - v.contentOffset.y, height: v.bounds.height,
+                               dragging: v.isDragging)
             if scrollState.atEnd { dragStart = nil }
             let top = v.contentOffset.y + parent.topInset, bottom = v.contentOffset.y + v.bounds.height - (parent.bottomInset ?? 100)
             var lo = Int.max, hi = Int.min

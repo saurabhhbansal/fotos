@@ -104,11 +104,22 @@ jobs:
             wait "$recording" || true
           ) &
           clip=$!
+          # XCTest blocks until a drag ends. Capture its held state from the host.
+          (
+            until [ -f /tmp/hr-shots/12b-seek-sound.png ]; do
+              [ ! -f /tmp/hr-walkthrough-finished ] || exit 0
+              sleep 0.5
+            done
+            sleep 1.5
+            xcrun simctl io "$UDID" screenshot /tmp/hr-shots/12b-scrubbing.png
+          ) &
+          scrub=$!
           result=0
           xcodebuild -project HomeRollDrime.xcodeproj -scheme HomeRoll -configuration Debug \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO \
             -only-testing:HomeRollUITests test-without-building >simulator.log 2>&1 || result=$?
           touch /tmp/hr-walkthrough-finished
+          wait "$scrub" || echo "::warning::Scrubbing screenshot unavailable"
           wait "$clip" || echo "::warning::Selection clip unavailable"
           grep -E "error:|Test Case|failed|passed|\*\* TEST" simulator.log | tail -80 || true
           xcrun simctl spawn "$UDID" log show --last 15m --style compact --predicate 'subsystem == "org.homeroll.drime"' > app.log || true
