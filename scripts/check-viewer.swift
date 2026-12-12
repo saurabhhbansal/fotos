@@ -35,13 +35,16 @@ enum CheckViewer {
         precondition(video.frame(ratio: 402.0/874).maxY <= video.bottom)
         print("Passed", n, "viewer geometry checks and two video checks")
         var grid = LibraryScrollState()
-        func scroll(_ distance: CGFloat, _ pull: CGFloat, travel: CGFloat = 800, tabs: Bool, end: Bool) {
-            grid.update(distance: distance, travel: travel, pull: pull, height: phone.height)
+        func scroll(_ distance: CGFloat, _ pull: CGFloat, travel: CGFloat = 800, dragging: Bool = false, tabs: Bool, end: Bool) {
+            grid.update(distance: distance, travel: travel, pull: pull, height: phone.height, dragging: dragging)
             precondition(grid.showTabs == tabs && grid.atEnd == end)
         }
         scroll(-20, -20, tabs: true, end: true)
+        scroll(490, 490, dragging: true, tabs: true, end: false)
+        scroll(0, 0, tabs: true, end: true)
         scroll(32, 32, tabs: true, end: false)
         scroll(78, 46, tabs: true, end: false)
+        scroll(155, 77, dragging: true, tabs: true, end: false)
         scroll(155, 77, tabs: false, end: false)
         scroll(10, -145, tabs: false, end: false)
         scroll(1, -9, tabs: true, end: true)
