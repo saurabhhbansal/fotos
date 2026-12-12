@@ -110,15 +110,18 @@ struct SearchView: View {
             guard app.showSearch else { searchPresented = false; return }
             // Tapping our glass button also unhides the system tab bar. Wait for
             // that transition before asking the search tab to expand its field.
-            // The system may drop an early request while the tab bar settles,
-            // and resets the binding when it does. Ask again until it holds.
-            for _ in 0..<6 {
-                try? await Task.sleep(for: .milliseconds(350))
-                guard !Task.isCancelled, app.showSearch else { return }
-                if searchPresented { break }
-                searchPresented = true
-            }
+            // Selecting the tab from our bar activates search while the system tab bar
+            // is still hidden, so its field stays collapsed. Once the bar is back,
+            // end that activation and present again.
+            try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled, app.showSearch else { return }
+            if searchPresented || focused {
+                focused = false
+                searchPresented = false
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled, app.showSearch else { return }
+            }
+            searchPresented = true
             focused = true
         }
         .onSubmit(of: .search) { remember() }
