@@ -164,8 +164,18 @@ do {
                 let u = ns.userInfo[NSUnderlyingErrorKey] as? NSError
                 return "\(ns.domain) \(ns.code)" + (u.map { ", under \($0.domain) \($0.code)" } ?? "")
             }
+            func tracks(_ name: String, _ u: URL, _ o: [String: Any]) async {
+                do { let t = try await AVURLAsset(url: u, options: o).load(.tracks); print("INFO \(name): tracks \(t.count)") }
+                catch { print("INFO \(name): \(why(error))") }
+            }
+            await tracks("drime+header", url, ["AVURLAssetHTTPHeaderFieldsKey": headers])
+            await tracks("drime+header+mp4", url, ["AVURLAssetHTTPHeaderFieldsKey": headers, AVURLAssetOverrideMIMETypeKey: "video/mp4"])
+            await tracks("drime+header+mov", url, ["AVURLAssetHTTPHeaderFieldsKey": headers, AVURLAssetOverrideMIMETypeKey: "video/quicktime"])
+            await tracks("storage", resolved, [:])
+            await tracks("storage+mp4", resolved, [AVURLAssetOverrideMIMETypeKey: "video/mp4"])
+            await tracks("storage+mov", resolved, [AVURLAssetOverrideMIMETypeKey: "video/quicktime"])
+            print("INFO storage address has an extension: \(!resolved.pathExtension.isEmpty)")
             let av = AVURLAsset(url: resolved, options: options)
-            do { let t = try await av.load(.tracks); print("INFO resolved tracks: \(t.count)") } catch { print("INFO resolved tracks error: \(why(error))") }
             let playable = (try? await av.load(.isPlayable)) ?? false
             let seconds = (try? await av.load(.duration).seconds) ?? 0
             check("streamed video is playable", playable, String(format: "%.1f s", seconds))
