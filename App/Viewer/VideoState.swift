@@ -12,7 +12,11 @@ final class VideoState {
     var muted = true { didSet { updateAudio() } }
     private(set) var hasAudio = false { didSet { updateAudio() } }
     private(set) var routesAvailable = false
+    // AirPlay route discovery is unavailable on Simulator, where creating
+    // AVRouteDetector can return a null Objective-C object.
+    #if !targetEnvironment(simulator)
     @ObservationIgnored private let routes = AVRouteDetector()
+    #endif
 
     private func updateAudio() {
         let audible = hasAudio && !muted
@@ -202,7 +206,9 @@ final class VideoState {
         if let e = endObserver { NotificationCenter.default.removeObserver(e) }
         timeObserver = nil; endObserver = nil
         seekRevision += 1
+        #if !targetEnvironment(simulator)
         routes.isRouteDetectionEnabled = false
+        #endif
         routesAvailable = false
         hasAudio = false
         presentationRatio = nil
@@ -222,14 +228,7 @@ final class VideoState {
 
     /// Mitschreiben, wann der Player bereit ist, wartet, spielt oder hängt.
     private func watch(_ p: AVPlayer) {
-        routes.isRouteDetectionEnabled = true
         watchers = [
-            routes.observe(\.multipleRoutesDetected, options: [.initial, .new]) { [weak self] detector, _ in
-                Task { @MainActor in
-                    guard let self, self.routes.isRouteDetectionEnabled else { return }
-                    self.routesAvailable = detector.multipleRoutesDetected
-                }
-            },
             p.observe(\.currentItem?.presentationSize, options: [.initial, .new]) { [weak self] p, _ in
                 Task { @MainActor in
                     guard let self, self.player === p, let size = p.currentItem?.presentationSize,
@@ -251,6 +250,15 @@ final class VideoState {
                 }
             },
         ]
+        #if !targetEnvironment(simulator)
+        routes.isRouteDetectionEnabled = true
+        watchers.append(routes.observe(\.multipleRoutesDetected, options: [.initial, .new]) { [weak self] detector, _ in
+            Task { @MainActor in
+                guard let self, self.routes.isRouteDetectionEnabled else { return }
+                self.routesAvailable = detector.multipleRoutesDetected
+            }
+        })
+        #endif
         if let o = stallObserver { NotificationCenter.default.removeObserver(o) }
         stallObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemPlaybackStalled, object: nil, queue: .main) { [weak self, weak p] n in
             let stalled = (n.object as AnyObject?).map { ObjectIdentifier($0) }

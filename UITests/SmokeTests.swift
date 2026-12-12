@@ -106,10 +106,13 @@ final class SmokeTests: XCTestCase {
             XCTAssertTrue(app.buttons["viewer.edit"].waitForExistence(timeout: 15), "Saving should return to the viewer")
         }
 
-        _ = tapFirst(["Allow Full Access", "Allow Access to All Photos", "Allow"].map { springboard.buttons[$0] }, timeout: 15)
+        // CI grants access to its fixtures before launch. Keep the prompt path
+        // available for local Xcode runs, where it may appear after setup.
+        _ = tapFirst(["Allow Full Access", "Allow Access to All Photos", "Allow"].map { springboard.buttons[$0] }, timeout: 5)
         sleep(2)
         shot("1-setup")
         _ = tapFirst([app.buttons["Not now"], app.buttons["Not Now"]], timeout: 10)
+        _ = tapFirst(["Allow Full Access", "Allow Access to All Photos"].map { springboard.buttons[$0] }, timeout: 4)
         sleep(5)
         shot("2-library")
         let select = app.buttons["library.select"]
@@ -243,13 +246,25 @@ final class SmokeTests: XCTestCase {
                 XCTAssertEqual(tiles.count, 2)
                 XCTAssertFalse(recover.exists)
                 XCTAssertFalse(app.staticTexts["trash.photos"].exists)
+                // iOS 26 can present a button-anchored popover with no Cancel
+                // row. Dismiss it the same way a user would, outside its bounds.
+                func dismissConfirmation(_ choices: [XCUIElement]) {
+                    let visible = choices.first { $0.exists }
+                    XCTAssertNotNil(visible, "Confirmation must appear before cancellation")
+                    if !tapFirst([app.buttons["Cancel"], app.buttons["Abbrechen"]], timeout: 0.6) {
+                        app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.55)).tap()
+                    }
+                    XCTAssertTrue(visible?.waitForNonExistence(timeout: 4) == true)
+                }
+                sleep(1)
                 shot("10a-trash-grid")
                 tiles.firstMatch.tap()
                 XCTAssertTrue(recover.waitForExistence(timeout: 8))
                 shot("10a-trash-preview")
                 XCTAssertTrue(tapFirst([recover]))
+                sleep(1)
                 shot("10a-trash-confirm")
-                XCTAssertTrue(tapFirst([app.buttons["Cancel"], app.buttons["Abbrechen"]]))
+                dismissConfirmation(confirm)
                 XCTAssertTrue(tapFirst([recover]))
                 XCTAssertTrue(tapFirst(confirm))
                 XCTAssertTrue(app.buttons["trash.select"].waitForExistence(timeout: 8))
@@ -260,8 +275,9 @@ final class SmokeTests: XCTestCase {
                 XCTAssertTrue(tapFirst([app.buttons["trash.more"]]))
                 shot("10a-trash-menu")
                 XCTAssertTrue(tapFirst([app.buttons["trash.delete"], app.buttons["Delete"]]))
+                sleep(1)
                 shot("10a-trash-delete-confirm")
-                XCTAssertTrue(tapFirst([app.buttons["Cancel"], app.buttons["Abbrechen"]]))
+                dismissConfirmation([app.buttons["trash.delete.confirm"], app.buttons["Delete Permanently from Drime"]])
                 XCTAssertEqual(tiles.count, 1, "Cancelling must leave the selected item intact")
                 XCTAssertTrue(tapFirst([app.buttons["trash.more"]]))
                 XCTAssertTrue(tapFirst([recover, app.buttons["Recover"]]))
