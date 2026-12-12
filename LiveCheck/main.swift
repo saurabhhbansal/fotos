@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import AppKit
+import AVFoundation
 
 // Live check of the app's Drime client against a real account. Prints only counts and yes/no results (public logs):
 // no names, emails, file names or hashes. Reads "Camera uploads" without changing it; writes only inside a temporary
@@ -136,6 +137,45 @@ do {
         try await api.download(me2.hash, to: download) { progress.observe($0) }
         check("multipart download matches", try Data(contentsOf: download) == big)
         check("share download reports progress", progress.reported)
+
+        // A freed video plays by streaming the original from Drime, exactly as the viewer asks for it.
+        let movie = URL(fileURLWithPath: "scripts/fixtures/portrait.mp4")
+        if let clip = try? Data(contentsOf: movie) {
+            let cu = DrimeAPI.Upload(file: movie, name: "IMG_0003.MP4", size: Int64(clip.count), mime: "video/mp4",
+                                     parentID: folder.id, sha256: sha(clip), lastModified: taken)
+            let (cd, cr) = try await URLSession.shared.upload(for: try api.directUploadRequest(cu, body: body), fromFile: body)
+            let ce = try DrimeAPI.uploadResult(cd, cr)
+            created.append(ce.id)
+            guard let (url, headers) = api.streamURL(ce.hash) else { throw DrimeError.invalidResponse }
+            var probe = URLRequest(url: url)
+            for (k, v) in headers { probe.setValue(v, forHTTPHeaderField: k) }
+            probe.setValue("bytes=0-1", forHTTPHeaderField: "Range")
+            let (pd, pr) = try await URLSession.shared.data(for: probe)
+            let h = pr as? HTTPURLResponse
+            print("INFO stream range: status \(h?.statusCode ?? 0), bytes \(pd.count), accept-ranges \(h?.value(forHTTPHeaderField: "Accept-Ranges") ?? "none"), "
+                  + "type \(h?.value(forHTTPHeaderField: "Content-Type") ?? "none"), redirected \(h?.url?.host != url.host)")
+            check("stream honours byte ranges", h?.statusCode == 206 && pd.count == 2)
+            let av = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+            let playable = (try? await av.load(.isPlayable)) ?? false
+            let seconds = (try? await av.load(.duration).seconds) ?? 0
+            check("streamed video is playable", playable, String(format: "%.1f s", seconds))
+            let gen = AVAssetImageGenerator(asset: av)
+            gen.appliesPreferredTrackTransform = true
+            let frame = try? await gen.image(at: CMTime(seconds: 1, preferredTimescale: 600)).image
+            check("streamed video decodes a frame", frame != nil)
+            let item = AVPlayerItem(asset: av)
+            let player = AVPlayer(playerItem: item)
+            player.isMuted = true
+            player.play()
+            for _ in 0..<60 where player.currentTime().seconds < 1 && item.status != .failed {
+                try await Task.sleep(for: .milliseconds(250))
+            }
+            check("streamed video advances in a player", player.currentTime().seconds >= 1,
+                  "status \(item.status.rawValue), at \(String(format: "%.1f", player.currentTime().seconds)) s")
+            player.pause()
+        } else {
+            check("video fixture present", false)
+        }
 
         // Restore only the exact synthetic upload created in this run. No other trash entry is touched.
         guard e.parentId == folder.id, back == small else { throw DrimeError.invalidResponse }

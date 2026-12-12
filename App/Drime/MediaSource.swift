@@ -345,6 +345,15 @@ final class MediaSource: @unchecked Sendable {
         }
     }
 
+    /// For watching: the small copy Free Up kept on this iPhone plays at once and offline;
+    /// editing, sharing and exporting still use the original (`avAsset`, `originalFile`).
+    func playbackAsset(_ id: String) async -> AVURLAsset? {
+        if let it = item(id), !it.isLocal, FileManager.default.fileExists(atPath: VideoCopies.url(id).path) {
+            return AVURLAsset(url: VideoCopies.url(id))
+        }
+        return await avAsset(id)
+    }
+
     func stream(_ hash: String) -> AVURLAsset? {
         guard let (url, headers) = DrimeAPI.shared.streamURL(hash) else { return nil }
         return AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])

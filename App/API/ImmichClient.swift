@@ -335,8 +335,11 @@ final class ImmichClient: @unchecked Sendable {
         return AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": authHeaders])
     }
 
+    /// When the Drime stream does not play: the original downloaded once (cached), else the kept small copy.
     func playableFallback(for id: String) async -> AVURLAsset? {
-        await MediaSource.shared.avAsset(id)
+        if let file = try? await MediaSource.shared.originalFile(id) { return AVURLAsset(url: file) }
+        let small = VideoCopies.url(id)
+        return FileManager.default.fileExists(atPath: small.path) ? AVURLAsset(url: small) : nil
     }
     func hlsVariant(_ id: String) async -> URL? { nil }
     func prepareVideo() async {}
