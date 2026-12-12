@@ -110,8 +110,10 @@ struct SearchView: View {
             guard app.showSearch else { searchPresented = false; return }
             // Tapping our glass button also unhides the system tab bar. Wait for
             // that transition before asking the search tab to expand its field.
+            // Focus can already read true before the field exists, so present it
+            // regardless of focus.
             try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled, app.showSearch, !focused else { return }
+            guard !Task.isCancelled, app.showSearch else { return }
             searchPresented = true
             focused = true
         }
