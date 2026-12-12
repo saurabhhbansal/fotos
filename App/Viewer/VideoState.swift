@@ -74,7 +74,7 @@ final class VideoState {
         guard let url = ImmichClient.shared.videoURL(asset.id) else { return }
         source = url.path()
         note("source: \(url.path())")
-        begin(asset, av: ImmichClient.shared.avAsset(url), local: false)
+        begin(asset, av: ImmichClient.shared.avAsset(url, id: asset.id), local: false)
     }
 
     private func begin(_ asset: Asset, av: AVURLAsset, local: Bool) {

@@ -329,9 +329,14 @@ final class ImmichClient: @unchecked Sendable {
         return DrimeAPI.shared.streamURL(h)?.0
     }
 
-    func avAsset(_ url: URL) -> AVURLAsset {
+    func avAsset(_ url: URL, id: String? = nil) -> AVURLAsset {
         if url.scheme == "homeroll", url.path.hasPrefix("/media/live-"),
            let f = LiveFiles.cached(String(url.path.dropFirst(7))) { return AVURLAsset(url: f) }
+        // A Drime stream needs its container named (see DrimeAPI.streamOptions).
+        if let id, let it = MediaSource.shared.item(id), let h = it.entryHash, url == DrimeAPI.shared.streamURL(h)?.0,
+           let (_, options) = DrimeAPI.shared.streamOptions(h, filename: it.filename) {
+            return AVURLAsset(url: url, options: options)
+        }
         return AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": authHeaders])
     }
 

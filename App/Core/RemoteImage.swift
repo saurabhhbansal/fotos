@@ -159,7 +159,7 @@ final class ImageCache: @unchecked Sendable {
         var cg: CGImage?, unreadable = true
         for url in [ImmichClient.shared.videoURL(id), ImmichClient.shared.originalURL(id)].compactMap({ $0 }) {
             guard !Task.isCancelled else { return nil }
-            let gen = AVAssetImageGenerator(asset: ImmichClient.shared.avAsset(url))
+            let gen = AVAssetImageGenerator(asset: ImmichClient.shared.avAsset(url, id: id))
             gen.appliesPreferredTrackTransform = true
             gen.maximumSize = CGSize(width: edge, height: edge)
             gen.requestedTimeToleranceBefore = .zero
