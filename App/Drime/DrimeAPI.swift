@@ -391,11 +391,23 @@ final class DrimeAPI: @unchecked Sendable {
         return (Self.base.appendingPathComponent("file-entries/download/\(entryHash)"), ["Authorization": "Bearer \(t)"])
     }
 
-    /// AVURLAsset options for streaming a video. Drime answers with application/octet-stream from an address
-    /// without an extension, so AVFoundation cannot tell the container: name it from the file name.
-    func streamOptions(_ entryHash: String, filename: String?) -> (URL, [String: Any])? {
+    /// AVURLAsset address and options for streaming a video. Drime redirects to signed storage that answers
+    /// with application/octet-stream; AVFoundation would carry our Authorization header to it and cannot tell
+    /// the container. Resolve the redirect here, stream the signed address without the header, and name the type.
+    func streamOptions(_ entryHash: String, filename: String?) async -> (URL, [String: Any])? {
         guard let (url, headers) = streamURL(entryHash) else { return nil }
-        return (url, ["AVURLAssetHTTPHeaderFieldsKey": headers, "AVURLAssetOverrideMIMETypeKey": Self.videoMIME(filename)])
+        let mime = Self.videoMIME(filename)
+        var r = URLRequest(url: url)
+        for (k, v) in headers { r.setValue(v, forHTTPHeaderField: k) }
+        r.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+        guard let (_, resp) = try? await session.data(for: r), let h = resp as? HTTPURLResponse,
+              (200..<300).contains(h.statusCode), let final = h.url else {
+            return (url, ["AVURLAssetHTTPHeaderFieldsKey": headers, "AVURLAssetOverrideMIMETypeKey": mime])
+        }
+        if final.host == url.host {
+            return (final, ["AVURLAssetHTTPHeaderFieldsKey": headers, "AVURLAssetOverrideMIMETypeKey": mime])
+        }
+        return (final, ["AVURLAssetOverrideMIMETypeKey": mime])
     }
 
     static func videoMIME(_ filename: String?) -> String {
