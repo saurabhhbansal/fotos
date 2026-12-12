@@ -157,23 +157,13 @@ do {
             check("stream honours byte ranges", h?.statusCode == 206 && pd.count == 2)
             let bare = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
             print("INFO stream as before (Drime address with header) playable: \((try? await bare.load(.isPlayable)) ?? false)")
-            guard let (resolved, options) = await api.streamOptions(ce.hash, filename: "IMG_0003.MP4") else { throw DrimeError.invalidResponse }
+            guard let (resolved, options) = await api.streamOptions(ce.hash) else { throw DrimeError.invalidResponse }
             print("INFO stream resolved to storage: \(resolved.host != url.host), sends Drime header: \(options["AVURLAssetHTTPHeaderFieldsKey"] != nil)")
             func why(_ e: Error?) -> String {
                 guard let ns = e as NSError? else { return "none" }
                 let u = ns.userInfo[NSUnderlyingErrorKey] as? NSError
                 return "\(ns.domain) \(ns.code)" + (u.map { ", under \($0.domain) \($0.code)" } ?? "")
             }
-            let local = AVURLAsset(url: movie)
-            print("INFO fixture plays from a file: \((try? await local.load(.isPlayable)) ?? false)")
-            for attempt in 1...2 {
-                var again = URLRequest(url: resolved)
-                again.setValue("bytes=100-199", forHTTPHeaderField: "Range")
-                let (ad, ar) = try await URLSession.shared.data(for: again)
-                print("INFO storage range request \(attempt): status \((ar as? HTTPURLResponse)?.statusCode ?? 0), bytes \(ad.count)")
-            }
-            do { _ = try await AVURLAsset(url: resolved, options: options).load(.isPlayable) } catch { print("INFO resolved load error: \(why(error))") }
-            do { _ = try await AVURLAsset(url: resolved).load(.tracks) } catch { print("INFO resolved without type, tracks error: \(why(error))") }
             let av = AVURLAsset(url: resolved, options: options)
             do { let t = try await av.load(.tracks); print("INFO resolved tracks: \(t.count)") } catch { print("INFO resolved tracks error: \(why(error))") }
             let playable = (try? await av.load(.isPlayable)) ?? false
