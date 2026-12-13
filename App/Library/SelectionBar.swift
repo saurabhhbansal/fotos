@@ -16,31 +16,39 @@ struct SelectionToggle: View {
         }
     }
 
+    // The glass is drawn on the label itself (like the filter capsule next to it), not by `.buttonStyle(.glass)`:
+    // inside a GlassEffectContainer with a glass ID that style could lose its glass and show plain text.
     var body: some View {
         GlassEffectContainer {
             if selecting {
                 Button(role: .close, action: toggle) {
-                    Label(String(localized: "Abbrechen"), systemImage: "xmark")
-                        .labelStyle(.iconOnly)
-                        .font(.body.weight(.semibold))
+                    Image(systemName: "xmark")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(width: 46, height: 46)
+                        .contentShape(.circle)
                 }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.large)
-                    .accessibilityIdentifier("library.cancel")
-                    .glassEffectID("selection", in: glass)
-                    .glassEffectTransition(.matchedGeometry)
+                .accessibilityLabel(String(localized: "Abbrechen"))
+                .accessibilityIdentifier("library.cancel")
+                .glassEffect(.regular.interactive(), in: .circle)
+                .glassEffectID("selection", in: glass)
+                .glassEffectTransition(.matchedGeometry)
             } else {
-                Button(String(localized: "Auswählen"), action: toggle)
-                    .font(.body.weight(.semibold))
-                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                    .buttonStyle(.glass)
-                    .controlSize(.large)
-                    .accessibilityIdentifier("library.select")
-                    .glassEffectID("selection", in: glass)
-                    .glassEffectTransition(.matchedGeometry)
+                Button(action: toggle) {
+                    Text(String(localized: "Auswählen"))
+                        .font(.body.weight(.semibold))
+                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 16)
+                        .frame(height: 46)
+                        .contentShape(.capsule)
+                }
+                .accessibilityIdentifier("library.select")
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .glassEffectID("selection", in: glass)
+                .glassEffectTransition(.matchedGeometry)
             }
         }
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
     }
 }
 

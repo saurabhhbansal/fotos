@@ -105,24 +105,24 @@ struct SearchView: View {
             Label(t.title, systemImage: t.icon)
         }
         .searchFocused($focused)
-        // Programmatic tab selection can precede installation of the system field.
+        // Our glass bar selects this tab while the system tab bar is still hidden (Library and Collections hide
+        // it). Asking for the field before that bar is on screen – or ending and re-presenting the search while
+        // it slides in – left the bar half morphed (magnifier and close icon on top of each other, a stretched
+        // glass bridge) with a field that ignored taps. So: wait until the bar has settled, present once, and
+        // if the field is shown but has no keyboard, focus that field directly.
         .task(id: app.showSearch) {
-            guard app.showSearch else { searchPresented = false; return }
-            // Tapping our glass button also unhides the system tab bar. Wait for
-            // that transition before asking the search tab to expand its field.
-            // Selecting the tab from our bar activates search while the system tab bar
-            // is still hidden, so its field stays collapsed. Once the bar is back,
-            // end that activation and present again.
-            try? await Task.sleep(for: .milliseconds(400))
+            guard app.showSearch else { focused = false; searchPresented = false; return }
+            if searchPresented && SearchFieldProbe.editing { return }
+            await SearchFieldProbe.waitForSettledTabBar()
             guard !Task.isCancelled, app.showSearch else { return }
-            if searchPresented || focused {
-                focused = false
-                searchPresented = false
-                try? await Task.sleep(for: .milliseconds(150))
-                guard !Task.isCancelled, app.showSearch else { return }
-            }
             searchPresented = true
             focused = true
+            for _ in 0..<15 {   // ≤ 1.5 s
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled, app.showSearch, searchPresented else { return }
+                if SearchFieldProbe.editing { return }
+                SearchFieldProbe.visibleField()?.becomeFirstResponder()
+            }
         }
         .onSubmit(of: .search) { remember() }
         .actionSheets($sheet)
@@ -871,5 +871,67 @@ final class PlaceCompleter: NSObject, MKLocalSearchCompleterDelegate {
         let r = 6371.0, p = Double.pi / 180
         let x = (o2 - o1) * p * cos((a1 + a2) / 2 * p), y = (a2 - a1) * p
         return sqrt(x * x + y * y) * r
+    }
+}
+
+/// Looks at the system search field the Search tab installs in the tab bar, so we focus it only once it is
+/// really on screen (the SwiftUI focus binding alone can read true while no field is there).
+@MainActor
+enum SearchFieldProbe {
+    private static var window: UIWindow? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? scenes.first?.windows.first
+    }
+
+    private static func all<T: UIView>(_ type: T.Type, in v: UIView) -> [T] {
+        var out: [T] = []
+        var stack = [v]
+        while let next = stack.popLast() {
+            if let t = next as? T { out.append(t) }
+            stack.append(contentsOf: next.subviews)
+        }
+        return out
+    }
+
+    private static func shown(_ v: UIView, in w: UIWindow) -> Bool {
+        var cur: UIView? = v
+        while let c = cur {
+            if c.isHidden || c.alpha < 0.95 { return false }
+            cur = c.superview
+        }
+        let f = v.convert(v.bounds, to: w)
+        return f.width > 0 && f.height > 0 && w.bounds.intersects(f)
+    }
+
+    /// The expanded field (wide enough to type in), visible and taking touches.
+    static func visibleField() -> UISearchTextField? {
+        guard let w = window else { return nil }
+        return all(UISearchTextField.self, in: w).first {
+            $0.isUserInteractionEnabled && $0.isEnabled && $0.bounds.width > 120 && shown($0, in: w)
+        }
+    }
+
+    static var editing: Bool {
+        guard let w = window else { return false }
+        return all(UISearchTextField.self, in: w).contains { $0.isFirstResponder && shown($0, in: w) }
+    }
+
+    /// Waits (≤ 1 s) until the system tab bar is on screen and has stopped moving.
+    static func waitForSettledTabBar() async {
+        var last: CGRect?
+        var still = 0
+        for _ in 0..<25 {
+            if Task.isCancelled { return }
+            if let w = window, let bar = all(UITabBar.self, in: w).first(where: { shown($0, in: w) }) {
+                let f = bar.layer.presentation()?.frame ?? bar.frame
+                let frame = bar.superview?.convert(f, to: w) ?? f
+                if let last, abs(last.minY - frame.minY) < 0.5, abs(last.width - frame.width) < 0.5 {
+                    still += 1
+                    if still >= 2 { return }
+                } else { still = 0 }
+                last = frame
+            }
+            try? await Task.sleep(for: .milliseconds(40))
+        }
     }
 }

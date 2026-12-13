@@ -11,10 +11,6 @@ struct RootView: View {
     @State private var optimize = OptimizeStorage.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var compactLibrary: Bool {
-        app.tab == .library && !app.showSearch && (app.scale != .all || !app.libraryShowsTabs)
-    }
-
     /// The tab bar's selection: Search is a tab of its own, Library/Collections are the app's `tab`.
     private var rootTab: Binding<RootTab> {
         Binding(get: { app.showSearch ? .search : (app.tab == .library ? .library : .collections) },
@@ -50,7 +46,6 @@ struct RootView: View {
                 SearchView()
             }
         }
-        .tabViewSearchActivation(.searchTabSelection)
         .tabBarMinimizeBehavior(.never)
         .overlay(alignment: .bottom) {
             if !app.showSearch && !app.hideTabBar {
@@ -63,7 +58,7 @@ struct RootView: View {
                         if app.tab == .library && optimize.showsCard {
                             OptimizeCard().transition(.move(edge: .bottom).combined(with: .opacity))
                         }
-                        LibraryScaleBar(compact: compactLibrary, selection: rootTab)
+                        LibraryScaleBar(selection: rootTab)
                     }
                     // Both layouts share a centerline 52 pt above the screen edge.
                     .padding(.bottom, 21)
@@ -303,7 +298,6 @@ enum RootTab: Hashable { case library, collections, search }
 /// As the gap opens, Library contracts and the Collections surface widens
 /// to hold the time scale. Only the labels change inside the glass.
 private struct LibraryScaleBar: View {
-    let compact: Bool
     @Binding var selection: RootTab
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -315,6 +309,11 @@ private struct LibraryScaleBar: View {
     @GestureState private var slidingTab: Tab?
     @State private var hovering: Tab?
 
+    /// Read here, not in RootView: the grid flips `libraryShowsTabs` while scrolling, and only this bar
+    /// should re-render then – not the whole TabView with Library, Collections and Search.
+    private var compact: Bool {
+        app.tab == .library && !app.showSearch && (app.scale != .all || !app.libraryShowsTabs)
+    }
     private var height: CGFloat { compact ? 48 : 62 }
     private let tabWidth: CGFloat = 95
 
