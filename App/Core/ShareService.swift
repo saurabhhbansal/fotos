@@ -132,9 +132,12 @@ enum ShareService {
         let ext = temporary && !source.pathExtension.isEmpty && source.pathExtension != "bin"
             ? source.pathExtension : (name as NSString).pathExtension
         let base = ext.isEmpty ? stem : "\(stem).\(ext)"
-        var file = dir.appendingPathComponent(base)
-        if fm.fileExists(atPath: file.path) { file = dir.appendingPathComponent("\(n)-\(base)") }
+        // Two selected photos can share a name, even after format conversion.
+        // Keep separate paths, preserving the original display names for the share sheet.
+        let folder = dir.appendingPathComponent(String(n), isDirectory: true)
+        let file = folder.appendingPathComponent(base)
         do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
             // a copy written for this share is moved; the Drime cache keeps its file (APFS clone, no extra space)
             if temporary { try fm.moveItem(at: source, to: file) } else { try fm.copyItem(at: source, to: file) }
         } catch {

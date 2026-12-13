@@ -161,9 +161,9 @@ final class FaceStore: @unchecked Sendable {
     /// Only people older than `age`, so one just created by hand is not removed before its face is assigned.
     @discardableResult
     func removeEmptyUnnamedPeople(olderThan age: TimeInterval = 3600) -> Int {
-        let used = lock.withLock { Set(faces.values.compactMap(\.person)) }
+        let used = lock.withLock { Set(faces.values.compactMap(\.person)).union(faces.values.flatMap(\.rejected)) }
         let cutoff = Date().addingTimeInterval(-age)
-        let empty = allPeople().filter { $0.name.isEmpty && !used.contains($0.id) && $0.created < cutoff }.map(\.id)
+        let empty = allPeople().filter { $0.name.isEmpty && !$0.favorite && !$0.hidden && $0.coverAsset == nil && $0.birthDate == nil && !used.contains($0.id) && $0.created < cutoff }.map(\.id)
         if !empty.isEmpty { removePeople(empty) }
         return empty.count
     }
@@ -175,6 +175,20 @@ final class FaceStore: @unchecked Sendable {
         let inter = ix * iy
         let union = a.w * a.h + b.w * b.h - inter
         return union > 0 ? inter / union : 0
+    }
+
+    /// Ignore a stale clustering decision if a manual change or a new detection won the race.
+    func updateAutomatic(_ changed: [FaceRecord], original: [FaceRecord]) {
+        guard !changed.isEmpty else { return }
+        let before = Dictionary(uniqueKeysWithValues: original.map { ($0.id, $0) })
+        lock.withLock {
+            guard changed.allSatisfy({ faces[$0.id] == before[$0.id] && !$0.manual }) else { return }
+            exec("BEGIN")
+            for r in changed { faces[r.id] = r; write(face: r) }
+            exec("COMMIT")
+            byPerson = nil
+            revision += 1
+        }
     }
 
     func update(_ changed: [FaceRecord]) {

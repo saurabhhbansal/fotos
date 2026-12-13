@@ -308,7 +308,7 @@ final class AssetCell: UICollectionViewCell {
         accessibilityLabel = (a.isVideo ? String(localized: "Video, ") : String(localized: "Foto, ")) + Fmt.dayLongMonthYear.string(from: a.date)
             + (a.isLocalOnly ? String(localized: ", noch nicht gesichert") : "")
         updateCloud()
-        if changed { loadImage() }
+        if changed || (image.image == nil && task == nil) { loadImage() }
         setNeedsLayout()
     }
 
@@ -323,25 +323,30 @@ final class AssetCell: UICollectionViewCell {
     }
 
     /// Speicher → unscharfes Sofortbild (thumbhash) → iPhone/Server; neu auch nach `.thumbChanged`.
+    private var needsRetry = false
+    func retryIfNeeded() { if needsRetry { loadImage() } }
     func loadImage() {
         task?.cancel()
+        needsRetry = true
         let c = ImageCache.shared, want = id, size = size
-        if let i = c.get("\(want)-\(size.rawValue)") { image.image = i; return }
+        if let i = c.get("\(want)-\(size.rawValue)") { image.image = i; needsRetry = false; return }
         image.image = (size != .thumbnail ? c.get("\(want)-thumbnail") : nil) ?? c.placeholder(want)
         guard c.canLoad(want) else { return }
         task = Task { @MainActor [weak self] in
             if size != .thumbnail, c.get("\(want)-thumbnail") == nil, let t = await c.loadStored(want, .thumbnail),
                let self, self.id == want { self.image.image = t }
-            for attempt in 0..<2 {
+            for attempt in 0..<4 {
+                guard !Task.isCancelled else { return }
                 if let img = await c.load(want, size) {
                     guard let self, self.id == want, !Task.isCancelled else { return }
+                    self.needsRetry = false
                     UIView.transition(with: self.image, duration: 0.15, options: [.transitionCrossDissolve, .allowUserInteraction]) {
                         self.image.image = img
                     }
                     return
                 }
                 if Task.isCancelled { return }
-                if attempt == 0 { try? await Task.sleep(for: .seconds(3)) }
+                if attempt < 3 { try? await Task.sleep(for: .seconds(1 << attempt)) }
             }
         }
     }
@@ -507,7 +512,12 @@ struct PhotoGrid: UIViewRepresentable {
             v.contentInset = UIEdgeInsets(top: topInset, left: 0, bottom: bottom, right: 0)
             v.verticalScrollIndicatorInsets = v.contentInset
         }
+        // A month in the middle can finish while both ends stay identical. A plain
+        // placeholder cannot be reconfigured as an AssetCell. Ask UIKit to replace it.
         let sameIDs = old.items.count == items.count && old.items.first?.id == items.first?.id && old.items.last?.id == items.last?.id
+        let changedVisible = sameIDs ? v.indexPathsForVisibleItems.filter {
+            $0.item < items.count && old.items[$0.item].id != items[$0.item].id
+        } : []
         if columns != c.columns {
             // von außen geändert (Menü „Vergrößern/Verkleinern“) – ohne Fingerposition: Mitte halten
             c.apply(columns: columns, anchorIndex: c.centerIndex(), anchorY: v.bounds.height / 2)
@@ -519,6 +529,9 @@ struct PhotoGrid: UIViewRepresentable {
                 v.layoutIfNeeded()
                 v.contentOffset.y = max(-topInset, v.contentSize.height - fromBottom)
             }
+        } else if !changedVisible.isEmpty {
+            UIView.performWithoutAnimation { v.reloadItems(at: changedVisible) }
+            c.refreshVisible(content: true)
         } else if old.selection != selection || old.highlight != highlight || old.hiddenID != hiddenID {
             // Auswahl/Markierung: nur die sichtbaren Kacheln umschalten
             c.refreshVisible()
@@ -567,7 +580,13 @@ struct PhotoGrid: UIViewRepresentable {
         private var lastTop = -1
 
         /// Neue Server-Vorschau für ein Objekt → nur dessen sichtbare Kachel lädt neu.
+        @objc private func retryVisible(_ note: Notification) {
+            for case let cell as AssetCell in view?.visibleCells ?? [] { cell.retryIfNeeded() }
+        }
         func observeThumbs() {
+            for event in [UIApplication.didBecomeActiveNotification, Notification.Name("DrimeNetworkRestored")] {
+                NotificationCenter.default.addObserver(self, selector: #selector(retryVisible(_:)), name: event, object: nil)
+            }
             NotificationCenter.default.addObserver(self, selector: #selector(thumbChanged(_:)), name: .thumbChanged, object: nil)
         }
         @objc private func thumbChanged(_ n: Notification) {

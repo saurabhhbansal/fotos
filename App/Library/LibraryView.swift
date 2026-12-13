@@ -349,7 +349,9 @@ struct AllGrid: View {
                       zoomRect = rect
                       // noch nicht gesicherte iPhone-Fotos stehen hinter der Server-Zeitleiste
                       let all = app.libraryCustomized ? (query.list ?? []) : timeline.allLoaded + timeline.localAssets.sorted { $0.date < $1.date }
-                      app.open(all, at: all.firstIndex { $0.id == a.id } ?? 0, from: rect)
+                      // The grid snapshot can be ahead of the backing list during a refresh.
+                      guard let index = all.firstIndex(where: { $0.id == a.id }) else { return }
+                      app.open(all, at: index, from: rect)
                   },
                   onToggle: { app.toggle($0) },
                   onSelect: { app.selected = $0.filter { !$0.hasPrefix(LocalPending.prefix) } },

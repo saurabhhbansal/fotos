@@ -1177,6 +1177,9 @@ private struct InfoPanel: View {
     var onPullDown: () -> Void = {}
     @Environment(AppModel.self) private var app
     @State private var dto: AssetDTO?
+    @State private var storedPreview: String?
+    @State private var atTop = true
+    @State private var startedAtTop: Bool?
     @State private var nearby: [MapMarkerDTO] = []
     /// „Mit Bereinigen bearbeitet“: alle so bearbeiteten Fotos (für den Tipp auf den Hinweis)
     @State private var cleanedIDs: [String]?
@@ -1232,9 +1235,28 @@ private struct InfoPanel: View {
         }
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.immediately)
-        // pulled down past the top: close the info
-        .onScrollGeometryChange(for: Bool.self) { g in g.contentOffset.y + g.contentInsets.top < -70 } action: { _, pulled in
-            if pulled { onPullDown() }
+        // ScrollView rubber-banding compresses contentOffset. Measure the actual finger travel.
+        .onScrollGeometryChange(for: Bool.self) { g in
+            g.contentOffset.y + g.contentInsets.top <= 1
+        } action: { _, top in atTop = top }
+        .simultaneousGesture(DragGesture(minimumDistance: 6, coordinateSpace: .global)
+            .onChanged { _ in
+                if startedAtTop == nil { startedAtTop = atTop && !editingCaption }
+            }
+            .onEnded { value in
+                defer { startedAtTop = nil }
+                let dy = value.translation.height
+                guard startedAtTop == true, atTop, dy > abs(value.translation.width) * 1.2 else { return }
+                if dy >= 45 || (dy >= 16 && value.predictedEndTranslation.height >= 100) { onPullDown() }
+            })
+        .task(id: asset.id) {
+            let id = asset.id
+            let bytes = await Task.detached(priority: .utility) {
+                OfflineStore.shared.storedBytes(.preview, id)
+            }.value
+            guard !Task.isCancelled else { return }
+            storedPreview = bytes.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }
+                ?? String(localized: "Not stored")
         }
         .task {
             dto = try? await ImmichClient.shared.asset(asset.id)
@@ -1284,7 +1306,7 @@ private struct InfoPanel: View {
         let w = e?.exifImageWidth ?? 0, h = e?.exifImageHeight ?? 0
         let mp = Int((w * h / 1_000_000).rounded())
         let size = e?.fileSizeInByte.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? ""
-        let line = [mp > 0 ? "\(mp) MP" : nil, w > 0 ? "\(Int(w)) × \(Int(h))" : nil, size.isEmpty ? nil : size].compactMap { $0 }.joined(separator: " • ")
+        let line = [mp > 0 ? "\(mp) MP" : nil, w > 0 ? "\(Int(w)) × \(Int(h))" : nil].compactMap { $0 }.joined(separator: " • ")
         let source = Provenance.source(dto?.originalFileName, make: e?.make)
         let screen = source.map(Provenance.isScreen) ?? false
         let camera = [e?.make, e?.model].compactMap { $0 }.joined(separator: " ").nonEmpty
@@ -1316,6 +1338,11 @@ private struct InfoPanel: View {
                 Text(e?.lensModel ?? String(localized: "Keine Objektivinformationen")).font(.system(size: 15))
                     .foregroundStyle(e?.lensModel == nil ? .secondary : .primary)
                 if !line.isEmpty { Text(line).font(.system(size: 15)).foregroundStyle(.secondary) }
+                Group {
+                    LabeledContent("Original", value: size.isEmpty ? "—" : size)
+                    LabeledContent("Large preview on iPhone", value: storedPreview ?? "—")
+                }
+                .font(.system(size: 15)).monospacedDigit()
                 if let source, !screen {
                     Label(source, systemImage: "square.and.arrow.down").font(.system(size: 15)).foregroundStyle(.secondary)
                 }

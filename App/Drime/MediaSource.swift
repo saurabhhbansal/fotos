@@ -144,7 +144,9 @@ final class MediaSource: @unchecked Sendable {
             }
             guard let d = await remotePreview(it, edge: edge) else { return nil }
             if OfflineSync.enabledFlag || { if case .freed = it.source { return true }; return false }() {
-                OfflineStore.shared.store(kind, id, d)
+                let optionalCopy: Bool
+                if case .cloud = it.source { optionalCopy = true } else { optionalCopy = false }
+                OfflineStore.shared.store(kind, id, d, optionalCopy: optionalCopy)
             }
             return Self.downscale(d, edge: edge)
         }

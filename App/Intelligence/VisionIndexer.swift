@@ -32,7 +32,7 @@ final class VisionIndexer {
     }
 
     @ObservationIgnored private var task: Task<Void, Never>?
-    @ObservationIgnored private var failed = Set<String>()
+    private var failed = Set<String>()
     @ObservationIgnored private var sinceExport = 0
     @ObservationIgnored private var clusteredOnce = false
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
@@ -119,7 +119,7 @@ final class VisionIndexer {
     static let facesOnlyBudget = 600
 
     private func run(background: Bool) async {
-        guard enabled, !running, conditionsOK else { return }
+        guard enabled, !running, !regrouping, conditionsOK else { return }
         running = true
         defer { running = false; faceProgress = nil; refreshCounts() }
         let everything = background || charging
@@ -212,11 +212,28 @@ final class VisionIndexer {
 
     /// Group new faces into people (off the main thread). Faces of deleted or hidden photos take no part.
     /// Collections and People reload their list afterwards (`peopleChanged`).
-    private func cluster() async {
+    private(set) var regrouping = false
+    var retryCount: Int { failed.count }
+    func retryFailed() {
+        guard !running, !regrouping else { return }
+        failed.removeAll()
+        kick()
+    }
+
+    func regroupPeople() async {
+        guard !running, !regrouping else { return }
+        regrouping = true
+        defer { regrouping = false }
+        await cluster(regroup: true)
+        revision += 1
+        VisionSync.exportSoon()
+    }
+
+    private func cluster(regroup: Bool = false) async {
         clusteredOnce = true
         let library = Self.library()
         let (r, removed) = await Task.detached(priority: .utility) { () -> (PeopleClusterer.Result, Int) in
-            let r = PeopleClusterer.run(library: library)
+            let r = PeopleClusterer.run(library: library, regroup: regroup)
             return (r, FaceStore.shared.removeEmptyUnnamedPeople())
         }.value
         Log.note("people: \(r.joined) joined, \(r.created) new, \(r.merged) merged, \(removed) empty removed")

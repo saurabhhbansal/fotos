@@ -21,7 +21,7 @@ final class GridScrubber: UIView {
     private var lastText = ""
     private var lastOffset: CGFloat = 0
     private var lastTime: CFTimeInterval = 0
-    private var restingIndicatorWidth: CGFloat?
+    private var fastUntil: CFTimeInterval = 0
 
     private let bubbleHeight: CGFloat = 34
 
@@ -47,15 +47,8 @@ final class GridScrubber: UIView {
         return range > sv.bounds.height * 3
     }
 
-    /// The system's vertical indicator (a subview of the scroll view; read only for its frame).
-    private var indicator: UIView? {
-        guard let sv = scrollView else { return nil }
-        return sv.subviews.last { v in
-            v !== self && v.frame.height > v.frame.width * 2 && v.frame.width < 20
-                && String(describing: type(of: v)).contains("ScrollIndicator")
-        }
-    }
-
+    // Use our visible range for positioning. UIKit may replace or animate its
+    // private indicator view mid-scroll, causing the label to jump.
     /// On every scroll and layout: follow the visible area and show the bubble while the grid moves fast or the
     /// indicator is held.
     func update(scrolling: Bool) {
@@ -63,44 +56,41 @@ final class GridScrubber: UIView {
         frame = CGRect(x: 0, y: sv.contentOffset.y, width: sv.bounds.width, height: sv.bounds.height)
         sv.bringSubviewToFront(self)
 
+        guard useful else { hide(now: true); return }
         let now = CACurrentMediaTime()
-        let dt = now - lastTime
-        let speed = dt > 0 && dt < 0.2 ? abs(sv.contentOffset.y - lastOffset) / CGFloat(dt) : 0
-        lastOffset = sv.contentOffset.y; lastTime = now
-
-        // The system indicator widens while it is held.
-        let ind = indicator
-        if let ind, !held(ind) { restingIndicatorWidth = min(restingIndicatorWidth ?? ind.frame.width, ind.frame.width) }
-        let grabbed = ind.map(held) ?? false
-        if grabbed != dragging {
+        if scrolling {
+            let dt = now - lastTime
+            if dt > 0 && dt < 0.2 && abs(sv.contentOffset.y - lastOffset) / CGFloat(dt) > 2200 {
+                fastUntil = now + 0.22
+            }
+            lastOffset = sv.contentOffset.y; lastTime = now
+        }
+        // Native indicator tracking changes the offset without a content pan.
+        let grabbed = scrolling && sv.isTracking && !sv.isDragging && !sv.isDecelerating
+        if grabbed != dragging, scrolling {
             dragging = grabbed
             if grabbed { haptic.prepare() }
             onDrag?(grabbed)
         }
-
-        guard useful else { hide(now: true); return }
-        let fast = scrolling && speed > 1600
-        if grabbed || fast || (bubble.alpha > 0 && scrolling) {
-            layoutBubble(beside: ind)
-            show()
-        }
-    }
-
-    private func held(_ ind: UIView) -> Bool {
-        guard let rest = restingIndicatorWidth else { return false }
-        return ind.frame.width > rest + 1.5
+        guard scrolling, grabbed || now < fastUntil else { return }
+        guard let value = label?(), !value.isEmpty else { hide(now: true); return }
+        layoutBubble(value)
+        show()
     }
 
     private func show() {
         hideWork?.cancel()
-        if bubble.alpha < 1, !(label?() ?? "").isEmpty { UIView.animate(withDuration: 0.15) { self.bubble.alpha = 1 } }
+        if bubble.alpha < 1 { UIView.animate(withDuration: 0.12, delay: 0, options: .beginFromCurrentState) { self.bubble.alpha = 1 } }
         let w = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            if self.dragging || (self.scrollView?.isDecelerating ?? false) { self.show(); return }
+            if self.dragging {
+                self.dragging = false
+                self.onDrag?(false)
+            }
             self.hide(now: false)
         }
         hideWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: w)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: w)
     }
 
     private func hide(now: Bool) {
@@ -110,28 +100,21 @@ final class GridScrubber: UIView {
         if now { bubble.alpha = 0 } else { UIView.animate(withDuration: 0.3) { self.bubble.alpha = 0 } }
     }
 
-    private func layoutBubble(beside ind: UIView?) {
+    private func layoutBubble(_ value: String) {
         guard let sv = scrollView else { return }
-        let s = label?() ?? ""
-        if s != lastText { if !lastText.isEmpty && !s.isEmpty && dragging { haptic.selectionChanged() }; lastText = s; text.text = s }
-        text.sizeToFit()
-        let size = CGSize(width: text.bounds.width + 28, height: bubbleHeight)
-        text.frame = CGRect(x: 14, y: (size.height - text.bounds.height) / 2, width: text.bounds.width, height: text.bounds.height)
-        // beside the system indicator; without one, where it would be for this scroll position
-        let midY: CGFloat
-        let rightEdge: CGFloat
-        if let ind {
-            midY = ind.frame.midY - sv.contentOffset.y
-            rightEdge = ind.frame.minX
-        } else {
-            let top = sv.verticalScrollIndicatorInsets.top, bottom = sv.verticalScrollIndicatorInsets.bottom
-            let range = max(1, sv.contentSize.height + sv.adjustedContentInset.top + sv.adjustedContentInset.bottom - sv.bounds.height)
-            let p = min(1, max(0, (sv.contentOffset.y + sv.adjustedContentInset.top) / range))
-            midY = top + p * max(0, sv.bounds.height - top - bottom)
-            rightEdge = sv.bounds.width - 6
+        if value != lastText {
+            if !lastText.isEmpty && dragging { haptic.selectionChanged() }
+            lastText = value; text.text = value
+            text.textAlignment = .center
         }
-        let y = min(max(midY - size.height / 2, sv.verticalScrollIndicatorInsets.top),
-                    sv.bounds.height - sv.verticalScrollIndicatorInsets.bottom - size.height)
-        bubble.frame = CGRect(x: rightEdge - 12 - size.width, y: y, width: size.width, height: size.height)
+        let width = min(max(0, bounds.width - 44), max(132, ceil(text.intrinsicContentSize.width) + 28))
+        let top = max(sv.safeAreaInsets.top, sv.verticalScrollIndicatorInsets.top)
+        let bottom = max(sv.safeAreaInsets.bottom, sv.verticalScrollIndicatorInsets.bottom)
+        let travel = max(0, bounds.height - top - bottom - bubbleHeight)
+        let range = max(1, sv.contentSize.height + sv.adjustedContentInset.top + sv.adjustedContentInset.bottom - bounds.height)
+        let progress = min(1, max(0, (sv.contentOffset.y + sv.adjustedContentInset.top) / range))
+        let x = sv.effectiveUserInterfaceLayoutDirection == .rightToLeft ? 20 : bounds.width - width - 20
+        bubble.frame = CGRect(x: x, y: (top + progress * travel).rounded(), width: width, height: bubbleHeight)
+        text.frame = bubble.bounds.insetBy(dx: 10, dy: 0)
     }
 }

@@ -23,11 +23,18 @@ struct RootView: View {
                     case .search: openSearch()
                     case .library:
                         if app.tab == .library && !app.showSearch { app.goToNewest() }
-                        app.showSearch = false
-                        app.tab = .library
-                    case .collections: app.showSearch = false; app.tab = .collections
+                        selectBrowserTab(.library)
+                    case .collections: selectBrowserTab(.collections)
                     }
                 })
+    }
+
+    private func selectBrowserTab(_ tab: Tab) {
+        guard app.showSearch else { app.tab = tab; return }
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.26)) {
+            app.showSearch = false
+            app.tab = tab
+        }
     }
 
     var body: some View {
@@ -70,6 +77,7 @@ struct RootView: View {
                     .frame(maxWidth: 600, maxHeight: .infinity, alignment: .bottom)
                     .ignoresSafeArea(.container, edges: .bottom)
                     .animation(reduceMotion ? nil : .snappy, value: optimize.showsCard)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 12)))
                 }
             }
         }
@@ -120,6 +128,12 @@ struct RootView: View {
             VisionIndexer.shared.kick()   // also without a Drime account
             guard !app.userID.isEmpty else { return }
             Task { await timeline.reload(); LocalPending.shared.refresh() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in
+            let engine = BackupEngine.shared
+            if engine.chargingOnly, !engine.waitingForPower, phase == .active, engine.enabled, !engine.needsConsent {
+                engine.start()
+            }
         }
         .onChange(of: app.tab) { app.endSelection() }
         .onChange(of: perfScreen, initial: true) { _, s in PerfLog.setScreen(s) }
@@ -324,6 +338,7 @@ private struct LibraryScaleBar: View {
     @State private var scaleWidth: CGFloat = 0
     @GestureState private var slidingScale: LibraryScale?
     @GestureState private var slidingTab: Tab?
+    @GestureState private var tabTravel: CGFloat = 0
     @State private var hovering: Tab?
 
     /// Read here, not in RootView: the grid flips `libraryShowsTabs` while scrolling, and only this bar
@@ -392,9 +407,10 @@ private struct LibraryScaleBar: View {
 
     private func tabButton(_ tab: Tab, title: String, symbol: String) -> some View {
         let selected = (slidingTab ?? app.tab) == tab
-        func destination(_ drag: DragGesture.Value) -> Tab {
-            let x = direction == .leftToRight ? drag.location.x : tabWidth - drag.location.x
-            return x + (tab == .library ? 0 : tabWidth) < tabWidth ? .library : .collections
+        func displacement(_ drag: DragGesture.Value, predict: Bool = false) -> CGFloat {
+            let translation = predict ? drag.predictedEndTranslation.width : drag.translation.width
+            let dx = direction == .leftToRight ? translation : -translation
+            return min(tabWidth, max(0, (tab == .library ? 0 : tabWidth) + dx))
         }
         return Button { selection = tab == .library ? .library : .collections } label: {
             VStack(spacing: 2) {
@@ -407,18 +423,27 @@ private struct LibraryScaleBar: View {
             .frame(width: compact ? height : tabWidth, height: height)
             .background {
                 if selected && !compact {
+                    let dx = tabTravel - (tab == .library ? 0 : tabWidth)
                     selectionLens("tab").padding(4)
+                        .scaleEffect(slidingTab != nil && !reduceMotion ? 1.11 : 1)
+                        .offset(x: slidingTab == nil || reduceMotion ? 0 : (direction == .leftToRight ? dx : -dx))
+                        .animation(reduceMotion ? nil : .spring(duration: 0.2, bounce: 0.22), value: slidingTab != nil)
                 }
             }
             .contentShape(.rect)
         }
-        .simultaneousGesture(DragGesture(minimumDistance: 10)
+        .simultaneousGesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            .updating($tabTravel) { drag, travel, _ in
+                if !compact { travel = displacement(drag) }
+            }
             .updating($slidingTab) { drag, target, _ in
-                if !compact { target = destination(drag) }
+                if !compact { target = displacement(drag) < tabWidth / 2 ? .library : .collections }
             }
             .onEnded { drag in
-                guard !compact, destination(drag) != app.tab else { return }
-                selection = destination(drag) == .library ? .library : .collections
+                guard !compact, abs(drag.translation.width) >= 10 else { return }
+                let target: Tab = displacement(drag, predict: true) < tabWidth / 2 ? .library : .collections
+                guard target != app.tab else { return }
+                selection = target == .library ? .library : .collections
             })
         .accessibilityLabel(title)
         .accessibilityIdentifier(compact ? "library.newest" : "tabs.\(tab)")

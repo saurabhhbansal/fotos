@@ -216,6 +216,11 @@ final class TimelineStore {
             }
             data = data.filter { keep.contains($0.key) }
             save(raw, to: cacheDir?.appendingPathComponent("buckets.json"))
+            // Prime the newest month on a cold start even before UIKit requests a placeholder.
+            if let newest = b.last?.timeBucket, data[newest]?.assets == nil {
+                await load(newest)
+                await rebuildNow()
+            }
             // Neu laden, was sich geändert haben kann: andere Anzahl, die 2 neuesten Monate, und einmal am Tag alles.
             // Auch gegen den tatsächlichen Inhalt prüfen (Server-Anzahl = gelieferte Objekte, nachgemessen):
             // ein Monat, der nicht zur Anzahl passt, ist veraltet oder gehört nicht zu diesem Konto.
@@ -310,7 +315,8 @@ final class TimelineStore {
         contentRevision += 1
         guard !rebuildPending else { return }
         rebuildPending = true
-        Task { try? await Task.sleep(for: .milliseconds(800)); await rebuildNow() }
+        let delay = allLoaded.isEmpty ? 30 : 150
+        Task { try? await Task.sleep(for: .milliseconds(delay)); await rebuildNow() }
     }
 
     /// Liste und Raster im Hintergrund neu bündeln (80 000 Objekte ≈ 50–150 ms – auf dem Hauptthread ein Ruckler
@@ -328,6 +334,9 @@ final class TimelineStore {
             allLoaded = all; gridCells = cells; gridIndex = idx
             builtRevision = rev
             version += 1
+            if !restoring, !allLoaded.isEmpty, OfflineSync.shared.timeline === self {
+                OfflineSync.shared.kick()
+            }
             if !localAssets.isEmpty { LocalPending.shared.refresh() }
         }
         rebuildChain = t
