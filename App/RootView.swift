@@ -16,7 +16,7 @@ struct RootView: View {
         Binding(get: { app.showSearch ? .search : (app.tab == .library ? .library : .collections) },
                 set: { v in
                     switch v {
-                    case .search: app.showSearch = true
+                    case .search: openSearch()
                     case .library:
                         if app.tab == .library && !app.showSearch { app.goToNewest() }
                         app.showSearch = false
@@ -35,20 +35,21 @@ struct RootView: View {
             SwiftUI.Tab(String(localized: "Mediathek"), systemImage: "photo.on.rectangle.angled", value: RootTab.library) {
                 LibraryView()
                     .environment(\.zoomNamespace, zoom)
-                    .toolbar(.hidden, for: .tabBar)
+                    .toolbar(app.searchHandoff ? .visible : .hidden, for: .tabBar)
             }
             SwiftUI.Tab(String(localized: "Sammlungen"), systemImage: "square.stack.fill", value: RootTab.collections) {
                 CollectionsView()
                     .environment(\.zoomNamespace, zoom)
-                    .toolbar(.hidden, for: .tabBar)
+                    .toolbar(app.searchHandoff ? .visible : .hidden, for: .tabBar)
             }
             SwiftUI.Tab(value: RootTab.search, role: .search) {
                 SearchView()
             }
         }
+        .tabViewSearchActivation(.searchTabSelection)
         .tabBarMinimizeBehavior(.never)
         .overlay(alignment: .bottom) {
-            if !app.showSearch && !app.hideTabBar {
+            if !app.showSearch && !app.searchHandoff && !app.hideTabBar {
                 if app.selecting {
                     SelectionBar().frame(maxWidth: 600)
                         .padding(.horizontal, 22).padding(.bottom, 4)
@@ -150,6 +151,19 @@ struct RootView: View {
         .onOpenURL { open($0) }
         .onReceive(NotificationCenter.default.publisher(for: .openFotosURL)) { n in if let u = n.object as? URL { open(u) } }
         .fullScreenCover(item: $app.memory) { MemoryPlayer(memory: $0).preferredColorScheme(.dark) }
+    }
+
+    /// From our glass bar: show the system tab bar in place of ours, wait until it stands still, then select the
+    /// Search tab – iOS then expands its field and brings up the keyboard itself.
+    private func openSearch() {
+        guard !app.showSearch, !app.searchHandoff else { return }
+        app.searchHandoff = true
+        Task { @MainActor in
+            await SearchFieldProbe.waitForSettledTabBar(minimum: .milliseconds(120))
+            app.showSearch = true
+            try? await Task.sleep(for: .milliseconds(50))
+            app.searchHandoff = false
+        }
     }
 
     private func open(_ url: URL) {
