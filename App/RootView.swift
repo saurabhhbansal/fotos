@@ -11,6 +11,10 @@ struct RootView: View {
     @State private var optimize = OptimizeStorage.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// The system tab bar stays hidden behind our glass bar, except while Search opens and is open: its field lives in
+    /// that bar, and hiding it from a tab that is no longer selected would hide the field and leave a lone keyboard.
+    private var systemTabBar: Visibility { app.searchHandoff || app.showSearch ? .visible : .hidden }
+
     /// The tab bar's selection: Search is a tab of its own, Library/Collections are the app's `tab`.
     private var rootTab: Binding<RootTab> {
         Binding(get: { app.showSearch ? .search : (app.tab == .library ? .library : .collections) },
@@ -35,12 +39,12 @@ struct RootView: View {
             SwiftUI.Tab(String(localized: "Mediathek"), systemImage: "photo.on.rectangle.angled", value: RootTab.library) {
                 LibraryView()
                     .environment(\.zoomNamespace, zoom)
-                    .toolbar(app.searchHandoff ? .visible : .hidden, for: .tabBar)
+                    .toolbar(systemTabBar, for: .tabBar)
             }
             SwiftUI.Tab(String(localized: "Sammlungen"), systemImage: "square.stack.fill", value: RootTab.collections) {
                 CollectionsView()
                     .environment(\.zoomNamespace, zoom)
-                    .toolbar(app.searchHandoff ? .visible : .hidden, for: .tabBar)
+                    .toolbar(systemTabBar, for: .tabBar)
             }
             SwiftUI.Tab(value: RootTab.search, role: .search) {
                 SearchView()
@@ -161,7 +165,6 @@ struct RootView: View {
         Task { @MainActor in
             await SearchFieldProbe.waitForSettledTabBar(minimum: .milliseconds(120))
             app.showSearch = true
-            try? await Task.sleep(for: .milliseconds(50))
             app.searchHandoff = false
         }
     }
