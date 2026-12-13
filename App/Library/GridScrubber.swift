@@ -1,36 +1,34 @@
 import UIKit
 
-/// Schneller Rollbalken wie in Apple Fotos: erscheint rechts, sobald man scrollt, lässt sich sofort greifen (die normale
-/// iOS-Leiste braucht erst langes Drücken) und zeigt beim Ziehen Monat und Jahr in einer Blase daneben.
-/// Idee: Fork von vands2013. Liegt als Unteransicht im Raster und wandert beim Scrollen mit.
+/// Month bubble next to the system scroll indicator, as in Photos. The indicator itself is the native one
+/// (`showsVerticalScrollIndicator`): it can be grabbed, dragged and flicked – a flick throws the grid all the way
+/// to the top or the newest row, which a hand-built thumb cannot reproduce. This view only shows the month and
+/// year of the top row beside it while the grid moves fast or the indicator is held; it never takes touches.
+/// Lives inside the scroll view and moves with it.
 @MainActor
 final class GridScrubber: UIView {
     weak var scrollView: UIScrollView?
-    /// Text für die Blase (Monat und Jahr der obersten sichtbaren Reihe)
+    /// Text for the bubble (month and year of the top visible row)
     var label: (() -> String?)?
-    /// Ziehen beginnt/endet (Videos anhalten, Offline-Laden pausieren)
+    /// The indicator was grabbed / let go (pause videos and offline loading meanwhile)
     var onDrag: ((Bool) -> Void)?
 
-    private let thumb = UIView()
     private let bubble = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
     private let text = UILabel()
     private let haptic = UISelectionFeedbackGenerator()
     private(set) var dragging = false
-    private var grabOffset: CGFloat = 0
     private var hideWork: DispatchWorkItem?
     private var lastText = ""
+    private var lastOffset: CGFloat = 0
+    private var lastTime: CFTimeInterval = 0
+    private var restingIndicatorWidth: CGFloat?
 
-    private let thumbSize = CGSize(width: 6, height: 46)
-    private let hitWidth: CGFloat = 44
+    private let bubbleHeight: CGFloat = 34
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        alpha = 0
-        thumb.backgroundColor = UIColor.label.withAlphaComponent(0.5)
-        thumb.layer.cornerRadius = 3
-        thumb.layer.cornerCurve = .continuous
-        addSubview(thumb)
-        bubble.layer.cornerRadius = 17
+        isUserInteractionEnabled = false
+        bubble.layer.cornerRadius = bubbleHeight / 2
         bubble.layer.cornerCurve = .continuous
         bubble.clipsToBounds = true
         bubble.alpha = 0
@@ -38,106 +36,102 @@ final class GridScrubber: UIView {
         text.textColor = .label
         bubble.contentView.addSubview(text)
         addSubview(bubble)
-        // sofort greifen (ohne Verzögerung), Bewegung beliebig
-        let press = UILongPressGestureRecognizer(target: self, action: #selector(press(_:)))
-        press.minimumPressDuration = 0
-        press.allowableMovement = .greatestFiniteMagnitude
-        addGestureRecognizer(press)
         isAccessibilityElement = false
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Senkrechter Bereich, in dem der Griff wandert (unter der Überschrift, über der unteren Leiste)
-    private var track: (top: CGFloat, height: CGFloat) {
-        guard let sv = scrollView else { return (0, 0) }
-        let top = sv.verticalScrollIndicatorInsets.top + 8
-        let bottom = sv.verticalScrollIndicatorInsets.bottom + 8
-        return (top, max(0, sv.bounds.height - top - bottom))
-    }
-    private var range: CGFloat {
-        guard let sv = scrollView else { return 0 }
-        return max(0, sv.contentSize.height + sv.adjustedContentInset.top + sv.adjustedContentInset.bottom - sv.bounds.height)
-    }
-    /// Lohnt sich nur bei langen Rastern (mehrere Bildschirme)
+    /// Only for long grids (several screens), like the system's own fast scrolling.
     private var useful: Bool {
         guard let sv = scrollView else { return false }
-        return range > sv.bounds.height * 3 && track.height > thumbSize.height * 2
+        let range = sv.contentSize.height + sv.adjustedContentInset.top + sv.adjustedContentInset.bottom - sv.bounds.height
+        return range > sv.bounds.height * 3
     }
 
-    /// Bei jedem Scrollen und Anordnen: mitwandern, Griff setzen, ggf. einblenden.
+    /// The system's vertical indicator (a subview of the scroll view; read only for its frame).
+    private var indicator: UIView? {
+        guard let sv = scrollView else { return nil }
+        return sv.subviews.last { v in
+            v !== self && v.frame.height > v.frame.width * 2 && v.frame.width < 20
+                && String(describing: type(of: v)).contains("ScrollIndicator")
+        }
+    }
+
+    /// On every scroll and layout: follow the visible area and show the bubble while the grid moves fast or the
+    /// indicator is held.
     func update(scrolling: Bool) {
         guard let sv = scrollView else { return }
-        let t = track
-        frame = CGRect(x: sv.bounds.width - hitWidth, y: sv.contentOffset.y + t.top, width: hitWidth, height: t.height)
-        let p = range > 0 ? min(1, max(0, (sv.contentOffset.y + sv.adjustedContentInset.top) / range)) : 0
-        let w = dragging ? thumbSize.width + 2 : thumbSize.width
-        thumb.frame = CGRect(x: hitWidth - w - 3, y: p * (t.height - thumbSize.height), width: w, height: thumbSize.height)
+        frame = CGRect(x: 0, y: sv.contentOffset.y, width: sv.bounds.width, height: sv.bounds.height)
         sv.bringSubviewToFront(self)
-        if dragging { layoutBubble() }
-        guard useful else { if alpha > 0 { alpha = 0 }; return }
-        if scrolling || dragging { show() }
+
+        let now = CACurrentMediaTime()
+        let dt = now - lastTime
+        let speed = dt > 0 && dt < 0.2 ? abs(sv.contentOffset.y - lastOffset) / CGFloat(dt) : 0
+        lastOffset = sv.contentOffset.y; lastTime = now
+
+        // The system indicator widens while it is held.
+        let ind = indicator
+        if let ind, !held(ind) { restingIndicatorWidth = min(restingIndicatorWidth ?? ind.frame.width, ind.frame.width) }
+        let grabbed = ind.map(held) ?? false
+        if grabbed != dragging {
+            dragging = grabbed
+            if grabbed { haptic.prepare() }
+            onDrag?(grabbed)
+        }
+
+        guard useful else { hide(now: true); return }
+        let fast = scrolling && speed > 1600
+        if grabbed || fast || (bubble.alpha > 0 && scrolling) {
+            layoutBubble(beside: ind)
+            show()
+        }
+    }
+
+    private func held(_ ind: UIView) -> Bool {
+        guard let rest = restingIndicatorWidth else { return false }
+        return ind.frame.width > rest + 1.5
     }
 
     private func show() {
         hideWork?.cancel()
-        if alpha < 1 { UIView.animate(withDuration: 0.15) { self.alpha = 1 } }
-        guard !dragging else { return }
+        if bubble.alpha < 1, !(label?() ?? "").isEmpty { UIView.animate(withDuration: 0.15) { self.bubble.alpha = 1 } }
         let w = DispatchWorkItem { [weak self] in
-            guard let self, !self.dragging, !(self.scrollView?.isDragging ?? false), !(self.scrollView?.isDecelerating ?? false) else {
-                self?.show(); return
-            }
-            UIView.animate(withDuration: 0.6, delay: 0, options: [.allowUserInteraction]) { self.alpha = 0 }
+            guard let self else { return }
+            if self.dragging || (self.scrollView?.isDecelerating ?? false) { self.show(); return }
+            self.hide(now: false)
         }
         hideWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: w)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: w)
     }
 
-    private func layoutBubble() {
-        let s = label?() ?? ""
-        if s != lastText { lastText = s; text.text = s; if !s.isEmpty { haptic.selectionChanged() } }
-        text.sizeToFit()
-        let size = CGSize(width: text.bounds.width + 28, height: 34)
-        text.frame = CGRect(x: 14, y: (size.height - text.bounds.height) / 2, width: text.bounds.width, height: text.bounds.height)
-        bubble.frame = CGRect(x: thumb.frame.minX - 12 - size.width, y: thumb.frame.midY - size.height / 2, width: size.width, height: size.height)
-        bubble.alpha = s.isEmpty ? 0 : 1
+    private func hide(now: Bool) {
+        hideWork?.cancel()
+        lastText = ""
+        guard bubble.alpha > 0 else { return }
+        if now { bubble.alpha = 0 } else { UIView.animate(withDuration: 0.3) { self.bubble.alpha = 0 } }
     }
 
-    /// Nur der Griff selbst nimmt Berührungen an – sonst scrollt und tippt das Raster ganz normal.
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        // grabbable as soon as it shows and while it fades out (it hid under the finger before)
-        guard alpha > 0.05 || dragging else { return false }
-        return thumb.frame.insetBy(dx: -(hitWidth - thumbSize.width) / 2 - 4, dy: -28).contains(point)
-    }
-
-    /// The edge strip belongs to the scrubber while it is on screen: no photo lifts (drag, menu) under the finger
-    /// when grabbing it. `p` in scroll-view coordinates.
-    func owns(_ p: CGPoint) -> Bool {
-        guard let sv = scrollView, alpha > 0.05 || dragging, useful else { return false }
-        return p.x >= sv.bounds.width - hitWidth - 8
-    }
-
-    @objc private func press(_ g: UILongPressGestureRecognizer) {
+    private func layoutBubble(beside ind: UIView?) {
         guard let sv = scrollView else { return }
-        let t = track, travel = max(1, t.height - thumbSize.height)
-        let y = g.location(in: self).y
-        switch g.state {
-        case .began:
-            dragging = true
-            grabOffset = y - thumb.frame.minY
-            sv.setContentOffset(sv.contentOffset, animated: false)   // laufendes Ausrollen anhalten
-            haptic.prepare()
-            onDrag?(true)
-            update(scrolling: true)
-        case .changed:
-            let p = min(1, max(0, (y - grabOffset) / travel))
-            sv.contentOffset.y = -sv.adjustedContentInset.top + p * range
-            update(scrolling: true)
-        default:
-            dragging = false
-            UIView.animate(withDuration: 0.2) { self.bubble.alpha = 0 }
-            lastText = ""
-            onDrag?(false)
-            update(scrolling: true)
+        let s = label?() ?? ""
+        if s != lastText { if !lastText.isEmpty && !s.isEmpty && dragging { haptic.selectionChanged() }; lastText = s; text.text = s }
+        text.sizeToFit()
+        let size = CGSize(width: text.bounds.width + 28, height: bubbleHeight)
+        text.frame = CGRect(x: 14, y: (size.height - text.bounds.height) / 2, width: text.bounds.width, height: text.bounds.height)
+        // beside the system indicator; without one, where it would be for this scroll position
+        let midY: CGFloat
+        let rightEdge: CGFloat
+        if let ind {
+            midY = ind.frame.midY - sv.contentOffset.y
+            rightEdge = ind.frame.minX
+        } else {
+            let top = sv.verticalScrollIndicatorInsets.top, bottom = sv.verticalScrollIndicatorInsets.bottom
+            let range = max(1, sv.contentSize.height + sv.adjustedContentInset.top + sv.adjustedContentInset.bottom - sv.bounds.height)
+            let p = min(1, max(0, (sv.contentOffset.y + sv.adjustedContentInset.top) / range))
+            midY = top + p * max(0, sv.bounds.height - top - bottom)
+            rightEdge = sv.bounds.width - 6
         }
+        let y = min(max(midY - size.height / 2, sv.verticalScrollIndicatorInsets.top),
+                    sv.bounds.height - sv.verticalScrollIndicatorInsets.bottom - size.height)
+        bubble.frame = CGRect(x: rightEdge - 12 - size.width, y: y, width: size.width, height: size.height)
     }
 }

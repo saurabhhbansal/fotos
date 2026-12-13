@@ -207,9 +207,7 @@ struct FreeUpSection: View {
                             : String(localized: "\(n) Objekte vom iPhone gelöscht · \(ByteCountFormatter.string(fromByteCount: b, countStyle: .file)) frei"))
                     .font(.footnote).foregroundStyle(.secondary)
             }
-        } header: { Text(String(localized: "iPhone-Speicher")) } footer: {
-            Text(String(localized: "Like “Optimize iPhone Storage”: originals stay in Drime and the iPhone keeps previews, so your library looks the same. Zooming in, sharing or editing downloads the original. Only items Drime proves it holds unchanged are removed. iOS asks first, and Recently Deleted keeps them for 30 days. Automatically: the checks run in the background (mostly at night), and the app asks you – in the library, by notification or both – once enough space can be freed; iOS then confirms once for the whole batch."))
-        }
+        } header: { HeaderWithInfo(title: String(localized: "iPhone-Speicher"), topic: .storage) }
         .confirmationDialog(confirmTitle, isPresented: Binding(get: { (plan?.assets.count ?? 0) > 0 }, set: { if !$0 { plan = nil } }),
                             titleVisibility: .visible) {
             Button(String(localized: "Vom iPhone löschen"), role: .destructive) {
