@@ -164,6 +164,7 @@ final class Connectivity {
             let wifi = online && (p.usesInterfaceType(.wifi) || p.usesInterfaceType(.wiredEthernet))
             Task { @MainActor in
                 let c = Connectivity.shared
+                let wasEligible = c.previewNetworkOK
                 let restored = online && (c.serverOffline || !c.checked || (!c.onWiFi && wifi))
                 c.checked = true
                 c.serverOffline = !online
@@ -175,7 +176,7 @@ final class Connectivity {
                 }
                 if c.previewNetworkOK {
                     OfflineSync.shared.kick()
-                    if restored, UIApplication.shared.applicationState == .active { BackupEngine.shared.runIfDue() }
+                    if !wasEligible, UIApplication.shared.applicationState == .active { BackupEngine.shared.runIfDue() }
                 }
                 else { OfflineSync.shared.stop() }
             }
@@ -216,11 +217,62 @@ final class OfflineSync {
     nonisolated static var enabledFlag: Bool { UserDefaults.standard.object(forKey: "offline.enabled") as? Bool ?? true }
     /// Grenze für große Vorschauen in GB, 0 = alle
     var previewLimitGB = UserDefaults.standard.object(forKey: "offline.previewGB") as? Int ?? 0 {
-        didSet { UserDefaults.standard.set(previewLimitGB, forKey: "offline.previewGB"); kick() }
+        didSet { UserDefaults.standard.set(previewLimitGB, forKey: "offline.previewGB"); cancelLarge(); kick() }
     }
     private(set) var running = false
     private(set) var failedCount = 0
+    private(set) var failedVideos = 0
     var prioritise = false
+    private(set) var largeProgress: String?
+    private(set) var fetchingLarge = false
+    @ObservationIgnored private var largeTask: Task<Void, Never>?
+    @ObservationIgnored private var largeID = UUID()
+
+    func cancelLarge() {
+        largeID = UUID()
+        largeTask?.cancel()
+        largeTask = nil
+        fetchingLarge = false
+        largeProgress = nil
+    }
+
+    // A bounded, user-initiated pass. Automatic sync never pulls every original.
+    func downloadLarge() {
+        guard enabled, !fetchingLarge, previewLimitGB >= 0, Connectivity.shared.previewNetworkOK,
+              let timeline, OfflineStore.shared.ready else { return }
+        largeID = UUID()
+        let token = largeID
+        fetchingLarge = true
+        largeProgress = "Finding missing previews…"
+        largeTask = Task {
+            defer {
+                if token == largeID { fetchingLarge = false; largeTask = nil; refreshStats() }
+            }
+            await timeline.loadAll()
+            guard token == largeID else { return }
+            let assets = timeline.allLoaded
+            let ids = await Task.detached(priority: .utility) {
+                Array(assets.reversed().lazy.filter {
+                    MediaSource.shared.item($0.id)?.isLocal == false && !OfflineStore.shared.has(.preview, $0.id)
+                }.prefix(25).map(\.id))
+            }.value
+            guard token == largeID else { return }
+            var added = 0
+            for (i, asset) in ids.enumerated() {
+                guard token == largeID, !Task.isCancelled, Connectivity.shared.previewNetworkOK else { return }
+                if previewLimitGB < 0 || (previewLimitGB > 0 && OfflineStore.shared.bytes(.preview) >= previewLimitGB << 30) {
+                    largeProgress = "Large preview limit reached"
+                    return
+                }
+                if freeSpace() < Self.minFree { largeProgress = "Paused to keep 10 GB free"; return }
+                largeProgress = "Preparing large preview \(i + 1) of \(ids.count)"
+                await ImageCache.shared.fetchToStore(asset, .preview)
+                guard token == largeID else { return }
+                if OfflineStore.shared.has(.preview, asset) { added += 1 }
+            }
+            largeProgress = ids.isEmpty ? "All large previews are stored" : "\(added) of \(ids.count) large previews saved"
+        }
+    }
     @ObservationIgnored private var runID = UUID()
     func retry() {
         failedCount = 0
@@ -279,6 +331,7 @@ final class OfflineSync {
         }
     }
     func stop() {
+        cancelLarge()
         runID = UUID()
         task?.cancel(); task = nil
         running = false; yielding = false; preparing = false; note = ""
@@ -296,7 +349,7 @@ final class OfflineSync {
     }
 
     private func run(_ t: TimelineStore, id: UUID) async {
-        running = true; lowSpace = false; preparing = true; failedCount = 0
+        running = true; lowSpace = false; preparing = true; failedCount = 0; failedVideos = 0
         await t.loadAll()
         guard id == runID, !Task.isCancelled else { return }
         let all = t.allLoaded
@@ -312,7 +365,7 @@ final class OfflineSync {
         refreshStats()
         var next = 0
         // Refill each free slot immediately. A slow video no longer blocks the whole batch.
-        await withTaskGroup(of: Bool.self) { group in
+        await withTaskGroup(of: String?.self) { group in
             var active = 0, finished = 0
             while next < todo.count || active > 0 {
                 guard id == runID, !Task.isCancelled, enabled, Connectivity.shared.previewNetworkOK else {
@@ -327,13 +380,16 @@ final class OfflineSync {
                     let asset = todo[next]; next += 1; active += 1
                     group.addTask(priority: .utility) {
                         await ImageCache.shared.fetchToStore(asset, .thumbnail)
-                        return OfflineStore.shared.has(.thumbnail, asset)
+                        return OfflineStore.shared.has(.thumbnail, asset) ? nil : asset
                     }
                 }
-                if active > 0, let success = await group.next() {
+                if active > 0, let failure = await group.next() {
                     guard id == runID else { return }
                     active -= 1; finished += 1
-                    if !success { failedCount += 1 }
+                    if let failure {
+                        failedCount += 1
+                        if MediaSource.shared.item(failure)?.asset.isVideo == true { failedVideos += 1 }
+                    }
                     if finished % 32 == 0 { refreshStats() }
                 } else if yielding {
                     try? await Task.sleep(for: .milliseconds(250))

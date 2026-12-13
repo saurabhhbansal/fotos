@@ -157,12 +157,17 @@ final class MediaSource: @unchecked Sendable {
         if edge <= 400, case .cloud(let e) = it.source, let path = Ledger.cloudThumbnail(e),
            let d = try? await DrimeAPI.shared.thumbnail(path), UIImage(data: d) != nil { return d }
         if it.asset.isVideo {
-            guard let av = await avAsset(it.asset.id) else { return nil }
+            // Prefer the offline viewing copy. A short clip may have no frame at 0.3 s.
+            guard let av = await playbackAsset(it.asset.id) else { return nil }
             let gen = AVAssetImageGenerator(asset: av)
             gen.appliesPreferredTrackTransform = true
             gen.maximumSize = CGSize(width: edge, height: edge)
-            guard let cg = try? await gen.image(at: CMTime(seconds: 0.3, preferredTimescale: 600)).image else { return nil }
-            return UIImage(cgImage: cg).jpegData(compressionQuality: 0.8)
+            for time in [CMTime(seconds: 0.3, preferredTimescale: 600), .zero] {
+                guard !Task.isCancelled else { return nil }
+                if let cg = try? await gen.image(at: time).image,
+                   let data = UIImage(cgImage: cg).jpegData(compressionQuality: 0.8) { return data }
+            }
+            return nil
         }
         guard let file = try? await originalFile(it.asset.id) else { return nil }
         guard let src = CGImageSourceCreateWithURL(file as CFURL, nil),

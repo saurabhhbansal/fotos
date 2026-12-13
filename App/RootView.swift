@@ -339,6 +339,7 @@ private struct LibraryScaleBar: View {
     @GestureState private var slidingScale: LibraryScale?
     @GestureState private var slidingTab: Tab?
     @GestureState private var tabTravel: CGFloat = 0
+    @State private var swallowTapUntil = Date.distantPast
     @State private var hovering: Tab?
 
     /// Read here, not in RootView: the grid flips `libraryShowsTabs` while scrolling, and only this bar
@@ -412,7 +413,10 @@ private struct LibraryScaleBar: View {
             let dx = direction == .leftToRight ? translation : -translation
             return min(tabWidth, max(0, (tab == .library ? 0 : tabWidth) + dx))
         }
-        return Button { selection = tab == .library ? .library : .collections } label: {
+        return Button {
+            guard Date() >= swallowTapUntil else { return }
+            selection = tab == .library ? .library : .collections
+        } label: {
             VStack(spacing: 2) {
                 Image(systemName: symbol).font(.system(size: 22, weight: .medium))
                 if !compact {
@@ -441,6 +445,7 @@ private struct LibraryScaleBar: View {
             }
             .onEnded { drag in
                 guard !compact, abs(drag.translation.width) >= 10 else { return }
+                swallowTapUntil = Date().addingTimeInterval(0.1)
                 let target: Tab = displacement(drag, predict: true) < tabWidth / 2 ? .library : .collections
                 guard target != app.tab else { return }
                 selection = target == .library ? .library : .collections

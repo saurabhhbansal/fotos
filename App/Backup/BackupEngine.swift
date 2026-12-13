@@ -170,8 +170,10 @@ final class BackupEngine {
     }
 
     func start() {
-        guard !running, !paused, connected else { return }
+        guard !running, !paused, connected, task == nil, !blocked else { return }
         task = Task {
+            defer { task = nil }
+            guard !Task.isCancelled else { return }
             // Keep going for a while when the app goes to the background; what is not finished comes next time.
             let bg = UIApplication.shared.beginBackgroundTask(withName: "backup") { BackupEngine.shared.cancel() }
             await run()
@@ -206,7 +208,7 @@ final class BackupEngine {
         start()
     }
 
-    func cancel() { task?.cancel(); task = nil }
+    func cancel() { task?.cancel() }
 
     // MARK: Run
 
@@ -263,7 +265,9 @@ final class BackupEngine {
             }
         }
         current = ""
-        lastRun = Date(); UserDefaults.standard.set(lastRun, forKey: "backup.lastRun")
+        if !Task.isCancelled, !blocked {
+            lastRun = Date(); UserDefaults.standard.set(lastRun, forKey: "backup.lastRun")
+        }
         storedPending = max(0, total - uploaded - duplicates); UserDefaults.standard.set(storedPending, forKey: "backup.pending")
         if Task.isCancelled || (blocked && finished < total) { phase = .idle }
         else if failed > 0, uploaded + duplicates == 0 { phase = .failed(problems.first ?? "") }
