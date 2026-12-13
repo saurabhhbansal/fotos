@@ -173,6 +173,12 @@ final class OfflineSync {
     }
     private(set) var running = false
     private(set) var note = ""
+    /// Held back while the person scrolls, zooms or watches (the grid gets the connection and the CPU then)
+    private(set) var yielding = false
+    /// Stopped because the iPhone has less than `minFree` left
+    private(set) var lowSpace = false
+    /// Loading the whole timeline and working out what is missing, before the first download
+    private(set) var preparing = false
     /// Beim Scrollen/Zoomen keine Hintergrund-Downloads (Verbindungen und Rechenzeit gehören dann den Kacheln)
     @ObservationIgnored private var busyUntil = Date.distantPast
     func userBusy(_ on: Bool) { busyUntil = on ? .distantFuture : Date().addingTimeInterval(1) }
@@ -224,6 +230,9 @@ final class OfflineSync {
 
     private func run(_ t: TimelineStore) async {
         running = true
+        lowSpace = false
+        preparing = true
+        defer { preparing = false; yielding = false }
         await t.loadAll()                     // Offline braucht die ganze Zeitleiste, nicht nur Angesehenes
         let s = OfflineStore.shared
         // Neueste zuerst – das schaut man am häufigsten an
@@ -236,6 +245,7 @@ final class OfflineSync {
             let todo = await Task.detached(priority: .utility) {
                 all.filter { MediaSource.shared.item($0)?.isLocal == false && ImageCache.shared.hash($0) != nil && !s.has(kind, $0) }
             }.value
+            preparing = false
             // „Keine“ große Vorschauen: nur die kleinen fürs Raster behalten (GitHub #51)
             if kind == .preview, previewLimitGB < 0 { s.evict(.preview, limit: 0); refreshStats(); continue }
             if kind == .preview {
@@ -245,9 +255,13 @@ final class OfflineSync {
             note = kind == .thumbnail ? String(localized: "Kleine Vorschauen") : String(localized: "Große Vorschauen")
             var i = 0
             while i < todo.count {
-                while Date() < busyUntil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(300)) }
+                if Date() < busyUntil {
+                    yielding = true
+                    while Date() < busyUntil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(300)) }
+                    yielding = false
+                }
                 if Task.isCancelled || !enabled || !Connectivity.shared.onWiFi || Connectivity.shared.serverOffline { note = ""; return }
-                if freeSpace() < Self.minFree { note = String(localized: "iPhone-Speicher fast voll – pausiert"); return }
+                if freeSpace() < Self.minFree { lowSpace = true; note = String(localized: "iPhone-Speicher fast voll – pausiert"); return }
                 if kind == .preview, previewLimitGB > 0, s.bytes(.preview) >= previewLimitGB << 30 { break }
                 let batch = Array(todo[i..<min(todo.count, i + 8)]); i += batch.count
                 await withTaskGroup(of: Void.self) { g in

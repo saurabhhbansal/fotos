@@ -434,7 +434,7 @@ struct PhotoGrid: UIViewRepresentable {
         let layout = GridLayout()
         let v = GridCollectionView(frame: .zero, collectionViewLayout: layout)
         v.backgroundColor = .clear
-        v.showsVerticalScrollIndicator = showsScrollIndicator && scrubLabel == nil
+        v.showsVerticalScrollIndicator = showsScrollIndicator || scrubLabel != nil   // the native, flickable indicator
         if let footer {
             let h = UIHostingController(rootView: footer)
             h.view.backgroundColor = .clear
@@ -551,7 +551,6 @@ struct PhotoGrid: UIViewRepresentable {
             guard g === swipe, let pan = swipe, let v = view else { return true }
             // nur in der Auswahl und nur, wenn der Finger eher waagerecht startet (senkrecht = scrollen)
             guard parent.selection != nil, columns < GridZoom.dense else { return false }
-            if let s = scrubber, s.owns(pan.location(in: v)) { return false }
             let vel = pan.velocity(in: v)
             return abs(vel.x) > abs(vel.y) * 1.2
         }
@@ -628,7 +627,6 @@ struct PhotoGrid: UIViewRepresentable {
         // MARK: Kontextmenü (langes Drücken) – UIKit statt SwiftUI-.contextMenu an jeder Kachel
 
         func collectionView(_ cv: UICollectionView, contextMenuConfigurationForItemsAt ips: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? {
-            if let s = scrubber, s.owns(point) { return nil }
             guard parent.selection == nil, columns < GridZoom.dense, let ip = ips.first, ip.item < parent.items.count,
                   case .asset(let a, _) = parent.items[ip.item], !a.isLocalOnly else { return nil }
             let menu = parent.menu
@@ -717,7 +715,6 @@ struct PhotoGrid: UIViewRepresentable {
         // MARK: Ziehen & Ablegen (in andere Apps, z. B. Nachrichten, Notizen, Mail)
 
         func collectionView(_ cv: UICollectionView, itemsForBeginning session: UIDragSession, at ip: IndexPath) -> [UIDragItem] {
-            if let s = scrubber, s.owns(session.location(in: cv)) { return [] }
             guard columns < GridZoom.dense, ip.item < parent.items.count, case .asset(let a, _) = parent.items[ip.item] else { return [] }
             // in der Auswahl: alle ausgewählten mitnehmen (wie Apple)
             if let sel = parent.selection, sel.contains(a.id) {
@@ -825,7 +822,7 @@ struct PhotoGrid: UIViewRepresentable {
 
         func scrollViewDidScroll(_ sv: UIScrollView) {
             checkTop()
-            if let s = scrubber { s.update(scrolling: sv.isDragging || sv.isDecelerating || s.dragging) }
+            scrubber?.update(scrolling: true)
         }
 
         private var lastRange: (Int, Int, LibraryScrollState)?

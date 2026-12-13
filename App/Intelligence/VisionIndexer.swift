@@ -512,3 +512,16 @@ enum VisionSync {
         }
     }
 }
+
+extension VisionIndexer {
+    /// Why the analysis is not running although photos are left (for the Backup & Offline page).
+    var waitReason: String? {
+        guard enabled, !running else { return nil }
+        if ProcessInfo.processInfo.isLowPowerModeEnabled { return String(localized: "Paused in Low Power Mode") }
+        if !conditionsOK { return String(localized: "Paused while the iPhone is hot") }
+        if analyzed < total, !charging {
+            return String(localized: "On battery only recent photos are analysed – the rest continues on the charger")
+        }
+        return nil
+    }
+}

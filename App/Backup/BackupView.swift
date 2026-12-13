@@ -9,39 +9,13 @@ struct BackupView: View {
         @Bindable var engine = engine
         NavigationStack {
             List {
-                Section {
-                    HStack(spacing: 14) {
-                        Image(systemName: icon).font(.system(size: 28, weight: .semibold)).foregroundStyle(tint)
-                            .frame(width: 40)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(title).font(.headline)
-                            Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                    if engine.running, engine.total > 0 {
-                        LoadingIndicator(value: Double(engine.finished), total: Double(engine.total))
-                        if !engine.current.isEmpty { Text(engine.current).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
-                    }
-                    if engine.paused, let until = engine.pausedUntil {
-                        // wie iCloud-Fotos: Pausieren gilt einen Tag, auch für das Backup in der Nacht
-                        Text(String(localized: "Pausiert bis \(until.formatted(date: .omitted, time: .shortened)) morgen"))
-                            .font(.footnote).foregroundStyle(.secondary)
-                        Button(String(localized: "Fortsetzen")) { engine.resume() }.disabled(!engine.enabled)
-                    } else if engine.running {
-                        Button(String(localized: "Für einen Tag pausieren")) { engine.pause() }
-                    } else {
-                        Button(String(localized: "Jetzt sichern")) { engine.start() }.disabled(!engine.enabled)
-                    }
-                }
+                StatusSection()
                 DrimeSection()
                 Section {
                     Toggle(String(localized: "Fotos sichern"), isOn: $engine.enabled)
                     Toggle(String(localized: "Nur im WLAN"), isOn: $engine.wifiOnly)
                     Toggle(String(localized: "Only While Charging"), isOn: $engine.chargingOnly)
-                } footer: {
-                    Text(String(localized: "New photos and videos are backed up while the app is open, and by iOS in the background – best at night on Wi-Fi and power. Low Power Mode pauses background backup. Nothing is deleted from this iPhone unless you choose Free Up Space below."))
-                }
+                } header: { HeaderWithInfo(title: String(localized: "Backup"), topic: .backup) }
                 FreeUpSection()
                 OfflineSection()
                 AnalysisSection()
@@ -50,12 +24,17 @@ struct BackupView: View {
                         Label(String(localized: "Leistungsprotokoll teilen"), systemImage: "waveform.path.ecg")
                     }
                     Button(String(localized: "Protokoll leeren"), role: .destructive) { PerfLog.clear() }
-                } header: { Text(String(localized: "Leistung")) } footer: {
-                    Text(String(localized: "Die App merkt sich, wann sie hängt oder beim Scrollen ruckelt – ohne Fotos oder Namen. Schick das Protokoll, wenn etwas langsam ist."))
-                }
+                } header: { HeaderWithInfo(title: String(localized: "Leistung"), topic: .performance) }
                 if !engine.problems.isEmpty {
                     Section(String(localized: "Nicht gesichert (\(engine.problems.count))")) {
                         ForEach(engine.problems.prefix(50), id: \.self) { Text($0).font(.footnote) }
+                    }
+                }
+                Section {
+                    NavigationLink {
+                        HelpPage()
+                    } label: {
+                        Label(String(localized: "Help"), systemImage: "questionmark.circle")
                     }
                 }
                 // installierte Version, zum Vergleich mit dem neuesten Release (GitHub-Issue #12)
@@ -68,39 +47,6 @@ struct BackupView: View {
         }
     }
 
-    private var icon: String {
-        if engine.paused { return "pause.circle" }
-        return switch engine.phase {
-        case .failed: "exclamationmark.icloud"
-        case .scanning, .uploading: "arrow.triangle.2.circlepath.icloud"
-        default: engine.enabled ? "checkmark.icloud" : "icloud.slash"
-        }
-    }
-    private var tint: Color {
-        if engine.paused { return .secondary }
-        if case .failed = engine.phase { return .orange }
-        return engine.enabled ? .blue : .secondary
-    }
-    private var title: String {
-        if engine.paused { return String(localized: "Backup pausiert") }
-        return switch engine.phase {
-        case .scanning: String(localized: "Mediathek wird geprüft …")
-        case .uploading: String(localized: "\(engine.finished.formatted()) von \(engine.total.formatted()) gesichert")
-        case .failed(let m): m
-        default: engine.enabled ? String(localized: "Backup ist aktiv") : String(localized: "Backup ist aus")
-        }
-    }
-    private var subtitle: String {
-        var parts: [String] = []
-        // originals Drime did not have vs. only a Live Photo's motion / an edit of a photo already there
-        if engine.uploadedOriginals > 0 { parts.append(String(localized: "\(engine.uploadedOriginals) new originals")) }
-        if engine.uploadedCompanions > 0 { parts.append(String(localized: "\(engine.uploadedCompanions) Live Photo videos or edits")) }
-        if engine.duplicates > 0 { parts.append(String(localized: "\(engine.duplicates) schon da")) }
-        if engine.failed > 0 { parts.append(String(localized: "\(engine.failed) fehlgeschlagen")) }
-        if parts.isEmpty, let l = engine.lastRun { parts.append(String(localized: "Zuletzt \(l.formatted(.relative(presentation: .named).locale(.autoupdatingCurrent)))")) }
-        if parts.isEmpty { parts.append(String(localized: "Noch nicht gelaufen")) }
-        return parts.joined(separator: " · ")
-    }
 }
 
 
@@ -119,15 +65,8 @@ private struct OfflineSection: View {
                 Text(String(localized: "Keine")).tag(-1)
                 Text("2 GB").tag(2); Text("10 GB").tag(10); Text("30 GB").tag(30); Text(String(localized: "Alle")).tag(0)
             }
-            if sync.running {
-                LoadingIndicator(label: String(localized: "\(sync.note) werden geladen …"))
-            } else if !sync.note.isEmpty {
-                Text(sync.note).foregroundStyle(.orange)
-            }
             Button(String(localized: "Offline-Speicher leeren"), role: .destructive) { confirmClear = true }
-        } header: { Text(String(localized: "Ohne Internet")) } footer: {
-            Text(String(localized: "Counted among the items that are not in this iPhone’s Photos library – removed by Free Up Space or only in Drime. Photos on the iPhone need no stored preview. Small previews are for the grid, large ones for the single view; each item counts once per size. Loaded on Wi-Fi only, and the iPhone keeps at least 10 GB free."))
-        }
+        } header: { HeaderWithInfo(title: String(localized: "Ohne Internet"), topic: .previews) }
         .confirmationDialog(String(localized: "Gespeicherte Vorschauen löschen?"), isPresented: $confirmClear, titleVisibility: .visible) {
             Button(String(localized: "Löschen"), role: .destructive) { sync.stop(); OfflineStore.shared.clear(); sync.refreshStats() }
         } message: { Text(String(localized: "Auf dem Server bleibt alles. Die Vorschauen werden danach im WLAN neu geladen.")) }
@@ -191,9 +130,7 @@ private struct AnalysisSection: View {
                         .monospacedDigit()
                 }
             }
-        } header: { Text(String(localized: "On-Device Search")) } footer: {
-            Text(String(localized: "Search finds what is in your photos – things, places, text, receipts, documents, pets – using the iPhone’s Neural Engine. Nothing leaves the iPhone except a copy of the results in your Drime, so your other devices skip the work. The full library is analysed while the iPhone is charging; on battery only recent photos are. Faces found before are recognised again while the app is open, up to 600 photos at a time."))
-        }
+        } header: { HeaderWithInfo(title: String(localized: "On-Device Search"), topic: .analysis) }
         .task { while !Task.isCancelled { indexer.refreshCounts(); try? await Task.sleep(for: .seconds(3)) } }
     }
 }
@@ -230,9 +167,7 @@ private struct DrimeSection: View {
                     engine.start()
                 }
             }
-        } header: { Text("Drime") } footer: {
-            Text(String(localized: "Photos in an album go to Camera uploads › iPhone › album, everything else to Camera uploads › iPhone. Photos already in Drime are recognised by name, size and content hash and are not uploaded again."))
-        }
+        } header: { HeaderWithInfo(title: "Drime", topic: .drime) }
         .task(id: connected) {
             guard connected else { return }
             folders = (try? await DrimeLayout.shared.deviceFolders()) ?? []
@@ -248,5 +183,130 @@ private struct DrimeSection: View {
                 connected = false
             }
         } message: { Text(String(localized: "Your files stay in Drime. Photos that are only in Drime disappear from this app until you connect again.")) }
+    }
+}
+
+/// Top of Backup & Offline: each background job with what it is doing right now – running (and how fast), waiting
+/// (and for what), paused or up to date – so a slow phase can be told from a stalled one.
+private struct StatusSection: View {
+    @State private var engine = BackupEngine.shared
+    @State private var sync = OfflineSync.shared
+    @State private var indexer = VisionIndexer.shared
+    @State private var connectivity = Connectivity.shared
+    @State private var backupRate = RateMeter()
+    @State private var previewRate = RateMeter()
+    @State private var analysisRate = RateMeter()
+    /// Battery, Low Power Mode and heat are not observable: re-read them every second.
+    @State private var tick = 0
+
+    var body: some View {
+        let _ = tick
+        Section {
+            ActivityStatusRow(title: String(localized: "Backup"), state: backupState,
+                              progress: engine.phase == .uploading && engine.total > 0 ? (engine.finished, engine.total) : nil)
+            if engine.running, !engine.current.isEmpty {
+                Text(engine.current).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+            }
+            if engine.paused {
+                Button(String(localized: "Fortsetzen")) { engine.resume() }.disabled(!engine.enabled)
+            } else if engine.running {
+                Button(String(localized: "Für einen Tag pausieren")) { engine.pause() }
+            } else if engine.enabled {
+                Button(String(localized: "Jetzt sichern")) { engine.start() }
+            }
+            if sync.enabled {
+                ActivityStatusRow(title: String(localized: "Offline Previews"), state: previewState,
+                                  progress: sync.total > 0 ? (sync.thumbs, sync.total) : nil)
+            }
+            if indexer.enabled {
+                ActivityStatusRow(title: String(localized: "On-Device Search"), state: analysisState,
+                                  progress: indexer.total > 0 ? (indexer.analyzed, indexer.total) : nil)
+            }
+        } header: { HeaderWithInfo(title: String(localized: "Status"), topic: .status) }
+        .task {
+            while !Task.isCancelled {
+                backupRate.add(engine.finished)
+                previewRate.add(sync.thumbs)
+                analysisRate.add(indexer.analyzed + (indexer.faceProgress?.done ?? 0))
+                tick &+= 1
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    private var charging: Bool {
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        return [UIDevice.BatteryState.charging, .full].contains(UIDevice.current.batteryState)
+    }
+
+    private var backupState: ActivityState {
+        if !engine.enabled { return .off }
+        if !engine.connected { return .waiting(String(localized: "Connect Drime to start")) }
+        if engine.paused, let until = engine.pausedUntil {
+            return .paused(String(localized: "Until \(until.formatted(date: .omitted, time: .shortened)) tomorrow"))
+        }
+        switch engine.phase {
+        case .scanning:
+            return .working(String(localized: "Checking the library against Drime …"))
+        case .uploading:
+            let left = max(0, engine.total - engine.finished)
+            if engine.wifiOnly, !connectivity.onWiFi { return .waiting(String(localized: "Waiting for Wi-Fi (\(left.formatted()) left)")) }
+            return .working(backupRate.describe(remaining: left) ?? String(localized: "\(left.formatted()) left – measuring speed …"))
+        case .failed(let m):
+            return .problem(m)
+        default:
+            let pending = engine.pending ?? 0
+            if pending > 0 {
+                if engine.wifiOnly, !connectivity.onWiFi { return .waiting(String(localized: "\(pending.formatted()) waiting for Wi-Fi")) }
+                if ProcessInfo.processInfo.isLowPowerModeEnabled {
+                    return .waiting(String(localized: "\(pending.formatted()) waiting – Low Power Mode is on"))
+                }
+                if engine.chargingOnly, !charging {
+                    return .waiting(String(localized: "\(pending.formatted()) waiting for the charger"))
+                }
+                return .waiting(String(localized: "\(pending.formatted()) waiting – starts again by itself"))
+            }
+            return .done(summary)
+        }
+    }
+
+    private var summary: String {
+        var parts: [String] = []
+        if engine.uploadedOriginals > 0 { parts.append(String(localized: "\(engine.uploadedOriginals) new originals")) }
+        if engine.uploadedCompanions > 0 { parts.append(String(localized: "\(engine.uploadedCompanions) Live Photo videos or edits")) }
+        if engine.duplicates > 0 { parts.append(String(localized: "\(engine.duplicates) schon da")) }
+        if engine.failed > 0 { parts.append(String(localized: "\(engine.failed) fehlgeschlagen")) }
+        if let l = engine.lastRun {
+            parts.append(String(localized: "Zuletzt \(l.formatted(.relative(presentation: .named).locale(.autoupdatingCurrent)))"))
+        }
+        return parts.isEmpty ? String(localized: "Noch nicht gelaufen") : parts.joined(separator: " · ")
+    }
+
+    private var previewState: ActivityState {
+        let left = max(0, sync.total - sync.thumbs)
+        if sync.lowSpace { return .paused(String(localized: "iPhone storage almost full – keeps 10 GB free")) }
+        if left == 0, sync.total > 0, !sync.preparing { return .done(String(localized: "All small previews are on this iPhone")) }
+        if !connectivity.onWiFi { return .waiting(String(localized: "\(left.formatted()) waiting for Wi-Fi")) }
+        if connectivity.serverOffline { return .waiting(String(localized: "Drime can’t be reached – tries again")) }
+        if sync.running {
+            if sync.preparing { return .working(String(localized: "Finding what is missing …")) }
+            if sync.yielding { return .waiting(String(localized: "Held back while you scroll or watch – goes on right after")) }
+            return .working(previewRate.describe(remaining: left) ?? String(localized: "\(left.formatted()) left – measuring speed …"))
+        }
+        if sync.total == 0 { return .done(String(localized: "Nothing to store – every photo is on this iPhone")) }
+        return .waiting(String(localized: "\(left.formatted()) left – continues when the app is open on Wi-Fi or at night"))
+    }
+
+    private var analysisState: ActivityState {
+        if let p = indexer.faceProgress {
+            return .working(String(localized: "Recognising faces: \(p.done.formatted()) of \(p.total.formatted())"))
+        }
+        let left = max(0, indexer.total - indexer.analyzed)
+        if indexer.running {
+            return .working(analysisRate.describe(remaining: left) ?? String(localized: "\(left.formatted()) left – measuring speed …"))
+        }
+        if let why = indexer.waitReason { return .waiting(why) }
+        if left == 0 { return .done(String(localized: "All photos analysed")) }
+        return .waiting(String(localized: "\(left.formatted()) left – continues when the app is open or at night on the charger"))
     }
 }
