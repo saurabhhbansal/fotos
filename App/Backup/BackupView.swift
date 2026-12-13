@@ -54,6 +54,7 @@ struct BackupView: View {
 private struct OfflineSection: View {
     @State private var sync = OfflineSync.shared
     @State private var confirmClear = false
+    @State private var confirmLarge = false
 
     var body: some View {
         @Bindable var sync = sync
@@ -69,6 +70,22 @@ private struct OfflineSection: View {
             Picker(String(localized: "Große Vorschauen höchstens"), selection: $sync.previewLimitGB) {
                 Text(String(localized: "Keine")).tag(-1)
                 Text("2 GB").tag(2); Text("10 GB").tag(10); Text("30 GB").tag(30); Text(String(localized: "Alle")).tag(0)
+            }
+            if sync.enabled, sync.previewLimitGB >= 0 {
+                if sync.fetchingLarge {
+                    Button("Stop Large Previews") { sync.cancelLarge() }
+                } else {
+                    Button("Download Next 25 Large Previews") { confirmLarge = true }
+                        .disabled(!Connectivity.shared.previewNetworkOK || sync.total <= sync.previews)
+                        .confirmationDialog("Download large previews?", isPresented: $confirmLarge, titleVisibility: .visible) {
+                            Button("Download") { sync.downloadLarge() }
+                        } message: {
+                            Text("This can download full originals over Wi-Fi to create previews. The newest missing items are processed first. Keep the app open.")
+                        }
+                }
+                if let progress = sync.largeProgress {
+                    Text(progress).font(.footnote).foregroundStyle(.secondary)
+                }
             }
             Text("Large previews load when you open an item. The limit stops new cached copies without deleting existing previews. Free Up Space always keeps a viewing copy.")
                 .font(.footnote).foregroundStyle(.secondary)
@@ -258,21 +275,22 @@ private struct StatusSection: View {
         if engine.paused, let until = engine.pausedUntil {
             return .paused(String(localized: "Until \(until.formatted(date: .omitted, time: .shortened)) tomorrow"))
         }
+        if !engine.running, engine.pending == 0, engine.phase == .done { return .done(summary) }
+        if case .failed(let message) = engine.phase { return .problem(message) }
         if engine.waitingForPower { return .waiting("Only While Charging is on. Connect power to back up.") }
         if connectivity.serverOffline { return .waiting("No network connection") }
+        if engine.wifiOnly, let reason = connectivity.networkWait { return .waiting(reason) }
         switch engine.phase {
         case .scanning:
             return .working(String(localized: "Checking the library against Drime …"))
         case .uploading:
             let left = max(0, engine.total - engine.finished)
-            if engine.wifiOnly, let reason = connectivity.networkWait { return .waiting(reason) }
             return .working(backupRate.describe(remaining: left) ?? String(localized: "\(left.formatted()) left – measuring speed …"))
         case .failed(let m):
             return .problem(m)
         default:
             let pending = engine.pending ?? 0
             if pending > 0 {
-                if engine.wifiOnly, let reason = connectivity.networkWait { return .waiting(reason) }
                 if engine.failed > 0 { return .problem("\(engine.failed) failed. Tap Back Up Now to retry.") }
                 if engine.background > 0 { return .waiting("iOS is handling background uploads") }
                 return .waiting("\(pending.formatted()) pending. Tap Back Up Now to retry.")
@@ -302,6 +320,9 @@ private struct StatusSection: View {
         }
         if let reason = connectivity.networkWait { return .waiting(reason) }
         if !sync.running, sync.failedCount > 0 {
+            if sync.failedVideos == sync.failedCount {
+                return .problem("Couldn’t create \(sync.failedVideos) video thumbnails. Tap Retry Missing Previews below.")
+            }
             return .problem("\(left.formatted()) small previews missing. Tap Retry Missing Previews below.")
         }
         if sync.running {
@@ -323,8 +344,8 @@ private struct StatusSection: View {
         }
         if indexer.regrouping { return .working("Regrouping unnamed people…") }
         if indexer.retryCount > 0 { return .problem("Some items couldn’t be analysed. Use Retry Analysis below.") }
+        if left == 0, indexer.facesDue == 0 { return .done(String(localized: "All photos analysed")) }
         if let why = indexer.waitReason { return .waiting(why) }
-        if left == 0 { return .done(String(localized: "All photos analysed")) }
         return .waiting(String(localized: "\(left.formatted()) left – continues when the app is open or at night on the charger"))
     }
 }

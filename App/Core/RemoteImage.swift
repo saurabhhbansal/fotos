@@ -228,7 +228,7 @@ final class ImageCache: @unchecked Sendable {
               !store.has(k, id), let token = hash(id),
               let data = await MediaSource.shared.remotePreview(item, edge: k == .thumbnail ? 400 : 1600),
               !Task.isCancelled, hash(id) == token, OfflineSync.enabledFlag, !store.has(k, id) else { return }
-        store.store(k, id, data)
+        store.store(k, id, data, optionalCopy: true)
     }
 }
 

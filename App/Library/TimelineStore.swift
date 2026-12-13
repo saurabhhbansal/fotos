@@ -217,8 +217,10 @@ final class TimelineStore {
             data = data.filter { keep.contains($0.key) }
             save(raw, to: cacheDir?.appendingPathComponent("buckets.json"))
             // Prime the newest month on a cold start even before UIKit requests a placeholder.
-            if let newest = b.last?.timeBucket, data[newest]?.assets == nil {
-                await load(newest)
+            var primed: String?
+            if let latest = b.last?.timeBucket, data[latest]?.assets == nil {
+                await load(latest)
+                if loadedSignature[latest] == ImmichClient.shared.monthSignature(latest) { primed = latest }
                 await rebuildNow()
             }
             // Neu laden, was sich geändert haben kann: andere Anzahl, die 2 neuesten Monate, und einmal am Tag alles.
@@ -226,7 +228,7 @@ final class TimelineStore {
             // ein Monat, der nicht zur Anzahl passt, ist veraltet oder gehört nicht zu diesem Konto.
             let daily = Date().timeIntervalSince(UserDefaults.standard.object(forKey: "timeline.full.\(user)") as? Date ?? .distantPast) > 86_400
             let newest = Set(b.suffix(2).map(\.timeBucket))
-            for t in b where data[t.timeBucket]?.assets != nil {
+            for t in b where t.timeBucket != primed && data[t.timeBucket]?.assets != nil {
                 // the library knows what changed inside a month (edit, favorite, freed) – reload just those
                 let changed = loadedSignature[t.timeBucket] != ImmichClient.shared.monthSignature(t.timeBucket)
                 if daily || changed || old[t.timeBucket] != t.count || data[t.timeBucket]?.assets?.count != t.count || newest.contains(t.timeBucket) {
@@ -310,7 +312,7 @@ final class TimelineStore {
     }
     @ObservationIgnored private var loadAllTask: Task<Void, Never>?
 
-    /// Höchstens alle 0,8 s neu bündeln, solange noch Monate eintreffen.
+    /// Publish the first visible month quickly, then coalesce later arrivals.
     private func scheduleRebuild() {
         contentRevision += 1
         guard !rebuildPending else { return }
