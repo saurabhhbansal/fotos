@@ -123,6 +123,10 @@ final class AppModel {
     var showBackup = false
     var scale: LibraryScale = .all
     var showSearch = false
+    /// Search was asked for from our glass bar: the system tab bar shows first, and the Search tab is selected only
+    /// once it has settled, so iOS opens its field the normal way (selecting it while that bar was hidden left the
+    /// field collapsed or the bar half morphed).
+    var searchHandoff = false
     /// Suchbegriff aus Siri/Kurzbefehlen (wird von der Suche übernommen)
     var pendingQuery: String?
     /// Aus Spotlight/Link: diese Sammlung öffnen (CollectionsView übernimmt sie in den Navigationspfad)

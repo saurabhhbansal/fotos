@@ -105,23 +105,18 @@ struct SearchView: View {
             Label(t.title, systemImage: t.icon)
         }
         .searchFocused($focused)
-        // Our glass bar selects this tab while the system tab bar is still hidden (Library and Collections hide
-        // it). Asking for the field before that bar is on screen – or ending and re-presenting the search while
-        // it slides in – left the bar half morphed (magnifier and close icon on top of each other, a stretched
-        // glass bridge) with a field that ignored taps. So: wait until the bar has settled, present once, and
-        // if the field is shown but has no keyboard, focus that field directly.
+        // iOS expands the field itself when the tab is selected (`.searchTabSelection`; RootView selects it only
+        // once the system tab bar is on screen). Never end and re-present the search here: doing that while the bar
+        // moved left it half morphed with a field that ignored taps. Only if the field is shown without a keyboard
+        // (or another way in, such as a Home Screen action, skipped the activation) is it focused directly.
         .task(id: app.showSearch) {
             guard app.showSearch else { focused = false; searchPresented = false; return }
-            if searchPresented && SearchFieldProbe.editing { return }
-            await SearchFieldProbe.waitForSettledTabBar()
-            guard !Task.isCancelled, app.showSearch else { return }
-            searchPresented = true
-            focused = true
             for _ in 0..<15 {   // ≤ 1.5 s
                 try? await Task.sleep(for: .milliseconds(100))
-                guard !Task.isCancelled, app.showSearch, searchPresented else { return }
+                guard !Task.isCancelled, app.showSearch else { return }
                 if SearchFieldProbe.editing { return }
-                SearchFieldProbe.visibleField()?.becomeFirstResponder()
+                if let field = SearchFieldProbe.visibleField() { field.becomeFirstResponder() }
+                else if !searchPresented { searchPresented = true; focused = true }
             }
         }
         .onSubmit(of: .search) { remember() }
@@ -916,11 +911,12 @@ enum SearchFieldProbe {
         return all(UISearchTextField.self, in: w).contains { $0.isFirstResponder && shown($0, in: w) }
     }
 
-    /// Waits (≤ 1 s) until the system tab bar is on screen and has stopped moving.
-    static func waitForSettledTabBar() async {
+    /// Waits (at least `minimum`, at most ≈ 0.8 s) until the system tab bar is on screen and has stopped moving.
+    static func waitForSettledTabBar(minimum: Duration = .zero) async {
+        try? await Task.sleep(for: minimum)
         var last: CGRect?
         var still = 0
-        for _ in 0..<25 {
+        for _ in 0..<20 {
             if Task.isCancelled { return }
             if let w = window, let bar = all(UITabBar.self, in: w).first(where: { shown($0, in: w) }) {
                 let f = bar.layer.presentation()?.frame ?? bar.frame
