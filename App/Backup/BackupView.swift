@@ -59,12 +59,19 @@ private struct OfflineSection: View {
         @Bindable var sync = sync
         Section {
             Toggle(String(localized: "Vorschauen auf dem iPhone speichern"), isOn: $sync.enabled)
+            if sync.enabled {
+                Toggle("Prioritise downloads while browsing", isOn: $sync.prioritise)
+                Button(sync.running ? "Downloading…" : "Retry Missing Previews") { sync.retry() }
+                    .disabled(sync.running || !Connectivity.shared.previewNetworkOK)
+            }
             row(String(localized: "Kleine Vorschauen"), sync.thumbs, sync.thumbBytes)
             row(String(localized: "Große Vorschauen"), sync.previews, sync.previewBytes)
             Picker(String(localized: "Große Vorschauen höchstens"), selection: $sync.previewLimitGB) {
                 Text(String(localized: "Keine")).tag(-1)
                 Text("2 GB").tag(2); Text("10 GB").tag(10); Text("30 GB").tag(30); Text(String(localized: "Alle")).tag(0)
             }
+            Text("Large previews load when you open an item. The limit stops new cached copies without deleting existing previews. Free Up Space always keeps a viewing copy.")
+                .font(.footnote).foregroundStyle(.secondary)
             Button(String(localized: "Offline-Speicher leeren"), role: .destructive) { confirmClear = true }
         } header: { HeaderWithInfo(title: String(localized: "Ohne Internet"), topic: .previews) }
         .confirmationDialog(String(localized: "Gespeicherte Vorschauen löschen?"), isPresented: $confirmClear, titleVisibility: .visible) {
@@ -86,6 +93,7 @@ private struct OfflineSection: View {
 
 /// On-device search: how far the analysis is (it runs on the charger, like Photos).
 private struct AnalysisSection: View {
+    @State private var confirmRegroup = false
     @State private var indexer = VisionIndexer.shared
 
     var body: some View {
@@ -111,6 +119,16 @@ private struct AnalysisSection: View {
                     let faces = FaceStore.shared.allFaces().filter { visible.contains($0.asset) }
                     Text(String(localized: "\(faces.count.formatted()) found · \(faces.filter { $0.face.usable }.count.formatted()) recognisable · \(indexer.peopleShown.formatted()) people"))
                         .monospacedDigit()
+                }
+                Button(indexer.regrouping ? "Regrouping…" : "Regroup Unnamed People") { confirmRegroup = true }
+                    .disabled(indexer.running || indexer.regrouping)
+                    .confirmationDialog("Regroup unnamed people?", isPresented: $confirmRegroup, titleVisibility: .visible) {
+                        Button("Regroup") { Task { await indexer.regroupPeople() } }
+                    } message: {
+                        Text("Automatic groups may split or combine. Names, favorites, hidden people, key photos and manual choices are kept. This uses existing face data on your iPhone.")
+                    }
+                if indexer.retryCount > 0 && !indexer.running {
+                    Button("Retry Analysis (\(indexer.retryCount))") { indexer.retryFailed() }
                 }
                 // faces found before that are being recognised again (faces-only pass, also on battery)
                 if let p = indexer.faceProgress {
@@ -234,37 +252,30 @@ private struct StatusSection: View {
         }
     }
 
-    private var charging: Bool {
-        UIDevice.current.isBatteryMonitoringEnabled = true
-        return [UIDevice.BatteryState.charging, .full].contains(UIDevice.current.batteryState)
-    }
-
     private var backupState: ActivityState {
         if !engine.enabled { return .off }
         if !engine.connected { return .waiting(String(localized: "Connect Drime to start")) }
         if engine.paused, let until = engine.pausedUntil {
             return .paused(String(localized: "Until \(until.formatted(date: .omitted, time: .shortened)) tomorrow"))
         }
+        if engine.waitingForPower { return .waiting("Only While Charging is on. Connect power to back up.") }
+        if connectivity.serverOffline { return .waiting("No network connection") }
         switch engine.phase {
         case .scanning:
             return .working(String(localized: "Checking the library against Drime …"))
         case .uploading:
             let left = max(0, engine.total - engine.finished)
-            if engine.wifiOnly, !connectivity.onWiFi { return .waiting(String(localized: "Waiting for Wi-Fi (\(left.formatted()) left)")) }
+            if engine.wifiOnly, let reason = connectivity.networkWait { return .waiting(reason) }
             return .working(backupRate.describe(remaining: left) ?? String(localized: "\(left.formatted()) left – measuring speed …"))
         case .failed(let m):
             return .problem(m)
         default:
             let pending = engine.pending ?? 0
             if pending > 0 {
-                if engine.wifiOnly, !connectivity.onWiFi { return .waiting(String(localized: "\(pending.formatted()) waiting for Wi-Fi")) }
-                if ProcessInfo.processInfo.isLowPowerModeEnabled {
-                    return .waiting(String(localized: "\(pending.formatted()) waiting – Low Power Mode is on"))
-                }
-                if engine.chargingOnly, !charging {
-                    return .waiting(String(localized: "\(pending.formatted()) waiting for the charger"))
-                }
-                return .waiting(String(localized: "\(pending.formatted()) waiting – starts again by itself"))
+                if engine.wifiOnly, let reason = connectivity.networkWait { return .waiting(reason) }
+                if engine.failed > 0 { return .problem("\(engine.failed) failed. Tap Back Up Now to retry.") }
+                if engine.background > 0 { return .waiting("iOS is handling background uploads") }
+                return .waiting("\(pending.formatted()) pending. Tap Back Up Now to retry.")
             }
             return .done(summary)
         }
@@ -286,15 +297,20 @@ private struct StatusSection: View {
         let left = max(0, sync.total - sync.thumbs)
         if sync.lowSpace { return .paused(String(localized: "iPhone storage almost full – keeps 10 GB free")) }
         if left == 0, sync.total > 0, !sync.preparing { return .done(String(localized: "All small previews are on this iPhone")) }
-        if !connectivity.onWiFi { return .waiting(String(localized: "\(left.formatted()) waiting for Wi-Fi")) }
-        if connectivity.serverOffline { return .waiting(String(localized: "Drime can’t be reached – tries again")) }
+        if sync.total == 0, !sync.preparing, sync.timeline?.restoring == false, sync.timeline?.loading == false {
+            return .done("No cloud-only previews needed")
+        }
+        if let reason = connectivity.networkWait { return .waiting(reason) }
+        if !sync.running, sync.failedCount > 0 {
+            return .problem("\(left.formatted()) small previews missing. Tap Retry Missing Previews below.")
+        }
         if sync.running {
             if sync.preparing { return .working(String(localized: "Finding what is missing …")) }
             if sync.yielding { return .waiting(String(localized: "Held back while you scroll or watch – goes on right after")) }
             return .working(previewRate.describe(remaining: left) ?? String(localized: "\(left.formatted()) left – measuring speed …"))
         }
         if sync.total == 0 { return .done(String(localized: "Nothing to store – every photo is on this iPhone")) }
-        return .waiting(String(localized: "\(left.formatted()) left – continues when the app is open on Wi-Fi or at night"))
+        return .waiting("\(left.formatted()) small previews left. Tap Retry Missing Previews below.")
     }
 
     private var analysisState: ActivityState {
@@ -305,6 +321,8 @@ private struct StatusSection: View {
         if indexer.running {
             return .working(analysisRate.describe(remaining: left) ?? String(localized: "\(left.formatted()) left – measuring speed …"))
         }
+        if indexer.regrouping { return .working("Regrouping unnamed people…") }
+        if indexer.retryCount > 0 { return .problem("Some items couldn’t be analysed. Use Retry Analysis below.") }
         if let why = indexer.waitReason { return .waiting(why) }
         if left == 0 { return .done(String(localized: "All photos analysed")) }
         return .waiting(String(localized: "\(left.formatted()) left – continues when the app is open or at night on the charger"))

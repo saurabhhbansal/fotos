@@ -223,10 +223,12 @@ final class ImageCache: @unchecked Sendable {
 
     /// Hintergrund-Füllung des Offline-Speichers: nur laden und ablegen, nicht dekodieren.
     func fetchToStore(_ id: String, _ k: OfflineStore.Kind) async {
-        guard MediaSource.shared.item(id)?.isLocal == false, !OfflineStore.shared.has(k, id),
-              let url = ImmichClient.shared.thumbnailURL(id, k == .thumbnail ? .thumbnail : .preview),
-              let data = try? await ImmichClient.shared.data(url) else { return }
-        OfflineStore.shared.store(k, id, data)
+        let store = OfflineStore.shared
+        guard !Task.isCancelled, let item = MediaSource.shared.item(id), !item.isLocal,
+              !store.has(k, id), let token = hash(id),
+              let data = await MediaSource.shared.remotePreview(item, edge: k == .thumbnail ? 400 : 1600),
+              !Task.isCancelled, hash(id) == token, OfflineSync.enabledFlag, !store.has(k, id) else { return }
+        store.store(k, id, data)
     }
 }
 
