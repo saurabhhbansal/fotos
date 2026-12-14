@@ -92,7 +92,7 @@ enum VisionAnalyzer {
                 return abs(Float(b.minX) - face.x) < 0.001 && abs(Float(1 - b.maxY) - face.y) < 0.001 &&
                     abs(Float(b.width) - face.w) < 0.001 && abs(Float(b.height) - face.h) < 0.001
             }
-            found[i].captureQuality = match?.faceCaptureQuality?.floatValue
+            found[i].captureQuality = match?.faceCaptureQuality
         }
         return found
     }

@@ -178,7 +178,7 @@ final class Connectivity {
                     OfflineSync.shared.kick()
                     if !wasEligible, UIApplication.shared.applicationState == .active { BackupEngine.shared.runIfDue() }
                 }
-                else { OfflineSync.shared.stop() }
+                else { OfflineSync.shared.stop(reason: c.networkWait) }
             }
         }
         monitor.start(queue: .global(qos: .utility))
@@ -360,8 +360,12 @@ final class OfflineSync {
             task = nil; running = false; preparing = false; yielding = false
         }
     }
-    func stop() {
+    func stop(reason: String? = nil) {
+        let interrupted = fetchingLarge
         cancelLarge()
+        if interrupted, enabled {
+            largeProgress = (reason ?? "Download stopped") + ". Saved previews are kept. Start another batch to continue."
+        }
         runID = UUID()
         task?.cancel(); task = nil
         running = false; yielding = false; preparing = false; note = ""

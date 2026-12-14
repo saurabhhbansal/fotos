@@ -44,6 +44,8 @@ struct BackupView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(String(localized: "Fertig")) { dismiss() } } }
             .onChange(of: engine.enabled) { engine.schedule(); if engine.enabled { engine.start() } }
+            .onChange(of: engine.chargingOnly) { if !engine.chargingOnly { engine.runIfDue() } }
+            .onChange(of: engine.wifiOnly) { if !engine.wifiOnly { engine.runIfDue() } }
         }
     }
 
