@@ -186,16 +186,19 @@ final class SmokeTests: XCTestCase {
         let scale = app.segmentedControls["library.scale"]
         let years = scale.buttons.element(boundBy: 0)
         XCTAssertTrue(collectionTab.waitForExistence(timeout: 5))
-        let searchButton = app.buttons["tabs.search"]
-        let searchCenter = searchButton.frame.midX
-        let rowCenter = searchButton.frame.midY
+        let nativeSearch = tabs["tabs.search"]
+        let searchCenter = nativeSearch.frame.midX
+        let rowCenter = nativeSearch.frame.midY
+        let searchButton = tabs["library.search"]
         let compactLibrary = app.buttons["library.newest"]
         XCTAssertFalse(scale.exists)
+        XCTAssertFalse(searchButton.exists)
         app.swipeDown()
         XCTAssertTrue(years.waitForExistence(timeout: 6))
         sleep(1)
         shot("7a-scrolled")
-        XCTAssertFalse(collectionTab.exists, "The scale must replace the tabs, not stack above them")
+        XCTAssertFalse(collectionTab.exists && collectionTab.isHittable, "The picker should replace the browsing tabs")
+        XCTAssertTrue(searchButton.isHittable)
         XCTAssertTrue(compactLibrary.isHittable)
         XCTAssertEqual(searchButton.frame.midX, searchCenter, accuracy: 5)
         XCTAssertEqual(searchButton.frame.midY, rowCenter, accuracy: 5)

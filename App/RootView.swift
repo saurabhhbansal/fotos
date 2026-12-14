@@ -287,21 +287,26 @@ private struct LibraryScaleBar: View {
         @Bindable var app = app
         GlassEffectContainer(spacing: 10) {
             HStack(spacing: 0) {
-                Button { app.goToNewest() } label: {
-                    tabLabel("photo.on.rectangle.angled", title: compact ? nil : String(localized: "Mediathek"))
-                        .frame(width: compact ? height : tabWidth, height: height)
-                        .contentShape(.rect)
-                }
-                .foregroundStyle(Color.accentColor)
-                .accessibilityLabel(String(localized: "Mediathek"))
-                .accessibilityIdentifier("library.newest")
-                .contextMenu {
+                ZStack {
                     if compact {
-                        Button(String(localized: "Sammlungen"), systemImage: "square.stack.fill") {
-                            selection = .collections
+                        Button { app.goToNewest() } label: {
+                            tabLabel("photo.on.rectangle.angled", title: nil)
+                                .frame(width: height, height: height).contentShape(.circle)
                         }
+                        .accessibilityLabel(String(localized: "Mediathek"))
+                        .accessibilityIdentifier("library.newest")
+                        .contextMenu {
+                            Button(String(localized: "Sammlungen"), systemImage: "square.stack.fill") {
+                                selection = .collections
+                            }
+                        }
+                    } else {
+                        tabLabel("photo.on.rectangle.angled", title: String(localized: "Mediathek"))
+                            .accessibilityHidden(true)
                     }
                 }
+                .foregroundStyle(Color.accentColor)
+                .frame(width: compact ? height : tabWidth, height: height)
                 .glassEffect(.regular.interactive(), in: .capsule)
                 .glassEffectID("library", in: glass)
                 .glassEffectUnion(id: compact ? nil : "tabs", namespace: glass)
@@ -331,14 +336,20 @@ private struct LibraryScaleBar: View {
                 .padding(.leading, compact ? 14 : 0)
 
                 Spacer(minLength: 14).frame(maxWidth: compact ? 14 : .infinity)
-                Button { selection = .search } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 23, weight: .medium))
-                        .frame(width: height, height: height)
-                        .contentShape(.circle)
+                ZStack {
+                    if compact {
+                        Button { selection = .search } label: {
+                            Image(systemName: "magnifyingglass")
+                                .frame(width: height, height: height).contentShape(.circle)
+                        }
+                        .accessibilityLabel(String(localized: "Suchen"))
+                        .accessibilityIdentifier("library.search")
+                    } else {
+                        Image(systemName: "magnifyingglass").accessibilityHidden(true)
+                    }
                 }
-                .accessibilityLabel(String(localized: "Suchen"))
-                .accessibilityIdentifier("tabs.search")
+                .font(.system(size: 23, weight: .medium))
+                .frame(width: height, height: height)
                 .glassEffect(.regular.interactive(), in: .circle)
                 .glassEffectID("search", in: glass)
             }
