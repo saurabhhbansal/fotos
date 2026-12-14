@@ -15,9 +15,30 @@ struct RootView: View {
         app.selecting || app.hideTabBar ? .hidden : .visible
     }
 
+    private var browsingLibrary: Bool { !app.outsideLibrary && !app.selecting && !app.hideTabBar }
     private var showScale: Bool {
-        !app.outsideLibrary && !app.selecting && !app.hideTabBar &&
-            (app.scale != .all || !app.libraryShowsTabs)
+        browsingLibrary && (app.scale != .all || !app.libraryShowsTabs)
+    }
+
+    // Keep the same row in charge until the reverse morph has finished.
+    @State private var replacingTabs = false
+    @State private var compact = false
+
+    private func updateLibraryBar() {
+        let target = showScale
+        guard browsingLibrary, !reduceMotion else {
+            replacingTabs = target
+            compact = target
+            return
+        }
+        guard target != compact else { return }
+        if target { replacingTabs = true }
+        withAnimation(.smooth(duration: target ? 0.24 : 0.18)) {
+            compact = target
+        } completion: {
+            // A second drag can reverse the first animation before it finishes.
+            if !target && !compact { replacingTabs = false }
+        }
     }
 
     /// The tab bar's selection: Search is a tab of its own, Library/Collections are the app's `tab`.
@@ -49,7 +70,7 @@ struct RootView: View {
             SwiftUI.Tab(String(localized: "Mediathek"), systemImage: "photo.on.rectangle.angled", value: RootTab.library) {
                 LibraryView()
                     .environment(\.zoomNamespace, zoom)
-                    .toolbar(systemTabBar, for: .tabBar)
+                    .toolbar(browsingLibrary && replacingTabs ? .hidden : systemTabBar, for: .tabBar)
             }
             .accessibilityIdentifier("tabs.library")
             SwiftUI.Tab(String(localized: "Sammlungen"), systemImage: "square.stack.fill", value: RootTab.collections) {
@@ -65,7 +86,18 @@ struct RootView: View {
         }
         .tabViewSearchActivation(.searchTabSelection)
         .tabBarMinimizeBehavior(.never)
-        .modifier(ScaleAccessory(visible: showScale))
+        .overlay(alignment: .bottom) {
+            // Keep the expanded glass geometry laid out behind the native tabs.
+            // Only the folding row is visible and interactive during the switch.
+            LibraryScaleBar(compact: compact, selection: rootTab)
+                .padding(.bottom, 21)
+                .frame(maxWidth: 600, maxHeight: .infinity, alignment: .bottom)
+                .ignoresSafeArea(.container, edges: .bottom)
+                .opacity(browsingLibrary && replacingTabs ? 1 : 0)
+                .allowsHitTesting(browsingLibrary && replacingTabs)
+                .accessibilityHidden(!browsingLibrary || !replacingTabs)
+        }
+        .onChange(of: showScale, initial: true) { updateLibraryBar() }
         .overlay(alignment: .bottom) {
             if !app.showSearch && !app.hideTabBar {
                 if app.selecting {
@@ -241,37 +273,85 @@ extension Notification.Name {
 
 enum RootTab: Hashable { case library, collections, search }
 
-/// Keep one native bar (including Search) mounted throughout browsing. Only the
-/// library's time scale appears and disappears as the user leaves the newest row.
-private struct ScaleAccessory: ViewModifier {
-    let visible: Bool
+/// The resting tabs belong to TabView. During the fold the Library half
+/// contracts to its icon and the Collections half widens into the native picker.
+private struct LibraryScaleBar: View {
+    let compact: Bool
+    @Binding var selection: RootTab
     @Environment(AppModel.self) private var app
+    @Namespace private var glass
+    private var height: CGFloat { compact ? 48 : 62 }
+    private let tabWidth: CGFloat = 95
 
-    func body(content: Content) -> some View {
-        if #available(iOS 26.2, *) {
-            content.tabViewBottomAccessory(isEnabled: visible) { controls }
-        } else {
-            content.tabViewBottomAccessory { if visible { controls } }
+    var body: some View {
+        @Bindable var app = app
+        GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 0) {
+                Button { app.goToNewest() } label: {
+                    tabLabel("photo.on.rectangle.angled", title: compact ? nil : String(localized: "Mediathek"))
+                        .frame(width: compact ? height : tabWidth, height: height)
+                        .contentShape(.rect)
+                }
+                .foregroundStyle(Color.accentColor)
+                .accessibilityLabel(String(localized: "Mediathek"))
+                .accessibilityIdentifier("library.newest")
+                .contextMenu {
+                    if compact {
+                        Button(String(localized: "Sammlungen"), systemImage: "square.stack.fill") {
+                            selection = .collections
+                        }
+                    }
+                }
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .glassEffectID("library", in: glass)
+                .glassEffectUnion(id: compact ? nil : "tabs", namespace: glass)
+
+                ZStack {
+                    if compact {
+                        Picker(String(localized: "Mediathek"), selection: $app.scale) {
+                            ForEach(LibraryScale.allCases) { scale in
+                                Text(L(scale.rawValue)).tag(scale)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .controlSize(.large)
+                        .accessibilityIdentifier("library.scale")
+                        .padding(.horizontal, 4)
+                        .transition(.opacity)
+                    } else {
+                        tabLabel("square.stack.fill", title: String(localized: "Sammlungen"))
+                            .transition(.opacity)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .frame(width: compact ? nil : tabWidth, height: height)
+                .glassEffect(.regular, in: .capsule)
+                .glassEffectID("collections-scale", in: glass)
+                .glassEffectUnion(id: compact ? nil : "tabs", namespace: glass)
+                .padding(.leading, compact ? 14 : 0)
+
+                Spacer(minLength: 14).frame(maxWidth: compact ? 14 : .infinity)
+                Button { selection = .search } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 23, weight: .medium))
+                        .frame(width: height, height: height)
+                        .contentShape(.circle)
+                }
+                .accessibilityLabel(String(localized: "Suchen"))
+                .accessibilityIdentifier("tabs.search")
+                .glassEffect(.regular.interactive(), in: .circle)
+                .glassEffectID("search", in: glass)
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, compact ? 28 : 21)
+            .frame(height: 62)
         }
     }
 
-    private var controls: some View {
-        @Bindable var app = app
-        return HStack(spacing: 8) {
-            Picker(String(localized: "Mediathek"), selection: $app.scale) {
-                ForEach(LibraryScale.allCases) { scale in
-                    Text(L(scale.rawValue)).tag(scale)
-                }
-            }
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier("library.scale")
-            Button { app.goToNewest() } label: {
-                Image(systemName: "arrow.down.to.line").frame(width: 44, height: 44)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Newest photos")
-            .accessibilityIdentifier("library.newest")
+    private func tabLabel(_ symbol: String, title: String?) -> some View {
+        VStack(spacing: 2) {
+            Image(systemName: symbol).font(.system(size: 22, weight: .medium))
+            if let title { Text(title).font(.caption2.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7) }
         }
-        .padding(.horizontal, 12)
     }
 }
