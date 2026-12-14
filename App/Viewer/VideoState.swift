@@ -446,7 +446,7 @@ struct VideoControls: View {
             .accessibilityValue(video.playing ? String(localized: "Wiedergabe") : String(localized: "Pause"))
             .accessibilityIdentifier("video.playback")
             .opacity(expanded ? 0 : 1).allowsHitTesting(!expanded)
-            PlaybackSlider(video: video)
+            PlaybackProgress(video: video)
                 .frame(maxWidth: .infinity, minHeight: Self.height)
             Button { video.muted.toggle() } label: {
                 Image(systemName: silent ? "speaker.slash.fill" : "speaker.wave.2.fill")
@@ -495,10 +495,24 @@ private struct ScrubTimes: View {
     }
 }
 
+/// Keep the time dependency alive even during tracking. UIKit's isTracking
+/// changes outside SwiftUI and cannot trigger an update after a drag ends.
+private struct PlaybackProgress: View {
+    let video: VideoState
+
+    var body: some View {
+        let duration = video.duration
+        let fraction = duration > 0 ? Float(video.time / duration) : 0
+        PlaybackSlider(video: video, fraction: fraction, tracking: video.scrubbing)
+    }
+}
+
 /// Use UISlider for native adjustable accessibility and touch cancellation.
 /// The track itself is the seek target, including taps far from the current time.
 private struct PlaybackSlider: UIViewRepresentable {
     let video: VideoState
+    let fraction: Float
+    let tracking: Bool
 
     func makeUIView(context: Context) -> Track {
         let slider = Track()
@@ -516,9 +530,7 @@ private struct PlaybackSlider: UIViewRepresentable {
 
     func updateUIView(_ slider: Track, context: Context) {
         slider.isEnabled = video.duration > 0 && video.player != nil
-        if !slider.isTracking {
-            slider.value = video.duration > 0 ? Float(video.time / video.duration) : 0
-        }
+        if !tracking { slider.setValue(fraction, animated: false) }
     }
 
     final class Track: UISlider {
