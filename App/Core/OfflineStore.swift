@@ -222,7 +222,10 @@ final class OfflineSync {
     private(set) var running = false
     private(set) var failedCount = 0
     private(set) var failedVideos = 0
-    var prioritise = false
+    var prioritise = UserDefaults.standard.bool(forKey: "offline.whileBrowsing") {
+        didSet { UserDefaults.standard.set(prioritise, forKey: "offline.whileBrowsing") }
+    }
+    @ObservationIgnored private var skippedLarge = Set<String>()
     private(set) var largeProgress: String?
     private(set) var fetchingLarge = false
     @ObservationIgnored private var largeTask: Task<Void, Never>?
@@ -237,8 +240,8 @@ final class OfflineSync {
     }
 
     // A bounded, user-initiated pass. Automatic sync never pulls every original.
-    func downloadLarge() {
-        guard enabled, !fetchingLarge, previewLimitGB >= 0, Connectivity.shared.previewNetworkOK,
+    func downloadLarge(limit: Int) {
+        guard limit > 0, enabled, !fetchingLarge, previewLimitGB >= 0, Connectivity.shared.previewNetworkOK,
               let timeline, OfflineStore.shared.ready else { return }
         largeID = UUID()
         let token = largeID
@@ -251,26 +254,53 @@ final class OfflineSync {
             await timeline.loadAll()
             guard token == largeID else { return }
             let assets = timeline.allLoaded
+            let skipped = skippedLarge
             let ids = await Task.detached(priority: .utility) {
-                Array(assets.reversed().lazy.filter {
-                    MediaSource.shared.item($0.id)?.isLocal == false && !OfflineStore.shared.has(.preview, $0.id)
-                }.prefix(25).map(\.id))
+                // Try new items before retrying the failures of an earlier batch.
+                let missing = assets.reversed().compactMap { asset -> String? in
+                    guard MediaSource.shared.item(asset.id)?.isLocal == false,
+                          !OfflineStore.shared.has(.preview, asset.id) else { return nil }
+                    return asset.id
+                }
+                return Array((missing.filter { !skipped.contains($0) } + missing.filter { skipped.contains($0) }).prefix(limit))
             }.value
             guard token == largeID else { return }
-            var added = 0
-            for (i, asset) in ids.enumerated() {
-                guard token == largeID, !Task.isCancelled, Connectivity.shared.previewNetworkOK else { return }
-                if previewLimitGB < 0 || (previewLimitGB > 0 && OfflineStore.shared.bytes(.preview) >= previewLimitGB << 30) {
-                    largeProgress = "Large preview limit reached"
-                    return
+            var next = 0, added = 0, finished = 0
+            var reason: String?
+            await withTaskGroup(of: String.self) { group in
+                while finished < ids.count {
+                    guard token == largeID, !Task.isCancelled else { group.cancelAll(); return }
+                    if let wait = Connectivity.shared.networkWait { reason = wait; group.cancelAll(); return }
+                    if previewLimitGB < 0 || (previewLimitGB > 0 && OfflineStore.shared.bytes(.preview) >= previewLimitGB << 30) {
+                        reason = "Large preview limit reached"; group.cancelAll(); return
+                    }
+                    if freeSpace() < Self.minFree { reason = "Stopped to keep 10 GB free"; group.cancelAll(); return }
+                    let pause = !prioritise && Date() < busyUntil
+                    if pause && next == finished {
+                        largeProgress = "Paused while browsing"
+                        try? await Task.sleep(for: .milliseconds(250))
+                        continue
+                    }
+                    // Two downloads at most. The store checks the cap under its write lock.
+                    while !pause && next < ids.count && next - finished < 2 {
+                        let id = ids[next]
+                        next += 1
+                        group.addTask(priority: .utility) {
+                            await ImageCache.shared.fetchToStore(id, .preview)
+                            return id
+                        }
+                    }
+                    largeProgress = "\(finished) of \(ids.count) processed · \(added) saved"
+                    guard let asset = await group.next(), token == largeID else { return }
+                    finished += 1
+                    if OfflineStore.shared.has(.preview, asset) {
+                        added += 1
+                        skippedLarge.remove(asset)
+                    } else { skippedLarge.insert(asset) }
                 }
-                if freeSpace() < Self.minFree { largeProgress = "Paused to keep 10 GB free"; return }
-                largeProgress = "Preparing large preview \(i + 1) of \(ids.count)"
-                await ImageCache.shared.fetchToStore(asset, .preview)
-                guard token == largeID else { return }
-                if OfflineStore.shared.has(.preview, asset) { added += 1 }
             }
-            largeProgress = ids.isEmpty ? "All large previews are stored" : "\(added) of \(ids.count) large previews saved"
+            guard token == largeID else { return }
+            largeProgress = reason ?? (ids.isEmpty ? "No missing large previews found" : "\(added) of \(ids.count) large previews saved")
         }
     }
     @ObservationIgnored private var runID = UUID()

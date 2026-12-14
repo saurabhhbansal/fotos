@@ -136,17 +136,22 @@ struct InfoButton: View {
         .buttonStyle(.borderless)
         .accessibilityLabel(String(localized: "About \(topic.title)"))
         .popover(isPresented: $shown) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    Label(topic.title, systemImage: topic.symbol).font(.headline)
-                    Text(topic.text).font(.subheadline).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(20)
-                .frame(maxWidth: 360, alignment: .leading)
+            ViewThatFits(in: .vertical) {
+                explanation.fixedSize(horizontal: false, vertical: true)
+                ScrollView { explanation }.scrollBounceBehavior(.basedOnSize)
             }
+            .frame(idealWidth: 320, maxWidth: 360)
             .presentationCompactAdaptation(.popover)
         }
+    }
+
+    private var explanation: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(topic.title, systemImage: topic.symbol).font(.headline)
+            Text(topic.text).font(.subheadline).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(20)
     }
 }
 
@@ -197,11 +202,11 @@ enum HelpTopic: String, CaseIterable, Identifiable {
         case .backup:
             String(localized: "New photos and videos are backed up while the app is open, and by iOS in the background – best at night on Wi-Fi and power. Low Power Mode pauses background backup. Nothing is deleted from this iPhone unless you choose Free Up Space.")
         case .drime:
-            String(localized: "Photos in an album go to Camera uploads › iPhone › album, everything else to Camera uploads › iPhone. Photos already in Drime are recognised by name, size and content hash and are not uploaded again.")
+            String(localized: "Cloud usage includes all files in your personal Drime space. Your phone’s previews are counted separately below. Backup checks Drime for existing files automatically.")
         case .storage:
-            String(localized: "Like “Optimize iPhone Storage”: originals stay in Drime and the iPhone keeps previews, so your library looks the same. Zooming in, sharing or editing downloads the original. Only items Drime proves it holds unchanged are removed. iOS asks first, and Recently Deleted keeps them for 30 days. Automatically: the checks run in the background (mostly at night), and the app asks you – in the library, by notification or both – once enough space can be freed; iOS then confirms once for the whole batch.")
+            String(localized: "Optimize Automatically checks backups and prepares previews in advance. Check All Eligible Items runs a fresh check using your filters. Both keep originals in Drime and ask for confirmation before removing anything from Photos. If iCloud Photos is on, removal syncs to your other Apple devices.")
         case .previews:
-            String(localized: "Counted among the items that are not in this iPhone’s Photos library – removed by Free Up Space or only in Drime. Photos on the iPhone need no stored preview. Small previews are for the grid, large ones for the single view. They load on Wi-Fi only, while the app is open or at night, and the iPhone keeps at least 10 GB free. Loading pauses while you scroll, zoom or watch, so the speed changes – that is expected.")
+            String(localized: "Small previews fill the grid. Large previews let you view items offline and may require downloading originals. Downloads use Wi-Fi and pause when space runs low. The limit stops new optional copies. Lowering it keeps existing files.")
         case .analysis:
             String(localized: "Search finds what is in your photos – things, places, text, receipts, documents, pets – using the iPhone’s Neural Engine. Nothing leaves the iPhone except a copy of the results in your Drime, so your other devices skip the work. The full library is analysed while the iPhone is charging; on battery only recent photos are. It pauses in Low Power Mode and when the iPhone is hot.")
         case .performance:

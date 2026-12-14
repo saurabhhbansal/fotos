@@ -616,7 +616,8 @@ struct MonthsList: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .scrollIndicators(.hidden)
+            .scrollIndicators(.visible, axes: .vertical)
+            .onScrollPhaseChange { _, phase in OfflineSync.shared.userBusy(phase != .idle) }
             .environment(\.defaultMinListRowHeight, 0)
             .ignoresSafeArea(edges: .top)
             .task { await arrive(proxy, first: true) }
@@ -835,12 +836,14 @@ struct ScaleBackdrop: View {
             .accessibilityHidden(true)
             .task(id: id) {
                 guard let id, id != imageID else { return }
+                try? await Task.sleep(for: .milliseconds(120))
+                guard !Task.isCancelled else { return }
                 let c = ImageCache.shared
                 var source = c.get("\(id)-\(ImmichClient.Size.thumbnail.rawValue)")
                 if source == nil { source = await c.loadStored(id, .thumbnail) }
                 if source == nil, c.canLoad(id) { source = await c.load(id, .thumbnail) }
                 if source == nil { source = c.placeholder(id) }
-                guard let source else { return }
+                guard let source, !Task.isCancelled else { return }
                 let blurred = await Task.detached(priority: .utility) { BackdropBlur.make(source) }.value
                 guard let blurred, !Task.isCancelled else { return }
                 image = blurred
@@ -885,21 +888,27 @@ struct YearsList: View {
         // iPad: zwei Spalten statt bildschirmbreiter Karten (GitHub #47); Reihen von oben, das neueste Jahr unten rechts
         let n = width > 700 ? 2 : 1
         let cardHeight: CGFloat = n == 2 ? 340 : 270
-        let years = timeline.years
+        let grouped = Dictionary(grouping: timeline.buckets) { String($0.timeBucket.prefix(4)) }
+        let years = grouped.keys.sorted()
         let rows = stride(from: 0, to: years.count, by: n).map { Array(years[$0..<min($0 + n, years.count)]) }
-        let inView = rows.isEmpty ? nil : rows[max(0, min(rows.count - 1, rowInView ?? rows.count - 1))].last
-        let wanted = inView.flatMap { timeline.yearKey($0)?.id }
+        let center = max(0, min(rows.count - 1, rowInView ?? rows.count - 1))
+        let wanted = rows.isEmpty ? nil : rows[center].last.flatMap { timeline.yearKey(grouped[$0] ?? [])?.id }
         ScrollView {
-            // nur ~12 Karten → normaler VStack: LazyVStack + Anker unten landete hinter dem Inhalt (schwarzer Schirm)
+            // Keep exact heights for bottom anchoring, but only build images and
+            // load months for the viewport and its immediate neighbours.
             VStack(spacing: Self.spacing) {
                 Color.clear.frame(height: Self.top)
-                ForEach(rows, id: \.self) { row in
+                ForEach(Array(rows.enumerated()), id: \.element) { index, row in
                     HStack(spacing: 20) {
-                        ForEach(row, id: \.self) { y in
+                        ForEach(row, id: \.self) { year in
+                            let months = grouped[year] ?? []
                             Button {
-                                app.scrollTarget = timeline.buckets(inYear: y).first?.timeBucket
+                                app.scrollTarget = months.first?.timeBucket
                                 withAnimation(.snappy) { app.scale = .months }
-                            } label: { YearCard(year: y, height: cardHeight) }
+                            } label: {
+                                YearCard(year: year, months: months, height: cardHeight,
+                                         active: app.scale == .years && abs(index - center) <= 3)
+                            }
                             .buttonStyle(.plain)
                         }
                         if row.count < n { Color.clear.frame(maxWidth: .infinity) }
@@ -910,7 +919,8 @@ struct YearsList: View {
             .padding(.bottom, 60)
         }
         .defaultScrollAnchor(.bottom)
-        .scrollIndicators(.hidden)
+        .onScrollPhaseChange { _, phase in OfflineSync.shared.userBusy(phase != .idle) }
+        .scrollIndicators(.visible, axes: .vertical)
         .ignoresSafeArea(edges: .top)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         // the card rows have fixed heights: the row in the middle of the screen follows from the offset
@@ -926,8 +936,7 @@ struct YearsList: View {
 
 extension TimelineStore {
     /// Titelbild eines Jahres: neuestes Foto mit Vorschau (fehlt sie noch auf dem Server oder offline, wäre die Karte grau)
-    func yearKey(_ year: Int) -> Asset? {
-        let months = buckets(inYear: year)
+    func yearKey(_ months: [TimeBucket]) -> Asset? {
         return months.reversed().lazy.compactMap { self.assets($0.timeBucket)?.last(where: { $0.isImage && ImageCache.shared.hash($0.id) != nil }) }.first
             ?? months.reversed().lazy.compactMap { self.assets($0.timeBucket)?.last(where: \.isImage) }.first
     }
@@ -935,15 +944,19 @@ extension TimelineStore {
 
 /// A year as in Photos: a 270 pt card, radius ≈ 14, the year 23 pt bold inset 20 at the top left.
 struct YearCard: View {
-    let year: Int
-    var height: CGFloat = 270
+    let year: String
+    let months: [TimeBucket]
+    let height: CGFloat
+    let active: Bool
     @Environment(TimelineStore.self) private var timeline
 
     var body: some View {
-        let months = timeline.buckets(inYear: year)
-        let key = timeline.yearKey(year)
         ZStack {
-            if let key { AssetThumb(id: key.id, size: .preview) } else { Color.appFill }
+            if active, let key = timeline.yearKey(months) {
+                // Prefer the grid thumbnail for a cloud cover without a stored preview.
+                let large = OfflineStore.shared.has(.preview, key.id) || MediaSource.shared.item(key.id)?.isLocal == true
+                AssetThumb(id: key.id, size: large ? .preview : .thumbnail).id(key.id)
+            } else { Color.appFill }
         }
         .frame(height: height)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -956,8 +969,10 @@ struct YearCard: View {
                 .padding(.top, 18)
         }
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .task {
+        .task(id: active ? months : []) {
+            guard active else { return }
             for m in months.reversed() {
+                guard !Task.isCancelled else { return }
                 await timeline.load(m.timeBucket)
                 if timeline.assets(m.timeBucket)?.contains(where: { $0.isImage && ImageCache.shared.hash($0.id) != nil }) == true { break }
             }

@@ -34,6 +34,18 @@ enum CheckViewer {
         precondition(video.transform(ratio: 9.0/16) == PageFit())
         precondition(video.frame(ratio: 402.0/874).maxY <= video.bottom)
         print("Passed", n, "viewer geometry checks and two video checks")
+        for height: CGFloat in [667, 874, 1024] {
+            for pages: CGFloat in [5, 200] {
+                let range = height * (pages - 1)
+                func center(_ offset: CGFloat) -> CGFloat {
+                    GridIndicator.center(height: height, top: 120, bottom: 95, contentHeight: height * pages, offset: offset)
+                }
+                let half = max(36, (height - 215) / pages) / 2
+                precondition(close(center(-50), 120 + half))
+                precondition(close(center(range / 2), (120 + height - 95) / 2))
+                precondition(close(center(range + 50), height - 95 - half))
+            }
+        }
         var grid = LibraryScrollState()
         func scroll(_ distance: CGFloat, _ pull: CGFloat, travel: CGFloat = 800, dragging: Bool = false, tabs: Bool, end: Bool) {
             grid.update(distance: distance, travel: travel, pull: pull, height: phone.height, dragging: dragging)

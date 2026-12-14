@@ -183,7 +183,8 @@ final class SmokeTests: XCTestCase {
         // should leave them in place until we actually reach the newest end.
         let tabs = app.buttons
         let collectionTab = tabs["tabs.collections"]
-        let years = app.buttons["library.scale.years"]
+        let scale = app.segmentedControls["library.scale"]
+        let years = scale.buttons.element(boundBy: 0)
         XCTAssertTrue(collectionTab.waitForExistence(timeout: 5))
         let searchButton = app.buttons["tabs.search"]
         let searchCenter = searchButton.frame.midX
@@ -191,9 +192,9 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(years.waitForExistence(timeout: 6))
         sleep(1)
         shot("7a-scrolled")
-        XCTAssertFalse(collectionTab.exists)
+        XCTAssertTrue(collectionTab.isHittable, "The same native tab bar stays available")
         XCTAssertEqual(searchButton.frame.midX, searchCenter, accuracy: 5)
-        XCTAssertLessThanOrEqual(years.frame.maxX, searchButton.frame.minX)
+        XCTAssertLessThanOrEqual(scale.frame.maxY, searchButton.frame.minY)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
             .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.54)), withVelocity: .slow, thenHoldForDuration: 0.3)
         sleep(1)
@@ -203,10 +204,13 @@ final class SmokeTests: XCTestCase {
             years.tap()
             sleep(2)
             shot("8-years")
-            XCTAssertTrue(tapFirst([app.buttons["library.scale.months"]]))
+            XCTAssertTrue(years.isSelected)
+            let months = scale.buttons.element(boundBy: 1)
+            years.press(forDuration: 0.4, thenDragTo: months)
             sleep(1)
+            XCTAssertTrue(months.isSelected, "Dragging the native segment should change scale")
             shot("8a-months")
-            XCTAssertTrue(tapFirst([app.buttons["library.scale.all"]]))
+            XCTAssertTrue(tapFirst([scale.buttons.element(boundBy: 2)]))
             sleep(1)
             XCTAssertTrue(tapFirst([app.buttons["library.newest"]]))
             XCTAssertTrue(collectionTab.waitForExistence(timeout: 6))

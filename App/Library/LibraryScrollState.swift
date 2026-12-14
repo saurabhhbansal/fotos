@@ -3,6 +3,19 @@ import Foundation
 import CoreGraphics
 #endif
 
+/// Position the date at the centre of the thumb, independent of the date label's height.
+enum GridIndicator {
+    static func center(height: CGFloat, top: CGFloat, bottom: CGFloat,
+                       contentHeight: CGFloat, offset: CGFloat) -> CGFloat {
+        let track = max(0, height - top - bottom)
+        let range = max(1, contentHeight - height)
+        let progress = min(1, max(0, offset / range))
+        // UIKit supplies no public thumb frame. Approximate its minimum size on long grids.
+        let thumb = min(track, max(36, track * height / max(1, contentHeight)))
+        return top + thumb / 2 + progress * (track - thumb)
+    }
+}
+
 /// The header changes on a small scroll. The tabs fold after a deliberate pull toward
 /// older photos and stay folded until the grid settles back at the newest row.
 struct LibraryScrollState: Equatable {

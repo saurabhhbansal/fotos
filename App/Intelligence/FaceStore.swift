@@ -177,6 +177,23 @@ final class FaceStore: @unchecked Sendable {
         return union > 0 ? inter / union : 0
     }
 
+    /// Refresh in place only on an unambiguous, one-to-one spatial match.
+    /// Detection order can change. Never replace the asset's face list or its corrections.
+    @discardableResult
+    func refreshDetections(asset: String, found: [DetectedFace]) -> Int {
+        let original = faces(of: asset)
+        var changed: [FaceRecord] = []
+        for var record in original where !record.manual {
+            let matches = found.filter { Self.overlap(record.face, $0) >= 0.65 }
+            guard matches.count == 1, let match = matches.first, match.usable, match.embedding?.count == 128,
+                  original.filter({ Self.overlap($0.face, match) >= 0.65 }).count == 1 else { continue }
+            record.face = match
+            changed.append(record)
+        }
+        updateAutomatic(changed, original: original)
+        return changed.count
+    }
+
     /// Ignore a stale clustering decision if a manual change or a new detection won the race.
     func updateAutomatic(_ changed: [FaceRecord], original: [FaceRecord]) {
         guard !changed.isEmpty else { return }
@@ -310,7 +327,7 @@ final class FaceStore: @unchecked Sendable {
         let p = self.person(person)
         let mine = allFaces().filter { $0.person == person && (visible?.contains($0.asset) ?? true) }
         if let c = p?.coverAsset, let f = mine.first(where: { $0.asset == c }) { return f }
-        return mine.max { ($0.face.w * $0.face.quality) < ($1.face.w * $1.face.quality) }
+        return mine.max { $0.face.coverScore < $1.face.coverScore }
     }
 
     func reset() {

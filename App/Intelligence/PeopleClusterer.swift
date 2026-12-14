@@ -76,7 +76,8 @@ enum PeopleClusterer {
                 if score > best.score { second = best.score; best = (p, score) }
                 else { second = max(second, score) }
             }
-            if best.score >= join, best.score - second >= 0.05 {
+            if best.score >= join, best.score - second >= 0.05,
+               supported(v, by: byPerson[best.id] ?? []) {
                 proposals.append((f, best.id, best.score))
             } else { pool.append(f) }
         }
@@ -178,6 +179,18 @@ enum PeopleClusterer {
         return C
     }
 
+    /// A single lookalike in an established group cannot vouch for a new face.
+    /// Require support from a second group member as well as the centroid.
+    static func supported<S: Collection>(_ v: [Float], by group: S) -> Bool where S.Element == [Float] {
+        guard group.count >= 3 else { return true }
+        var hits = 0
+        for member in group where dot(v, member) >= 0.45 {
+            hits += 1
+            if hits >= 2 { return true }
+        }
+        return false
+    }
+
     /// Use bounded batches for the similarity matrix and at most eight edges per face.
     /// Every union checks both whole groups, so a chain cannot defeat the photo exclusion.
     static func constrainedGroups(_ pool: [FaceRecord]) -> [Int] {
@@ -219,6 +232,7 @@ enum PeopleClusterer {
             if members[a].count < members[b].count { swap(&a, &b) }
             let threshold: Float = members[b].count > 1 ? 0.63 : edge
             guard dot(centres[a], centres[b]) >= threshold, assets[a].isDisjoint(with: assets[b]) else { continue }
+            if members[b].count == 1 && !supported(centres[b], by: members[a].lazy.map({ vectors[$0] })) { continue }
             for i in members[b] { labels[i] = a }
             let incoming = members[b], incomingAssets = assets[b]
             members[a] += incoming; members[b] = []
