@@ -3,6 +3,42 @@ import Foundation
 import CoreGraphics
 #endif
 
+/// Slider input is measured in window coordinates. The track expands under
+/// the finger, so only horizontal deltas after touch-down advance the movie.
+struct PlaybackInput {
+    private let startY: CGFloat
+    private let scale: CGFloat
+    private var previousX: CGFloat
+    private(set) var fraction: CGFloat
+    private(set) var speed: CGFloat = 1
+
+    init(touch: CGPoint, track: CGRect, reversed: Bool) {
+        previousX = touch.x
+        startY = touch.y
+        let width = max(track.width, 1)
+        scale = (reversed ? -1 : 1) / width
+        let position = (touch.x - track.minX) / width
+        fraction = min(1, max(0, reversed ? 1 - position : position))
+    }
+
+    mutating func move(to point: CGPoint) {
+        switch abs(point.y - startY) {
+        case ..<44: speed = 1
+        case ..<88: speed = 0.5
+        case ..<132: speed = 0.25
+        default: speed = 0.1
+        }
+        fraction = min(1, max(0, fraction + (point.x - previousX) * scale * speed))
+        previousX = point.x
+    }
+
+    /// Only an actual increase unmutes. A decrease above zero preserves a manual mute.
+    static func muted(after volume: Float, from previous: Float, wasMuted: Bool) -> Bool {
+        if volume == 0 { return true }
+        return volume > previous ? false : wasMuted
+    }
+}
+
 /// Render transform about the screen centre, leaving UIKit zoom and paging at full size.
 struct PageFit: Equatable {
     var scale: CGFloat = 1

@@ -69,6 +69,37 @@ enum CheckViewer {
         precondition(!grid.canScroll)
         print("Passed library scroll checks")
 
+        let track = CGRect(x: 20, y: 300, width: 200, height: 40)
+        for direction: CGFloat in [-1, 1] {
+            for reversed in [false, true] {
+                var input = PlaybackInput(touch: CGPoint(x: 120, y: 320), track: track, reversed: reversed)
+                let sign: CGFloat = reversed ? -1 : 1
+                var expected: CGFloat = 0.5
+                var x: CGFloat = 120
+                for (distance, speed): (CGFloat, CGFloat) in [(0, 1), (50, 0.5), (100, 0.25), (140, 0.1), (0, 1)] {
+                    let y = 320 + distance * direction
+                    input.move(to: CGPoint(x: x, y: y))
+                    precondition(close(input.fraction, expected) && close(input.speed, speed))
+                    x += 20
+                    input.move(to: CGPoint(x: x, y: y))
+                    expected += speed * 0.1 * sign
+                    precondition(close(input.fraction, expected))
+                }
+                input.move(to: CGPoint(x: 450, y: 320))
+                precondition(input.fraction == (reversed ? 0 : 1))
+                input.move(to: CGPoint(x: -100, y: 320))
+                precondition(input.fraction == (reversed ? 1 : 0))
+            }
+        }
+        for muted in [true, false] {
+            precondition(!PlaybackInput.muted(after: 0.6, from: 0.5, wasMuted: muted))
+            precondition(!PlaybackInput.muted(after: 0.1, from: 0, wasMuted: muted))
+            precondition(PlaybackInput.muted(after: 0.4, from: 0.5, wasMuted: muted) == muted)
+            precondition(PlaybackInput.muted(after: 0.5, from: 0.5, wasMuted: muted) == muted)
+            precondition(PlaybackInput.muted(after: 0, from: 0.1, wasMuted: muted))
+        }
+        print("Passed variable speed scrubbing and volume change checks")
+
         let progress = ShareProgress(total: 2)
         progress.received(.nan, for: 0)
         precondition(progress.value == nil)
