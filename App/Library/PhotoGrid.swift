@@ -449,6 +449,8 @@ struct PhotoGrid: UIViewRepresentable {
             context.coordinator.footerHost = h
         }
         v.contentInsetAdjustmentBehavior = .never
+        // The grid supplies the entire track inset, including the header and bottom controls.
+        if scrubLabel != nil { v.automaticallyAdjustsScrollIndicatorInsets = false }
         v.alwaysBounceVertical = true
         let c = context.coordinator
         c.view = v; c.layout = layout; controller.view = v

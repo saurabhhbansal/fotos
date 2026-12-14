@@ -55,39 +55,54 @@ private struct OfflineSection: View {
     @State private var sync = OfflineSync.shared
     @State private var confirmClear = false
     @State private var confirmLarge = false
+    @State private var batch = 25
 
     var body: some View {
         @Bindable var sync = sync
         Section {
             Toggle(String(localized: "Vorschauen auf dem iPhone speichern"), isOn: $sync.enabled)
-            if sync.enabled {
-                Toggle("Prioritise downloads while browsing", isOn: $sync.prioritise)
-                Button(sync.running ? "Downloading…" : "Retry Missing Previews") { sync.retry() }
-                    .disabled(sync.running || !Connectivity.shared.previewNetworkOK)
-            }
             row(String(localized: "Kleine Vorschauen"), sync.thumbs, sync.thumbBytes)
+            if sync.enabled {
+                Toggle(isOn: $sync.prioritise) {
+                    Text("Download While Browsing")
+                    Text("Keep loading previews while you scroll or watch a video. This can slow down browsing.")
+                }
+                if !sync.running && sync.thumbs < sync.total {
+                    Button("Retry Missing Previews") { sync.retry() }
+                        .disabled(!Connectivity.shared.previewNetworkOK)
+                }
+            }
             row(String(localized: "Große Vorschauen"), sync.previews, sync.previewBytes)
             Picker(String(localized: "Große Vorschauen höchstens"), selection: $sync.previewLimitGB) {
                 Text(String(localized: "Keine")).tag(-1)
                 Text("2 GB").tag(2); Text("10 GB").tag(10); Text("30 GB").tag(30); Text(String(localized: "Alle")).tag(0)
             }
             if sync.enabled, sync.previewLimitGB >= 0 {
+                let remaining = max(0, sync.total - sync.previews)
+                let count = batch == 0 ? remaining : min(batch, remaining)
                 if sync.fetchingLarge {
                     Button("Stop Large Previews") { sync.cancelLarge() }
-                } else {
-                    Button("Download Next 25 Large Previews") { confirmLarge = true }
-                        .disabled(!Connectivity.shared.previewNetworkOK || sync.total <= sync.previews)
-                        .confirmationDialog("Download large previews?", isPresented: $confirmLarge, titleVisibility: .visible) {
-                            Button("Download") { sync.downloadLarge() }
+                } else if sync.previewLimitGB > 0 && sync.previewBytes >= sync.previewLimitGB << 30 {
+                    Text("Large preview limit reached").foregroundStyle(.secondary)
+                } else if remaining > 0 {
+                    Picker("Large previews per download", selection: $batch) {
+                        Text("25").tag(25)
+                        Text("100").tag(100)
+                        Text("All missing").tag(0)
+                    }
+                    Button("Download \(count) Large Previews") { confirmLarge = true }
+                        .disabled(!Connectivity.shared.previewNetworkOK)
+                        .confirmationDialog("Download up to \(count) large previews?", isPresented: $confirmLarge, titleVisibility: .visible) {
+                            Button("Download") { sync.downloadLarge(limit: count) }
                         } message: {
-                            Text("This can download full originals over Wi-Fi to create previews. The newest missing items are processed first. Keep the app open.")
+                            Text("This may fetch full originals over Wi-Fi, newest first. Keep the app open. You can stop at any time. Saved previews are kept.")
                         }
                 }
                 if let progress = sync.largeProgress {
                     Text(progress).font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            Text("Large previews load when you open an item. The limit stops new cached copies without deleting existing previews. Free Up Space always keeps a viewing copy.")
+            Text("Large previews are also saved as you open photos. The limit applies to new optional copies. Free Up Space keeps a viewing copy even at the limit.")
                 .font(.footnote).foregroundStyle(.secondary)
             Button(String(localized: "Offline-Speicher leeren"), role: .destructive) { confirmClear = true }
         } header: { HeaderWithInfo(title: String(localized: "Ohne Internet"), topic: .previews) }
@@ -111,6 +126,7 @@ private struct OfflineSection: View {
 /// On-device search: how far the analysis is (it runs on the charger, like Photos).
 private struct AnalysisSection: View {
     @State private var confirmRegroup = false
+    @State private var confirmRescan = false
     @State private var indexer = VisionIndexer.shared
 
     var body: some View {
@@ -137,7 +153,19 @@ private struct AnalysisSection: View {
                     Text(String(localized: "\(faces.count.formatted()) found · \(faces.filter { $0.face.usable }.count.formatted()) recognisable · \(indexer.peopleShown.formatted()) people"))
                         .monospacedDigit()
                 }
-                Button(indexer.regrouping ? "Regrouping…" : "Regroup Unnamed People") { confirmRegroup = true }
+                if indexer.rescanning {
+                    Button("Stop Rescan") { indexer.stopRescan() }
+                } else {
+                    Button("Rescan Faces and Regroup…") { confirmRescan = true }
+                        .disabled(indexer.running || indexer.regrouping)
+                        .confirmationDialog("Rescan faces with Apple Vision?", isPresented: $confirmRescan, titleVisibility: .visible) {
+                            Button("Rescan and Regroup") { indexer.rescanPeople() }
+                        } message: {
+                            Text("Keep the app open. This uses photos on your iPhone and downloaded large previews to refresh existing detections. Unnamed groups can change. Names and manual choices are kept. Results sync to Drime like other analysis.")
+                        }
+                }
+                if let note = indexer.rescanNote { Text(note).font(.footnote).foregroundStyle(.secondary) }
+                Button(indexer.regrouping && !indexer.rescanning ? "Regrouping…" : "Regroup Unnamed People") { confirmRegroup = true }
                     .disabled(indexer.running || indexer.regrouping)
                     .confirmationDialog("Regroup unnamed people?", isPresented: $confirmRegroup, titleVisibility: .visible) {
                         Button("Regroup") { Task { await indexer.regroupPeople() } }
@@ -170,30 +198,20 @@ private struct AnalysisSection: View {
     }
 }
 
-/// The Drime connection: account, the folder this iPhone backs up to, re-check, disconnect.
+/// Report only measured account usage. The space endpoint does not identify the subscribed plan.
 private struct DrimeSection: View {
     @State private var engine = BackupEngine.shared
     @State private var connected = DrimeAPI.shared.isConnected
-    @State private var folders: [String] = []
     @State private var confirmDisconnect = false
     @State private var usage: String?
-    @Environment(AppModel.self) private var app
-    @Environment(TimelineStore.self) private var timeline
 
     var body: some View {
-        @Bindable var engine = engine
         Section {
             if connected {
-                LabeledContent("Drime", value: DrimeAccountStore.account?.email ?? "")
-                if let usage { LabeledContent(String(localized: "Storage"), value: usage) }
-                Picker(String(localized: "Folder"), selection: $engine.deviceFolder) {
-                    let current = engine.deviceFolder.isEmpty ? DrimeLayout.defaultDeviceName : engine.deviceFolder
-                    ForEach(Array(Set(folders + [current])).sorted(), id: \.self) { Text(verbatim: "\(BackupEngine.cameraUploads)/\($0)").tag($0) }
+                if let email = DrimeAccountStore.account?.email {
+                    Text(verbatim: email).textSelection(.enabled)
                 }
-                Button(String(localized: "Check Drime Again")) {
-                    Task { try? await engine.reconcileIfDue(force: true); engine.start() }
-                }
-                .disabled(engine.running)
+                LabeledContent("Cloud storage used", value: usage ?? "Unavailable")
                 Button(String(localized: "Disconnect Drime"), role: .destructive) { confirmDisconnect = true }
             } else {
                 DrimeConnectForm {
@@ -205,9 +223,9 @@ private struct DrimeSection: View {
         } header: { HeaderWithInfo(title: "Drime", topic: .drime) }
         .task(id: connected) {
             guard connected else { return }
-            folders = (try? await DrimeLayout.shared.deviceFolders()) ?? []
-            if let u = try? await DrimeAPI.shared.usage() {
-                usage = "\(ByteCountFormatter.string(fromByteCount: u.used, countStyle: .file)) / \(ByteCountFormatter.string(fromByteCount: u.used + u.available, countStyle: .file))"
+            usage = nil
+            if let u = try? await DrimeAPI.shared.usage(), !Task.isCancelled, u.used >= 0 {
+                usage = ByteCountFormatter.string(fromByteCount: u.used, countStyle: .file)
             }
         }
         .confirmationDialog(String(localized: "Disconnect Drime?"), isPresented: $confirmDisconnect, titleVisibility: .visible) {
@@ -251,7 +269,7 @@ private struct StatusSection: View {
             }
             if sync.enabled {
                 ActivityStatusRow(title: String(localized: "Offline Previews"), state: previewState,
-                                  progress: sync.total > 0 ? (sync.thumbs, sync.total) : nil)
+                                  progress: !sync.fetchingLarge && sync.total > 0 ? (sync.thumbs, sync.total) : nil)
             }
             if indexer.enabled {
                 ActivityStatusRow(title: String(localized: "On-Device Search"), state: analysisState,
@@ -312,6 +330,7 @@ private struct StatusSection: View {
     }
 
     private var previewState: ActivityState {
+        if sync.fetchingLarge { return .working(sync.largeProgress ?? "Downloading large previews…") }
         let left = max(0, sync.total - sync.thumbs)
         if sync.lowSpace { return .paused(String(localized: "iPhone storage almost full – keeps 10 GB free")) }
         if left == 0, sync.total > 0, !sync.preparing { return .done(String(localized: "All small previews are on this iPhone")) }

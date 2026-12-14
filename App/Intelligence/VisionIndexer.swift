@@ -90,7 +90,7 @@ final class VisionIndexer {
             }
         }
         refreshCounts()
-        guard enabled, task == nil, UIApplication.shared.applicationState == .active, PhotoIndex.shared.ready else { return }
+        guard enabled, !regrouping, task == nil, UIApplication.shared.applicationState == .active, PhotoIndex.shared.ready else { return }
         task = Task {
             await VisionSync.importIfDue()
             if !clusteredOnce, FaceStore.shared.faceCount > 0 { await cluster() }
@@ -99,7 +99,7 @@ final class VisionIndexer {
         }
     }
 
-    func stop() { task?.cancel(); task = nil }
+    func stop() { task?.cancel(); task = nil; rescanTask?.cancel() }
 
     private var charging: Bool {
         let s = UIDevice.current.batteryState
@@ -218,6 +218,53 @@ final class VisionIndexer {
         guard !running, !regrouping else { return }
         failed.removeAll()
         kick()
+    }
+
+    @ObservationIgnored private var rescanTask: Task<Void, Never>?
+    private(set) var rescanNote: String?
+    var rescanning: Bool { regrouping && faceProgress != nil }
+
+    func stopRescan() { rescanTask?.cancel() }
+
+    /// Explicit, local-only refresh of existing face crops. Skip small cloud
+    /// thumbnails and never fetch an original or erase unmatched records.
+    func rescanPeople() {
+        guard enabled, !running, !regrouping, rescanTask == nil else { return }
+        guard conditionsOK else { rescanNote = "Turn off Low Power Mode or let the iPhone cool down first."; return }
+        regrouping = true
+        rescanNote = nil
+        rescanTask = Task {
+            defer { faceProgress = nil; regrouping = false; rescanTask = nil }
+            let library = Self.library()
+            let ids = Set(FaceStore.shared.allFaces().filter { !$0.manual }.map(\.asset)).intersection(library).sorted()
+            var refreshed = 0
+            faceProgress = (0, ids.count)
+            for (i, id) in ids.enumerated() {
+                guard !Task.isCancelled, enabled, conditionsOK, UIApplication.shared.applicationState == .active else {
+                    rescanNote = "Stopped after \(i) of \(ids.count) photos. Regrouping was skipped."
+                    return
+                }
+                defer { faceProgress = (i + 1, ids.count) }
+                guard let item = PhotoIndex.shared.item(id), !item.asset.isHidden else { continue }
+                let found = await Task.detached(priority: .utility) { () -> [DetectedFace]? in
+                    if item.isLocal {
+                        guard let (image, orientation) = await Self.picture(item) else { return nil }
+                        return try? VisionAnalyzer.faces(image, orientation: orientation)
+                    }
+                    guard let data = OfflineStore.shared.data(.preview, id), let image = Self.decode(data) else { return nil }
+                    return try? VisionAnalyzer.faces(image)
+                }.value
+                guard !Task.isCancelled, let found, PhotoIndex.shared.item(id)?.token == item.token,
+                      PhotoIndex.shared.item(id)?.asset.isHidden == false else { continue }
+                if FaceStore.shared.refreshDetections(asset: id, found: found) > 0 { refreshed += 1 }
+            }
+            faceProgress = nil
+            guard !Task.isCancelled, enabled else { rescanNote = "Rescan stopped."; return }
+            await cluster(regroup: true)
+            revision += 1
+            rescanNote = "Refreshed faces in \(refreshed) of \(ids.count) photos. Other photos kept their previous face data."
+            VisionSync.exportSoon()
+        }
     }
 
     func regroupPeople() async {

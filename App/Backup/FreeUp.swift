@@ -162,6 +162,7 @@ struct FreeUpSection: View {
     @AppStorage("freeup.keepFavorites") private var keepFavorites = true
     @AppStorage(VideoCopies.key) private var videoCopies = true
     @State private var plan: FreeUp.Plan?
+    @State private var reviewPrepared = false
     @State private var optimize = OptimizeStorage.shared
 
     var body: some View {
@@ -175,15 +176,12 @@ struct FreeUpSection: View {
                 Picker(String(localized: "When at Least"), selection: $optimize.minimumMB) {
                     Text("100 MB").tag(100); Text("500 MB").tag(500); Text("2 GB").tag(2000); Text("10 GB").tag(10000)
                 }
-                LabeledContent(String(localized: "Ready Now")) {
-                    HStack(spacing: 6) {
-                        if optimize.preparing { LoadingIndicator(diameter: 22) }
-                        Text(optimize.ready.isEmpty ? String(localized: "Nothing yet")
-                                                    : ByteCountFormatter.string(fromByteCount: optimize.readyBytes, countStyle: .file))
-                    }
-                }
-                if !optimize.ready.isEmpty {
-                    Button(String(localized: "Review and Free Up …")) { optimize.reviewing = true }
+                if optimize.preparing {
+                    Label("Checking backups and preparing previews…", systemImage: "clock")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else if !optimize.ready.isEmpty {
+                    let bytes = ByteCountFormatter.string(fromByteCount: optimize.readyBytes, countStyle: .file)
+                    Button("Review \(optimize.ready.count) Verified Items · \(bytes)") { reviewPrepared = true }
                 }
             }
             Picker(String(localized: "Fotos älter als"), selection: $days) {
@@ -196,18 +194,23 @@ struct FreeUpSection: View {
                 Task { plan = await free.plan(olderThan: days, keepFavorites: keepFavorites) }
             } label: {
                 HStack {
-                    Label(String(localized: "Speicher freigeben …"), systemImage: "externaldrive.badge.checkmark")
+                    Label("Check All Eligible Items", systemImage: "externaldrive.badge.checkmark")
                     if free.phase == .checking { Spacer(); LoadingIndicator(diameter: 22) }
                 }
             }
-            .disabled(free.phase == .checking)
+            .disabled(free.phase == .checking || optimize.preparing)
             if !free.progress.isEmpty { Text(free.progress).font(.footnote).foregroundStyle(.secondary) }
             if case .done(let n, let b) = free.phase {
                 Text(n == 0 ? String(localized: "Nothing to remove – no matching photos are in Drime yet.")
                             : String(localized: "\(n) Objekte vom iPhone gelöscht · \(ByteCountFormatter.string(fromByteCount: b, countStyle: .file)) frei"))
                     .font(.footnote).foregroundStyle(.secondary)
             }
-        } header: { HeaderWithInfo(title: String(localized: "iPhone-Speicher"), topic: .storage) }
+        } header: {
+            HeaderWithInfo(title: String(localized: "iPhone-Speicher"), topic: .storage)
+        } footer: {
+            Text("Optimize Automatically prepares items for review in the background. Check All Eligible Items looks for space you could free now. You approve removal from Photos in either case.")
+        }
+        .sheet(isPresented: $reviewPrepared) { OptimizeReview() }
         .confirmationDialog(confirmTitle, isPresented: Binding(get: { (plan?.assets.count ?? 0) > 0 }, set: { if !$0 { plan = nil } }),
                             titleVisibility: .visible) {
             Button(String(localized: "Vom iPhone löschen"), role: .destructive) {

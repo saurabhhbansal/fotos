@@ -105,19 +105,9 @@ struct SearchView: View {
             Label(t.title, systemImage: t.icon)
         }
         .searchFocused($focused)
-        // iOS expands the field itself when the tab is selected (`.searchTabSelection`; RootView selects it only
-        // once the system tab bar is on screen). Never end and re-present the search here: doing that while the bar
-        // moved left it half morphed with a field that ignored taps. Only if the field is shown without a keyboard
-        // (or another way in, such as a Home Screen action, skipped the activation) is it focused directly.
-        .task(id: app.showSearch) {
-            guard app.showSearch else { focused = false; searchPresented = false; return }
-            for _ in 0..<15 {   // ≤ 1.5 s
-                try? await Task.sleep(for: .milliseconds(100))
-                guard !Task.isCancelled, app.showSearch else { return }
-                if SearchFieldProbe.editing { return }
-                if let field = SearchFieldProbe.visibleField() { field.becomeFirstResponder() }
-                else if !searchPresented { searchPresented = true; focused = true }
-            }
+        // Native tab selection activates the field. Never re-focus it after Cancel.
+        .onChange(of: app.showSearch) { _, showing in
+            if !showing { focused = false; searchPresented = false }
         }
         .onSubmit(of: .search) { remember() }
         .actionSheets($sheet)
@@ -866,68 +856,5 @@ final class PlaceCompleter: NSObject, MKLocalSearchCompleterDelegate {
         let r = 6371.0, p = Double.pi / 180
         let x = (o2 - o1) * p * cos((a1 + a2) / 2 * p), y = (a2 - a1) * p
         return sqrt(x * x + y * y) * r
-    }
-}
-
-/// Looks at the system search field the Search tab installs in the tab bar, so we focus it only once it is
-/// really on screen (the SwiftUI focus binding alone can read true while no field is there).
-@MainActor
-enum SearchFieldProbe {
-    private static var window: UIWindow? {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        return scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? scenes.first?.windows.first
-    }
-
-    private static func all<T: UIView>(_ type: T.Type, in v: UIView) -> [T] {
-        var out: [T] = []
-        var stack = [v]
-        while let next = stack.popLast() {
-            if let t = next as? T { out.append(t) }
-            stack.append(contentsOf: next.subviews)
-        }
-        return out
-    }
-
-    private static func shown(_ v: UIView, in w: UIWindow) -> Bool {
-        var cur: UIView? = v
-        while let c = cur {
-            if c.isHidden || c.alpha < 0.95 { return false }
-            cur = c.superview
-        }
-        let f = v.convert(v.bounds, to: w)
-        return f.width > 0 && f.height > 0 && w.bounds.intersects(f)
-    }
-
-    /// The expanded field (wide enough to type in), visible and taking touches.
-    static func visibleField() -> UISearchTextField? {
-        guard let w = window else { return nil }
-        return all(UISearchTextField.self, in: w).first {
-            $0.isUserInteractionEnabled && $0.isEnabled && $0.bounds.width > 120 && shown($0, in: w)
-        }
-    }
-
-    static var editing: Bool {
-        guard let w = window else { return false }
-        return all(UISearchTextField.self, in: w).contains { $0.isFirstResponder && shown($0, in: w) }
-    }
-
-    /// Waits (at least `minimum`, at most ≈ 0.8 s) until the system tab bar is on screen and has stopped moving.
-    static func waitForSettledTabBar(minimum: Duration = .zero) async {
-        try? await Task.sleep(for: minimum)
-        var last: CGRect?
-        var still = 0
-        for _ in 0..<20 {
-            if Task.isCancelled { return }
-            if let w = window, let bar = all(UITabBar.self, in: w).first(where: { shown($0, in: w) }) {
-                let f = bar.layer.presentation()?.frame ?? bar.frame
-                let frame = bar.superview?.convert(f, to: w) ?? f
-                if let last, abs(last.minY - frame.minY) < 0.5, abs(last.width - frame.width) < 0.5 {
-                    still += 1
-                    if still >= 2 { return }
-                } else { still = 0 }
-                last = frame
-            }
-            try? await Task.sleep(for: .milliseconds(40))
-        }
     }
 }
