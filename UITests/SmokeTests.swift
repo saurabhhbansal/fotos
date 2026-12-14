@@ -399,6 +399,17 @@ final class SmokeTests: XCTestCase {
         XCTAssertEqual(mute.label, beforeMute)
         play.tap()
         XCTAssertEqual(play.label, beforePlay)
+        // A forward drag on a playing clip must advance beyond the release
+        // position. The button label alone only proves the requested state.
+        let forwardStart = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        let forwardEnd = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5))
+        forwardStart.press(forDuration: 0.2, thenDragTo: forwardEnd, withVelocity: .fast, thenHoldForDuration: 0.1)
+        sleep(1)
+        let released = try XCTUnwrap(progress.value as? String)
+        sleep(2)
+        XCTAssertEqual(play.label, beforePlay, "A playing video must keep playing after a drag")
+        XCTAssertNotEqual(progress.value as? String, released, "Playback stalled at the released position")
+        note("Playing scrub advanced from \(released) to \(progress.value as? String ?? "?")")
         let movie = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         movie.tap()
         XCTAssertTrue(play.waitForNonExistence(timeout: 5))
