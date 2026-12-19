@@ -20,25 +20,14 @@ struct RootView: View {
         browsingLibrary && (app.scale != .all || !app.libraryShowsTabs)
     }
 
-    // Keep the same row in charge until the reverse morph has finished.
-    @State private var replacingTabs = false
     @State private var compact = false
 
+    /// Fold while the scroll is still moving (the morph follows `showScale` at once, not when scrolling stops).
     private func updateLibraryBar() {
         let target = showScale
-        guard browsingLibrary, !reduceMotion else {
-            replacingTabs = target
-            compact = target
-            return
-        }
         guard target != compact else { return }
-        if target { replacingTabs = true }
-        withAnimation(.smooth(duration: target ? 0.24 : 0.18)) {
-            compact = target
-        } completion: {
-            // A second drag can reverse the first animation before it finishes.
-            if !target && !compact { replacingTabs = false }
-        }
+        guard browsingLibrary, !reduceMotion else { compact = target; return }
+        withAnimation(.smooth(duration: target ? 0.24 : 0.18)) { compact = target }
     }
 
     /// The tab bar's selection: Search is a tab of its own, Library/Collections are the app's `tab`.
@@ -70,7 +59,7 @@ struct RootView: View {
             SwiftUI.Tab(String(localized: "Mediathek"), systemImage: "photo.on.rectangle.angled", value: RootTab.library) {
                 LibraryView()
                     .environment(\.zoomNamespace, zoom)
-                    .toolbar(browsingLibrary && replacingTabs ? .hidden : systemTabBar, for: .tabBar)
+                    .toolbar(browsingLibrary ? .hidden : systemTabBar, for: .tabBar)
             }
             .accessibilityIdentifier("tabs.library")
             SwiftUI.Tab(String(localized: "Sammlungen"), systemImage: "square.stack.fill", value: RootTab.collections) {
@@ -87,15 +76,15 @@ struct RootView: View {
         .tabViewSearchActivation(.searchTabSelection)
         .tabBarMinimizeBehavior(.never)
         .overlay(alignment: .bottom) {
-            // Keep the expanded glass geometry laid out behind the native tabs.
-            // Only the folding row is visible and interactive during the switch.
+            // In the Library this is the only bar: the same glass shows the tabs at the newest photos and folds into
+            // Library · Years/Months/All · Search while scrolling – one bar changing shape, never swapped for another.
             LibraryScaleBar(compact: compact, selection: rootTab)
                 .padding(.bottom, 21)
                 .frame(maxWidth: 600, maxHeight: .infinity, alignment: .bottom)
                 .ignoresSafeArea(.container, edges: .bottom)
-                .opacity(browsingLibrary && replacingTabs ? 1 : 0)
-                .allowsHitTesting(browsingLibrary && replacingTabs)
-                .accessibilityHidden(!browsingLibrary || !replacingTabs)
+                .opacity(browsingLibrary ? 1 : 0)
+                .allowsHitTesting(browsingLibrary)
+                .accessibilityHidden(!browsingLibrary)
         }
         .onChange(of: showScale, initial: true) { updateLibraryBar() }
         .overlay(alignment: .bottom) {
@@ -301,8 +290,13 @@ private struct LibraryScaleBar: View {
                             }
                         }
                     } else {
-                        tabLabel("photo.on.rectangle.angled", title: String(localized: "Mediathek"))
-                            .accessibilityHidden(true)
+                        Button { selection = .library } label: {
+                            tabLabel("photo.on.rectangle.angled", title: String(localized: "Mediathek"))
+                                .frame(width: tabWidth, height: height).contentShape(.capsule)
+                        }
+                        .accessibilityLabel(String(localized: "Mediathek"))
+                        .accessibilityIdentifier("tabs.library")
+                        .accessibilityAddTraits(.isSelected)
                     }
                 }
                 .foregroundStyle(Color.accentColor)
@@ -324,9 +318,14 @@ private struct LibraryScaleBar: View {
                         .padding(.horizontal, 4)
                         .transition(.opacity)
                     } else {
-                        tabLabel("square.stack.fill", title: String(localized: "Sammlungen"))
-                            .transition(.opacity)
-                            .accessibilityHidden(true)
+                        Button { selection = .collections } label: {
+                            tabLabel("square.stack.fill", title: String(localized: "Sammlungen"))
+                                .frame(width: tabWidth, height: height).contentShape(.capsule)
+                        }
+                        .foregroundStyle(.primary)
+                        .accessibilityLabel(String(localized: "Sammlungen"))
+                        .accessibilityIdentifier("tabs.collections")
+                        .transition(.opacity)
                     }
                 }
                 .frame(width: compact ? nil : tabWidth, height: height)
@@ -345,7 +344,12 @@ private struct LibraryScaleBar: View {
                         .accessibilityLabel(String(localized: "Suchen"))
                         .accessibilityIdentifier("library.search")
                     } else {
-                        Image(systemName: "magnifyingglass").accessibilityHidden(true)
+                        Button { selection = .search } label: {
+                            Image(systemName: "magnifyingglass")
+                                .frame(width: height, height: height).contentShape(.circle)
+                        }
+                        .accessibilityLabel(String(localized: "Suchen"))
+                        .accessibilityIdentifier("tabs.search")
                     }
                 }
                 .font(.system(size: 23, weight: .medium))
