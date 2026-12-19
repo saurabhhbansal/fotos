@@ -16,6 +16,9 @@ struct DetectedFace: Codable, Sendable, Equatable {
     /// The face model looked at this face (true even when it found no landmarks to align it), so a face
     /// without a vector is not analyzed again and again. nil: analyzed before the model was there.
     var tried: Bool? = nil
+    /// Vision's capture score ranks photos of the same person only. Older records have no score.
+    var captureQuality: Float? = nil
+    var coverScore: Float { w * quality * (0.5 + (captureQuality ?? 0.5)) }
 
     var usable: Bool { embedding != nil && quality >= 0.45 && w >= 0.035 }
     /// Worth giving to the face model.

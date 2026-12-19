@@ -109,13 +109,23 @@ struct PinCard: View {
                     Text(item.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary).lineLimit(2).padding(12)
                 }
         default:
-            SmallCard(assetID: cover, title: item.title,
+            SmallCard(assetID: currentCover, title: item.title,
                       badge: item == .category(.favorites) ? "heart.fill" : item == .category(.videos) ? "video.fill" : nil)
                 .overlay {
-                    if cover == nil {
+                    if currentCover == nil {
                         Image(systemName: item.icon).font(.system(size: 28)).foregroundStyle(.secondary).offset(y: -10)
                     }
                 }
+        }
+    }
+
+    // Albums often finish loading after the pin appears. Observe their current
+    // cover directly so a new key photo or removal also updates a visible pin.
+    private var currentCover: String? {
+        switch item {
+        case .album(let id): return model.albums.first { $0.id == id }?.albumThumbnailAssetId
+        case .section(.albums): return model.albums.first?.albumThumbnailAssetId
+        default: return cover
         }
     }
 
@@ -128,9 +138,7 @@ struct PinCard: View {
         case .category(let c):
             if c.locked || c == .map || c == .recentlySaved || c == .duplicates { return nil }
             return await CategoryLoader.load(c, timeline: timeline).last?.id
-        case .album(let id): return model.albums.first { $0.id == id }?.albumThumbnailAssetId
-        case .section(.people): return nil
-        case .section(.albums): return model.albums.first?.albumThumbnailAssetId
+        case .album, .section(.albums), .section(.people): return nil
         case .section(.featured): return model.featured.first?.id
         case .section(.memories): return MemoryCenter.shared.items.first?.key.id
         case .section: return all.last(where: \.isImage)?.id

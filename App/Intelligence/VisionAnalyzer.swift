@@ -55,7 +55,7 @@ enum VisionAnalyzer {
         for o in classify.results ?? [] where keep(o) { a.labels[o.identifier] = (o.confidence * 1000).rounded() / 1000 }
         let lines = (text.results ?? []).compactMap { $0.topCandidates(1).first }.filter { $0.confidence >= 0.3 }.map(\.string)
         a.text = lines.joined(separator: "\n")
-        let found = FaceEmbedder.faces(faces.results ?? [], in: image, embedder: embedder)
+        let found = measureFaces(faces.results ?? [], in: image, handler: handler, embedder: embedder)
         a.faces = found.filter { $0.w >= 0.04 }.count
         let pets = (animals.results ?? []).filter { $0.confidence >= 0.6 }.flatMap { $0.labels.prefix(1).map(\.identifier) }
         let qr = !(codes.results ?? []).isEmpty
@@ -72,7 +72,29 @@ enum VisionAnalyzer {
         let faces = VNDetectFaceLandmarksRequest()
         let handler = VNImageRequestHandler(cgImage: image, orientation: .up, options: [:])
         try handler.perform([faces])
-        return FaceEmbedder.faces(faces.results ?? [], in: image, embedder: embedder)
+        return measureFaces(faces.results ?? [], in: image, handler: handler, embedder: embedder)
+    }
+
+    private static func measureFaces(_ observations: [VNFaceObservation], in image: CGImage,
+                                     handler: VNImageRequestHandler, embedder: FaceEmbedder?) -> [DetectedFace] {
+        guard !observations.isEmpty else { return [] }
+        // Ask Vision to score these exact detections. A missing score must never
+        // discard landmarks, a face, or the rest of a photo's analysis.
+        let quality = VNDetectFaceCaptureQualityRequest()
+        quality.inputFaceObservations = observations
+        try? handler.perform([quality])
+        let scores = quality.results ?? []
+        var found = FaceEmbedder.faces(observations, in: image, embedder: embedder)
+        for i in found.indices {
+            let face = found[i]
+            let match = scores.first {
+                let b = $0.boundingBox
+                return abs(Float(b.minX) - face.x) < 0.001 && abs(Float(1 - b.maxY) - face.y) < 0.001 &&
+                    abs(Float(b.width) - face.w) < 0.001 && abs(Float(b.height) - face.h) < 0.001
+            }
+            found[i].captureQuality = match?.faceCaptureQuality
+        }
+        return found
     }
 
     /// The picture as it is seen (EXIF orientation applied), so face boxes and crops need no further turning.

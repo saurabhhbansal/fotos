@@ -179,30 +179,58 @@ final class SmokeTests: XCTestCase {
             sleep(2)
             shot("7-back")
         }
-        // The system tab bar: scrolling toward older photos minimizes it and shows Years/Months/All as the
-        // bottom accessory; tapping the Library tab again goes back to the newest photos and the full bar.
-        let tabs = app.tabBars.buttons
-        let libraryTab = tabs["Library"]
-        let collectionTab = tabs["Collections"]
-        let years = app.buttons["library.scale.years"]
+        // A scroll toward older photos should reveal the scale controls. A short reverse drag
+        // should leave them in place until we actually reach the newest end.
+        let tabs = app.buttons
+        let collectionTab = tabs["tabs.collections"]
+        let scale = app.segmentedControls["library.scale"]
+        let years = scale.buttons.element(boundBy: 0)
         XCTAssertTrue(collectionTab.waitForExistence(timeout: 5))
+        let nativeSearch = tabs["tabs.search"]
+        let searchCenter = nativeSearch.frame.midX
+        let rowCenter = nativeSearch.frame.midY
+        let searchButton = tabs["library.search"]
+        let compactLibrary = app.buttons["library.newest"]
+        XCTAssertFalse(scale.exists)
+        XCTAssertFalse(searchButton.exists)
         app.swipeDown()
         XCTAssertTrue(years.waitForExistence(timeout: 6))
         sleep(1)
         shot("7a-scrolled")
+        XCTAssertFalse(collectionTab.exists && collectionTab.isHittable, "The picker should replace the browsing tabs")
+        XCTAssertTrue(searchButton.isHittable)
+        XCTAssertTrue(compactLibrary.isHittable)
+        XCTAssertEqual(searchButton.frame.midX, searchCenter, accuracy: 5)
+        XCTAssertEqual(searchButton.frame.midY, rowCenter, accuracy: 5)
+        XCTAssertEqual(scale.frame.midY, searchButton.frame.midY, accuracy: 3)
+        XCTAssertEqual(compactLibrary.frame.midY, scale.frame.midY, accuracy: 3)
+        XCTAssertLessThanOrEqual(compactLibrary.frame.maxX, scale.frame.minX)
+        XCTAssertLessThanOrEqual(scale.frame.maxX, searchButton.frame.minX)
+        XCTAssertFalse(app.buttons["Newest photos"].exists)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.54)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        sleep(1)
+        shot("7b-reverse")
+        XCTAssertTrue(years.exists)
         if years.exists {
             years.tap()
             sleep(2)
             shot("8-years")
-            XCTAssertTrue(tapFirst([app.buttons["library.scale.months"]]))
+            XCTAssertTrue(years.isSelected)
+            let months = scale.buttons.element(boundBy: 1)
+            years.press(forDuration: 0.4, thenDragTo: months)
             sleep(1)
+            XCTAssertTrue(months.isSelected, "Dragging the native segment should change scale")
             shot("8a-months")
-            XCTAssertTrue(tapFirst([app.buttons["library.scale.all"]]))
+            XCTAssertTrue(tapFirst([scale.buttons.element(boundBy: 2)]))
             sleep(1)
-            XCTAssertTrue(tapFirst([libraryTab]))   // expands the minimized bar / jumps to the newest
-            _ = tapFirst([libraryTab], timeout: 2)
+            XCTAssertTrue(tapFirst([compactLibrary]))
             XCTAssertTrue(collectionTab.waitForExistence(timeout: 6))
+            XCTAssertFalse(scale.exists)
+            XCTAssertFalse(compactLibrary.exists)
             shot("8b-newest")
+            XCTAssertTrue(tapFirst([tabs["tabs.library"]]))
+            XCTAssertTrue(collectionTab.exists)
         }
 
         // On-device analysis of the sample photos (labels, Live Text, faces, picture vectors), then People
@@ -210,7 +238,7 @@ final class SmokeTests: XCTestCase {
 
         // On-device search: the seeded receipt is found by the text in it, and under Receipts
         // Type directly. A second tap on Search or the field would hide a focus regression.
-        XCTAssertTrue(tapFirst([tabs["Search"], app.buttons["Search"]]))
+        XCTAssertTrue(tapFirst([tabs["tabs.search"]]))
         let field = app.searchFields.firstMatch
         _ = tapFirst([app.buttons["Continue"]], timeout: 2)
         XCTAssertTrue(field.waitForExistence(timeout: 8))
@@ -374,6 +402,20 @@ final class SmokeTests: XCTestCase {
         XCTAssertEqual(mute.label, beforeMute)
         play.tap()
         XCTAssertEqual(play.label, beforePlay)
+        // A forward drag on a playing clip must advance beyond the release
+        // position. The button label alone only proves the requested state.
+        let forwardStart = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        let forwardEnd = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5))
+        forwardStart.press(forDuration: 0.2, thenDragTo: forwardEnd, withVelocity: .fast, thenHoldForDuration: 0.1)
+        sleep(1)
+        let released = try XCTUnwrap(progress.value as? String)
+        shot("12b-forward-release")
+        sleep(2)
+        let advanced = try XCTUnwrap(progress.value as? String)
+        shot("12b-forward-playing")
+        XCTAssertEqual(play.label, beforePlay, "A playing video must keep playing after a drag")
+        XCTAssertNotEqual(advanced, released, "Playback stalled at the released position")
+        note("Forward scrub positions \(released) then \(advanced)")
         let movie = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         movie.tap()
         XCTAssertTrue(play.waitForNonExistence(timeout: 5))

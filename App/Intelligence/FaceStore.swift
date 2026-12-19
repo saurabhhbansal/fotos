@@ -161,9 +161,9 @@ final class FaceStore: @unchecked Sendable {
     /// Only people older than `age`, so one just created by hand is not removed before its face is assigned.
     @discardableResult
     func removeEmptyUnnamedPeople(olderThan age: TimeInterval = 3600) -> Int {
-        let used = lock.withLock { Set(faces.values.compactMap(\.person)) }
+        let used = lock.withLock { Set(faces.values.compactMap(\.person)).union(faces.values.flatMap(\.rejected)) }
         let cutoff = Date().addingTimeInterval(-age)
-        let empty = allPeople().filter { $0.name.isEmpty && !used.contains($0.id) && $0.created < cutoff }.map(\.id)
+        let empty = allPeople().filter { $0.name.isEmpty && !$0.favorite && !$0.hidden && $0.coverAsset == nil && $0.birthDate == nil && !used.contains($0.id) && $0.created < cutoff }.map(\.id)
         if !empty.isEmpty { removePeople(empty) }
         return empty.count
     }
@@ -175,6 +175,37 @@ final class FaceStore: @unchecked Sendable {
         let inter = ix * iy
         let union = a.w * a.h + b.w * b.h - inter
         return union > 0 ? inter / union : 0
+    }
+
+    /// Refresh in place only on an unambiguous, one-to-one spatial match.
+    /// Detection order can change. Never replace the asset's face list or its corrections.
+    @discardableResult
+    func refreshDetections(asset: String, found: [DetectedFace]) -> Int {
+        let original = faces(of: asset)
+        var changed: [FaceRecord] = []
+        for var record in original where !record.manual {
+            let matches = found.filter { Self.overlap(record.face, $0) >= 0.65 }
+            guard matches.count == 1, let match = matches.first, match.usable, match.embedding?.count == 128,
+                  original.filter({ Self.overlap($0.face, match) >= 0.65 }).count == 1 else { continue }
+            record.face = match
+            changed.append(record)
+        }
+        updateAutomatic(changed, original: original)
+        return changed.count
+    }
+
+    /// Ignore a stale clustering decision if a manual change or a new detection won the race.
+    func updateAutomatic(_ changed: [FaceRecord], original: [FaceRecord]) {
+        guard !changed.isEmpty else { return }
+        let before = Dictionary(uniqueKeysWithValues: original.map { ($0.id, $0) })
+        lock.withLock {
+            guard changed.allSatisfy({ faces[$0.id] == before[$0.id] && !$0.manual }) else { return }
+            exec("BEGIN")
+            for r in changed { faces[r.id] = r; write(face: r) }
+            exec("COMMIT")
+            byPerson = nil
+            revision += 1
+        }
     }
 
     func update(_ changed: [FaceRecord]) {
@@ -296,7 +327,7 @@ final class FaceStore: @unchecked Sendable {
         let p = self.person(person)
         let mine = allFaces().filter { $0.person == person && (visible?.contains($0.asset) ?? true) }
         if let c = p?.coverAsset, let f = mine.first(where: { $0.asset == c }) { return f }
-        return mine.max { ($0.face.w * $0.face.quality) < ($1.face.w * $1.face.quality) }
+        return mine.max { $0.face.coverScore < $1.face.coverScore }
     }
 
     func reset() {

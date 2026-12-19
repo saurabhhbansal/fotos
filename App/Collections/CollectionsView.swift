@@ -178,6 +178,7 @@ struct CollectionsView: View {
         .onChange(of: PhotoIndex.shared.version) {
             model.featured.removeAll { PhotoIndex.shared.item($0.id)?.asset.isHidden != false }
             memories.removeUnavailable()
+            Task { await model.reloadAlbums() }
         }
         .onChange(of: timeline.totalCount) { Task { await memories.rebuild(timeline: timeline, server: model.memories) } }
         .task(id: timeline.version) { await rebuildDerived() }
@@ -302,10 +303,15 @@ struct CollectionsView: View {
             ToolbarSpacer(.fixed, placement: .topBarTrailing)
             // like Photos: the avatar opens an account sheet (counts, settings, sign out), not a menu
             ToolbarItem(placement: .topBarTrailing) {
-                // the picture sits in the toolbar's own glass, like the account button in Photos
-                Button { showAccount = true } label: { AccountAvatar(name: model.userName, size: 30) }
-                    .accessibilityLabel(String(localized: "Account"))
+                Button { showAccount = true } label: {
+                    AccountAvatar(name: model.userName, size: 34)
+                        .frame(width: 44, height: 44).contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel(String(localized: "Account"))
             }
+            .sharedBackgroundVisibility(.hidden)
         }
     }
 
@@ -620,7 +626,7 @@ struct BigCard: View {
     let subtitle: String
     var body: some View {
         ZStack {
-            if let assetID { AssetThumb(id: assetID, size: .preview) } else { Color.appFill }
+            if let assetID { AssetThumb(id: assetID).id(assetID) } else { Color.appFill }
         }
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay {

@@ -32,7 +32,7 @@ final class VisionIndexer {
     }
 
     @ObservationIgnored private var task: Task<Void, Never>?
-    @ObservationIgnored private var failed = Set<String>()
+    private var failed = Set<String>()
     @ObservationIgnored private var sinceExport = 0
     @ObservationIgnored private var clusteredOnce = false
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
@@ -90,7 +90,7 @@ final class VisionIndexer {
             }
         }
         refreshCounts()
-        guard enabled, task == nil, UIApplication.shared.applicationState == .active, PhotoIndex.shared.ready else { return }
+        guard enabled, !regrouping, task == nil, UIApplication.shared.applicationState == .active, PhotoIndex.shared.ready else { return }
         task = Task {
             await VisionSync.importIfDue()
             if !clusteredOnce, FaceStore.shared.faceCount > 0 { await cluster() }
@@ -99,7 +99,7 @@ final class VisionIndexer {
         }
     }
 
-    func stop() { task?.cancel(); task = nil }
+    func stop() { task?.cancel(); task = nil; rescanTask?.cancel() }
 
     private var charging: Bool {
         let s = UIDevice.current.batteryState
@@ -119,7 +119,7 @@ final class VisionIndexer {
     static let facesOnlyBudget = 600
 
     private func run(background: Bool) async {
-        guard enabled, !running, conditionsOK else { return }
+        guard enabled, !running, !regrouping, conditionsOK else { return }
         running = true
         defer { running = false; faceProgress = nil; refreshCounts() }
         let everything = background || charging
@@ -212,11 +212,75 @@ final class VisionIndexer {
 
     /// Group new faces into people (off the main thread). Faces of deleted or hidden photos take no part.
     /// Collections and People reload their list afterwards (`peopleChanged`).
-    private func cluster() async {
+    private(set) var regrouping = false
+    var retryCount: Int { failed.count }
+    func retryFailed() {
+        guard !running, !regrouping else { return }
+        failed.removeAll()
+        kick()
+    }
+
+    @ObservationIgnored private var rescanTask: Task<Void, Never>?
+    private(set) var rescanNote: String?
+    var rescanning: Bool { regrouping && faceProgress != nil }
+
+    func stopRescan() { rescanTask?.cancel() }
+
+    /// Explicit, local-only refresh of existing face crops. Skip small cloud
+    /// thumbnails and never fetch an original or erase unmatched records.
+    func rescanPeople() {
+        guard enabled, !running, !regrouping, rescanTask == nil else { return }
+        guard conditionsOK else { rescanNote = "Turn off Low Power Mode or let the iPhone cool down first."; return }
+        regrouping = true
+        rescanNote = nil
+        rescanTask = Task {
+            defer { faceProgress = nil; regrouping = false; rescanTask = nil }
+            let library = Self.library()
+            let ids = Set(FaceStore.shared.allFaces().filter { !$0.manual }.map(\.asset)).intersection(library).sorted()
+            var refreshed = 0
+            faceProgress = (0, ids.count)
+            for (i, id) in ids.enumerated() {
+                guard !Task.isCancelled, enabled, conditionsOK, UIApplication.shared.applicationState == .active else {
+                    rescanNote = "Stopped after \(i) of \(ids.count) photos. Regrouping was skipped."
+                    return
+                }
+                defer { faceProgress = (i + 1, ids.count) }
+                guard let item = PhotoIndex.shared.item(id), !item.asset.isHidden else { continue }
+                let found = await Task.detached(priority: .utility) { () -> [DetectedFace]? in
+                    if item.isLocal {
+                        guard let (image, orientation) = await Self.picture(item) else { return nil }
+                        return try? VisionAnalyzer.faces(image, orientation: orientation)
+                    }
+                    guard let data = OfflineStore.shared.data(.preview, id), let image = Self.decode(data) else { return nil }
+                    return try? VisionAnalyzer.faces(image)
+                }.value
+                guard !Task.isCancelled, let found, PhotoIndex.shared.item(id)?.token == item.token,
+                      PhotoIndex.shared.item(id)?.asset.isHidden == false else { continue }
+                if FaceStore.shared.refreshDetections(asset: id, found: found) > 0 { refreshed += 1 }
+            }
+            faceProgress = nil
+            guard !Task.isCancelled, enabled else { rescanNote = "Rescan stopped."; return }
+            await cluster(regroup: true)
+            revision += 1
+            rescanNote = "Refreshed faces in \(refreshed) of \(ids.count) photos. Other photos kept their previous face data."
+            VisionSync.exportSoon()
+        }
+    }
+
+    func regroupPeople() async {
+        guard !running, !regrouping else { return }
+        regrouping = true
+        defer { regrouping = false }
+        await cluster(regroup: true)
+        revision += 1
+        VisionSync.exportSoon()
+    }
+
+    private func cluster(regroup: Bool = false) async {
         clusteredOnce = true
         let library = Self.library()
         let (r, removed) = await Task.detached(priority: .utility) { () -> (PeopleClusterer.Result, Int) in
-            let r = PeopleClusterer.run(library: library)
+            let r = PeopleClusterer.run(library: library, regroup: regroup)
             return (r, FaceStore.shared.removeEmptyUnnamedPeople())
         }.value
         Log.note("people: \(r.joined) joined, \(r.created) new, \(r.merged) merged, \(removed) empty removed")
@@ -510,5 +574,18 @@ enum VisionSync {
             Log.note("analysis export failed: \(error.localizedDescription)")
             return false
         }
+    }
+}
+
+extension VisionIndexer {
+    /// Why the analysis is not running although photos are left (for the Backup & Offline page).
+    var waitReason: String? {
+        guard enabled, !running else { return nil }
+        if ProcessInfo.processInfo.isLowPowerModeEnabled { return String(localized: "Paused in Low Power Mode") }
+        if !conditionsOK { return String(localized: "Paused while the iPhone is hot") }
+        if analyzed < total, !charging {
+            return String(localized: "On battery only recent photos are analysed – the rest continues on the charger")
+        }
+        return nil
     }
 }

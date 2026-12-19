@@ -3,6 +3,19 @@ import Foundation
 import CoreGraphics
 #endif
 
+/// Position the date at the centre of the thumb, independent of the date label's height.
+enum GridIndicator {
+    static func center(height: CGFloat, top: CGFloat, bottom: CGFloat,
+                       contentHeight: CGFloat, offset: CGFloat) -> CGFloat {
+        let track = max(0, height - top - bottom)
+        let range = max(1, contentHeight - height)
+        let progress = min(1, max(0, offset / range))
+        // UIKit supplies no public thumb frame. Approximate its minimum size on long grids.
+        let thumb = min(track, max(36, track * height / max(1, contentHeight)))
+        return top + thumb / 2 + progress * (track - thumb)
+    }
+}
+
 /// The header changes on a small scroll. The tabs fold after a deliberate pull toward
 /// older photos and stay folded until the grid settles back at the newest row.
 struct LibraryScrollState: Equatable {
@@ -17,12 +30,12 @@ struct LibraryScrollState: Equatable {
             showTabs = true
         } else if distance > 16 {
             atEnd = false
-            // Let the date follow the grid under the finger, but settle the bar
-            // at release. Reversing a held drag shouldn't flash the time scale.
+            // Like Photos, the bar turns into the time scale while the finger is still moving,
+            // as soon as the pull is clearly more than a nudge (about one row). Small adjustments
+            // that add up, or a short grid reaching its top, settle at release instead.
+            if pull >= 72 { showTabs = false; return }
             guard !dragging else { return }
-            // About one row in one gesture, or several small adjustments adding up.
-            // A short grid should still reveal the controls when it reaches the top.
-            if pull >= 72 || distance >= min(travel - 1, height * 0.3) { showTabs = false }
+            if distance >= min(travel - 1, height * 0.3) { showTabs = false }
         }
     }
 }

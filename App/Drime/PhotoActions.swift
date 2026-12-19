@@ -8,10 +8,15 @@ struct PhotoAlbum {
     let title: String
     let collection: PHAssetCollection
     let count: Int
+    var moved: Set<String> = []
 
     @MainActor var json: [String: Any] {
         var d: [String: Any] = ["id": id, "albumName": title, "assetCount": count, "shared": false]
-        if let cover = Albums.cover(self) { d["albumThumbnailAssetId"] = cover }
+        if let cover = Albums.cover(self), let item = PhotoIndex.shared.item(cover) {
+            // Album lists can arrive before the timeline has registered its thumbnail versions.
+            ImageCache.shared.setHash(cover, item.token, video: item.asset.isVideo)
+            d["albumThumbnailAssetId"] = cover
+        }
         d["order"] = UserDefaults.standard.string(forKey: "album.order.\(id)") ?? "desc"
         let f = LocalServer.utc
         if let s = collection.startDate { d["createdAt"] = f.string(from: s) + ".000Z" }
@@ -54,7 +59,8 @@ enum Albums {
 
     private static func ref(_ c: PHAssetCollection, freed: [String: Set<String>]) -> PhotoAlbum {
         let n = PHAsset.fetchAssets(in: c, options: PhotoIndex.fetchOptions(hidden: false)).count
-        return PhotoAlbum(id: id(c), title: c.localizedTitle ?? "", collection: c, count: n + (freed[c.localIdentifier]?.count ?? 0))
+        let moved = freed[c.localIdentifier] ?? []
+        return PhotoAlbum(id: id(c), title: c.localizedTitle ?? "", collection: c, count: n + moved.count, moved: moved)
     }
 
     static func album(_ id: String) -> PhotoAlbum? {
@@ -87,11 +93,26 @@ enum Albums {
     }
 
     static func cover(_ a: PhotoAlbum) -> String? {
-        if let c = UserDefaults.standard.string(forKey: "album.cover.\(a.id)"), PhotoIndex.shared.item(c)?.asset.isHidden == false { return c }
-        let o = PhotoIndex.fetchOptions(hidden: false)
-        o.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        o.fetchLimit = 1
-        return PHAsset.fetchAssets(in: a.collection, options: o).firstObject.flatMap { PhotoIndex.shared.id(forLocal: $0.localIdentifier) }
+        guard a.count > 0 else { return nil }
+        let index = PhotoIndex.shared
+        let options = PhotoIndex.fetchOptions(hidden: false)
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        let local = PHAsset.fetchAssets(in: a.collection, options: options)
+        if let chosen = UserDefaults.standard.string(forKey: "album.cover.\(a.id)"),
+           let item = index.item(chosen), !item.asset.isHidden {
+            if a.moved.contains(chosen) { return chosen }
+            if let asset = index.localAsset(chosen), local.contains(asset) { return chosen }
+        }
+        // PhotoKit knows the album's key photo. Some albums have only members
+        // preserved in the backup ledger, or the first local asset isn't indexed yet.
+        if let key = PHAsset.fetchKeyAssets(in: a.collection, options: PhotoIndex.fetchOptions(hidden: false))?.firstObject,
+           let id = index.id(forLocal: key.localIdentifier), index.item(id)?.asset.isHidden == false { return id }
+        for i in 0..<local.count {
+            if let id = index.id(forLocal: local.object(at: i).localIdentifier),
+               index.item(id)?.asset.isHidden == false { return id }
+        }
+        return a.moved.compactMap { index.item($0) }.filter { !$0.asset.isHidden }
+            .max { ($0.taken, $0.asset.id) < ($1.taken, $1.asset.id) }?.asset.id
     }
     /// An iCloud Shared Album in the server's album shape (`shared`: the screens offer no changes).
     static func sharedJSON(_ s: SharedAlbum) -> [String: Any] {

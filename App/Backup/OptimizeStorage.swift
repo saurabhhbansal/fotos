@@ -116,7 +116,10 @@ final class OptimizeStorage {
         let ids = ready
         guard !ids.isEmpty else { return }
         var assets: [PHAsset] = []
+        let age = days, protectFavorites = keepFavorites
+        let cutoff = Calendar.current.date(byAdding: .day, value: -age, to: Date()) ?? Date()
         PHAsset.fetchAssets(withLocalIdentifiers: ids, options: PhotoIndex.fetchOptions(hidden: true)).enumerateObjects { a, _, _ in
+            guard !protectFavorites || !a.isFavorite, age == 0 || (a.creationDate ?? Date()) <= cutoff else { return }
             if BackupEngine.shared.currentVersionBackedUp(a), Ledger.shared.record(local: a.localIdentifier)?.verified == true {
                 assets.append(a)
             }
@@ -220,6 +223,7 @@ struct OptimizeReview: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 8) {
                     Button {
+                        dismiss()
                         Task { await store.freeUp() }
                     } label: {
                         Text(String(localized: "Remove from iPhone")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)

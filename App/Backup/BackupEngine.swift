@@ -148,6 +148,18 @@ final class BackupEngine {
         try? BGTaskScheduler.shared.submit(q)
     }
 
+    var waitingForPower: Bool {
+        guard chargingOnly else { return false }
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        let state = UIDevice.current.batteryState
+        return state != .charging && state != .full
+    }
+
+    var blocked: Bool {
+        let network = Connectivity.shared
+        return waitingForPower || (network.checked && (network.serverOffline || (wifiOnly && !network.previewNetworkOK)))
+    }
+
     func runIfDue() {
         guard enabled, connected, !paused, !running, !needsConsent,
               Date().timeIntervalSince(lastRun ?? .distantPast) > 30 else { return }
@@ -160,8 +172,10 @@ final class BackupEngine {
     }
 
     func start() {
-        guard !running, !paused, connected else { return }
+        guard !running, !paused, connected, task == nil, !blocked else { return }
         task = Task {
+            defer { task = nil }
+            guard !Task.isCancelled else { return }
             // Keep going for a while when the app goes to the background; what is not finished comes next time.
             let bg = UIApplication.shared.beginBackgroundTask(withName: "backup") { BackupEngine.shared.cancel() }
             await run()
@@ -196,12 +210,12 @@ final class BackupEngine {
         start()
     }
 
-    func cancel() { task?.cancel(); task = nil }
+    func cancel() { task?.cancel() }
 
     // MARK: Run
 
     func run() async {
-        guard !running, !paused, enabled, connected else { return }
+        guard !running, !paused, enabled, connected, !blocked else { return }
         problems = []; total = 0; finished = 0; uploaded = 0; duplicates = 0; failed = 0; current = ""; handedOff = 0
         uploadedOriginals = 0; uploadedCompanions = 0
         phase = .scanning
@@ -241,7 +255,7 @@ final class BackupEngine {
         await withTaskGroup(of: (video: Bool, stop: Bool).self) { g in
             var active = 0, videos = 0, stop = false
             while true {
-                while !stop, !Task.isCancelled,
+                while !stop, !Task.isCancelled, !blocked,
                       active < (UIApplication.shared.applicationState == .active ? Self.parallelUploads : 1),
                       let a = take(videosRunning: videos) {
                     active += 1; if a.video { videos += 1 }
@@ -253,9 +267,11 @@ final class BackupEngine {
             }
         }
         current = ""
-        lastRun = Date(); UserDefaults.standard.set(lastRun, forKey: "backup.lastRun")
+        if !Task.isCancelled, !blocked {
+            lastRun = Date(); UserDefaults.standard.set(lastRun, forKey: "backup.lastRun")
+        }
         storedPending = max(0, total - uploaded - duplicates); UserDefaults.standard.set(storedPending, forKey: "backup.pending")
-        if Task.isCancelled { phase = .idle }
+        if Task.isCancelled || (blocked && finished < total) { phase = .idle }
         else if failed > 0, uploaded + duplicates == 0 { phase = .failed(problems.first ?? "") }
         else { phase = .done }
         LocalPending.shared.refresh()

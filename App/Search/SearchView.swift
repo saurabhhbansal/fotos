@@ -105,24 +105,9 @@ struct SearchView: View {
             Label(t.title, systemImage: t.icon)
         }
         .searchFocused($focused)
-        // Programmatic tab selection can precede installation of the system field.
-        .task(id: app.showSearch) {
-            guard app.showSearch else { searchPresented = false; return }
-            // Tapping our glass button also unhides the system tab bar. Wait for
-            // that transition before asking the search tab to expand its field.
-            // Selecting the tab from our bar activates search while the system tab bar
-            // is still hidden, so its field stays collapsed. Once the bar is back,
-            // end that activation and present again.
-            try? await Task.sleep(for: .milliseconds(400))
-            guard !Task.isCancelled, app.showSearch else { return }
-            if searchPresented || focused {
-                focused = false
-                searchPresented = false
-                try? await Task.sleep(for: .milliseconds(150))
-                guard !Task.isCancelled, app.showSearch else { return }
-            }
-            searchPresented = true
-            focused = true
+        // Native tab selection activates the field. Never re-focus it after Cancel.
+        .onChange(of: app.showSearch) { _, showing in
+            if !showing { focused = false; searchPresented = false }
         }
         .onSubmit(of: .search) { remember() }
         .actionSheets($sheet)
