@@ -25,8 +25,11 @@ struct RootView: View {
     /// expands its search field for a selection made while that bar is on screen.
     @State private var searchHandoff = false
 
+    /// Our bar is only on screen while folded (Years/Months/All); at rest the Library shows the system tab bar.
+    private var ownBar: Bool { browsingLibrary && compact && !searchHandoff }
+
     private func openSearch() {
-        guard browsingLibrary else { app.showSearch = true; return }
+        guard browsingLibrary && compact else { app.showSearch = true; return }
         guard !searchHandoff else { return }
         searchHandoff = true
         Task { @MainActor in
@@ -74,7 +77,7 @@ struct RootView: View {
             SwiftUI.Tab(String(localized: "Mediathek"), systemImage: "photo.on.rectangle.angled", value: RootTab.library) {
                 LibraryView()
                     .environment(\.zoomNamespace, zoom)
-                    .toolbar(browsingLibrary && !searchHandoff ? .hidden : systemTabBar, for: .tabBar)
+                    .toolbar(ownBar ? .hidden : systemTabBar, for: .tabBar)
             }
             .accessibilityIdentifier("tabs.library")
             SwiftUI.Tab(String(localized: "Sammlungen"), systemImage: "square.stack.fill", value: RootTab.collections) {
@@ -91,15 +94,16 @@ struct RootView: View {
         .tabViewSearchActivation(.searchTabSelection)
         .tabBarMinimizeBehavior(.never)
         .overlay(alignment: .bottom) {
-            // In the Library this is the only bar: the same glass shows the tabs at the newest photos and folds into
-            // Library · Years/Months/All · Search while scrolling – one bar changing shape, never swapped for another.
+            // At rest the Library shows the system tab bar, exactly as Collections does. Scrolling into older photos
+            // folds it into Library · Years/Months/All · Search, which the system has no bar for; back at the newest
+            // photos the system bar returns.
             LibraryScaleBar(compact: compact, selection: rootTab)
                 .padding(.bottom, 21)
                 .frame(maxWidth: 600, maxHeight: .infinity, alignment: .bottom)
                 .ignoresSafeArea(.container, edges: .bottom)
-                .opacity(browsingLibrary && !searchHandoff ? 1 : 0)
-                .allowsHitTesting(browsingLibrary && !searchHandoff)
-                .accessibilityHidden(!browsingLibrary)
+                .opacity(ownBar ? 1 : 0)
+                .allowsHitTesting(ownBar)
+                .accessibilityHidden(!ownBar)
         }
         .onChange(of: showScale, initial: true) { updateLibraryBar() }
         .overlay(alignment: .bottom) {
