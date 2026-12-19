@@ -1,9 +1,12 @@
 import SwiftUI
 import AVKit
 
-/// Only constructed inside LockGate. PhotoKit can withhold the system's protected Hidden album.
+/// Only constructed inside LockGate. The app's own Hidden album (see PrivateHide): what is hidden here is in no other
+/// place. Photos hidden in Apple's Photos are locked there and PhotoKit withholds them – the empty state says how to
+/// bring them here.
 struct HiddenAlbum: View {
     @State private var assets: [Asset]?
+    @Environment(AppModel.self) private var app
 
     var body: some View {
         let index = PhotoIndex.shared
@@ -18,8 +21,12 @@ struct HiddenAlbum: View {
                     if assets == nil {
                         LoadingIndicator()
                     } else {
-                        ContentUnavailableView(String(localized: "No Hidden Photos"), systemImage: "eye.slash")
-                            .accessibilityIdentifier("hidden.status")
+                        ContentUnavailableView {
+                            Label(String(localized: "No Hidden Photos"), systemImage: "eye.slash")
+                        } description: {
+                            Text(String(localized: "Photos hidden in Apple’s Photos stay locked there, out of reach of other apps. To keep them here instead, unhide them once in Apple’s Photos, then hide them in Drime Photos."))
+                        }
+                        .accessibilityIdentifier("hidden.status")
                     }
                 }
                 .modifier(PrivateAlbumHeader(title: Category.hidden.title))
@@ -29,6 +36,11 @@ struct HiddenAlbum: View {
             await index.settled()
             guard !Task.isCancelled else { return }
             assets = index.hiddenIDs.compactMap { index.item($0)?.asset }
+        }
+        .task {
+            // hidden here but still in Photos (Drime was out of reach, or iOS' prompt was declined): try again
+            let r = await PrivateHide.finishPending()
+            if r.waiting > 0 { app.toast(String(localized: "\(r.waiting) hidden items stay in iPhone Photos until they are backed up to Drime.")) }
         }
     }
 }

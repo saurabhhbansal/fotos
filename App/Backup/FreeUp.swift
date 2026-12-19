@@ -25,6 +25,9 @@ final class FreeUp {
         fetched.enumerateObjects { a, _, _ in
             if days > 0, (a.creationDate ?? Date()) > limit { return }
             if keepFavorites, a.isFavorite { return }
+            // hidden in this app: Hide removes it without a compressed copy (a copy would show it in Photos)
+            if a.isHidden { return }
+            if let r = Ledger.shared.record(local: a.localIdentifier), Ledger.shared.extra(r.assetID).hidden == true { return }
             // Drime holds another form of it only (edited/converted by Drime's app): the original can't be proven
             if Ledger.shared.record(local: a.localIdentifier)?.alternateOnly == true { return }
             if !BackupEngine.shared.currentVersionBackedUp(a) { return }
@@ -99,7 +102,7 @@ final class FreeUp {
             guard var r = Ledger.shared.record(local: a.localIdentifier) else { continue }
             // Once Photos no longer owns this item, its hidden flag must survive in our catalog.
             if a.isHidden || Ledger.shared.extra(r.assetID).hidden == true {
-                Ledger.shared.updateExtra(r.assetID) { $0.hidden = a.isHidden }
+                Ledger.shared.updateExtra(r.assetID) { $0.hidden = true }
             }
             r.freed = true
             r.snapshot = snapshots[a.localIdentifier]
@@ -149,7 +152,7 @@ final class FreeUp {
         return OfflineStore.shared.has(.thumbnail, id) && OfflineStore.shared.has(.preview, id)
     }
 
-    private static func snapshot(_ a: PHAsset, _ r: BackupRecord) -> ItemSnapshot {
+    static func snapshot(_ a: PHAsset, _ r: BackupRecord) -> ItemSnapshot {
         let taken = a.creationDate ?? a.modificationDate ?? Date()
         var albums: [String] = []
         PHAssetCollection.fetchAssetCollectionsContaining(a, with: .album, options: nil).enumerateObjects { c, _, _ in albums.append(c.localIdentifier) }
@@ -163,7 +166,7 @@ final class FreeUp {
     }
 
     /// Photos runs the change block on its own queue – hence without MainActor isolation.
-    nonisolated private static func deleteFromLibrary(_ assets: [PHAsset]) async throws {
+    nonisolated static func deleteFromLibrary(_ assets: [PHAsset]) async throws {
         let list = assets as NSArray
         try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.deleteAssets(list) }
     }

@@ -282,6 +282,31 @@ final class BackupEngine {
 
     struct Pending: Sendable { let lid: String; let video: Bool; let edited: Bool }
 
+    /// Backs these items up now, in the foreground (Hide needs them in Drime before they leave Photos).
+    /// Waits for an upload of the same item that is already under way. Returns the ones whose current version is
+    /// in Drime afterwards.
+    func backUpNow(_ lids: [String]) async -> Set<String> {
+        func fetch(_ lid: String) -> PHAsset? {
+            PHAsset.fetchAssets(withLocalIdentifiers: [lid], options: PhotoIndex.fetchOptions(hidden: true)).firstObject
+        }
+        if connected, !needsConsent {
+            for lid in lids {
+                guard !Task.isCancelled, let a = fetch(lid), !currentVersionBackedUp(a) else { continue }
+                var waited = 0
+                while uploading[lid] != nil, waited < 1200 { try? await Task.sleep(for: .milliseconds(500)); waited += 1 }
+                if currentVersionBackedUp(a) { continue }
+                let res = PHAssetResource.assetResources(for: a)
+                do {
+                    if Ledger.shared.record(local: lid) != nil { _ = try await backupEdit(a, res) }
+                    else { _ = try await backup(a, res, handOffAllowed: false) }
+                } catch {
+                    Log.note("backup now: not backed up – \(error.localizedDescription)")
+                }
+            }
+        }
+        return Set(lids.filter { lid in fetch(lid).map { self.currentVersionBackedUp($0) } ?? false })
+    }
+
     /// Not backed up yet, or edited in Photos since (only the new rendition is uploaded then). Newest first.
     private func pendingAssets() -> [Pending] {
         let o = PhotoIndex.fetchOptions(hidden: true)
@@ -343,7 +368,7 @@ final class BackupEngine {
     }
 
     /// New item: original (+ Live Photo motion, + rendition if edited). true = something was uploaded.
-    private func backup(_ a: PHAsset, _ res: [PHAssetResource]) async throws -> Bool {
+    private func backup(_ a: PHAsset, _ res: [PHAssetResource], handOffAllowed: Bool = true) async throws -> Bool {
         let mainType: PHAssetResourceType = a.mediaType == .video ? .video : .photo
         guard let main = res.first(where: { $0.type == mainType }) ?? res.first(where: { $0.type == .fullSizePhoto || $0.type == .fullSizeVideo })
         else { throw BackupError.noOriginal }
@@ -354,7 +379,7 @@ final class BackupEngine {
         let folder = try await DrimeLayout.shared.folder(for: lid)
 
         // a plain photo or video (no motion, no edit) can go to iOS in the background without waiting for it
-        let plain = !a.mediaSubtypes.contains(.photoLive) && !res.contains { $0.type == .fullSizePhoto || $0.type == .fullSizeVideo }
+        let plain = handOffAllowed && !a.mediaSubtypes.contains(.photoLive) && !res.contains { $0.type == .fullSizePhoto || $0.type == .fullSizeVideo }
         let photo = try await send(main, of: a, folder: folder, network: network, kind: "main", assetID: assetID, handOff: plain)
         var live: Sent?
         if a.mediaSubtypes.contains(.photoLive), let pv = res.first(where: { $0.type == .pairedVideo }) {

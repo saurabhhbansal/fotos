@@ -150,8 +150,13 @@ simulator/device directly instead of waiting for CI.
   After a reinstall `BackupEngine.adoptStandIns` turns each marked copy back into a freed item (stem + capture time →
   Drime original; record key "freed/<copy lid>"), so nothing shows twice. Free Up removes only items whose copy was
   made. With iCloud Photos' Optimize Storage iOS may offload a copy (README tells users to keep originals).
-- **Hidden** works for freed and Drime-only items (`ItemExtra.hidden`, snapshot `hidden`); a freed item's hidden/favorite
-  follows its copy in Apple's Photos (hidden in either place counts as hidden).
+- **Hidden** is the app's own (`App/Backup/PrivateHide.swift`, flag `ItemExtra.hidden`): Apple's Hidden album is
+  locked and PhotoKit withholds it, so hiding never sets `PHAsset.isHidden`. Hide = `BackupEngine.backUpNow` → FreeUp
+  `prepare` (Drime proves the SHA-256, previews stored) → removed from Photos with no compressed copy (a freed item's copy
+  is removed too). Not provable now → hidden in the app at once, stays in Photos; `finishPending` retries when the Hidden
+  album opens. Free Up and `StandIn.migrate` skip hidden items. Unhide = flag off, `PHAsset.isHidden` cleared, freed
+  originals put back into Photos (record re-keyed to the new localID, same assetID); if Drime can't be reached it stays a
+  freed item and gets its compressed copy with the next offline sync.
 - **Offline**: OfflineSync now also stores large previews of Drime-only items (it skipped them before).
 - **Info panel** (`App/Viewer/StorageCard.swift`): backup state and the sizes of original / large preview / small preview.
 - **Background backup**: background runs hand plain photos/videos to the background URLSession without waiting

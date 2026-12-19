@@ -305,6 +305,8 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             var it = item
             // freed items with a copy in Photos take its hidden flag (set below); other Drime items the app's own
             if !it.isLocal, it.standIn == nil { it.asset.isHidden = hidden.contains(it.asset.id) }
+            // hidden in this app and waiting to leave Photos (see PrivateHide): hidden here already
+            else if hidden.contains(it.asset.id) { it.asset.isHidden = true }
             b.items[it.asset.id] = it
             if it.asset.isHidden { b.hidden.append(it.asset.id); return }
             b.months[monthKey(it.asset.date), default: []].append(it.asset.id)
