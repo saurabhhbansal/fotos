@@ -59,6 +59,15 @@ final class OptimizeStorage {
 
     private init() {}
 
+    /// Would Optimize free this item (original in Drime, compressed copy in Photos)? Used for unhidden items, so
+    /// they end up where any other photo of that age would be.
+    func wouldFree(taken: Date, favorite: Bool) -> Bool {
+        guard auto else { return false }
+        if keepFavorites && favorite { return false }
+        guard days > 0 else { return true }
+        return taken < (Calendar.current.date(byAdding: .day, value: -days, to: Date()) ?? Date())
+    }
+
     var due: Bool {
         auto && !ready.isEmpty && readyBytes >= Int64(minimumMB) * 1_000_000 && (snoozedUntil ?? .distantPast) < Date()
     }
