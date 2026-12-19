@@ -14,11 +14,12 @@ final class LocalServer {
     private var details: [String: [String: Any]] = [:]
 
     enum Failure: LocalizedError {
-        case unsupported, notFound
+        case unsupported, notFound, readOnly
         var errorDescription: String? {
             switch self {
             case .unsupported: String(localized: "Not available with Drime")
             case .notFound: String(localized: "Not found")
+            case .readOnly: String(localized: "Items in shared albums can't be changed.")
             }
         }
     }
@@ -77,9 +78,17 @@ final class LocalServer {
             throw Failure.notFound
         case "albums":
             if p.count == 1 {
-                if q["shared"] == "true" { return try json([]) }
-                if let a = q["assetId"] { return try json(Albums.list(containing: a).map { $0.json }) }
+                // iCloud Shared Albums (view-only, listed apart from the own albums like in Photos)
+                if q["shared"] == "true" { return try json(index.sharedAlbums.map { Albums.sharedJSON($0) }) }
+                if let a = q["assetId"] {
+                    if index.isShared(a) { return try json(index.sharedAlbums.filter { $0.members.contains(a) }.map { Albums.sharedJSON($0) }) }
+                    return try json(Albums.list(containing: a).map { $0.json })
+                }
                 return try json(Albums.list().map { $0.json })
+            }
+            if let shared = index.sharedAlbum(p[1]) {
+                if p.count > 2, p[2] == "map-markers" { return try json(markers(shared.members)) }
+                return try json(Albums.sharedJSON(shared))
             }
             guard let album = Albums.album(p[1]) else { throw Failure.notFound }
             if p.count > 2, p[2] == "map-markers" { return try json(markers(Albums.members(album))) }
@@ -171,7 +180,7 @@ final class LocalServer {
             let ids = ((f["groups"] as? [[String: Any]]) ?? []).flatMap { $0["trashAssetIds"] as? [String] ?? [] }
             try await Actions.delete(ids)
             return ok
-        case "trash/restore/assets", "trash/restore", "trash/empty": return ok
+        case "trash/restore/assets", "trash/restore", "trash/empty": throw Failure.unsupported
         case "people":
             let person = FaceStore.shared.createPerson(f["name"] as? String ?? "")
             return try json(personJSON(person))
@@ -189,6 +198,10 @@ final class LocalServer {
     // MARK: PUT / PATCH
 
     private func put(_ p: [String], _ f: [String: Any]) async throws -> Data {
+        // shared albums and their items are view-only (PhotoKit can't change them)
+        if p.count >= 2, p[0] == "albums", index.sharedAlbum(p[1]) != nil { throw Failure.readOnly }
+        if p.count >= 2, p[0] == "assets", index.isShared(p[1]) { throw Failure.readOnly }
+        if p == ["tags", "assets"], (f["assetIds"] as? [String] ?? []).contains(where: { index.isShared($0) }) { throw Failure.readOnly }
         if p == ["assets"] { try await Actions.update(f["ids"] as? [String] ?? [], f); return ok }
         if p.count == 2, p[0] == "assets" { try await Actions.update([p[1]], f); return ok }
         if p.count == 3, p[0] == "assets", p[2] == "metadata" {
@@ -240,6 +253,13 @@ final class LocalServer {
     }
 
     private func patch(_ p: [String], _ f: [String: Any]) async throws -> Data {
+        if p.count == 2, p[0] == "albums", let shared = index.sharedAlbum(p[1]) {
+            // only what this app keeps itself (sort order, key photo) – the album belongs to iCloud
+            guard f["albumName"] == nil else { throw Failure.readOnly }
+            if let cover = f["albumThumbnailAssetId"] as? String, shared.members.contains(cover) { Albums.setCover(shared.id, cover) }
+            if let order = f["order"] as? String { Albums.setOrder(shared.id, order) }
+            return ok
+        }
         guard p.count == 2, p[0] == "albums", let a = Albums.album(p[1]) else { throw Failure.unsupported }
         if let name = f["albumName"] as? String { try await Albums.rename(a, to: name) }
         if let cover = f["albumThumbnailAssetId"] as? String { Albums.setCover(a.id, cover) }
@@ -250,7 +270,13 @@ final class LocalServer {
     // MARK: DELETE
 
     private func delete(_ p: [String], _ f: [String: Any]) async throws -> Data {
-        if p == ["assets"] { try await Actions.delete(f["ids"] as? [String] ?? []); return ok }
+        if p.count >= 2, p[0] == "albums", index.sharedAlbum(p[1]) != nil { throw Failure.readOnly }
+        if p.count >= 2, p[0] == "assets", index.isShared(p[1]) { throw Failure.readOnly }
+        if p == ["assets"] {
+            guard f["force"] as? Bool != true else { throw Failure.unsupported }
+            try await Actions.delete(f["ids"] as? [String] ?? [])
+            return ok
+        }
         if p.count == 3, p[0] == "assets", p[2] == "edits" { try await Actions.revert(p[1]); return ok }
         if p.count >= 2, p[0] == "albums", let a = Albums.album(p[1]) {
             if p.count == 3 { try await Albums.remove(f["ids"] as? [String] ?? [], from: a) } else { try await Albums.delete(a) }
@@ -336,7 +362,7 @@ final class LocalServer {
 
     /// GET /assets/{id}: list fields plus EXIF (camera, lens, exposure) read from the file header, cached.
     private func detail(_ id: String) async -> [String: Any] {
-        guard let it = index.items[id] else { return ["id": id, "type": "IMAGE", "isFavorite": false, "fileCreatedAt": "1970-01-01T00:00:00.000Z"] }
+        guard let it = index.anyItem(id) else { return ["id": id, "type": "IMAGE", "isFavorite": false, "fileCreatedAt": "1970-01-01T00:00:00.000Z"] }
         var d = dto(it)
         if let cached = details[id + it.token] { d["exifInfo"] = cached; return d }
         var exif = d["exifInfo"] as? [String: Any] ?? [:]
@@ -423,7 +449,7 @@ final class LocalServer {
 
     private func markers(_ ids: [String]) -> [[String: Any]] {
         ids.compactMap { id -> [String: Any]? in
-            guard let it = index.items[id], let la = it.latitude, let lo = it.longitude, la != 0 || lo != 0 else { return nil }
+            guard let it = index.anyItem(id), let la = it.latitude, let lo = it.longitude, la != 0 || lo != 0 else { return nil }
             return ["id": id, "lat": la, "lon": lo]
         }
     }
@@ -444,8 +470,9 @@ final class LocalServer {
         for k in ["city", "country", "state", "make", "model", "lensModel"] where filter[k] != nil { return [] }
         if filter["trashedAt"] as? [String: Any] != nil, (filter["trashedAt"] as? [String: Any])?["ne"] != nil { return [] }
         let visibility = eq("visibility") as? String ?? "timeline"
-        if visibility == "locked" { return [] }
-        var ids: [String] = visibility == "archive" ? index.hiddenIDs : index.months.values.flatMap { $0 }
+        // Hidden is read directly from the catalog behind LockGate, never via search or smart albums.
+        guard visibility == "timeline" else { return [] }
+        var ids = index.months.values.flatMap { $0 }
         if let tag = ((filter["tagIds"] as? [String: Any])?["any"] as? [String])?.first {
             var set = Set(index.tagged[tag] ?? []).union(edited(tag))
             if tag.hasPrefix(PhotoIndex.tagPrefix) { set.formUnion(VisionStore.shared.members(String(tag.dropFirst(PhotoIndex.tagPrefix.count)))) }
@@ -455,6 +482,9 @@ final class LocalServer {
             var set = Set<String>()
             for a in albums.compactMap(Albums.album) { set.formUnion(Albums.members(a)) }
             ids = ids.filter { set.contains($0) }
+            // the items of a shared album are not in the library: only an album's own grid lists them
+            var seen = Set(ids)
+            for a in albums.compactMap({ index.sharedAlbum($0) }) { ids += a.members.filter { seen.insert($0).inserted } }
         }
         if let has = eq("hasAlbums") as? Bool {
             let set = Albums.allMembers()
@@ -470,7 +500,7 @@ final class LocalServer {
                 for person in all { let set = FaceStore.shared.assets(of: person); ids = ids.filter { set.contains($0) } }
             }
         }
-        var items = ids.compactMap { index.items[$0] }
+        var items = ids.compactMap { index.anyItem($0) }
         if let t = eq("type") as? String { items = items.filter { ($0.asset.isImage ? "IMAGE" : "VIDEO") == t } }
         if let fav = eq("isFavorite") as? Bool { items = items.filter { $0.asset.isFavorite == fav } }
         if let m = eq("isMotion") as? Bool { items = items.filter { ($0.asset.livePhotoVideoId != nil) == m } }

@@ -105,27 +105,67 @@ final class FaceStore: @unchecked Sendable {
         exec("COMMIT")
     }
 
-    /// Faces taken over from another device's analysis (same file content).
-    func replace(asset: String, _ records: [FaceRecord]) {
-        let old = faces(of: asset)
-        lock.withLock {
+    /// Only fill missing analysis. A local correction is authoritative even before the
+    /// face model loads. Check and replace together so an intervening edit wins.
+    func adopt(asset: String, _ records: [FaceRecord]) -> Bool {
+        guard !records.isEmpty else { return false }
+        let accepted = lock.withLock {
+            let old = (byAsset[asset] ?? []).compactMap { faces[$0] }
+            guard old.allSatisfy({ $0.face.embedding == nil && !$0.manual && $0.rejected.isEmpty }) else { return false }
             for o in old { faces[o.id] = nil }
             byAsset[asset] = records.map(\.id)
             for r in records { faces[r.id] = r }
             byPerson = nil; revision += 1
+            return true
         }
+        guard accepted else { return false }
         exec("BEGIN")
         delete("DELETE FROM face WHERE asset = ?", asset)
         for r in records { write(face: r) }
         exec("COMMIT")
+        return true
     }
 
     /// Analyzed before the face model was there: the faces need their identity vectors. (Faces the model already
     /// looked at without result – no landmarks found – are not tried again on every run.)
+    /// Faces were aligned wrongly before (the model saw an eye, not a face), so their vectors and the automatic
+    /// grouping are worthless: drop both and let the analysis run again for photos with faces. Kept: faces put
+    /// to a person by hand, "Not this person", and every named person.
+    func resetAutomaticGrouping() {
+        let changed = allFaces().map { r -> FaceRecord in
+            var r = r
+            r.face.embedding = nil; r.face.tried = nil
+            if !r.manual { r.person = nil }
+            return r
+        }
+        update(changed)
+        let used = Set(changed.compactMap(\.person))
+        removePeople(allPeople().filter { $0.name.isEmpty && !used.contains($0.id) }.map(\.id))
+    }
+
     func needsEmbedding(_ asset: String) -> Bool {
         lock.withLock {
             (byAsset[asset] ?? []).compactMap { faces[$0] }.contains { $0.face.embedding == nil && $0.face.wantsEmbedding && $0.face.tried != true }
         }
+    }
+
+    /// Photos with a face that still needs its identity vector (`needsEmbedding`), in one pass.
+    func assetsNeedingEmbedding() -> Set<String> {
+        lock.withLock {
+            Set(faces.values.filter { $0.face.embedding == nil && $0.face.wantsEmbedding && $0.face.tried != true }.map(\.asset))
+        }
+    }
+
+    /// Unnamed people without a single face (left over from an old grouping, or taken over from another device's
+    /// copy made before the faces were analysed again) – nothing to show, they only inflate the count.
+    /// Only people older than `age`, so one just created by hand is not removed before its face is assigned.
+    @discardableResult
+    func removeEmptyUnnamedPeople(olderThan age: TimeInterval = 3600) -> Int {
+        let used = lock.withLock { Set(faces.values.compactMap(\.person)) }
+        let cutoff = Date().addingTimeInterval(-age)
+        let empty = allPeople().filter { $0.name.isEmpty && !used.contains($0.id) && $0.created < cutoff }.map(\.id)
+        if !empty.isEmpty { removePeople(empty) }
+        return empty.count
     }
 
     /// Intersection over union of two face boxes (1 = the same place).

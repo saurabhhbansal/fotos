@@ -178,12 +178,15 @@ final class TimelineStore {
                     cont.finish()
                 }
             }
+            // Photos may have hidden a cached item while the app was closed.
+            await PhotoIndex.shared.settled()
             for await (k, a, days) in stream {
                 guard let self, self.generation == gen else { return }
                 // Frisch vom Server Geholtes nie mit dem älteren Stand vom iPhone überschreiben
                 guard self.bucket(k).assets == nil else { continue }
                 // Passt der Monat nicht zur Monatsliste, ist er veraltet oder gehört nicht zu diesem Konto → frisch holen
-                if let n = self.buckets.first(where: { $0.timeBucket == k })?.count, n != a.count {
+                if self.buckets.first(where: { $0.timeBucket == k })?.count != a.count ||
+                    a.contains(where: { PhotoIndex.shared.item($0.id)?.asset.isHidden != false }) {
                     self.forget(k); Task { await self.load(k) }; continue
                 }
                 self.bucket(k).set(a, days: days); self.scheduleRebuild()

@@ -83,12 +83,10 @@ struct LibraryFooter: View {
         }
     }
 
-    /// Dünner Balken wie bei Apple.
+    /// Fortschritt der laufenden Sicherung.
     private func bar(_ value: Double, dimmed: Bool) -> some View {
-        ProgressView(value: value)
-        .progressViewStyle(.linear)
-        .tint(dimmed ? Color.primary.opacity(0.45) : Color.primary)
-        .frame(maxWidth: 260)
+        LoadingIndicator(value: value, diameter: 26)
+            .opacity(dimmed ? 0.45 : 1)
     }
 
     private func line(_ text: String, action: String?, _ run: @escaping () -> Void) -> some View {

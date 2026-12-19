@@ -2,10 +2,10 @@ import SwiftUI
 
 /// Abschnitte der Sammlungen (Reihenfolge per „Neu anordnen“ änderbar).
 enum Sec: String, CaseIterable {
-    case memories, pinned, albums, folders, people, featured, recentDays, trips, mediaTypes, others
+    case memories, pinned, albums, sharedAlbums, folders, people, featured, recentDays, trips, mediaTypes, others
     var title: String {
         switch self {
-        case .memories: String(localized: "Rückblicke"); case .pinned: String(localized: "Angepinnt"); case .albums: String(localized: "Alben"); case .folders: String(localized: "Ordner"); case .people: String(localized: "Personen")
+        case .memories: String(localized: "Rückblicke"); case .pinned: String(localized: "Angepinnt"); case .albums: String(localized: "Alben"); case .sharedAlbums: String(localized: "Shared Albums"); case .folders: String(localized: "Ordner"); case .people: String(localized: "Personen")
         case .featured: String(localized: "Empfohlene Fotos"); case .recentDays: String(localized: "Letzte Tage"); case .trips: String(localized: "Reisen")
         case .mediaTypes: String(localized: "Medienarten"); case .others: String(localized: "Sonstige")
         }
@@ -39,7 +39,7 @@ enum PinItem: Hashable {
         case .album: "rectangle.stack"
         case .section(let s):
             switch s {
-            case .people: "person.2"; case .albums: "rectangle.stack"; case .trips: "airplane"; case .memories: "clock.arrow.circlepath"
+            case .people: "person.2"; case .albums: "rectangle.stack"; case .sharedAlbums: "person.2.crop.square.stack"; case .trips: "airplane"; case .memories: "clock.arrow.circlepath"
             case .featured: "sparkles"; case .mediaTypes: "photo.on.rectangle"; case .others: "ellipsis.circle"; default: "square"
             }
         }
@@ -69,8 +69,12 @@ struct PinCard: View {
 
     var body: some View {
         NavigationLink(value: route) { card }
+            .accessibilityIdentifier("pin.\(item.key)")
             .buttonStyle(.plain)
             .task(id: item) { cover = await coverID() }
+            .onChange(of: PhotoIndex.shared.version) {
+                if let id = cover, PhotoIndex.shared.item(id)?.asset.isHidden != false { cover = nil }
+            }
     }
 
     private var route: CollectionRoute {
@@ -81,6 +85,7 @@ struct PinCard: View {
             switch s {
             case .people: return .allPeople
             case .albums: return .allAlbums
+            case .sharedAlbums: return .allSharedAlbums
             case .trips: return .allTrips
             case .featured: return .assets(title: String(localized: "Empfohlene Fotos"), ids: model.featured.map(\.id))
             case .mediaTypes: return .allMediaTypes
@@ -196,11 +201,10 @@ struct PinnedScreen: View {
     }
 }
 
-/// Leerer Abschnitt wie bei Apple: Symbol, Titel, Erklärung, optional Knopf rechts oben.
+/// Leerer Abschnitt wie bei Apple: Symbol, Titel, optional Knopf rechts oben.
 struct EmptyCard: View {
     let icon: String
     let title: String
-    let text: String
     var action: (String, () -> Void)? = nil
 
     var body: some View {
@@ -210,15 +214,13 @@ struct EmptyCard: View {
                 Spacer()
                 if let action {
                     Button(action.0, action: action.1)
-                        .font(.system(size: 16, weight: .semibold)).foregroundStyle(.blue)
-                        .padding(.horizontal, 14).frame(height: 34)
-                        .background(Capsule().fill(Color.appFill2))
-                        .buttonStyle(.plain)
+                        .font(.callout.weight(.semibold)).foregroundStyle(.blue)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .buttonStyle(.glass).buttonBorderShape(.capsule)
                 }
             }
-            .padding(.bottom, 26)
+            .padding(.bottom, 4)
             Text(title).font(.system(size: 17, weight: .semibold)).foregroundStyle(.secondary)
-            Text(text).font(.system(size: 15)).foregroundStyle(.secondary)
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)

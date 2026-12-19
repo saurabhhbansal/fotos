@@ -2,12 +2,6 @@ import SwiftUI
 import AVKit
 import MapKit
 
-/// Scale and offset of a page's photo (render transform about the screen centre)
-struct PageFit: Equatable {
-    var scale: CGFloat = 1
-    var offset: CGSize = .zero
-}
-
 /// Closes the editor the viewer shows in place (Photos fades it in and out instead of a slide-up cover).
 /// The editors call it like `dismiss()`.
 struct EditorDismissAction {
@@ -52,12 +46,10 @@ struct ViewerView: View {
     @State private var flyImage: UIImage?
     @State private var screen: CGSize = .zero
     @State private var safe = EdgeInsets()
-    /// Bottom edge of the top bar and top edge of the filmstrip/toolbar (global): while the bars are shown,
-    /// Photos fits the photo between them
-    @State private var chromeTop: CGFloat = 0
-    @State private var chromeBottom: CGFloat = 0
     /// Top edge of the top bar = the safe area's top (measured; the proxy's insets are only the fallback)
     @State private var barTop: CGFloat = 0
+    @State private var barHeight: CGFloat = 44
+    @State private var toolbarHeight: CGFloat = 42
     private var safeTop: CGFloat { barTop > 0 ? barTop : safe.top }
     /// Closing via back: the bars go at once (Photos: in one frame)
     @State private var closing = false
@@ -95,7 +87,7 @@ struct ViewerView: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(blackLevel * Double(max(0, 1 - dragProgress * 2.5))).ignoresSafeArea()   // Raster scheint schnell durch (#63)
+            Color.black.opacity(blackLevel * Double(max(0, 1 - dragProgress * 2.5)))   // Raster scheint schnell durch (#63)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
                     screen = size
                     if flyInPending {
@@ -105,11 +97,12 @@ struct ViewerView: View {
                     }
                     else if shown == 0 { withAnimation(.easeOut(duration: 0.22)) { shown = 1; blackLevel = 1 } }
                 }
+                .ignoresSafeArea()  // measure the same full canvas as the pager, including the safe areas
             TabView(selection: $selection) {
                 ForEach(assets) { a in
                     let t = infoTransform(a)
-                    Page(asset: a, isCurrent: a.id == selection, chrome: $chrome, video: video,
-                         live: liveModes[a.id] ?? LiveMode.get(a.id), analysis: analysis, dragging: drag != .zero, fit: pageFit(a))
+                    Page(asset: a, isCurrent: a.id == selection, chrome: $chrome, video: video, fit: fit(a),
+                         live: liveModes[a.id] ?? LiveMode.get(a.id), analysis: analysis, dragging: drag != .zero)
                         // info: full width, slid up above the info
                         .scaleEffect(t.scale)
                         .offset(t.offset)
@@ -150,20 +143,12 @@ struct ViewerView: View {
             }
         }
         .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safe = $0 }
-        .statusBarHidden(!chrome)
+        .statusBarHidden(!chrome || video.scrubbing)
         .onChange(of: selection, initial: true) { _, id in
             app.zoomID = id   // beim Schließen zur gerade gezeigten Kachel zurückzoomen
             if stripScrubbing { video.stop(); return }
             settled(id)
         }
-        // Während ein Video läuft, blenden sich die Leisten nach kurzer Zeit aus; angehalten kommen sie zurück
-        .task(id: "\(video.playing)\(chrome)\(info == 0)") {
-            if video.playing, chrome, info == 0 {
-                try? await Task.sleep(for: .seconds(2.5))
-                if video.playing, info == 0, !Task.isCancelled { withAnimation(.easeInOut(duration: 0.25)) { chrome = false } }
-            }
-        }
-        .onChange(of: video.playing) { _, p in if !p { withAnimation(.easeInOut(duration: 0.2)) { chrome = true } } }
         .onDisappear { video.stop(); Orientation.set(.portrait) }
         // Quer drehen nur in der Einzelansicht selbst – Bearbeiten, Info und Teilen bleiben im Hochformat
         .onAppear { Orientation.set(.allButUpsideDown); ViewerZoom.zoomed = false }
@@ -191,20 +176,20 @@ struct ViewerView: View {
         VStack(spacing: 0) {
             VStack(spacing: 8) {
                 topBar(a)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { chromeTop = $0.maxY; barTop = $0.minY }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { barTop = $0.minY; barHeight = $0.height }
                 if a.isLivePhoto && a.isImage { liveMenu(a).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 18) }
             }
-            .opacity(chrome ? Double(1 - info) : 0)
-            .allowsHitTesting(chrome && info == 0)
+            .opacity(chrome && !video.scrubbing ? Double(1 - info) : 0)
+            .allowsHitTesting(chrome && info == 0 && !video.scrubbing)
             Spacer(minLength: 0)
             if a.isVideo, !video.unplayable {
-                VideoControls(video: video).padding(.bottom, 8)
+                VideoControls(video: video).id(a.id).padding(.bottom, 20)
                     .opacity(Double(1 - info)).allowsHitTesting(info == 0)
             }
             VStack(spacing: 0) {
                 if assets.count > 1 || a.isVideo {
                     // Photos: 30 pt high, 20 pt above the toolbar
-                    ScrubberStrip(assets: assets, selection: $selection, video: video) { on in
+                    ScrubberStrip(assets: assets, selection: $selection) { on in
                         stripScrubbing = on
                         if !on { settled(selection) }
                     }
@@ -212,9 +197,12 @@ struct ViewerView: View {
                     .opacity(Double(1 - info)).allowsHitTesting(info == 0)
                 }
                 bottomBar(a)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { toolbarHeight = $0 }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { chromeBottom = $0 }
+            .opacity(video.scrubbing ? 0 : 1)
+            .allowsHitTesting(!video.scrubbing)
         }
+        .animation(.easeInOut(duration: 0.18), value: video.scrubbing)
         .ignoresSafeArea(.keyboard)   // the caption field in the info must not lift the toolbar
         .transition(.opacity)
         .opacity(shown)
@@ -235,7 +223,7 @@ struct ViewerView: View {
     /// Where the photo and the info sit when the info is open: the photo full width, the info from about
     /// the middle of the screen; short photos sit centred above it, tall ones slide up behind the top edge.
     private func infoLayout(_ a: Asset) -> (photo: CGRect, panel: CGFloat) {
-        let w = screen.width, h = screen.width / max(0.05, a.ratio)
+        let w = screen.width, h = screen.width / ratio(a)
         let panel = (screen.height * 0.5).rounded()
         let y: CGFloat = safeTop + h <= panel
             ? safeTop + (panel - safeTop - h) / 2
@@ -318,41 +306,28 @@ struct ViewerView: View {
 
     // MARK: Geometry
 
-    /// Photo fitted to the whole screen – what ZoomScroll shows at zoom 1
-    private func fullRect(_ a: Asset) -> CGRect {
-        let ratio = max(0.05, a.ratio)
-        let fit = screen.width / max(1, screen.height) > ratio
-            ? CGSize(width: screen.height * ratio, height: screen.height)
-            : CGSize(width: screen.width, height: screen.width / ratio)
-        return CGRect(x: (screen.width - fit.width) / 2, y: (screen.height - fit.height) / 2, width: fit.width, height: fit.height)
+    private func ratio(_ a: Asset) -> CGFloat {
+        if video.id == a.id, let r = video.presentationRatio { return r }
+        return ViewerRatio.of(a)
     }
 
-    /// Photos: with the bars shown (portrait) the photo sits between the top bar and the filmstrip
-    private var fitsToChrome: Bool { chrome && screen.width > 0 && screen.height > screen.width }
-
-    private var chromeArea: CGRect {
-        let top = chromeTop > 0 ? chromeTop + 20 : safeTop + 64
-        let strip = assets.count > 1 || (current?.isVideo ?? false)
-        let bottom = chromeBottom > 0 ? chromeBottom - 18 : screen.height - safe.bottom - (strip ? 110 : 60)
-        return CGRect(x: 0, y: top, width: screen.width, height: max(1, bottom - top))
+    private func fit(_ a: Asset) -> ViewerFit {
+        guard chrome, editing == nil, screen.height > screen.width else {
+            return ViewerFit(screen: screen, top: 0, bottom: screen.height)
+        }
+        // Reserve the extra rows per page, so the next video is already fitted during a swipe.
+        let live: CGFloat = a.isLivePhoto && a.isImage ? 42 : 0  // 8 spacing + 34 Live menu
+        let playback: CGFloat = a.isVideo && !(video.id == a.id && video.unplayable) ? VideoControls.height + 20 : 0
+        // The bars lay out in the safe area. Use their heights, not a window position
+        // captured during presentation, to reserve space inside the full page.
+        let top = max(safe.top, safeTop) + barHeight
+        let actions = max(76, safe.bottom + toolbarHeight)
+        let strip: CGFloat = assets.count > 1 || a.isVideo ? 50 : 0
+        return ViewerFit(screen: screen, top: top + live, bottom: screen.height - actions - strip - playback,
+                         videoToolbarInset: a.isVideo ? actions : nil)
     }
 
-    /// Where the photo rests on the screen (bars shown: between them, else the whole screen)
-    private func baseRect(_ a: Asset) -> CGRect {
-        let full = fullRect(a)
-        guard fitsToChrome, full.width > 0, full.height > 0 else { return full }
-        let area = chromeArea
-        let k = min(1, area.width / full.width, area.height / full.height)
-        let w = full.width * k, h = full.height * k
-        return CGRect(x: area.midX - w / 2, y: area.midY - h / 2, width: w, height: h)
-    }
-
-    /// Page transform from the full-screen fit to the resting place (identity while zoomed, see ZoomableImage)
-    private func pageFit(_ a: Asset) -> PageFit {
-        let full = fullRect(a), b = baseRect(a)
-        guard full.width > 0 else { return PageFit() }
-        return PageFit(scale: b.width / full.width, offset: CGSize(width: b.midX - full.midX, height: b.midY - full.midY))
-    }
+    private func baseRect(_ a: Asset) -> CGRect { fit(a).frame(ratio: ratio(a)) }
 
     /// Page transform from the resting place towards the info layout (by `info`)
     private func infoTransform(_ a: Asset) -> PageFit {
@@ -427,6 +402,8 @@ struct ViewerView: View {
 
     /// Photos edits in place: the bars fade out and the editor fades in over the photo.
     private func openEditor(_ a: Asset) {
+        // shared-album photos can't be edited in place (Save to Library first)
+        guard !PhotoIndex.shared.isShared(a.id) else { app.toast(String(localized: "Save to Library to edit this photo")); return }
         if a.isVideo { video.pause() }
         infoMounted = false
         withAnimation(.easeInOut(duration: 0.3)) { editing = a; info = 0 }
@@ -435,29 +412,35 @@ struct ViewerView: View {
     // MARK: Bars
 
     private func topBar(_ a: Asset) -> some View {
-        HStack {
+        HStack(spacing: 6) {
             Button { flyBack() } label: {
                 Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(.white).frame(width: 44, height: 44).contentShape(.rect)
+                    .foregroundStyle(.white).frame(width: 32, height: 32).contentShape(.rect)
             }
-            .glassEffect(.regular.interactive(), in: .circle)
-            Spacer()
+            .buttonStyle(.glass).buttonBorderShape(.circle)   // the system glass button
+            Spacer(minLength: 0)
             VStack(spacing: 1) {
-                Text(Fmt.relativeDay(a.date)).font(.system(size: 17, weight: .semibold))
-                Text(Fmt.time.string(from: a.date) + (a.city.map { " · \($0)" } ?? ""))
-                    .font(.system(size: 13)).opacity(0.8)
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 16).frame(minWidth: 160, minHeight: 44)
-            .glassEffect(.regular, in: .capsule)
-            Spacer()
-            if a.isVideo {
-                Button { video.muted.toggle() } label: {
-                    Image(systemName: video.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .font(.system(size: 16, weight: .semibold)).foregroundStyle(.white).frame(width: 44, height: 44).contentShape(.rect)
+                if let city = a.city, !city.isEmpty {
+                    Text(city).font(.system(size: 17, weight: .semibold))
+                        .minimumScaleFactor(0.8)
+                    Text(Fmt.relativeDay(a.date, fallback: Fmt.dayMonthYear) + "  " + Fmt.time.string(from: a.date))
+                        .font(.system(size: 13)).minimumScaleFactor(0.8)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        Text(Fmt.relativeDay(a.date))
+                        Text(Fmt.relativeDay(a.date, fallback: Fmt.dayMonthYear)).minimumScaleFactor(0.8)
+                    }
+                    .font(.system(size: 17, weight: .semibold))
+                    Text(Fmt.time.string(from: a.date)).font(.system(size: 13))
                 }
-                .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel(video.muted ? String(localized: "Ton an") : String(localized: "Ton aus"))
+            }
+            .lineLimit(1)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16)
+            .frame(minWidth: a.isVideo && video.routesAvailable ? nil : 160, minHeight: 44)
+            .glassEffect(.regular, in: .capsule)
+            Spacer(minLength: 0)
+            if a.isVideo, video.routesAvailable {
                 AirPlayButton().frame(width: 44, height: 44).glassEffect(.regular.interactive(), in: .circle)
             }
             if !a.isLocalOnly {
@@ -485,9 +468,10 @@ struct ViewerView: View {
                 }
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.white).frame(width: 44, height: 44).contentShape(.rect)
+                    .foregroundStyle(.white).frame(width: 32, height: 32).contentShape(.rect)
             }
-            .glassEffect(.regular.interactive(), in: .circle)
+            .buttonStyle(.glass).buttonBorderShape(.circle)
+            .accessibilityIdentifier("viewer.more")
             }
         }
         .padding(.horizontal, 16)
@@ -507,21 +491,61 @@ struct ViewerView: View {
                 Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
             }
             .foregroundStyle(.white)
-            .padding(.horizontal, 12).frame(height: 30)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .lineLimit(1)
         }
+        .buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.small)
         .padding(.top, 4)
     }
 
     @ViewBuilder private func bottomBar(_ a: Asset) -> some View {
-        if a.isLocalOnly { localBar(a) } else if a.trashedAt != nil { trashBar(a) } else { normalBar(a) }
+        if a.isLocalOnly { localBar(a) } else if a.trashedAt != nil { trashBar(a) }
+        else if PhotoIndex.shared.isShared(a.id) { sharedBar(a) } else { normalBar(a) }
+    }
+
+    private func shareButton(_ a: Asset) -> some View {
+        Button { Task { await ShareService.share([a.id], app: app) } } label: {
+            Image(systemName: "square.and.arrow.up").frame(width: 36, height: 36).contentShape(.rect)
+        }
+        .buttonStyle(.glass).buttonBorderShape(.circle)
+        .accessibilityLabel(String(localized: "Teilen"))
+        .accessibilityIdentifier("viewer.share")
+        .contextMenu {
+            Button(String(localized: "Teilen-Optionen …"), systemImage: "slider.horizontal.3") { sheet = .shareOptions([a.id]) }
+        }
+    }
+
+    /// iCloud Shared Album: view only – share, info and "Save to Library" (no favorite, edit or delete:
+    /// PhotoKit can't change other people's shared photos).
+    private func sharedBar(_ a: Asset) -> some View {
+        GlassEffectContainer {
+            HStack(spacing: 12) {
+                shareButton(a)
+                Spacer()
+                Button { setInfo(info < 0.5) } label: {
+                    Image(systemName: info > 0.5 ? "info.circle.fill" : "info.circle").frame(width: 36, height: 36)
+                }
+                .buttonStyle(.glass).buttonBorderShape(.capsule)
+                .accessibilityLabel(String(localized: "Info"))
+                Spacer()
+                Button { Task { await SharedItems.save([a.id], app: app) } } label: {
+                    Image(systemName: "square.and.arrow.down").frame(width: 36, height: 36).contentShape(.rect)
+                }
+                .buttonStyle(.glass).buttonBorderShape(.circle)
+                .accessibilityLabel(String(localized: "Save to Library"))
+            }
+            .font(.system(size: 20, weight: .medium))
+            .foregroundStyle(.white)
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 28)
+        .padding(.bottom, -6)
     }
 
     /// Noch nicht gesichert: Bearbeiten, Favorit usw. gehen erst, wenn das Foto auf dem Server ist
     private func localBar(_ a: Asset) -> some View {
         HStack(spacing: 8) {
             if case .uploading(let p) = LocalPending.shared.badges[a.id] {
-                ProgressView(value: p).progressViewStyle(.circular).controlSize(.small).tint(.white)
+                LoadingIndicator(value: p, diameter: 22)
                 Text(String(localized: "Wird gesichert …"))
             } else if LocalPending.shared.badges[a.id] == .processing {
                 Image(systemName: "checkmark.icloud")
@@ -532,30 +556,38 @@ struct ViewerView: View {
             }
         }
         .font(.system(size: 15, weight: .medium)).foregroundStyle(.white)
-        .padding(.horizontal, 18).frame(height: 46)
+        .lineLimit(1).minimumScaleFactor(0.8)
+        .padding(.horizontal, 18).frame(minHeight: 46)
         .glassEffect(.regular, in: .capsule)
         .padding(.bottom, 6)
     }
 
     /// In „Zuletzt gelöscht“ wie bei Apple: Löschen · verbleibende Tage · Wiederherstellen.
     private func trashBar(_ a: Asset) -> some View {
-        HStack {
-            Button(String(localized: "Löschen")) { sheet = .confirmDeleteForever([a]) { removeLocal(a) } }
-                .foregroundStyle(.red)
-                .padding(.horizontal, 18).frame(height: 48)
-                .glassEffect(.regular.interactive(), in: .capsule)
-            Spacer()
-            Text(TrashDays.text(a)).font(.system(size: 13)).foregroundStyle(.secondary)
-            Spacer()
-            Button(String(localized: "Wiederherstellen")) {
-                AssetActions.restore([a.id], app: app, timeline: timeline); removeLocal(a)
-            }
-            .padding(.horizontal, 18).frame(height: 48)
-            .glassEffect(.regular.interactive(), in: .capsule)
+        let delete = Button(String(localized: "Löschen")) { sheet = .confirmDeleteForever([a]) { removeLocal(a) } }
+            .foregroundStyle(.red)
+        let restore = Button(String(localized: "Wiederherstellen")) {
+            AssetActions.restore([a.id], app: app, timeline: timeline); removeLocal(a)
         }
-        .font(.system(size: 17, weight: .semibold))
+        let days = Text(TrashDays.text(a)).font(.footnote).foregroundStyle(.secondary)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                delete
+                Spacer(minLength: 0)
+                days
+                Spacer(minLength: 0)
+                restore
+            }
+            VStack(spacing: 8) {
+                days
+                HStack { delete; Spacer(minLength: 0); restore }
+            }
+            VStack(spacing: 8) { days; restore; delete }
+        }
+        .font(.body.weight(.semibold))
         .foregroundStyle(.white)
-        .buttonStyle(.plain)
+        .lineLimit(1)
+        .buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.large)
         .padding(.horizontal, 20)
         .padding(.bottom, 6)
     }
@@ -563,12 +595,7 @@ struct ViewerView: View {
     private func normalBar(_ a: Asset) -> some View {
         GlassEffectContainer {
             HStack(spacing: 12) {
-                // Tippen teilt die Datei wie in Fotos, langes Drücken bietet zusätzlich „Als Link teilen“
-                // share links are an Immich-server feature: here the share sheet only (like Photos)
-                Button { Task { await ShareService.share([a.id], app: app) } } label: {
-                    Image(systemName: "square.and.arrow.up").frame(width: 48, height: 48).contentShape(.rect)
-                }
-                .glassEffect(.regular.interactive(), in: .circle)
+                shareButton(a)
                 Spacer()
                 HStack(spacing: 2) {
                     // Tippfläche 44 × 52 (Apple: mindestens 44 pt), sonst traf man nur das 20-pt-Symbol
@@ -588,6 +615,7 @@ struct ViewerView: View {
                     .accessibilityLabel(analysis.hasLookUp(a.id) ? String(localized: "Info, Nachschlagen verfügbar") : String(localized: "Info"))
                     Button { openEditor(a) } label: { Image(systemName: "slider.horizontal.3").frame(width: 44, height: 48).contentShape(.rect) }
                         .accessibilityLabel(String(localized: "Bearbeiten"))
+                        .accessibilityIdentifier("viewer.edit")
                 }
                 .padding(.horizontal, 12).frame(height: 48)
                 .glassEffect(.regular.interactive(), in: .capsule)
@@ -596,9 +624,9 @@ struct ViewerView: View {
                 Button(role: .destructive) {
                     if MediaSource.shared.item(a.id)?.isLocal == true { trash(a) } else { confirmTrash = true }
                 } label: {
-                    Image(systemName: "trash").frame(width: 48, height: 48).contentShape(.rect)
+                    Image(systemName: "trash").frame(width: 36, height: 36).contentShape(.rect)
                 }
-                .glassEffect(.regular.interactive(), in: .circle)
+                .buttonStyle(.glass).buttonBorderShape(.circle)   // the system glass button
                 .confirmationDialog("", isPresented: $confirmTrash, titleVisibility: .hidden) {
                     Button(a.isVideo ? String(localized: "Delete Video") : String(localized: "Delete Photo"), role: .destructive) { trash(a) }
                 } message: {
@@ -616,6 +644,7 @@ struct ViewerView: View {
     }
 
     private func toggleFavorite(_ a: Asset) {
+        guard !PhotoIndex.shared.isShared(a.id) else { return }
         guard let i = assets.firstIndex(of: a) else { return }
         var b = a; b.isFavorite.toggle()
         assets[i] = b; timeline.update(b)
@@ -634,11 +663,7 @@ struct ViewerView: View {
 
     /// Removed from the screen only once it is really deleted ("Don't Allow" in iOS' prompt keeps it).
     private func trash(_ a: Asset) {
-        Task {
-            guard (try? await ImmichClient.shared.trash([a.id])) != nil else { return }
-            timeline.remove(a.id)
-            removeLocal(a)
-        }
+        AssetActions.delete([a.id], app: app, timeline: timeline) { removeLocal(a) }
     }
 
     /// Nach Löschen/Ausblenden zum nächsten Objekt springen.
@@ -655,28 +680,92 @@ private struct Page: View {
     let isCurrent: Bool
     @Binding var chrome: Bool
     let video: VideoState
+    let fit: ViewerFit
     let live: LiveMode
     let analysis: PhotoAnalysis
     var dragging = false
-    /// resting place of the photo (between the bars while they are shown)
-    var fit = PageFit()
 
     var body: some View {
         Group {
             if asset.isVideo {
-                VideoPage(asset: asset, video: video, chrome: $chrome, fit: fit)
+                VideoPage(asset: asset, video: video, chrome: $chrome, fit: fit, isCurrent: isCurrent)
             } else {
-                ZoomableImage(asset: asset, chrome: $chrome, live: isCurrent ? live : .live,
-                              analysis: isCurrent ? analysis : nil, dragging: dragging, fit: fit)
+                ZoomableImage(asset: asset, chrome: $chrome, fit: fit, live: isCurrent ? live : .live,
+                              analysis: isCurrent ? analysis : nil, dragging: dragging)
+            }
+        }
+    }
+}
+
+/// The photo's real aspect ratio (width / height): the loaded picture's own when there is one – a Drime item's
+/// catalog ratio can be a placeholder (1) until its preview was made, and a squished or cropped photo follows from
+/// a wrong ratio. Previews and originals are read with their orientation applied, so the ratio is the displayed one.
+@MainActor
+enum ViewerRatio {
+    static func of(_ a: Asset) -> CGFloat {
+        if let img = OriginalImages.shared.cached(a.id) ?? ImageCache.shared.get("\(a.id)-preview"),
+           let r = of(img) { return r }
+        return max(0.05, CGFloat(a.ratio))
+    }
+    static func of(_ img: UIImage?) -> CGFloat? {
+        guard let img, img.size.width > 0, img.size.height > 0 else { return nil }
+        return max(0.05, img.size.width / img.size.height)
+    }
+}
+
+/// The viewer's picture below the original: the preview (≤ 1600 px; for items only in Drime the stored or
+/// derived preview – never the original, see `OriginalImages`), shown whole (aspect fit, never squished).
+/// Until it is there the small thumbnail or the blurred placeholder fills in. Reports the preview to the page,
+/// which takes its aspect ratio.
+private struct ViewerStill: View {
+    let id: String
+    @Binding var image: UIImage?
+    @State private var low: UIImage?
+    @State private var reload = 0
+
+    var body: some View {
+        let shown = image ?? ImageCache.shared.get("\(id)-preview")
+        ZStack {
+            if let shown {
+                Image(uiImage: shown).resizable().scaledToFit()
+                    .transition(.opacity)
+            } else if let low {
+                Image(uiImage: low).resizable().interpolation(.medium).scaledToFill()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+        .onReceive(NotificationCenter.default.publisher(for: .thumbChanged)) { n in
+            if n.object as? String == id { image = nil; reload += 1 }
+        }
+        .task(id: "\(id)#\(reload)") {
+            let cache = ImageCache.shared
+            if let hit = cache.get("\(id)-preview") { image = hit; return }
+            if low == nil {
+                if let t = await cache.loadStored(id, .thumbnail) { low = t } else { low = cache.placeholder(id) }
+            }
+            // no preview yet (Drime is still making it) → `.thumbChanged` reports when it is there
+            if !cache.canLoad(id) { return }
+            for attempt in 0..<2 {
+                if let img = await cache.load(id, .preview) {
+                    withAnimation(.easeOut(duration: 0.15)) { image = img }
+                    return
+                }
+                if attempt == 0 { try? await Task.sleep(for: .seconds(3)) }
+                if Task.isCancelled { return }
             }
         }
     }
 }
 
 /// Originale der zuletzt angesehenen Fotos (HDR, bis 4096 px) – wenige im Speicher, sie sind groß.
+/// Only for photos on this iPhone (read from Photos): viewing and zooming never download an original from Drime –
+/// items only in Drime show their preview. Originals are downloaded only to share, edit, export, copy or play.
 @MainActor
 final class OriginalImages {
     static let shared = OriginalImages()
+    /// May the viewer show this photo's original? Only when it is in the iPhone's library.
+    static func canLoad(_ id: String) -> Bool { MediaSource.shared.item(id)?.isLocal == true }
     /// After an edit (same ID, new pixels): forget the cached original so the viewer shows the new version
     func forget(_ id: String) {
         cache.removeAll { $0.0 == id }; depthData.removeAll { $0.0 == id }; running[id]?.cancel(); running[id] = nil
@@ -720,7 +809,7 @@ final class OriginalImages {
 
     func load(_ id: String) async -> UIImage? {
         if let hit = cache.first(where: { $0.0 == id })?.1 { return hit }
-        if Connectivity.shared.serverOffline { return nil }
+        guard Self.canLoad(id) else { return nil }
         let t = running[id] ?? Task {
             guard let url = ImmichClient.shared.originalURL(id), let data = try? await ImmichClient.shared.data(url) else { return nil }
             if await Task.detached(priority: .utility, operation: { DepthMaps(data: data) != nil }).value {
@@ -741,7 +830,8 @@ final class OriginalImages {
         running[id] = t
         let img = await t.value
         running[id] = nil
-        if let img { cache.removeAll { $0.0 == id }; cache.append((id, img)); if cache.count > 3 { cache.removeFirst() } }
+        // two decoded originals at most (up to 4096 px with HDR: tens of MB each)
+        if let img { cache.removeAll { $0.0 == id }; cache.append((id, img)); if cache.count > 2 { cache.removeFirst() } }
         return img
     }
 }
@@ -750,14 +840,16 @@ final class OriginalImages {
 private struct ZoomableImage: View {
     let asset: Asset
     @Binding var chrome: Bool
+    let fit: ViewerFit
     var live: LiveMode = .live
     var analysis: PhotoAnalysis? = nil
     /// Wischen nach unten läuft: 3D-Knopf weg (GitHub #63)
     var dragging = false
-    var fit = PageFit()
     @State private var exposure: UIImage?
     @State private var scale: CGFloat = 1
     @State private var playLive = false
+    /// the preview below (loaded by ViewerStill) and the original above it (photos on this iPhone only)
+    @State private var preview: UIImage?
     @State private var full: UIImage?
     @State private var spatialAvailable = false
     @State private var spatial: SpatialLayers?
@@ -771,15 +863,15 @@ private struct ZoomableImage: View {
         // Zoom wie in Fotos über eine UIScrollView (GitHub #52): Pinch am Fingerpunkt, gezoomt frei schieben mit
         // Schwung und Abfedern am Rand, Doppeltipp zoomt an die getippte Stelle. Ungezoomt ist das Schieben aus,
         // damit Blättern (TabView) und Wischen zum Schließen wie bisher gehen.
-        ZoomScroll(ratio: asset.ratio, pixelWidth: full.map { $0.size.width * $0.scale } ?? 0, scale: $scale, active: analysis != nil,
+        let ratio = shownRatio
+        ZoomScroll(ratio: ratio, pixelWidth: full.map { $0.size.width * $0.scale } ?? 0, scale: $scale, active: analysis != nil,
                    onTap: { withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() } }) {
             layers.environment(app)
         }
-        .ignoresSafeArea()
-        .restingFit(fit, zoomed: scale > 1.01) { withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() } }
+        .restingFit(fit.transform(ratio: ratio), zoomed: scale > 1.01, chrome: $chrome)
         .overlay(alignment: .bottom) {
             // ohne Server: gespeicherte Vorschau statt Original (wie Apple bei „Speicher optimieren“)
-            if Connectivity.shared.serverOffline && chrome && scale <= 1.01 {
+            if Connectivity.shared.serverOffline && chrome && scale <= 1.01 && !OriginalImages.canLoad(asset.id) {
                 OfflineBadge(text: String(localized: "Offline – Vorschau, Original nicht verfügbar")).padding(.bottom, 170)
             }
         }
@@ -800,7 +892,8 @@ private struct ZoomableImage: View {
         .task(id: "\(analysis != nil)\(app.alwaysOriginal || scale > 1.01)") {
             // nur das gerade gezeigte Foto, kurz verzögert (beim schnellen Wischen nichts laden);
             // „Original immer anzeigen“ aus → erst beim Hineinzoomen (Immichs Vorschau ist ohne HDR)
-            guard analysis != nil, full == nil, app.alwaysOriginal || scale > 1.01 else { return }
+            // only photos on this iPhone: an item only in Drime keeps its preview (no download for viewing)
+            guard analysis != nil, full == nil, app.alwaysOriginal || scale > 1.01, OriginalImages.canLoad(asset.id) else { return }
             try? await Task.sleep(for: .milliseconds(app.alwaysOriginal ? 200 : 0))
             guard !Task.isCancelled, let img = await OriginalImages.shared.load(asset.id) else { return }
             withAnimation(.easeOut(duration: 0.2)) { full = img; spatialAvailable = asset.isImage && !asset.isLivePhoto || OriginalImages.shared.hasDepth(asset.id) }
@@ -811,9 +904,9 @@ private struct ZoomableImage: View {
                 Button {
                     Task { spatial = await OriginalImages.shared.spatialLayers(asset.id); if spatial == nil { app.toast(String(localized: "Räumliche Szene nicht möglich")) } }
                 } label: {
-                    Image(systemName: "cube.transparent").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).frame(width: 44, height: 44).contentShape(.rect)
+                    Image(systemName: "cube.transparent").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).frame(width: 32, height: 32)
                 }
-                .glassEffect(.regular.interactive(), in: .circle)
+                .buttonStyle(.glass).buttonBorderShape(.circle)
                 .padding(.trailing, 16).padding(.top, 120)
                 .accessibilityLabel(String(localized: "Räumliche Szene"))
             }
@@ -823,14 +916,20 @@ private struct ZoomableImage: View {
         }
     }
 
+    /// Aspect ratio the page fits: the loaded picture's own, else the catalog's
+    private var shownRatio: CGFloat {
+        ViewerRatio.of(full) ?? ViewerRatio.of(preview ?? ImageCache.shared.get("\(asset.id)-preview")) ?? max(0.05, CGFloat(asset.ratio))
+    }
+
     /// Alle Ebenen eines Fotos in der Größe des eingepassten Bildes (Vorschau, Original, Live-Text, Live Photo)
     private var layers: some View {
         ZStack {
-            AssetThumb(id: asset.id, size: .preview)
+            ViewerStill(id: asset.id, image: $preview)
             // Original über der Vorschau: scharf beim Zoomen und mit HDR (Gain-Map) wie bei Apple
             if let full {
                 Image(uiImage: full).resizable()
                     .allowedDynamicRange(.high)
+                    .scaledToFit()
                     .transition(.opacity)
             }
             if let analysis, PhotoAnalysis.supported, !playLive, live != .loop, live != .bounce {
@@ -841,8 +940,8 @@ private struct ZoomableImage: View {
                 case .loop, .bounce:
                     LiveEffectPlayer(videoID: v, bounce: live == .bounce).id("\(v)\(live.rawValue)")
                 case .longExposure:
-                    if let exposure { Image(uiImage: exposure).resizable() }
-                    else { ProgressView().tint(.white) }
+                    if let exposure { Image(uiImage: exposure).resizable().scaledToFit() }
+                    else { LoadingIndicator().tint(.white) }
                 case .live:
                     if playLive { LoopingVideo(id: v) }
                     else if let f = vitality {
@@ -865,22 +964,24 @@ private struct VideoPage: View {
     let asset: Asset
     let video: VideoState
     @Binding var chrome: Bool
-    var fit = PageFit()
+    let fit: ViewerFit
+    let isCurrent: Bool
     @State private var scale: CGFloat = 1
+    @State private var preview: UIImage?
 
     var body: some View {
         // Videos zoomen wie Fotos (GitHub #64): dieselbe Zoom-Ansicht, Hinweise bleiben ungezoomt obenauf
-        ZoomScroll(ratio: asset.ratio, scale: $scale, active: video.id == asset.id || video.id.isEmpty,
+        let ratio = (video.id == asset.id ? video.presentationRatio : nil) ?? ViewerRatio.of(preview) ?? ViewerRatio.of(asset)
+        ZoomScroll(ratio: ratio, scale: $scale, active: isCurrent,
                    onTap: { withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() } }) {
             ZStack {
-                AssetThumb(id: asset.id, size: .preview)
+                ViewerStill(id: asset.id, image: $preview)
                 if video.id == asset.id, !video.unplayable, let p = video.player { PlayerSurface(player: p) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
         }
-        .ignoresSafeArea()
-        .restingFit(fit, zoomed: scale > 1.01) { withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() } }
+        .restingFit(fit.transform(ratio: ratio), zoomed: scale > 1.01, chrome: $chrome)
         .overlay {
             if video.id == asset.id, video.unplayable { UnplayableVideoNote() }
             else if video.id != asset.id, Connectivity.shared.serverOffline {
@@ -898,15 +999,20 @@ private struct VideoPage: View {
 }
 
 private extension View {
-    /// Photos: while the bars are shown the photo rests between them (render transform, so UIKit zoom and paging
-    /// keep their full-screen geometry); zoomed in it uses the whole screen. Taps beside the shrunken photo still
-    /// toggle the bars.
-    func restingFit(_ fit: PageFit, zoomed: Bool, onTap: @escaping () -> Void) -> some View {
+    /// Keep the zoomed image full-size even when the user brings the controls back.
+    /// Taps in the margins beside a fitted image still toggle the controls.
+    func restingFit(_ fit: PageFit, zoomed: Bool, chrome: Binding<Bool>) -> some View {
         scaleEffect(zoomed ? 1 : fit.scale)
             .offset(zoomed ? .zero : fit.offset)
-            .animation(.easeInOut(duration: 0.25), value: zoomed)
+            .ignoresSafeArea()
+            .animation(.easeInOut(duration: 0.2), value: zoomed)
             .background {
-                Color.clear.contentShape(.rect).ignoresSafeArea().onTapGesture(perform: onTap)
+                Color.clear.contentShape(.rect).ignoresSafeArea().onTapGesture {
+                    withAnimation(.easeInOut(duration: 0.2)) { chrome.wrappedValue.toggle() }
+                }
+            }
+            .onChange(of: zoomed) { _, zoomed in
+                if zoomed, chrome.wrappedValue { withAnimation(.easeInOut(duration: 0.2)) { chrome.wrappedValue = false } }
             }
     }
 }
@@ -1111,6 +1217,7 @@ private struct InfoPanel: View {
                     .font(.system(size: 17))
                     .focused($editingCaption)
                     .submitLabel(.done)
+                    .disabled(PhotoIndex.shared.isShared(asset.id))   // shared albums are view-only
                     .onChange(of: editingCaption) { _, f in if !f { saveCaption() } }
                     .padding(.horizontal, 14).padding(.vertical, 13)
                     .background(Self.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -1147,18 +1254,20 @@ private struct InfoPanel: View {
                 .preferredColorScheme(.dark)
             }
         }
-        .alert(String(localized: "Name"), isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
-            TextField(String(localized: "Name"), text: $newName)
-            Button(String(localized: "Abbrechen"), role: .cancel) {}
-            Button(String(localized: "Sichern")) {
-                guard let p = naming else { return }
-                let name = newName.trimmingCharacters(in: .whitespaces)
+        // naming with contact suggestions (the same prompt as on the person's page)
+        .sheet(item: $naming) { p in
+            PersonNamePrompt(title: String(localized: "Name hinzufügen"), text: "") { n, contact in
+                if let contact { ContactLinks.set(contact.id, for: p.id) }
+                var f: [String: String] = [:]
+                if !n.isEmpty { f["name"] = n }
+                if let b = contact?.birthDate { f["birthDate"] = b }
+                let id = p.id, fields = f
                 Task {
-                    try? await ImmichClient.shared.updatePerson(p.id, ["name": name])
+                    if !fields.isEmpty { try? await ImmichClient.shared.updatePerson(id, fields) }
                     dto = try? await ImmichClient.shared.asset(asset.id)
                 }
             }
-        } message: { Text(String(localized: "Wie heißt diese Person?")) }
+        }
     }
 
     /// Photos: weekday • date • time

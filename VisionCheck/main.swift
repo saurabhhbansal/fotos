@@ -47,6 +47,7 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--samples" {
     exit(0)
 }
 
+#if !SAMPLES_ONLY
 // 1. Taxonomy
 let ids = (try? VNClassifyImageRequest().supportedIdentifiers()) ?? []
 print("taxonomy: \(ids.count) labels")
@@ -123,3 +124,4 @@ pipelineChecks()
 
 print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)
+#endif

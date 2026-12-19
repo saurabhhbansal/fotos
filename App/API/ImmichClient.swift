@@ -78,6 +78,9 @@ final class ImmichClient: @unchecked Sendable {
 
     func memories() async throws -> [MemoryDTO] { try await request("memories") }
     func albums() async throws -> [AlbumDTO] { try await request("albums") }
+    /// iCloud Shared Albums (view-only; not part of the library or its backup).
+    func sharedAlbums() async throws -> [AlbumDTO] { try await request("albums", query: ["shared": "true"]) }
+    func album(_ id: String) async throws -> AlbumDTO { try await request("albums/\(id)") }
     func folderPaths() async throws -> [String] { try await request("view/folder/unique-paths") }
     func folderAssets(_ path: String) async throws -> [AssetDTO] { try await request("view/folder", query: ["path": path]) }
     /// People found by the on-device face analysis (People album).
@@ -306,10 +309,6 @@ final class ImmichClient: @unchecked Sendable {
     func trash(_ ids: [String]) async throws {
         try await raw("assets", method: "DELETE", body: json(["ids": ids, "force": false] as [String: Any]))
     }
-    func restore(_ ids: [String]) async throws {}
-    func deleteForever(_ ids: [String]) async throws {
-        try await raw("assets", method: "DELETE", body: json(["ids": ids, "force": true] as [String: Any]))
-    }
 
     // MARK: Media
 
@@ -336,8 +335,11 @@ final class ImmichClient: @unchecked Sendable {
         return AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": authHeaders])
     }
 
+    /// When the Drime stream does not play: the original downloaded once (cached), else the kept small copy.
     func playableFallback(for id: String) async -> AVURLAsset? {
-        await MediaSource.shared.avAsset(id)
+        if let file = try? await MediaSource.shared.originalFile(id) { return AVURLAsset(url: file) }
+        let small = VideoCopies.url(id)
+        return FileManager.default.fileExists(atPath: small.path) ? AVURLAsset(url: small) : nil
     }
     func hlsVariant(_ id: String) async -> URL? { nil }
     func prepareVideo() async {}

@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 /// Walks through the app like a person on a simulator with sample photos and saves screenshots to /tmp/hr-shots
 /// (printed by the smoke-test workflow). No Drime account involved.
@@ -13,6 +14,25 @@ final class SmokeTests: XCTestCase {
         try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
     }
 
+    /// Both colored end bands must remain visible. They should move away from the
+    /// controls when fitted, reach the edges in full screen, and come back on tap.
+    private func checkBands(_ name: String, full: Bool = false, video: Bool = false) throws {
+        let img = try XCTUnwrap(UIImage(contentsOfFile: "\(dir)/\(name).png")?.cgImage)
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 100, height: 200, bitsPerComponent: 8, bytesPerRow: 400,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: 100, height: 200))
+        let pixels = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+        let bands = (0..<200).filter { y in
+            let i = 4 * (100 * y + 40)
+            let r = pixels[i], g = pixels[i+1], b = pixels[i+2]
+            return (r < 85 && g > 145 && b > 150) || (video && r > 180 && g > 85 && b < 110)
+        }
+        let lo = try XCTUnwrap(bands.first), hi = try XCTUnwrap(bands.last)
+        note("\(name) visible end bands at \(lo)–\(hi) of 200")
+        XCTAssertTrue(lo < 60 && hi > 140)
+        XCTAssertTrue(full ? lo < 8 && hi > 191 : lo > 14 && hi < 185, "Unexpected media bounds in \(name)")
+    }
+
     /// One line for the workflow log (written to /tmp/hr-shots/summary.txt, printed with the screenshots).
     private func note(_ line: String) {
         summary.append(line)
@@ -24,6 +44,18 @@ final class SmokeTests: XCTestCase {
         let end = Date().addingTimeInterval(timeout)
         while Date() < end {
             if let e = q.first(where: { $0.exists && $0.isHittable }) { e.tap(); return true }
+            usleep(250_000)
+        }
+        return false
+    }
+
+    /// Popover actions can exist without reporting hittable; tap their centre.
+    private func tapChoice(_ q: [XCUIElement], timeout: TimeInterval = 5) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if let e = q.first(where: { $0.exists }) {
+                e.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap(); return true
+            }
             usleep(250_000)
         }
         return false
@@ -71,12 +103,51 @@ final class SmokeTests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        _ = tapFirst(["Allow Full Access", "Allow Access to All Photos", "Allow"].map { springboard.buttons[$0] }, timeout: 15)
+        func applyAuto() {
+            let auto = app.buttons["Auto"]
+            XCTAssertTrue(tapFirst([auto]))
+            sleep(1)
+            XCTAssertTrue(tapFirst([auto]))  // once centred, tap again to enable Auto
+            sleep(1)
+        }
+        func saveEdit() {
+            let done = app.buttons["editor.done"]
+            XCTAssertTrue(done.isEnabled)
+            done.tap()
+            _ = tapFirst(["Modify", "Allow", "Ändern"].map { springboard.buttons[$0] }, timeout: 4)
+            XCTAssertTrue(app.buttons["viewer.edit"].waitForExistence(timeout: 15), "Saving should return to the viewer")
+        }
+
+        // On a cold boot SpringBoard may take over 15 s to populate the
+        // permission sheet. Tapping the app meanwhile can dismiss it as denied.
+        let access = ["Allow Full Access", "Allow Access to All Photos", "Allow"].map { springboard.buttons[$0] }
+        #if targetEnvironment(simulator)
+        let granted = tapFirst(access, timeout: 60)
+        note("Photos permission prompt handled: \(granted)")
+        #endif
         sleep(2)
         shot("1-setup")
         _ = tapFirst([app.buttons["Not now"], app.buttons["Not Now"]], timeout: 10)
         sleep(5)
+        if app.staticTexts["No Photos Yet"].exists {
+            guard app.staticTexts["No Photos Yet"].waitForNonExistence(timeout: 20) else {
+                shot("2-missing-fixtures")
+                XCTFail("The seeded library must be visible before beginning the walkthrough")
+                return
+            }
+        }
         shot("2-library")
+        let select = app.buttons["library.select"]
+        XCTAssertTrue(tapFirst([select]))
+        let cancel = app.buttons["library.cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        shot("2a-select")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32)).tap()
+        XCTAssertTrue(app.buttons["library.selectionCount"].waitForExistence(timeout: 5))
+        shot("2a-selected")
+        XCTAssertTrue(tapFirst([cancel]))
+        XCTAssertTrue(select.waitForExistence(timeout: 5))
+        shot("2b-cancel")
         do {
             // grid tiles are accessibility images, not cells: tap the middle tile of the second row
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32)).tap()
@@ -90,20 +161,16 @@ final class SmokeTests: XCTestCase {
             shot("4a-info")
             _ = tapFirst([app.buttons["Info"]], timeout: 3)
             sleep(1)
-            if tapFirst([app.buttons["Edit"], app.buttons["Bearbeiten"]], timeout: 5) {
-                sleep(4)
-                shot("5-editor")
-                // Auto (magic wand), then Done (✓): saved into Photos as an edit of the same photo
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.23, dy: 0.775)).tap()
+            let edit = app.buttons["viewer.edit"]
+            XCTAssertTrue(edit.waitForExistence(timeout: 8), "Viewer must offer Edit")
+            if edit.exists {
+                edit.tap()
+                XCTAssertTrue(app.images["editor.ready"].waitForExistence(timeout: 15), "Local photo must render in Edit")
                 sleep(1)
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.775)).tap()   // selected tool is centred; tapping it switches Auto on
-                sleep(2)
+                shot("5-editor")
+                applyAuto()
                 shot("5a-auto")
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.105)).tap()
-                sleep(3)
-                shot("5b-saving")
-                _ = tapFirst(["Modify", "Allow", "Ändern"].map { springboard.buttons[$0] }, timeout: 4)
-                sleep(4)
+                saveEdit()
                 shot("5c-saved")
             }
             app.swipeDown(velocity: .fast)
@@ -112,43 +179,132 @@ final class SmokeTests: XCTestCase {
             sleep(2)
             shot("7-back")
         }
-        _ = tapFirst([app.buttons["Years"], app.buttons["Jahre"]], timeout: 3)
-        sleep(2)
-        shot("8-years")
+        // The system tab bar: scrolling toward older photos minimizes it and shows Years/Months/All as the
+        // bottom accessory; tapping the Library tab again goes back to the newest photos and the full bar.
+        let tabs = app.tabBars.buttons
+        let libraryTab = tabs["Library"]
+        let collectionTab = tabs["Collections"]
+        let years = app.buttons["library.scale.years"]
+        XCTAssertTrue(collectionTab.waitForExistence(timeout: 5))
+        app.swipeDown()
+        XCTAssertTrue(years.waitForExistence(timeout: 6))
+        sleep(1)
+        shot("7a-scrolled")
+        if years.exists {
+            years.tap()
+            sleep(2)
+            shot("8-years")
+            XCTAssertTrue(tapFirst([app.buttons["library.scale.months"]]))
+            sleep(1)
+            shot("8a-months")
+            XCTAssertTrue(tapFirst([app.buttons["library.scale.all"]]))
+            sleep(1)
+            XCTAssertTrue(tapFirst([libraryTab]))   // expands the minimized bar / jumps to the newest
+            _ = tapFirst([libraryTab], timeout: 2)
+            XCTAssertTrue(collectionTab.waitForExistence(timeout: 6))
+            shot("8b-newest")
+        }
 
         // On-device analysis of the sample photos (labels, Live Text, faces, picture vectors), then People
         let analysis = waitForAnalysis(timeout: 300)
 
         // On-device search: the seeded receipt is found by the text in it, and under Receipts
-        if tapFirst([app.buttons["Search"], app.buttons["Suche"], app.buttons["Suchen"]], timeout: 5) {
-            sleep(2)
-            let field = app.searchFields.firstMatch.exists ? app.searchFields.firstMatch : app.textFields.firstMatch
-            if field.waitForExistence(timeout: 5) {
-                field.tap()
-                _ = tapFirst([app.buttons["Continue"]], timeout: 2)   // keyboard tip
-                field.typeText("grand total")
-                sleep(12)   // the sentence model loads on the first search (CPU-only simulator)
-                shot("9-search-text")
-                field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12))
-                field.typeText("receipt")
-                sleep(8)
-                shot("9b-search-receipt")
-            }
+        // Type directly. A second tap on Search or the field would hide a focus regression.
+        XCTAssertTrue(tapFirst([tabs["Search"], app.buttons["Search"]]))
+        let field = app.searchFields.firstMatch
+        _ = tapFirst([app.buttons["Continue"]], timeout: 2)
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        shot("9a-search-open")
+        if field.exists {
+            field.typeText("grand total")
+            sleep(12)
+            shot("9-search-text")
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 11))
+            field.typeText("receipt")
+            sleep(8)
+            shot("9b-search-receipt")
         }
 
-        // People: start again (Collections loads People once per launch) and open the person found in the faces
+        // Pin both protected albums so these checks do not depend on scroll position.
         app.terminate()
+        app.launchArguments = ["-pinned", "hidden,trash,favorites"]
+        app.launchEnvironment["HR_TEST_ALBUM_AUTH"] = "manual"
+        app.launchEnvironment["HR_TEST_TRASH"] = "sample"
         app.launch()
         _ = tapFirst([app.buttons["Not now"], app.buttons["Not Now"]], timeout: 4)
-        var collections = tapFirst(labelled(app.buttons, ["Collections", "Sammlungen"]), timeout: 8)
-        if !collections {
-            // away from the newest photos the tabs fold into the round Library button (bottom left)
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.94)).tap()
-            collections = tapFirst(labelled(app.buttons, ["Collections", "Sammlungen"]), timeout: 4)
-        }
+        let collections = tapFirst([collectionTab], timeout: 8)
+        XCTAssertTrue(collections)
         note("collections tab: \(collections ? "opened" : "not found")")
         sleep(3)
         shot("10-collections")
+        for key in ["hidden", "trash"] {
+            let pin = app.buttons["pin.\(key)"]
+            guard tapFirst([pin]) else { XCTFail("Missing private album \(key)"); continue }
+            XCTAssertTrue(app.buttons["collection.close"].waitForExistence(timeout: 5))
+            if key == "hidden" {
+                let unlock = app.buttons["privateAlbum.unlock"]
+                XCTAssertTrue(unlock.waitForExistence(timeout: 5))
+                XCTAssertFalse(app.descendants(matching: .any)["hidden.status"].exists)
+                shot("10a-locked")
+                XCTAssertTrue(tapFirst([unlock]))
+            }
+            if key == "trash" {
+                let tiles = app.buttons.matching(identifier: "trash.item")
+                // The preview's glass button can surface by its label only.
+                let recover = app.buttons.matching(NSPredicate(format: "identifier == 'trash.restore' OR label == 'Recover'")).firstMatch
+                let confirm = [app.buttons["trash.confirm"].firstMatch, app.buttons["Recover to Drime"].firstMatch]
+                guard tiles.firstMatch.waitForExistence(timeout: 12) else {
+                    XCTFail("Missing Drime grid"); return
+                }
+                XCTAssertEqual(tiles.count, 2)
+                XCTAssertFalse(recover.exists)
+                XCTAssertFalse(app.staticTexts["trash.photos"].exists)
+                // iOS 26 can present a button-anchored popover with no Cancel
+                // row. Dismiss it the same way a user would, outside its bounds.
+                func dismissConfirmation(_ choices: [XCUIElement]) {
+                    let visible = choices.first { $0.exists }
+                    XCTAssertNotNil(visible, "Confirmation must appear before cancellation")
+                    if !tapFirst([app.buttons["Cancel"], app.buttons["Abbrechen"]], timeout: 0.6) {
+                        app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.55)).tap()
+                    }
+                    XCTAssertTrue(visible?.waitForNonExistence(timeout: 4) == true)
+                }
+                sleep(1)
+                shot("10a-trash-grid")
+                tiles.firstMatch.tap()
+                XCTAssertTrue(recover.waitForExistence(timeout: 8))
+                shot("10a-trash-preview")
+                XCTAssertTrue(tapFirst([recover]))
+                sleep(1)
+                shot("10a-trash-confirm")
+                dismissConfirmation(confirm)
+                XCTAssertTrue(tapFirst([recover]))
+                XCTAssertTrue(tapChoice(confirm))
+                XCTAssertTrue(app.buttons["trash.select"].waitForExistence(timeout: 8))
+                XCTAssertTrue(tapFirst([app.buttons["trash.select"]]))
+                XCTAssertEqual(tiles.count, 1)
+                XCTAssertTrue(tapFirst([tiles.firstMatch]))
+                shot("10a-trash-selected")
+                XCTAssertTrue(tapFirst([app.buttons["trash.more"]]))
+                shot("10a-trash-menu")
+                XCTAssertTrue(tapFirst([app.buttons["trash.delete"], app.buttons["Delete"]]))
+                sleep(1)
+                shot("10a-trash-delete-confirm")
+                dismissConfirmation([app.buttons["trash.delete.confirm"], app.buttons["Delete Permanently from Drime"]])
+                XCTAssertEqual(tiles.count, 1, "Cancelling must leave the selected item intact")
+                XCTAssertTrue(tapFirst([app.buttons["trash.more"]]))
+                XCTAssertTrue(tapFirst([recover, app.buttons["Recover"]]))
+                XCTAssertTrue(tapChoice(confirm))
+                XCTAssertTrue(app.descendants(matching: .any)["trash.drime"].waitForExistence(timeout: 8))
+                XCTAssertFalse(tiles.firstMatch.exists)
+            } else {
+                XCTAssertTrue(app.descendants(matching: .any)["hidden.status"].waitForExistence(timeout: 8))
+            }
+            sleep(1)
+            shot("10a-\(key)")
+            XCTAssertTrue(tapFirst([app.buttons["collection.close"]]))
+            sleep(1)
+        }
         // scroll (in short, controlled steps) until a person's tile – or the empty People card – is on screen
         let people = (analysis?["people"] as? Int) ?? -1
         let tiles = labelled(app.buttons, ["Unnamed", "Unbenannt"])   // unnamed people show "Unnamed" on their tile
@@ -177,5 +333,138 @@ final class SmokeTests: XCTestCase {
             sleep(3)
             shot("11-people-all")
         }
+
+        // A cached cloud file, never imported into PhotoKit, exercises a different code path
+        // from the grid photo. A successful local edit alone cannot cover it.
+        func launchViewer(_ sample: String) {
+            app.terminate()
+            app.launchEnvironment["HR_VIEWER_SAMPLE"] = sample
+            app.launch()
+        }
+        launchViewer("video")
+        XCTAssertTrue(app.buttons["video.playback"].waitForExistence(timeout: 10), "Portrait movie should open in the video viewer")
+        usleep(400_000)
+        shot("12-portrait-video")
+        sleep(3)
+        shot("12a-playback")
+        let play = app.buttons["video.playback"], mute = app.buttons["video.mute"]
+        let progress = app.sliders["video.progress"]
+        guard play.isHittable, progress.waitForExistence(timeout: 6), mute.isEnabled else {
+            XCTFail("Expected playback, progress and sound on the seeded movie"); return
+        }
+        let beforePlay = play.label
+        play.tap()
+        XCTAssertNotEqual(play.label, beforePlay)
+        let beforeMute = mute.label
+        mute.tap()
+        XCTAssertNotEqual(mute.label, beforeMute)
+        let beforeSeek = progress.value as? String
+        progress.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.5)).tap()
+        sleep(1)
+        XCTAssertNotEqual(progress.value as? String, beforeSeek)
+        let paused = play.label
+        let tappedPosition = progress.value as? String
+        let from = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.5))
+        let to = progress.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.55))
+        shot("12b-seek-sound")
+        from.press(forDuration: 0.5, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 2.5)
+        XCTAssertNotEqual(progress.value as? String, tappedPosition)
+        XCTAssertEqual(play.label, paused, "Dragging a paused video must leave it paused")
+        mute.tap()
+        XCTAssertEqual(mute.label, beforeMute)
+        play.tap()
+        XCTAssertEqual(play.label, beforePlay)
+        let movie = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        movie.tap()
+        XCTAssertTrue(play.waitForNonExistence(timeout: 5))
+        shot("12c-fullscreen")
+        movie.tap()
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
+
+        launchViewer("cloud")
+        let edit = app.buttons["viewer.edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 12))
+        sleep(2)
+        shot("13-cloud-fit")
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.tap()
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
+        sleep(1)
+        shot("13a-fullscreen")
+        center.tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        sleep(1)
+        shot("13b-restored")
+        if edit.exists {
+            edit.tap()
+            XCTAssertTrue(app.images["editor.ready"].waitForExistence(timeout: 15), "Drime photo must render in Edit")
+            sleep(1)
+            shot("14-cloud-editor")
+            applyAuto()
+            saveEdit()
+            sleep(1)
+            shot("14a-saved-copy")
+        }
+        app.launchEnvironment["HR_SLOW_SHARE"] = "1"
+        launchViewer("cloud")
+        XCTAssertTrue(tapFirst([app.buttons["viewer.share"]], timeout: 12))
+        let stop = app.buttons["share.cancel"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 8))
+        sleep(1)
+        shot("14b-share-progress")
+        XCTAssertTrue(tapFirst([stop]))
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        app.launchEnvironment["HR_SLOW_SHARE"] = nil
+        launchViewer("cloud")
+        XCTAssertTrue(tapFirst([app.buttons["viewer.share"]], timeout: 10))
+        // A cold simulator may take several seconds to start the system activity service.
+        let action = app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", ["Copy", "Copy Photo", "Save Image", "Save to Files", "Kopieren"])).firstMatch
+        let appeared = action.waitForExistence(timeout: 35)
+        sleep(1)
+        shot("15-cloud-share")
+        note("Activity action detected: \(appeared)")
+        // Don't send anything. Check the actual exported file while the activity sheet owns it.
+        let folder = URL(fileURLWithPath: "/tmp/hr-share")
+        let urls = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)
+        let file = (urls?.allObjects as? [URL])?.first { $0.lastPathComponent == "Screenshot.png" }
+        let shared = try Data(contentsOf: XCTUnwrap(file))
+        let original = try Data(contentsOf: URL(fileURLWithPath: "/tmp/hr-tall.png"))
+        XCTAssertEqual(shared, original, "Default sharing must preserve every byte of the Drime file")
+        note("Drime fixture shared byte-for-byte")
+        try checkBands("13-cloud-fit")
+        try checkBands("13a-fullscreen", full: true)
+        try checkBands("13b-restored")
+        try checkBands("12-portrait-video", video: true)
+
+        // The simulated Drime file is the only item in this viewer. Hide it through the
+        // actual menu, restart, and find it through the protected album, never a deep link.
+        launchViewer("cloud")
+        let more = app.buttons["viewer.more"]
+        guard tapFirst([more], timeout: 12),
+              tapFirst([app.buttons["Hide"], app.buttons["Ausblenden"]]),
+              tapFirst([app.buttons["Hide Photo"], app.buttons["Foto ausblenden"]]) else {
+            XCTFail("Expected the Hide action for the synthetic Drime photo")
+            return
+        }
+        XCTAssertTrue(more.waitForNonExistence(timeout: 12))
+        XCTAssertTrue(select.waitForExistence(timeout: 10))
+        launchViewer("cloud")
+        XCTAssertTrue(tapFirst([collectionTab], timeout: 12))
+        XCTAssertTrue(tapFirst([app.buttons["pin.hidden"]], timeout: 10))
+        let fixture = app.images["fixture.cloudPhoto"]
+        XCTAssertTrue(app.buttons["privateAlbum.unlock"].waitForExistence(timeout: 8))
+        XCTAssertFalse(fixture.exists)
+        XCTAssertTrue(tapFirst([app.buttons["privateAlbum.unlock"]]))
+        XCTAssertTrue(fixture.waitForExistence(timeout: 10))
+        sleep(1)
+        shot("16-hidden-after-relaunch")
+        guard tapFirst([fixture], timeout: 8), tapFirst([more], timeout: 8),
+              tapFirst([app.buttons["Unhide"], app.buttons["Einblenden"]]) else {
+            XCTFail("Expected the same Drime photo and its Unhide action")
+            return
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["hidden.status"].waitForExistence(timeout: 10))
+        shot("16a-unhidden")
     }
 }

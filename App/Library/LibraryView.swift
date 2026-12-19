@@ -72,7 +72,7 @@ struct LibraryView: View {
         }
         .overlay {
             if timeline.buckets.isEmpty {
-                if timeline.loading { ProgressView().tint(Color.primary) }
+                if timeline.loading { LoadingIndicator().tint(Color.primary) }
                 else if let e = timeline.error {
                     ContentUnavailableView {
                         Label(String(localized: "Server nicht erreichbar"), systemImage: "wifi.exclamationmark")
@@ -161,46 +161,25 @@ struct LibraryHeader: View {
                 Text(app.filter != .all ? app.filter.title : status ?? subtitle)
                     .font(.system(size: 15, weight: .semibold))
             }
+            .lineLimit(1).minimumScaleFactor(0.7)
             .foregroundStyle(.primary)
             .shadow(color: Color.appBackground.opacity(0.35), radius: 6)
             Spacer()
-            GlassEffectContainer {
-                HStack(spacing: 12) {
-                    if app.selecting {
-                        HStack(spacing: 0) {
-                            Menu { libraryMenu } label: {
-                                Image(systemName: "line.3.horizontal.decrease").font(.system(size: 18, weight: .semibold))
-                                    .foregroundStyle(.primary).frame(width: 50, height: 46).contentShape(.rect)
-                            }
-                            SelectionMenuButton()
-                        }
-                        .padding(.horizontal, 4)
-                        .glassEffect(.regular.interactive(), in: .capsule)
-                        Button { withAnimation(.snappy) { app.endSelection() } } label: {
-                            Image(systemName: "xmark").font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(.primary).frame(width: 46, height: 46).contentShape(.rect)
-                        }
-                        .glassEffect(.regular.interactive(), in: .circle)
-                    } else {
-                        Menu { libraryMenu } label: {
-                            Image(systemName: "line.3.horizontal.decrease")
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(app.libraryCustomized ? Color.black : Color.primary)
-                                .frame(width: 44, height: 44)
-                                .background { if app.libraryCustomized { Circle().fill(.blue).padding(3) } }
-                        }
-                        .glassEffect(.regular.interactive(), in: .circle)
-                        Button { withAnimation(.snappy) { app.selecting = true } } label: {
-                            Text(String(localized: "Auswählen"))
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(.primary)
-                                .padding(.horizontal, 18)
-                                .frame(height: 44)
-                        }
-                        .glassEffect(.regular.interactive(), in: .capsule)
+            HStack(spacing: 12) {
+                HStack(spacing: 0) {
+                    Menu { libraryMenu } label: {
+                        Image(systemName: "line.3.horizontal.decrease")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(app.libraryCustomized ? Color.blue : Color.primary)
+                            .frame(width: 46, height: 46).contentShape(.rect)
                     }
+                    .accessibilityLabel(String(localized: "Sortieren und Zoomen"))
+                    if app.selecting { SelectionMenuButton().transition(.blurReplace) }
                 }
+                .glassEffect(.regular.interactive(), in: .capsule)
+                SelectionToggle()
             }
+            .layoutPriority(1)
         }
         .padding(.horizontal, 16)
         .padding(.top, 2)
@@ -222,6 +201,10 @@ struct LibraryHeader: View {
         }
         .pickerStyle(.inline)
         Menu {
+            // Small libraries may have too few rows to reveal the time scale by scrolling.
+            Picker(String(localized: "Mediathek"), selection: $app.scale) {
+                ForEach(LibraryScale.allCases) { Text(L($0.rawValue)).tag($0) }
+            }
             Button(String(localized: "Vergrößern"), systemImage: "plus.magnifyingglass") { step(-1) }.disabled(app.columns <= 1)
             Button(String(localized: "Verkleinern"), systemImage: "minus.magnifyingglass") { step(1) }.disabled(app.columns >= GridZoom.steps.last!)
             Toggle(isOn: $app.aspectGrid) { Label(String(localized: "Seitenverhältnisraster"), systemImage: "aspectratio") }
@@ -341,7 +324,7 @@ struct AllGrid: View {
         let items = cells
         let app = self.app, timeline = self.timeline, query = self.query
         PhotoGrid(items: items, columns: app.columns,
-                  topInset: 120, controller: grid,
+                  topInset: 120, bottomInset: 95, controller: grid,
                   fit: app.aspectGrid, selection: app.selecting ? app.selected : nil, highlight: highlight,
                   hiddenID: app.viewer != nil ? app.zoomID : nil, me: app.userID,
                   onTop: { i in
@@ -381,17 +364,14 @@ struct AllGrid: View {
                       case .placeholder(let b, _): return timeline.buckets.first { $0.timeBucket == b }.map { Fmt.monthYear.string(from: $0.monthDate) }
                       }
                   },
-                  onRange: { lo, hi, atEnd in
+                  onRange: { lo, hi, scroll in
                       guard lo < items.count, hi < items.count else { return }
-                      if app.libraryAtBottom != atEnd {
-                          withAnimation(.snappy(duration: atEnd ? 0.16 : 0.23)) {
-                              app.libraryAtBottom = atEnd
-                              if !atEnd { app.tabsExpanded = false }
-                          }
+                      if app.libraryShowsTabs != scroll.showTabs {
+                          app.libraryShowsTabs = scroll.showTabs
                       }
                       guard app.columns < GridZoom.dense else { return }
                       // like Photos: "4,600 Items" at the newest end, the dates of the visible rows while scrolling
-                      if atEnd, !app.libraryCustomized {
+                      if scroll.atEnd, !app.libraryCustomized {
                           subtitle = String(localized: "\(timeline.totalCount.formatted()) Items")
                       } else {
                           subtitle = Self.range.string(from: min(date(items[lo]), date(items[hi])), to: max(date(items[lo]), date(items[hi])))
@@ -416,7 +396,7 @@ struct AllGrid: View {
             }
             .overlay {
                 if app.libraryCustomized {
-                    if query.list == nil { ProgressView().tint(Color.primary) }
+                    if query.list == nil { LoadingIndicator().tint(Color.primary) }
                     else if query.list?.isEmpty == true {
                         ContentUnavailableView(String(localized: "Keine Objekte"), systemImage: app.filter.icon,
                                                description: Text(String(localized: "Für „\(app.filter.title)“ gibt es nichts.")))
@@ -433,10 +413,10 @@ struct AllGrid: View {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                         }
                         .foregroundStyle(.primary)
-                        .padding(.horizontal, 16).frame(height: 40)
-                        .glassEffect(.regular.interactive(), in: .capsule)
+                        .lineLimit(1).minimumScaleFactor(0.75)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.glass)
+                    .controlSize(.large)
                     .padding(.bottom, 118)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
@@ -555,7 +535,7 @@ struct GridCell: View {
             }
             .clipped()
             .overlay(alignment: .bottomTrailing) {
-                if asset.isVideo {
+                if asset.isVideo && selected != true {
                     Text(Fmt.duration(asset.durationMs))
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.white)
@@ -570,7 +550,7 @@ struct GridCell: View {
                 }
             }
             .overlay {
-                if selected == true { Color.white.opacity(0.25) }
+                if selected == true { Color.black.opacity(0.25) }
             }
             .overlay(alignment: .bottomTrailing) {
                 if selected == true {
@@ -578,7 +558,8 @@ struct GridCell: View {
                         .font(.system(size: 22, weight: .semibold))
                         .symbolRenderingMode(.palette)
                         .foregroundStyle(.white, Color.blue)
-                        .shadow(radius: 2).padding(5)
+                        .background(.white, in: .circle)
+                        .shadow(radius: 2).padding(6)
                 }
             }
             .contentShape(Rectangle())

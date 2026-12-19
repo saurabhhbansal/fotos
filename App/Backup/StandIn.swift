@@ -82,7 +82,7 @@ enum StandIn {
     }
 
     /// Compressed file from a preview that is already on the iPhone (items freed before stand-ins existed).
-    static func prepare(previewData d: Data, record r: BackupRecord) -> Prepared? {
+    static func prepare(previewData d: Data, record r: BackupRecord, hidden: Bool) -> Prepared? {
         guard let s = r.snapshot, !s.isVideo, let img = UIImage(data: d) else { return nil }
         let stem = (s.filename as NSString).deletingPathExtension
         let file = folder.appendingPathComponent("\(UUID().uuidString)-\(stem.isEmpty ? "IMG" : stem).heic")
@@ -90,11 +90,11 @@ enum StandIn {
         else { return nil }
         return Prepared(localID: r.localID, file: file, video: false, name: "\(stem.isEmpty ? "IMG" : stem).heic", created: s.date,
                         location: s.latitude.flatMap { la in s.longitude.map { CLLocation(latitude: la, longitude: $0) } },
-                        favorite: s.favorite, hidden: s.hidden ?? false, albums: s.albums)
+                        favorite: s.favorite, hidden: hidden, albums: s.albums)
     }
 
     /// Compressed video from a Drime original already downloaded (items freed before stand-ins existed).
-    static func prepare(videoFile src: URL, record r: BackupRecord) async -> Prepared? {
+    static func prepare(videoFile src: URL, record r: BackupRecord, hidden: Bool) async -> Prepared? {
         guard let s = r.snapshot, s.isVideo,
               let session = AVAssetExportSession(asset: AVURLAsset(url: src), presetName: AVAssetExportPreset1280x720) else { return nil }
         let stem = (s.filename as NSString).deletingPathExtension
@@ -102,7 +102,7 @@ enum StandIn {
         do { try await session.export(to: file, as: .mp4) } catch { return nil }
         return Prepared(localID: r.localID, file: file, video: true, name: "\(stem.isEmpty ? "VID" : stem).mp4", created: s.date,
                         location: s.latitude.flatMap { la in s.longitude.map { CLLocation(latitude: la, longitude: $0) } },
-                        favorite: s.favorite, hidden: s.hidden ?? false, albums: s.albums)
+                        favorite: s.favorite, hidden: hidden, albums: s.albums)
     }
 
     // MARK: Into Photos
@@ -163,13 +163,20 @@ enum StandIn {
         for r in todo.prefix(limit) {
             guard !Task.isCancelled, let s = r.snapshot else { break }
             var p: Prepared?
+            let hidden = Ledger.shared.extra(r.assetID).hidden ?? false
             if s.isVideo {
-                guard videos, let f = try? await MediaSource.shared.originalFile(r.assetID) else { continue }
-                p = await prepare(videoFile: f, record: r)
+                // the small video copy an earlier version kept in the app, else the original from Drime (Wi-Fi)
+                let small = VideoCopies.url(r.assetID)
+                if FileManager.default.fileExists(atPath: small.path) {
+                    p = await prepare(videoFile: small, record: r, hidden: hidden)
+                } else {
+                    guard videos, let f = try? await MediaSource.shared.originalFile(r.assetID) else { continue }
+                    p = await prepare(videoFile: f, record: r, hidden: hidden)
+                }
             } else if let d = OfflineStore.shared.data(.preview, r.assetID) {
-                p = await Task.detached(priority: .utility) { prepare(previewData: d, record: r) }.value   // encoding off the main thread
+                p = await Task.detached(priority: .utility) { prepare(previewData: d, record: r, hidden: hidden) }.value   // encoding off the main thread
             } else if let it = PhotoIndex.shared.item(r.assetID), let d = await MediaSource.shared.remotePreview(it, edge: edge) {
-                p = await Task.detached(priority: .utility) { prepare(previewData: d, record: r) }.value
+                p = await Task.detached(priority: .utility) { prepare(previewData: d, record: r, hidden: hidden) }.value
             }
             if let p { prepared.append(p); byLocal[r.localID] = r }
         }
@@ -180,6 +187,7 @@ enum StandIn {
             r.standIn = made.lid; r.standInSize = made.size
             Ledger.shared.save(r)
             OfflineStore.shared.remove(r.assetID)   // Photos has it now: no second copy
+            try? FileManager.default.removeItem(at: VideoCopies.url(r.assetID))
         }
         if !added.isEmpty { PhotoIndex.shared.rebuildSoon(after: 0.5) }
     }

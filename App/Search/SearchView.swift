@@ -66,6 +66,7 @@ struct SearchView: View {
     @State private var path = NavigationPath()
     @State private var confirmDelete = false
     @FocusState private var focused: Bool
+    @State private var searchPresented = false
     @AppStorage("recentQueries") private var recentRaw = ""
     /// Cover of each recent search (its top result), "query<TAB>assetID" per line
     @AppStorage("recentQueryThumbs") private var thumbsRaw = ""
@@ -91,28 +92,44 @@ struct SearchView: View {
                     if active { activeView } else { start }
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .safeAreaPadding(.bottom, 20)
-                if !active && !selecting && !ideas.isEmpty { suggestionChips.padding(.bottom, 8) }
-                if selecting { selectionBar.padding(.bottom, 32).ignoresSafeArea(.container, edges: .bottom) }
+                if !active && !selecting && !ideas.isEmpty { suggestionChips.padding(.bottom, 10) }
+                if selecting { selectionBar }
             }
             .toolbar(.hidden, for: .navigationBar)
-            // selecting results: the selection bar takes the tab bar's place
-            .toolbarVisibility(selecting ? .hidden : .visible, for: .tabBar)
+            .toolbar(selecting ? .hidden : .visible, for: .tabBar)
             .navigationDestination(for: CollectionRoute.self) { r in CollectionDetail(route: r, model: model) }
         }
-        // The system search field of the search tab: it grows out of the tab bar's search circle, rises above the
-        // keyboard, takes suggestions as tokens (Person, Place, Album …) and removes the last one on delete – all native.
-        .searchable(text: $query, tokens: $tokens, prompt: Text(String(localized: "Search your library…"))) { t in
+        // the system's search field in the tab bar (Search tab), with tokens for people, places, categories …
+        .searchable(text: $query, tokens: $tokens, isPresented: $searchPresented, placement: .automatic,
+                    prompt: Text(String(localized: "Search your library…"))) { t in
             Label(t.title, systemImage: t.icon)
         }
         .searchFocused($focused)
+        // Programmatic tab selection can precede installation of the system field.
+        .task(id: app.showSearch) {
+            guard app.showSearch else { searchPresented = false; return }
+            // Tapping our glass button also unhides the system tab bar. Wait for
+            // that transition before asking the search tab to expand its field.
+            // Selecting the tab from our bar activates search while the system tab bar
+            // is still hidden, so its field stays collapsed. Once the bar is back,
+            // end that activation and present again.
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled, app.showSearch else { return }
+            if searchPresented || focused {
+                focused = false
+                searchPresented = false
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled, app.showSearch else { return }
+            }
+            searchPresented = true
+            focused = true
+        }
         .onSubmit(of: .search) { remember() }
         .actionSheets($sheet)
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .task { if !FolderStore.shared.loaded { await FolderStore.shared.load() } }
         .task { await ClipSearch.warm() }   // load the sentence model while the person starts typing
         .task {
-            focused = true
             async let c = try? ImmichClient.shared.cities()
             async let p = try? ImmichClient.shared.people()
             async let m: Void = model.reloadAlbums()
@@ -128,12 +145,6 @@ struct SearchView: View {
         // live suchen, sobald man kurz aufhört zu tippen
         .onChange(of: trimmed) { _, q in places.query(q) }
         .onChange(of: focused) { _, f in chipsShown = f }
-        // the tab stays alive between visits: focus the field (and take a Siri query) each time Search opens
-        .onChange(of: app.tab) { _, t in
-            guard t == .search else { return }
-            focused = true
-            if let q = app.pendingQuery { query = q; app.pendingQuery = nil }
-        }
         .task(id: key) {
             guard active else { result = SearchResult(); resultKey = ""; return }
             try? await Task.sleep(for: .milliseconds(trimmed.count < 3 && tokens.isEmpty ? 650 : 380))
@@ -148,49 +159,54 @@ struct SearchView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(String(localized: "Suchen")).font(.system(size: 34, weight: .bold)).padding(.horizontal, 16).padding(.top, 20)
             if !recentItems.isEmpty { recents }
-            if !people.isEmpty {
-                heading(String(localized: "Personen"), inset: 16)
-                ScrollView(.horizontal) {
-                    HStack(spacing: 14) {
-                        ForEach(people.prefix(15)) { p in
-                            Button { add(.person(id: p.id, name: p.name)) } label: {
-                                VStack(spacing: 6) {
-                                    PersonThumb(id: p.id).frame(width: 76, height: 76).clipShape(Circle())
-                                    Text(p.name).font(.system(size: 13, weight: .medium)).foregroundStyle(.primary).lineLimit(1)
-                                }
-                                .frame(width: 80)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                }
-                .scrollIndicators(.hidden)
-            }
-            if !cities.isEmpty {
-                heading(String(localized: "Orte"), inset: 16)
-                ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
-                        ForEach(cities, id: \.id) { c in
-                            Button { add(.place(c.exifInfo?.city ?? "")) } label: { SmallCard(assetID: c.id, title: c.exifInfo?.city ?? "") }
-                                .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                }
-                .scrollIndicators(.hidden)
-            }
-            heading(String(localized: "Medienarten"), inset: 16)
-            FlowChips(items: [.receipts, .documents, .handwriting, .qrCodes, .screenshots, .selfies, .videos, .panoramas]) { c in
-                add(.category(c))
-            }
-            .padding(.horizontal, 16)
-            heading(String(localized: "Vorschläge"), inset: 16)
-            ForEach([String(localized: "Strand"), String(localized: "Essen"), String(localized: "Auto"), String(localized: "Berge"), String(localized: "Moschee"), String(localized: "Sonnenuntergang"), String(localized: "Hund")], id: \.self) { s in
-                row(icon: "magnifyingglass", s, inset: 16) { query = s }
-            }
+            if !focused { browseSuggestions }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .task(id: "\(people.count)|\(timeline.version)") { await buildIdeas() }
+    }
+
+    @ViewBuilder private var browseSuggestions: some View {
+        if !people.isEmpty {
+            heading(String(localized: "Personen"), inset: 16)
+            ScrollView(.horizontal) {
+                HStack(spacing: 14) {
+                    ForEach(people.prefix(15)) { p in
+                        Button { add(.person(id: p.id, name: p.name)) } label: {
+                            VStack(spacing: 6) {
+                                PersonThumb(id: p.id).frame(width: 76, height: 76).clipShape(Circle())
+                                Text(p.name).font(.system(size: 13, weight: .medium)).foregroundStyle(.primary).lineLimit(1)
+                            }
+                            .frame(width: 80)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            .scrollIndicators(.hidden)
+        }
+        if !cities.isEmpty {
+            heading(String(localized: "Orte"), inset: 16)
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(cities, id: \.id) { c in
+                        Button { add(.place(c.exifInfo?.city ?? "")) } label: { SmallCard(assetID: c.id, title: c.exifInfo?.city ?? "") }
+                            .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            .scrollIndicators(.hidden)
+        }
+        heading(String(localized: "Medienarten"), inset: 16)
+        FlowChips(items: [.receipts, .documents, .handwriting, .qrCodes, .screenshots, .selfies, .videos, .panoramas]) { c in
+            add(.category(c))
+        }
+        .padding(.horizontal, 16)
+        heading(String(localized: "Vorschläge"), inset: 16)
+        ForEach([String(localized: "Strand"), String(localized: "Essen"), String(localized: "Auto"), String(localized: "Berge"), String(localized: "Moschee"), String(localized: "Sonnenuntergang"), String(localized: "Hund")], id: \.self) { s in
+            row(icon: "magnifyingglass", s, inset: 16) { query = s }
+        }
     }
 
     // MARK: Recents (like Photos: a 3-column grid of cards, one row until expanded)
@@ -222,19 +238,17 @@ struct SearchView: View {
                 if !recentQueries.isEmpty {
                     Button { withAnimation(.snappy) { recentRaw = ""; thumbsRaw = "" } } label: {
                         Text(String(localized: "Clear")).font(.system(size: 15, weight: .semibold)).foregroundStyle(.blue)
-                            .padding(.horizontal, 12).frame(height: 29)
-                            .background(Capsule().fill(Color.appFill2))
+                            .lineLimit(1).fixedSize()
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.glass).controlSize(.small)
                 }
                 if items.count > 3 {
                     Button { withAnimation(.snappy) { recentsExpanded.toggle() } } label: {
                         Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold))
                             .rotationEffect(.degrees(recentsExpanded ? 90 : 0))
-                            .foregroundStyle(.blue).frame(width: 30, height: 30)
-                            .background(Circle().fill(Color.appFill2))
+                            .foregroundStyle(.blue)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.glass).buttonBorderShape(.circle)
                     .accessibilityLabel(recentsExpanded ? String(localized: "Show Less") : String(localized: "Show More"))
                 }
             }
@@ -252,7 +266,7 @@ struct SearchView: View {
     private func recentCard(_ item: RecentItem, thumbs: [String: String]) -> some View {
         let cover: String?, title: String
         switch item {
-        case .query(let q): cover = thumbs[q.lowercased()]; title = "\u{201C}\(q)\u{201D}"
+        case .query(let q): cover = thumbs[q.lowercased()].flatMap { timeline.asset($0)?.id }; title = "\u{201C}\(q)\u{201D}"
         case .viewed: cover = recentViewed.first?.id; title = Category.recentlyViewed.title
         case .shared: cover = recentSharedCover; title = Category.recentlyShared.title
         }
@@ -390,7 +404,7 @@ struct SearchView: View {
         }
         out += model.albums.filter { hit($0.albumName) }.prefix(3).map { .album(id: $0.id, name: $0.albumName) }
         out += FolderStore.shared.allDirectories.filter { hit(FolderStore.name($0)) }.prefix(3).map { .folder($0) }
-        out += Category.allCases.filter { c in c != .map && (hit(c.title) || c.synonyms.contains { $0.hasPrefix(q) }) }
+        out += Category.allCases.filter { c in !c.locked && c != .map && (hit(c.title) || c.synonyms.contains { $0.hasPrefix(q) }) }
             .prefix(3).map { .category($0) }
         if q.allSatisfy(\.isNumber), q.count >= 2 {
             out += timeline.years.reversed().filter { String($0).hasPrefix(q) }.prefix(4).map { .year($0) }
@@ -423,12 +437,10 @@ struct SearchView: View {
                 Text(String(localized: "Suchen")).font(.system(size: 34, weight: .bold))
                 Spacer()
                 if tab == 0 && !photos.isEmpty {
-                    Button(selecting ? String(localized: "Fertig") : String(localized: "Auswählen")) {
-                        withAnimation(.snappy) { selecting.toggle(); selected = [] }
-                    }
-                    .font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary)
-                    .padding(.horizontal, 18).frame(height: 44)
-                    .glassEffect(.regular.interactive(), in: .capsule)
+                    SelectionToggle(localSelection: Binding(
+                        get: { selecting },
+                        set: { selecting = $0; selected = []; focused = false }
+                    ))
                 }
             }
             .padding(.horizontal, 20).padding(.top, 20)
@@ -461,7 +473,7 @@ struct SearchView: View {
                 }
                 if resultKey == key, result.next != nil {
                     Button { Task { await loadMore() } } label: {
-                        if loadingMore { ProgressView() }
+                        if loadingMore { LoadingIndicator() }
                         else { Text(String(localized: "Mehr laden")).font(.headline) }
                     }
                     .buttonStyle(.glass).disabled(loadingMore).padding(.vertical, 16).frame(maxWidth: .infinity)
@@ -482,7 +494,7 @@ struct SearchView: View {
                 }
             }
         }
-        .overlay(alignment: .top) { if searching && resultKey != key { ProgressView().padding(.top, 240) } }
+        .overlay(alignment: .top) { if searching && resultKey != key { LoadingIndicator().padding(.top, 240) } }
     }
 
     private func grid(_ list: [Asset], all: [Asset]) -> some View {
@@ -504,19 +516,20 @@ struct SearchView: View {
     private var selectionBar: some View {
         HStack(spacing: 12) {
             Button { Task { await ShareService.share(Array(selected), app: app) } } label: {
-                Image(systemName: "square.and.arrow.up").frame(width: 54, height: 54).contentShape(.rect)
+                Image(systemName: "square.and.arrow.up").frame(width: 30, height: 30).contentShape(.rect)
             }
-            .glassEffect(.regular.interactive(), in: .circle)
+            .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
             .disabled(selected.isEmpty)
             Menu {
                 AssetMenu(assets: chosen, style: .selection, present: { sheet = $0 }) { endSelection() }
             } label: {
                 Text(SelectionText.make(chosen, count: selected.count))
-                    .font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 54)
+                    .font(.system(size: 17, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity).frame(minHeight: 54)
             }
+            .glassEffect(.regular.interactive(), in: .capsule)
             .disabled(selected.isEmpty)
-            Button { confirmDelete = true } label: { Image(systemName: "trash").frame(width: 54, height: 54) }
-                .glassEffect(.regular.interactive(), in: .circle)
+            Button { confirmDelete = true } label: { Image(systemName: "trash").frame(width: 30, height: 30) }
+                .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
                 .disabled(selected.isEmpty)
         }
         .font(.system(size: 20, weight: .medium))
@@ -525,9 +538,9 @@ struct SearchView: View {
         .padding(.horizontal, 20).padding(.bottom, 6)
         .confirmationDialog("", isPresented: $confirmDelete) {
             Button(String(localized: "\(AssetActions.noun(chosen)) löschen"), role: .destructive) {
-                AssetActions.delete(Array(selected), timeline: timeline); endSelection()
+                AssetActions.delete(Array(selected), app: app, timeline: timeline, done: endSelection)
             }
-        } message: { Text(String(localized: "Diese Objekte kommen in „Zuletzt gelöscht“ und bleiben dort 30 Tage wiederherstellbar.")) }
+        } message: { Text(String(localized: "iPhone copies move to Recently Deleted in Apple Photos. Drime copies move to Drime Trash.")) }
     }
 
     private func endSelection() {
@@ -719,7 +732,6 @@ struct SearchPlan {
                 case .videos: filter["type"] = ["eq": "VIDEO"]
                 case .favorites: filter["isFavorite"] = ["eq": true]
                 case .livePhotos: filter["isMotion"] = ["eq": true]
-                case .hidden: filter["visibility"] = ["eq": "archive"]
                 default:
                     if let tag = c.tag, let id = await CategoryLoader.tagID(tag) { filter["tagIds"] = ["any": [id]] }
                     else if c.tag != nil { filter["tagIds"] = ["any": ["00000000-0000-4000-8000-000000000000"]] }
@@ -764,10 +776,9 @@ struct FlowChips: View {
             ForEach(items) { c in
                 Button { action(c) } label: {
                     Label(c.title, systemImage: c.icon).font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(.primary).padding(.horizontal, 14).frame(height: 36)
-                        .background(Capsule().fill(Color.appFill2))
+                        .foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.75)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.glass)
             }
         }
     }

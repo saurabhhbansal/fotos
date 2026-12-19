@@ -5,7 +5,7 @@ import FoundationNetworking
 #endif
 
 /// A file or folder in Drime (`/drive/file-entries`, upload replies). Field names follow docs.drime.cloud.
-struct DrimeEntry: Codable, Sendable, Hashable {
+struct DrimeEntry: Identifiable, Codable, Sendable, Hashable {
     let id: Int64
     let name: String
     let type: String
@@ -127,7 +127,12 @@ final class DrimeAPI: @unchecked Sendable {
     static let multipartCutoff: Int64 = 5 * 1024 * 1024
 
     private let lock = NSLock()
-    private var cachedToken: String?
+    private var cachedToken: String? {
+        didSet { if oldValue != cachedToken { credentialGeneration = UUID() } }
+    }
+    private var credentialGeneration = UUID()
+    /// Binds a trash listing to its account without retaining the bearer token in SwiftUI.
+    var accountSession: UUID { lock.withLock { credentialGeneration } }
     /// Mobile data allowed for uploads (Wi-Fi only by default, like Drime's own app).
     var allowsCellular = false
 
@@ -200,13 +205,13 @@ final class DrimeAPI: @unchecked Sendable {
     }
 
     func json<T: Decodable>(_ path: String, query: [String: String] = [:], method: String = "GET",
-                            body: [String: Any]? = nil, token: String? = nil) async throws -> T {
+                            body: [String: Any]? = nil, token: String? = nil, retries: Int = 4) async throws -> T {
         var r = try request(path, query: query, method: method, token: token)
         if let body {
             r.httpBody = try JSONSerialization.data(withJSONObject: body)
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        let (d, _) = try await send(r)
+        let (d, _) = try await send(r, retries: retries)
         do { return try JSONDecoder().decode(T.self, from: d) } catch { throw DrimeError.invalidResponse }
     }
 
@@ -311,8 +316,66 @@ final class DrimeAPI: @unchecked Sendable {
     /// Moves entries to the Drime trash (restorable there).
     func trash(_ ids: [Int64]) async throws {
         guard !ids.isEmpty else { return }
-        let _: [String: AnyDecodable] = try await json("file-entries/delete", method: "POST",
-                                                        body: ["entryIds": ids, "deleteForever": false])
+        struct Response: Decodable { let status: String }
+        let response: Response = try await json("file-entries/delete", method: "POST",
+                                                body: ["entryIds": ids, "deleteForever": false])
+        guard response.status == "success" else { throw DrimeError.invalidResponse }
+    }
+
+    /// The personal trash spans the entire workspace, including files outside Camera uploads.
+    func trashedMedia() async throws -> [DrimeEntry] {
+        var result: [DrimeEntry] = []
+        var seen = Set<Int64>()
+        var page = 1
+        while true {
+            try Task.checkCancellation()
+            let p: Page = try await json("drive/file-entries", query: [
+                "workspaceId": "0", "deletedOnly": "true", "perPage": "250", "page": String(page)
+            ])
+            for e in p.data where !e.isFolder && seen.insert(e.id).inserted {
+                if e.type == "image" || e.type == "video" || e.mime?.hasPrefix("image/") == true || e.mime?.hasPrefix("video/") == true {
+                    result.append(e)
+                }
+            }
+            if page >= (p.lastPage ?? 1) || p.data.isEmpty { break }
+            page += 1
+        }
+        return result
+    }
+
+    func restoreFromTrash(_ entry: DrimeEntry) async throws {
+        try await restoreFromTrash([entry])
+    }
+
+    func restoreFromTrash(_ entries: [DrimeEntry]) async throws {
+        guard !entries.isEmpty else { return }
+        struct Response: Decodable { let status: String }
+        let response: Response = try await json("file-entries/restore", method: "POST", body: ["entryIds": entries.map(\.id)])
+        guard response.status == "success" else { throw DrimeError.invalidResponse }
+    }
+
+    /// Only the exact media selected in this personal trash session. Never replay a
+    /// destructive request after an ambiguous failure without a fresh confirmation.
+    @MainActor
+    func permanentlyDeleteFromTrash(_ items: [DrimeEntry], account: UUID,
+                                    stillAuthorized: () -> Bool) async throws {
+        let ids = items.map(\.id)
+        guard !items.isEmpty, Set(ids).count == items.count,
+              items.allSatisfy({ $0.id > 0 && !$0.hash.isEmpty && !$0.isFolder }),
+              let credential = token, account == accountSession, stillAuthorized() else {
+            throw DrimeError.invalidResponse
+        }
+        let trash = try await trashedMedia()
+        let hashes = Dictionary(uniqueKeysWithValues: trash.map { ($0.id, $0.hash) })
+        try Task.checkCancellation()
+        guard items.allSatisfy({ hashes[$0.id] == $0.hash }),
+              stillAuthorized(), account == accountSession, token == credential else {
+            throw DrimeError.invalidResponse
+        }
+        struct Response: Decodable { let status: String }
+        let response: Response = try await json("file-entries/delete", method: "POST",
+            body: ["entryIds": ids, "deleteForever": true], token: credential, retries: 0)
+        guard response.status == "success" else { throw DrimeError.invalidResponse }
     }
 
     // MARK: Downloads
@@ -328,9 +391,13 @@ final class DrimeAPI: @unchecked Sendable {
         return (Self.base.appendingPathComponent("file-entries/download/\(entryHash)"), ["Authorization": "Bearer \(t)"])
     }
 
-    func download(_ entryHash: String, to file: URL) async throws {
+    func download(_ entryHash: String, to file: URL, progress: (@Sendable (Double) -> Void)? = nil) async throws {
         let r = try downloadRequest(entryHash)
+        #if canImport(Darwin)
+        let (tmp, resp) = try await session.download(for: r, delegate: progress.map(DownloadProgress.init))
+        #else
         let (tmp, resp) = try await session.download(for: r)
+        #endif
         defer { try? FileManager.default.removeItem(at: tmp) }
         guard let h = resp as? HTTPURLResponse, h.statusCode == 200 else {
             throw DrimeError.http((resp as? HTTPURLResponse)?.statusCode ?? 0, "")
@@ -507,3 +574,41 @@ enum Log {
     static let logger = Logger(subsystem: "org.homeroll.drime", category: "library")
     static func note(_ s: String) { logger.notice("\(s, privacy: .public)") }
 }
+
+#if canImport(Darwin)
+/// Observe only this request. The async URLSession API still owns redirects, cancellation and cleanup.
+private final class DownloadProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let report: @Sendable (Double) -> Void
+    private var observation: NSKeyValueObservation?
+
+    init(_ report: @escaping @Sendable (Double) -> Void) { self.report = report }
+
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        observation = task.progress.observe(\.fractionCompleted) { [report] progress, _ in
+            if progress.totalUnitCount > 0 { report(progress.fractionCompleted) }
+        }
+    }
+}
+#endif
+
+#if canImport(AVFoundation)
+import AVFoundation
+
+extension DrimeAPI {
+    /// Drime serves downloads as application/octet-stream from an address without an extension, which
+    /// AVFoundation cannot identify (live check: "format not recognized"). Name the container from the file name.
+    func streamAsset(_ entryHash: String, filename: String?) -> AVURLAsset? {
+        guard let (url, headers) = streamURL(entryHash) else { return nil }
+        return AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers,
+                                              AVURLAssetOverrideMIMETypeKey: Self.videoMIME(filename)])
+    }
+
+    static func videoMIME(_ filename: String?) -> String {
+        switch ((filename ?? "") as NSString).pathExtension.lowercased() {
+        case "mp4", "m4v": "video/mp4"
+        case "3gp": "video/3gpp"
+        default: "video/quicktime"
+        }
+    }
+}
+#endif

@@ -211,31 +211,32 @@ enum AssetActions {
         app.sheet = .shareLink(ids)
     }
 
-    static func hide(_ ids: [String], app: AppModel, timeline: TimelineStore) {
-        ids.forEach(timeline.remove)
-        Task { try? await ImmichClient.shared.update(ids, ["visibility": "archive"]) }
-        app.toast(ids.count == 1 ? String(localized: "Ausgeblendet") : String(localized: "\(ids.count) ausgeblendet"))
-    }
-
-    static func unhide(_ ids: [String], app: AppModel, timeline: TimelineStore) {
-        app.toast(ids.count == 1 ? String(localized: "Eingeblendet") : String(localized: "\(ids.count) eingeblendet"))
+    static func setHidden(_ hidden: Bool, ids: [String], app: AppModel, timeline: TimelineStore,
+                          done: @escaping () -> Void) {
         Task {
-            try? await ImmichClient.shared.update(ids, ["visibility": "timeline"])
-            await timeline.reload()
+            do {
+                try await ImmichClient.shared.update(ids, ["visibility": hidden ? "archive" : "timeline"])
+                if hidden {
+                    ids.forEach(timeline.remove)
+                    app.toast(ids.count == 1 ? String(localized: "Ausgeblendet") : String(localized: "\(ids.count) ausgeblendet"))
+                } else {
+                    app.toast(ids.count == 1 ? String(localized: "Eingeblendet") : String(localized: "\(ids.count) eingeblendet"))
+                }
+                NotificationCenter.default.post(name: .albumsChanged, object: nil)
+                done()
+            } catch {
+                app.toast(String(localized: "Visibility unchanged. Check your Photos access and try again."))
+            }
         }
     }
 
     static func restore(_ ids: [String], app: AppModel, timeline: TimelineStore) {
-        app.toast(ids.count == 1 ? String(localized: "Wiederhergestellt") : String(localized: "\(ids.count) wiederhergestellt"))
-        Task {
-            try? await ImmichClient.shared.restore(ids)
-            await timeline.reload()
-        }
+        // Legacy viewer actions have library asset IDs, never Drime trash entry IDs.
+        app.toast(String(localized: "Open Recently Deleted to recover photos."))
     }
 
     static func deleteForever(_ ids: [String], app: AppModel) {
-        Task { try? await ImmichClient.shared.deleteForever(ids) }
-        app.toast(ids.count == 1 ? String(localized: "Endgültig gelöscht") : String(localized: "\(ids.count) endgültig gelöscht"))
+        app.toast(String(localized: "Manage permanent deletion in Apple Photos or Drime."))
     }
 
     /// „Foto“, „2 Fotos“, „Video“, „3 Objekte“ – für Rückfragen.
@@ -265,9 +266,38 @@ enum AssetActions {
         Task { try? await ImmichClient.shared.update(assets.map(\.id), ["isFavorite": on]) }
     }
 
-    static func delete(_ ids: [String], timeline: TimelineStore) {
-        ids.forEach(timeline.remove)
-        Task { try? await ImmichClient.shared.trash(ids) }
+    static func delete(_ ids: [String], app: AppModel, timeline: TimelineStore, done: @escaping () -> Void = {}) {
+        Task {
+            do {
+                try await ImmichClient.shared.trash(ids)
+                ids.forEach(timeline.remove)
+                done()
+            } catch Actions.DeleteFailure.disconnected {
+                app.toast(String(localized: "Connect Drime before deleting backed-up items."))
+            } catch Actions.DeleteFailure.unconfirmed(let removedLocal) {
+                app.toast(removedLocal
+                    ? String(localized: "iPhone copies moved to Recently Deleted. Check Drime Trash separately.")
+                    : String(localized: "Couldn’t confirm deletion. Check Drime Trash and try again."))
+            } catch {
+                app.toast(String(localized: "Deletion cancelled or unavailable."))
+            }
+        }
+    }
+}
+
+/// Items of iCloud Shared Albums: view-only here (PhotoKit can't change or delete them, and they are not part of
+/// the library or its backup); "Save to Library" makes a copy the owner's own.
+@MainActor
+enum SharedItems {
+    static func isShared(_ assets: [Asset]) -> Bool { !assets.isEmpty && assets.allSatisfy { PhotoIndex.shared.isShared($0.id) } }
+
+    static func save(_ ids: [String], app: AppModel) async {
+        guard !ids.isEmpty else { return }
+        app.busy = String(localized: "Saving …")
+        let n = await Actions.saveToLibrary(ids)
+        app.busy = nil
+        if n == 0 { app.toast(String(localized: "Couldn't save to the library")) }
+        else { app.toast(n == 1 ? String(localized: "Saved to Library") : String(localized: "\(n) saved to Library")) }
     }
 }
 
@@ -502,7 +532,8 @@ struct ToastBadge: View {
     var body: some View {
         if let t = app.toastText {
             Text(t).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
-                .padding(.horizontal, 18).frame(height: 40)
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 22).padding(.vertical, 11)
                 .glassEffect(.regular.tint(.black.opacity(0.45)), in: .capsule)
                 .padding(.top, 8)
                 .transition(.move(edge: .top).combined(with: .opacity))
@@ -528,7 +559,21 @@ struct AssetMenu: View {
     private var allHidden: Bool { !assets.isEmpty && assets.allSatisfy(\.isHidden) }
 
     var body: some View {
-        if inTrash { trashMenu } else { normalMenu }
+        if inTrash { trashMenu } else if SharedItems.isShared(assets) { sharedMenu } else { normalMenu }
+    }
+
+    /// In a shared album (view-only): share, save a copy to the library, copy, slideshow, print.
+    @ViewBuilder private var sharedMenu: some View {
+        Button(String(localized: "Teilen"), systemImage: "square.and.arrow.up") { Task { await ShareService.share(ids, app: app) } }
+        Button(String(localized: "Save to Library"), systemImage: "square.and.arrow.down") {
+            let chosen = ids
+            Task { await SharedItems.save(chosen, app: app) }
+        }
+        Button(String(localized: "Kopieren"), systemImage: "doc.on.doc") { Task { await AssetActions.copy(assets, app: app) } }
+        Button(String(localized: "Start Slideshow"), systemImage: "play.rectangle") { present(.slideshow(assets)) }
+        if assets.contains(where: \.isImage) {
+            Button("Drucken", systemImage: "printer") { Task { await AssetActions.print(assets, app: app) } }
+        }
     }
 
     /// In „Zuletzt gelöscht“ gibt es wie bei Apple nur Wiederherstellen und endgültiges Löschen.
@@ -547,7 +592,7 @@ struct AssetMenu: View {
             ControlGroup {
                 Button(String(localized: "Teilen"), systemImage: "square.and.arrow.up") { Task { await ShareService.share(ids, app: app) } }
                 favButton
-                Button(String(localized: "Löschen"), systemImage: "trash", role: .destructive) { AssetActions.delete(ids, timeline: timeline); onDelete() }
+                Button(String(localized: "Löschen"), systemImage: "trash", role: .destructive) { AssetActions.delete(ids, app: app, timeline: timeline, done: onDelete) }
             }
             .controlGroupStyle(.menu)
             common
@@ -556,7 +601,7 @@ struct AssetMenu: View {
             ControlGroup {
                 Button(String(localized: "Diashow"), systemImage: "play.rectangle") { present(.slideshow(assets)) }
                 favButton
-                Button(String(localized: "Löschen"), systemImage: "trash", role: .destructive) { AssetActions.delete(ids, timeline: timeline); onDelete() }
+                Button(String(localized: "Löschen"), systemImage: "trash", role: .destructive) { AssetActions.delete(ids, app: app, timeline: timeline, done: onDelete) }
             }
             .controlGroupStyle(.menu)
             common
@@ -574,7 +619,7 @@ struct AssetMenu: View {
             Button(String(localized: "Kopieren"), systemImage: "doc.on.doc") { Task { await AssetActions.copy(assets, app: app) } }
             Button(String(localized: "Duplizieren"), systemImage: "plus.square.on.square") { Task { await AssetActions.duplicate(assets, app: app, timeline: timeline) } }
             if allHidden {
-                Button(String(localized: "Einblenden"), systemImage: "eye") { AssetActions.unhide(ids, app: app, timeline: timeline); onDelete() }
+                Button(String(localized: "Einblenden"), systemImage: "eye") { AssetActions.setHidden(false, ids: ids, app: app, timeline: timeline, done: onDelete) }
             } else {
                 Button(String(localized: "Ausblenden"), systemImage: "eye.slash") { present(.confirmHide(assets, done: onDelete)) }
             }
@@ -604,7 +649,7 @@ struct AssetMenu: View {
             if assets.count == 1, let a = assets.first, app.outsideLibrary, !a.isHidden, !a.isLocked {
                 Button("In Mediathek zeigen", systemImage: "photo.on.rectangle") { app.showInLibrary(a.id) }
             }
-            Button(String(localized: "Link teilen (Heimnetz/VPN)"), systemImage: "link") { present(.shareLink(ids)) }
+            Button(String(localized: "Teilen-Optionen …"), systemImage: "slider.horizontal.3") { present(.shareOptions(ids)) }
             if assets.contains(where: \.isImage) {
                 Button("Drucken", systemImage: "printer") { Task { await AssetActions.print(assets, app: app) } }
             }
@@ -632,7 +677,7 @@ struct AssetMenu: View {
             }
         }
         Section {
-            Button(String(localized: "Löschen"), systemImage: "trash", role: .destructive) { AssetActions.delete(ids, timeline: timeline); onDelete() }
+            Button(String(localized: "Löschen"), systemImage: "trash", role: .destructive) { AssetActions.delete(ids, app: app, timeline: timeline, done: onDelete) }
         }
     }
 
@@ -663,7 +708,7 @@ struct AssetMenu: View {
         }
         Button(String(localized: "Kopieren"), systemImage: "doc.on.doc") { Task { await AssetActions.copy(assets, app: app) } }
         if style != .context {
-            Button(String(localized: "Link teilen (Heimnetz/VPN)"), systemImage: "link") { present(.shareLink(ids)) }
+            Button(String(localized: "Teilen-Optionen …"), systemImage: "slider.horizontal.3") { present(.shareOptions(ids)) }
         }
         Button(String(localized: "Duplizieren"), systemImage: "plus.square.on.square") { Task { await AssetActions.duplicate(assets, app: app, timeline: timeline) } }
         if style != .context, assets.contains(where: \.isImage) {
@@ -690,7 +735,7 @@ struct AssetMenu: View {
             }
         }
         if allHidden {
-            Button(String(localized: "Einblenden"), systemImage: "eye") { AssetActions.unhide(ids, app: app, timeline: timeline); onDelete() }
+            Button(String(localized: "Einblenden"), systemImage: "eye") { AssetActions.setHidden(false, ids: ids, app: app, timeline: timeline, done: onDelete) }
         } else {
             Button(String(localized: "Ausblenden"), systemImage: "eye.slash") { present(.confirmHide(assets, done: onDelete)) }
         }
@@ -749,7 +794,7 @@ enum AssetMenuUIKit {
                 AssetActions.setFavorite([a], !a.isFavorite, timeline: timeline)
             },
             UIAction(title: String(localized: "Löschen"), image: img("trash"), attributes: .destructive) { _ in
-                AssetActions.delete(ids, timeline: timeline); onRemove?()
+                AssetActions.delete(ids, app: app, timeline: timeline) { onRemove?() }
             },
         ])
         var common: [UIMenuElement] = []
@@ -761,7 +806,11 @@ enum AssetMenuUIKit {
             UIAction(title: String(localized: "Duplizieren"), image: img("plus.square.on.square")) { _ in
                 Task { await AssetActions.duplicate([a], app: app, timeline: timeline) }
             },
-            a.isLocked
+            a.isHidden
+                ? UIAction(title: String(localized: "Einblenden"), image: img("eye")) { _ in
+                    AssetActions.setHidden(false, ids: ids, app: app, timeline: timeline) { onRemove?() }
+                }
+                : a.isLocked
                 ? UIAction(title: String(localized: "Aus gesperrtem Ordner entfernen"), image: img("lock.open")) { _ in
                     LockedFolder.moveOut(ids, app: app, timeline: timeline); onRemove?()
                 }
@@ -824,7 +873,7 @@ private struct ConfirmDialogs: ViewModifier {
             switch item {
             case .confirmHide(let a, let done):
                 Button(String(localized: "\(AssetActions.noun(a)) ausblenden"), role: .destructive) {
-                    AssetActions.hide(a.map(\.id), app: app, timeline: timeline); done()
+                    AssetActions.setHidden(true, ids: a.map(\.id), app: app, timeline: timeline, done: done)
                 }
             case .confirmDeleteForever(let a, let done):
                 Button(String(localized: "\(AssetActions.noun(a)) löschen"), role: .destructive) {

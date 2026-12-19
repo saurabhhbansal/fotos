@@ -157,9 +157,13 @@ final class ImageCache: @unchecked Sendable {
         await Self.frameGate.enter()
         defer { Task { await Self.frameGate.leave() } }
         var cg: CGImage?, unreadable = true
-        for url in [ImmichClient.shared.videoURL(id), ImmichClient.shared.originalURL(id)].compactMap({ $0 }) {
+        // The playable asset (kept small copy or resolved Drime stream) first, then the original via the local server.
+        var sources: [AVURLAsset] = []
+        if ImmichClient.shared.videoURL(id) != nil, let av = await MediaSource.shared.playbackAsset(id) { sources.append(av) }
+        if let url = ImmichClient.shared.originalURL(id) { sources.append(ImmichClient.shared.avAsset(url)) }
+        for asset in sources {
             guard !Task.isCancelled else { return nil }
-            let gen = AVAssetImageGenerator(asset: ImmichClient.shared.avAsset(url))
+            let gen = AVAssetImageGenerator(asset: asset)
             gen.appliesPreferredTrackTransform = true
             gen.maximumSize = CGSize(width: edge, height: edge)
             gen.requestedTimeToleranceBefore = .zero
@@ -320,6 +324,10 @@ struct PersonThumb: View {
             .clipped()
             .onReceive(NotificationCenter.default.publisher(for: .personThumbChanged)) { n in
                 if n.object as? String == id { reload += 1 }
+            }
+            // a person without a face picture yet (named, faces still being recognised) gets one after grouping
+            .onReceive(NotificationCenter.default.publisher(for: .peopleChanged)) { _ in
+                if image == nil { reload += 1 }
             }
             .task(id: "\(id)-\(reload)") {
                 let key = "person-\(id)"

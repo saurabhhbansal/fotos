@@ -186,11 +186,12 @@ final class AssetCell: UICollectionViewCell {
         heart.tintColor = .white; heart.contentMode = .scaleAspectFit
         shared.tintColor = .white; shared.contentMode = .scaleAspectFit
         duration.font = .systemFont(ofSize: 12, weight: .semibold); duration.textColor = .white
-        dim.backgroundColor = UIColor(white: 1, alpha: 0.25)
+        dim.backgroundColor = UIColor(white: 0, alpha: 0.25)
         flash.backgroundColor = UIColor(white: 1, alpha: 0.35)
         check.image = UIImage(systemName: "checkmark.circle.fill")?
             .applyingSymbolConfiguration(.init(pointSize: 22, weight: .semibold))?
             .applyingSymbolConfiguration(.init(paletteColors: [.white, .systemBlue]))
+        check.backgroundColor = .white
         check.layer.shadowColor = UIColor.black.cgColor; check.layer.shadowOpacity = 0.4; check.layer.shadowRadius = 2; check.layer.shadowOffset = .zero
         cloud.tintColor = .white; cloud.contentMode = .scaleAspectFit
         cloud.layer.shadowColor = UIColor.black.cgColor; cloud.layer.shadowOpacity = 0.55; cloud.layer.shadowRadius = 2; cloud.layer.shadowOffset = .zero
@@ -219,7 +220,9 @@ final class AssetCell: UICollectionViewCell {
         let s: CGFloat = b.width < 80 ? 10 : 12
         heart.frame = CGRect(x: 5, y: b.maxY - s - 5, width: s, height: s)
         shared.frame = CGRect(x: b.maxX - s * 1.4 - 5, y: 5, width: s * 1.4, height: s)
-        check.frame = CGRect(x: b.maxX - 27, y: b.maxY - 27, width: 22, height: 22)
+        let diameter: CGFloat = b.width < 100 ? 16 : 22
+        check.layer.cornerRadius = diameter / 2
+        check.frame = CGRect(x: b.maxX - diameter - 6, y: b.maxY - diameter - 6, width: diameter, height: diameter)
         let c: CGFloat = b.width < 80 ? 13 : 16
         cloud.frame = CGRect(x: b.maxX - c - 5, y: 5, width: c, height: c)
         let r = CGRect(x: b.maxX - c - 7, y: 3, width: c + 4, height: c + 4)
@@ -296,10 +299,12 @@ final class AssetCell: UICollectionViewCell {
         id = a.id; self.size = size
         image.contentMode = fit ? .scaleAspectFit : .scaleAspectFill
         duration.text = a.isVideo ? Fmt.duration(a.durationMs) : nil
-        duration.isHidden = !a.isVideo
         heart.isHidden = !a.isFavorite
         shared.isHidden = !sharedFromOther
         update(selected: selected, highlighted: highlighted, hidden: hidden)
+        #if DEBUG && targetEnvironment(simulator)
+        accessibilityIdentifier = a.id == PhotoIndex.cloudID(-1) ? "fixture.cloudPhoto" : nil
+        #endif
         accessibilityLabel = (a.isVideo ? String(localized: "Video, ") : String(localized: "Foto, ")) + Fmt.dayLongMonthYear.string(from: a.date)
             + (a.isLocalOnly ? String(localized: ", noch nicht gesichert") : "")
         updateCloud()
@@ -312,6 +317,7 @@ final class AssetCell: UICollectionViewCell {
         contentView.alpha = hidden ? 0 : 1
         dim.isHidden = selected != true
         check.isHidden = selected != true
+        duration.isHidden = selected == true || duration.text == nil
         flash.isHidden = !highlighted
         accessibilityTraits = selected == true ? [.image, .selected] : .image
     }
@@ -382,6 +388,8 @@ struct PhotoGrid: UIViewRepresentable {
     let items: [GridItemRef]
     let columns: Int
     let topInset: CGFloat
+    /// Total clearance when the grid extends under the floating Library controls.
+    var bottomInset: CGFloat? = nil
     let controller: GridController
     /// Seitenverhältnisraster (ganzes Bild in der Kachel)
     let fit: Bool
@@ -414,8 +422,8 @@ struct PhotoGrid: UIViewRepresentable {
     var showsScrollIndicator = false
     /// Schneller Rollbalken mit Datumsblase (ersetzt die iOS-Leiste): Text für das oberste sichtbare Objekt
     var scrubLabel: ((Int) -> String?)? = nil
-    /// First and last visible object and whether the grid rests at its end (header date range, tab bar state)
-    var onRange: ((Int, Int, Bool) -> Void)? = nil
+    /// First and last visible item, and the state of the floating Library controls.
+    var onRange: ((Int, Int, LibraryScrollState) -> Void)? = nil
     /// SwiftUI-Fußzeile unter dem letzten Objekt (wie Apples Mediathek-Fußzeile)
     var footer: AnyView? = nil
     var footerHeight: CGFloat = 92
@@ -439,7 +447,11 @@ struct PhotoGrid: UIViewRepresentable {
         v.alwaysBounceVertical = true
         let c = context.coordinator
         c.view = v; c.layout = layout; controller.view = v
-        v.onLayout = { [weak c] in c?.checkTop(); c?.scrubber?.update(scrolling: false) }
+        v.onLayout = { [weak c] in
+            c?.checkTop()
+            c?.checkRange()   // after visible cells settle, including initial layout and size changes
+            c?.scrubber?.update(scrolling: false)
+        }
         if scrubLabel != nil {
             let s = GridScrubber()
             s.scrollView = v
@@ -489,7 +501,8 @@ struct PhotoGrid: UIViewRepresentable {
         controller.view = v
         if old.autoplay != autoplay { c.updateAutoplay() }
         if let footer, let h = c.footerHost { h.rootView = footer }
-        let bottom = 96 + (v.window?.safeAreaInsets.bottom ?? 34) + (c.footerHost != nil ? footerHeight + 6 : 0)
+        let clearance = bottomInset ?? (96 + (v.window?.safeAreaInsets.bottom ?? 34))
+        let bottom = clearance + (c.footerHost != nil ? footerHeight + 6 : 0)
         if v.contentInset.top != topInset || v.contentInset.bottom != bottom {
             v.contentInset = UIEdgeInsets(top: topInset, left: 0, bottom: bottom, right: 0)
             v.verticalScrollIndicatorInsets = v.contentInset
@@ -646,11 +659,15 @@ struct PhotoGrid: UIViewRepresentable {
         }
 
         func scrollViewWillBeginDragging(_ sv: UIScrollView) {
+            dragStart = sv.contentOffset.y
             view?.visibleCells.forEach { ($0 as? AssetCell)?.stopPlayback() }
             PerfLog.motionBegan("Scrollen \(columns) Spalten")
             OfflineSync.shared.userBusy(true)
         }
-        func scrollViewDidEndDragging(_ sv: UIScrollView, willDecelerate d: Bool) { if !d { motionEnded() } }
+        func scrollViewDidEndDragging(_ sv: UIScrollView, willDecelerate d: Bool) {
+            checkRange() // A slow release can have no further layout callbacks.
+            if !d { motionEnded() }
+        }
         func scrollViewDidEndDecelerating(_ sv: UIScrollView) { motionEnded() }
         func scrollViewDidEndScrollingAnimation(_ sv: UIScrollView) { motionEnded() }
         private func motionEnded() { PerfLog.motionEnded(); OfflineSync.shared.userBusy(false); updateAutoplay() }
@@ -808,31 +825,33 @@ struct PhotoGrid: UIViewRepresentable {
 
         func scrollViewDidScroll(_ sv: UIScrollView) {
             checkTop()
-            checkRange(sv)
             if let s = scrubber { s.update(scrolling: sv.isDragging || sv.isDecelerating || s.dragging) }
         }
 
-        private var lastRange: (Int, Int, Bool)?
-        private var atEnd = true
+        private var lastRange: (Int, Int, LibraryScrollState)?
+        private var dragStart: CGFloat?
+        private var scrollState = LibraryScrollState()
 
         /// Visible rows below the header and above the tab bar; "at the end" with a little hysteresis so a
         /// bounce at the bottom does not flip the bar back and forth.
-        func checkRange(_ sv: UIScrollView) {
-            guard let report = parent.onRange, let v = view else { return }
-            let maxY = sv.contentSize.height + sv.contentInset.bottom - sv.bounds.height
-            let dist = maxY - sv.contentOffset.y
-            if atEnd, dist > 16 { atEnd = false } else if !atEnd, dist < 2 { atEnd = true }
-            let top = sv.contentOffset.y + 120, bottom = sv.contentOffset.y + sv.bounds.height - 100
+        func checkRange() {
+            guard let report = parent.onRange, let v = view, v.bounds.height > 0 else { return }
+            let maxY = v.contentSize.height + v.contentInset.bottom - v.bounds.height
+            scrollState.update(distance: maxY - v.contentOffset.y, travel: maxY + v.contentInset.top,
+                               pull: (dragStart ?? maxY) - v.contentOffset.y, height: v.bounds.height,
+                               dragging: v.isDragging)
+            if scrollState.atEnd { dragStart = nil }
+            let top = v.contentOffset.y + parent.topInset, bottom = v.contentOffset.y + v.bounds.height - (parent.bottomInset ?? 100)
             var lo = Int.max, hi = Int.min
             for c in v.visibleCells {
                 guard c.frame.maxY > top, c.frame.minY < bottom, let i = v.indexPath(for: c)?.item else { continue }
                 lo = min(lo, i); hi = max(hi, i)
             }
             guard lo <= hi else { return }
-            let r = (lo, hi, atEnd)
-            if let l = lastRange, l.0 == r.0, l.1 == r.1, l.2 == r.2 { return }
+            let r = (lo, hi, scrollState)
+            if let lastRange, lastRange == r { return }
             lastRange = r
-            report(lo, hi, atEnd)
+            report(lo, hi, scrollState)
         }
 
         func checkTop() {
