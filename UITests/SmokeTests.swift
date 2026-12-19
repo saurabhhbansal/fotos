@@ -183,8 +183,11 @@ final class SmokeTests: XCTestCase {
         // should leave them in place until we actually reach the newest end.
         let tabs = app.buttons
         // The resting bar is the system tab bar (Library and Collections alike): find its buttons by id or title.
+        // (an identifier on a SwiftUI Tab lands on its content, not on the bar button, so go by the title)
         func tab(_ id: String, _ title: String) -> XCUIElement {
-            tabs.matching(NSPredicate(format: "identifier == %@ OR (label == %@ AND NOT (identifier IN {'library.search', 'library.newest'}))", id, title)).firstMatch
+            let bar = app.tabBars.buttons[title]
+            if bar.exists { return bar }
+            return tabs.matching(NSPredicate(format: "label == %@ AND NOT (identifier IN {'library.search', 'library.newest'})", title)).firstMatch
         }
         let collectionTab = tab("tabs.collections", "Collections")
         let scale = app.otherElements["library.scale"]
