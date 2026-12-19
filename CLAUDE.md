@@ -11,7 +11,8 @@ The owner uses the app daily; an update must never lose backup progress, preview
 - Persisted data lives in `Application Support/Drime/`: `library.sqlite` (Ledger: backup records, Drime listing,
   extras), `analysis.sqlite` (VisionStore), `faces.sqlite` (FaceStore), `video-copies/`, the OfflineStore previews,
   plus UserDefaults keys (`backup.*`, `optimize.*`, `freeup.*`, `analysis.*`). Never move, rename or wipe them
-  on upgrade; `Ledger.reset()` only on an explicit Disconnect.
+  on upgrade (one exception, asked for by the owner: a freed item's OfflineStore previews and `video-copies/` file are
+  removed once its compressed copy is in Photos – `StandIn`, no double storage); `Ledger.reset()` only on an explicit Disconnect.
 - Codable structs stored there (BackupRecord, CloudItem, ItemExtra, ItemSnapshot, ContentAnalysis, DetectedFace,
   FaceRecord, PersonRecord, AnalysisFile.*): **new fields must be Optional** (synthesized decoding ignores defaults
   of non-optional fields, and a row that fails to decode is silently skipped). Never rename or retype fields.
