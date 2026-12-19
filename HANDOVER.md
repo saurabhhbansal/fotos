@@ -154,9 +154,12 @@ simulator/device directly instead of waiting for CI.
   locked and PhotoKit withholds it, so hiding never sets `PHAsset.isHidden`. Hide = `BackupEngine.backUpNow` → FreeUp
   `prepare` (Drime proves the SHA-256, previews stored) → removed from Photos with no compressed copy (a freed item's copy
   is removed too). Not provable now → hidden in the app at once, stays in Photos; `finishPending` retries when the Hidden
-  album opens. Free Up and `StandIn.migrate` skip hidden items. Unhide = flag off, `PHAsset.isHidden` cleared, freed
-  originals put back into Photos (record re-keyed to the new localID, same assetID); if Drime can't be reached it stays a
-  freed item and gets its compressed copy with the next offline sync.
+  album opens. Free Up and `StandIn.migrate` skip hidden items. Unhide = flag off, `PHAsset.isHidden` cleared; a freed
+  item then follows Optimize (`OptimizeStorage.wouldFree`): freed → compressed copy now (`StandIn.migrate(only:)`), else
+  the original is put back with its edit as a `PHContentEditingOutput` (record re-keyed to the new localID, same assetID).
+  Edited videos/Live Photos keep the copy. `HiddenSync` keeps the hidden list in `Camera uploads/.drime-photos-hidden.json`
+  (entry IDs + SHA-256); read once per install after the first listing (`hidden.manifestRestored`, cleared by
+  `Ledger.reset`), rewritten after each change, never before it was read.
 - **Offline**: OfflineSync now also stores large previews of Drime-only items (it skipped them before).
 - **Info panel** (`App/Viewer/StorageCard.swift`): backup state and the sizes of original / large preview / small preview.
 - **Background backup**: background runs hand plain photos/videos to the background URLSession without waiting

@@ -1,6 +1,8 @@
 import Foundation
 import Photos
 import CoreLocation
+import ImageIO
+import UniformTypeIdentifiers
 
 /// Hiding belongs to this app, not to Apple's Photos.
 ///
@@ -9,7 +11,9 @@ import CoreLocation
 /// (if it was not yet), Drime proves it holds the same bytes, its previews stay in the app, and only then is it
 /// removed from Photos (iOS asks; "Recently Deleted" keeps it 30 days). From then on it is a Drime item with the
 /// app's own hidden flag, shown only in the app's Hidden album (behind Face ID). No compressed copy is put back.
-/// Unhiding puts the original back into Photos.
+/// Unhiding makes it a photo like any other: the Optimize setting decides whether its original goes back onto the
+/// iPhone (with its edit) or stays in Drime with a compressed copy in Photos. The hidden list is also kept in Drime
+/// (`HiddenSync`), so a reinstall finds it hidden again.
 ///
 /// Nothing is removed that is not proven in Drime: an item that cannot be backed up or proven now is hidden in this
 /// app right away and stays in Photos until a later try (`finishPending`) succeeds.
@@ -26,6 +30,7 @@ enum PrivateHide {
         for it in items { Ledger.shared.updateExtra(it.asset.id) { $0.hidden = true } }
         index.rebuild()
         let report = await finish(items)
+        HiddenSync.changed()
         index.rebuild()
         await index.settled()
         return report
@@ -41,6 +46,7 @@ enum PrivateHide {
         guard !pending.isEmpty else { return Report() }
         for it in pending { Ledger.shared.updateExtra(it.asset.id) { $0.hidden = true } }
         let report = await finish(pending)
+        HiddenSync.changed()   // items backed up just now can be listed in Drime's hidden list
         if report.removed > 0 { index.rebuild(); await index.settled() }
         return report
     }
@@ -109,9 +115,11 @@ enum PrivateHide {
 
     // MARK: Unhide
 
-    /// The flag goes; items hidden in Apple's Photos are shown there again, and originals that left Photos when
-    /// they were hidden go back in (downloaded from Drime). One that cannot be downloaded now stays a Drime item in
-    /// the Library – its compressed copy goes into Photos with the next offline sync, as for Free Up Space.
+    /// The flag goes and the item behaves like any other photo again. Items hidden in Apple's Photos are shown there
+    /// again. Originals that left Photos when hidden: where Optimize would free them, the original stays in Drime and
+    /// a compressed copy (edits included) goes into Photos now; otherwise the original goes back onto the iPhone with
+    /// its edit. Edited videos and Live Photos keep the compressed copy (their edit can't be rebuilt in Photos).
+    /// What Drime can't deliver now gets its compressed copy with the next offline sync, as for Free Up Space.
     static func unhide(_ ids: [String]) async -> Report {
         var report = Report()
         let index = PhotoIndex.shared
@@ -125,20 +133,40 @@ enum PrivateHide {
                 assets.enumerateObjects { a, _, _ in if a.isHidden { PHAssetChangeRequest(for: a).isHidden = false } }
             }
         }
+        var copies: Set<String> = []   // record localIDs that get a compressed copy in Photos
         for it in items where !it.isLocal {
-            guard let r = Ledger.shared.record(asset: it.asset.id), r.freed, r.standIn == nil else { continue }
-            if await putBack(r) { report.restored += 1 } else { report.notRestored += 1 }
+            guard let r = Ledger.shared.record(asset: it.asset.id), r.freed, r.standIn == nil, let s = r.snapshot else { continue }
+            let editKeepsCopy = r.editedEntryHash != nil && (s.live || s.isVideo)
+            if editKeepsCopy || OptimizeStorage.shared.wouldFree(taken: s.date, favorite: s.favorite) {
+                copies.insert(r.localID)
+            } else if await putBack(r) {
+                report.restored += 1
+            } else {
+                copies.insert(r.localID)
+            }
         }
+        if !copies.isEmpty {
+            await StandIn.migrate(limit: copies.count, videos: true, only: copies)
+            report.notRestored = copies.filter { Ledger.shared.record(local: $0)?.standIn == nil }.count
+        }
+        HiddenSync.changed()
         index.rebuild()
         await index.settled()
         return report
     }
 
-    /// The original (and a Live Photo's motion) back into Photos, with date, place, favorite and albums as before.
-    /// The record then points at the new Photos item; it keeps its ID, so analysis, people and albums stay.
+    /// The original (and a Live Photo's motion) back into Photos, with date, place, favorite and albums as before,
+    /// and its edit applied on top (revertible in Photos). The record then points at the new Photos item; it keeps
+    /// its ID, so analysis, people and albums stay.
     private static func putBack(_ r: BackupRecord) async -> Bool {
         guard let s = r.snapshot,
               let original = try? await MediaSource.shared.namedOriginal(r.assetID, edited: false) else { return false }
+        // the edit first: without it the photo would come back unedited
+        var rendition: URL?
+        if r.editedEntryHash != nil {
+            guard let e = try? await MediaSource.shared.namedOriginal(r.assetID, edited: true) else { return false }
+            rendition = e.url
+        }
         var motion: URL?
         if s.live {
             guard let m = await MediaSource.shared.liveFile("live-\(r.assetID)") else { return false }
@@ -174,8 +202,16 @@ enum PrivateHide {
         }
         if original.temporary { try? FileManager.default.removeItem(at: original.url) }
         guard let lid = box.lid,
-              let a = PHAsset.fetchAssets(withLocalIdentifiers: [lid], options: PhotoIndex.fetchOptions(hidden: true)).firstObject
+              var a = PHAsset.fetchAssets(withLocalIdentifiers: [lid], options: PhotoIndex.fetchOptions(hidden: true)).firstObject
         else { return false }
+        if let rendition {
+            if await applyEdit(rendition, to: a),
+               let edited = PHAsset.fetchAssets(withLocalIdentifiers: [lid], options: PhotoIndex.fetchOptions(hidden: true)).firstObject {
+                a = edited
+            } else {
+                Log.note("unhide: edit not applied")
+            }
+        }
         // the same bytes as in Drime: backed up and proven, nothing to upload again
         var back = r
         back.localID = lid
@@ -183,11 +219,38 @@ enum PrivateHide {
         back.snapshot = nil
         back.standIn = nil; back.standInSize = nil
         back.modified = (a.modificationDate ?? Date()).timeIntervalSince1970
+        if back.editedEntryHash != nil { back.editedModified = back.modified }   // the edit in Photos is the one in Drime
         Ledger.shared.remove(local: r.localID)
         Ledger.shared.save(back)
         OfflineStore.shared.remove(r.assetID)   // Photos has the item again: no second copy of its previews
         return true
     }
 
+    /// The rendered edit from Drime as the photo's edit in Photos (Photos keeps the original for Revert).
+    private static func applyEdit(_ rendition: URL, to a: PHAsset) async -> Bool {
+        let opts = PHContentEditingInputRequestOptions()
+        opts.isNetworkAccessAllowed = true
+        let box = EditInput()
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            a.requestContentEditingInput(with: opts) { input, _ in box.input = input; c.resume() }
+        }
+        guard let input = box.input else { return false }
+        let out = PHContentEditingOutput(contentEditingInput: input)
+        out.adjustmentData = PHAdjustmentData(formatIdentifier: "org.homeroll.drime.edit", formatVersion: "1",
+                                              data: Data("Edit restored from Drime".utf8))
+        guard let src = CGImageSourceCreateWithURL(rendition as CFURL, nil),
+              let dst = CGImageDestinationCreateWithURL(out.renderedContentURL as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
+        else { return false }
+        CGImageDestinationAddImageFromSource(dst, src, 0, [kCGImageDestinationLossyCompressionQuality: 0.95] as CFDictionary)
+        guard CGImageDestinationFinalize(dst) else { return false }
+        do {
+            try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest(for: a).contentEditingOutput = out }
+            return true
+        } catch {
+            return false
+        }
+    }
+
     private final class NewAsset: @unchecked Sendable { var lid: String? }
+    private final class EditInput: @unchecked Sendable { var input: PHContentEditingInput? }
 }

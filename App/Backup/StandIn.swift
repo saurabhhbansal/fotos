@@ -165,13 +165,13 @@ enum StandIn {
     /// Drime once (only on Wi-Fi). Runs with the offline sync, a batch at a time.
     /// false: nothing was tried (all done, all failed this session, or no access).
     @MainActor @discardableResult
-    static func migrate(limit: Int = 200, videos: Bool) async -> Bool {
+    static func migrate(limit: Int = 200, videos: Bool, only: Set<String>? = nil) async -> Bool {
         let auth = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard auth == .authorized else { return false }
         // items that failed this session are skipped, so they cannot hold back the rest batch after batch
         // never for items hidden in this app: a copy in Photos would show them there
         let todo = Ledger.shared.records.values.filter { $0.freed && $0.standIn == nil && $0.snapshot != nil && !failed.contains($0.localID)
-            && Ledger.shared.extra($0.assetID).hidden != true }
+            && Ledger.shared.extra($0.assetID).hidden != true && (only?.contains($0.localID) ?? true) }
         guard !todo.isEmpty else { return false }
         var prepared: [Prepared] = []
         var byLocal: [String: BackupRecord] = [:]

@@ -565,6 +565,7 @@ final class BackupEngine {
         await adoptStandIns(items)
         await matchByNameAndSize(items)
         await matchAlternates(items)
+        await HiddenSync.afterListing(items)   // a fresh install finds its hidden photos hidden again
         PhotoIndex.shared.ledgerChanged()
         current = ""
     }
