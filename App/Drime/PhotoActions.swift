@@ -203,6 +203,11 @@ enum Actions {
         if let visibility {
             guard visibility == "archive" || visibility == "timeline" else { throw LocalServer.Failure.unsupported }
             guard !ids.isEmpty, ids.count == items.count, assets.count == local.count else { throw LocalServer.Failure.notFound }
+            // hidden is this app's own (PrivateHide), never Apple's locked Hidden album
+            if visibility == "archive" { _ = await PrivateHide.hide(ids) } else { _ = await PrivateHide.unhide(ids) }
+            var rest = f; rest["visibility"] = nil
+            if !rest.isEmpty { try await update(ids, rest) }
+            return
         }
         if assets.count > 0, favorite != nil || visibility != nil || date != nil || location != nil {
             try await PHPhotoLibrary.shared().performChanges {

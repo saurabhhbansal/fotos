@@ -211,22 +211,33 @@ enum AssetActions {
         app.sheet = .shareLink(ids)
     }
 
+    /// Hidden belongs to this app: hiding takes the photo out of iPhone Photos once it is proven in Drime
+    /// (see PrivateHide); unhiding puts the original back.
     static func setHidden(_ hidden: Bool, ids: [String], app: AppModel, timeline: TimelineStore,
                           done: @escaping () -> Void) {
+        if ids.contains(where: { PhotoIndex.shared.isShared($0) }) {
+            app.toast(String(localized: "Visibility unchanged. Check your Photos access and try again."))
+            return
+        }
         Task {
-            do {
-                try await ImmichClient.shared.update(ids, ["visibility": hidden ? "archive" : "timeline"])
-                if hidden {
-                    ids.forEach(timeline.remove)
+            if hidden {
+                ids.forEach(timeline.remove)
+                let r = await PrivateHide.hide(ids)
+                if r.waiting > 0 {
+                    app.toast(String(localized: "Hidden here. \(r.waiting) stay in iPhone Photos until they are backed up to Drime."))
+                } else {
                     app.toast(ids.count == 1 ? String(localized: "Ausgeblendet") : String(localized: "\(ids.count) ausgeblendet"))
+                }
+            } else {
+                let r = await PrivateHide.unhide(ids)
+                if r.notRestored > 0 {
+                    app.toast(String(localized: "Shown again. \(r.notRestored) go back into iPhone Photos when Drime can be reached."))
                 } else {
                     app.toast(ids.count == 1 ? String(localized: "Eingeblendet") : String(localized: "\(ids.count) eingeblendet"))
                 }
-                NotificationCenter.default.post(name: .albumsChanged, object: nil)
-                done()
-            } catch {
-                app.toast(String(localized: "Visibility unchanged. Check your Photos access and try again."))
             }
+            NotificationCenter.default.post(name: .albumsChanged, object: nil)
+            done()
         }
     }
 
