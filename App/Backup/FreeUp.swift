@@ -82,6 +82,10 @@ final class FreeUp {
             if let p = await StandIn.prepare(a, name: s?.filename ?? "", albums: s?.albums ?? []) { copies.append(p) }
         }
         progress = ""
+        // a video without its compressed copy would have nothing to play offline: it stays on the iPhone
+        let made = Set(copies.map(\.localID))
+        let assets = assets.filter { $0.mediaType != .video || made.contains($0.localIdentifier) }
+        guard !assets.isEmpty else { phase = .done(0, 0); return 0 }
         do {
             try await Self.deleteFromLibrary(assets)
         } catch {
