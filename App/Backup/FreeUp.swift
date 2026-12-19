@@ -82,9 +82,9 @@ final class FreeUp {
             if let p = await StandIn.prepare(a, name: s?.filename ?? "", albums: s?.albums ?? []) { copies.append(p) }
         }
         progress = ""
-        // a video without its compressed copy would have nothing to play offline: it stays on the iPhone
+        // nothing is removed without its compressed copy: an item whose copy could not be made stays on the iPhone
         let made = Set(copies.map(\.localID))
-        let assets = assets.filter { $0.mediaType != .video || made.contains($0.localIdentifier) }
+        let assets = assets.filter { made.contains($0.localIdentifier) }
         guard !assets.isEmpty else { phase = .done(0, 0); return 0 }
         do {
             try await Self.deleteFromLibrary(assets)
@@ -224,7 +224,7 @@ struct FreeUpSection: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
         } header: { Text(String(localized: "iPhone-Speicher")) } footer: {
-            Text(String(localized: "Like “Optimize iPhone Storage”: originals stay in Drime and a compressed copy (≈ 2048 px, videos 720p) takes their place in the Photos library, so your library – and the photo picker of other apps – looks the same. Zooming in, sharing or editing downloads the original. Only items Drime proves it holds unchanged are removed. iOS asks first, and Recently Deleted keeps them for 30 days. Automatically: the checks run in the background (mostly at night), and the app asks you – in the library, by notification or both – once enough space can be freed; iOS then confirms once for the whole batch."))
+            Text(String(localized: "Like “Optimize iPhone Storage”: originals stay in Drime and a compressed copy (≈ 2048 px, videos 720p) takes their place in the Photos library, so your library – and the photo picker of other apps – looks the same. Zooming in, sharing or editing downloads the original. Only items Drime proves it holds unchanged, and whose compressed copy was made, are removed. Using iCloud Photos with “Optimize iPhone Storage”? Choose “Download and Keep Originals” (Settings → Photos), or iOS may offload the copies too. iOS asks first, and Recently Deleted keeps them for 30 days. Automatically: the checks run in the background (mostly at night), and the app asks you – in the library, by notification or both – once enough space can be freed; iOS then confirms once for the whole batch."))
         }
         .confirmationDialog(confirmTitle, isPresented: Binding(get: { (plan?.assets.count ?? 0) > 0 }, set: { if !$0 { plan = nil } }),
                             titleVisibility: .visible) {
