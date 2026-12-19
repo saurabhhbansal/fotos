@@ -30,7 +30,7 @@ struct RootView: View {
         guard !searchHandoff else { return }
         searchHandoff = true
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(350))
+            try? await Task.sleep(for: .milliseconds(450))
             app.showSearch = true
             try? await Task.sleep(for: .milliseconds(100))
             searchHandoff = false
@@ -284,6 +284,10 @@ private struct LibraryScaleBar: View {
     @Binding var selection: RootTab
     @Environment(AppModel.self) private var app
     @Namespace private var glass
+    @Namespace private var pillSpace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The tab under the selection pill: like Photos, the pill slides to Collections before the screen changes.
+    @State private var highlighted: RootTab = .library
     private var height: CGFloat { compact ? 48 : 62 }
     private let tabWidth: CGFloat = 95
 
@@ -308,13 +312,14 @@ private struct LibraryScaleBar: View {
                         Button { selection = .library } label: {
                             tabLabel("photo.on.rectangle.angled", title: String(localized: "Mediathek"))
                                 .frame(width: tabWidth, height: height).contentShape(.capsule)
+                                .background { pill(.library) }
                         }
                         .accessibilityLabel(String(localized: "Mediathek"))
                         .accessibilityIdentifier("tabs.library")
                         .accessibilityAddTraits(.isSelected)
                     }
                 }
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(compact || highlighted == .library ? Color.accentColor : Color.primary)
                 .frame(width: compact ? height : tabWidth, height: height)
                 .glassEffect(.regular.interactive(), in: .capsule)
                 .glassEffectID("library", in: glass)
@@ -326,11 +331,12 @@ private struct LibraryScaleBar: View {
                             .padding(.horizontal, 4)
                             .transition(.opacity)
                     } else {
-                        Button { selection = .collections } label: {
+                        Button { slide(to: .collections) } label: {
                             tabLabel("square.stack.fill", title: String(localized: "Sammlungen"))
                                 .frame(width: tabWidth, height: height).contentShape(.capsule)
+                                .background { pill(.collections) }
                         }
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(highlighted == .collections ? Color.accentColor : Color.primary)
                         .accessibilityLabel(String(localized: "Sammlungen"))
                         .accessibilityIdentifier("tabs.collections")
                         .transition(.opacity)
@@ -368,6 +374,26 @@ private struct LibraryScaleBar: View {
             .buttonStyle(.plain)
             .padding(.horizontal, compact ? 28 : 21)
             .frame(height: 62)
+        }
+        .onChange(of: selection) { _, tab in
+            if tab == .library { highlighted = .library }   // back in the Library: the pill rests on it again
+        }
+    }
+
+    @ViewBuilder private func pill(_ tab: RootTab) -> some View {
+        if highlighted == tab {
+            Capsule().fill(.primary.opacity(0.12)).padding(4)
+                .matchedGeometryEffect(id: "pill", in: pillSpace)
+        }
+    }
+
+    /// The pill travels first, then the tab changes underneath – the same bar, not a swap to another one.
+    private func slide(to tab: RootTab) {
+        guard !reduceMotion else { selection = tab; return }
+        withAnimation(.snappy(duration: 0.2)) { highlighted = tab }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(160))
+            selection = tab
         }
     }
 

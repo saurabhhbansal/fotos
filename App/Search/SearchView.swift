@@ -107,7 +107,12 @@ struct SearchView: View {
         .searchFocused($focused)
         // Native tab selection activates the field. Never re-focus it after Cancel.
         .onChange(of: app.showSearch) { _, showing in
-            if !showing { focused = false; searchPresented = false }
+            if !showing { focused = false; searchPresented = false; return }
+            // The tab selection normally expands the field; if the system missed it (bar still settling), open it once.
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(600))
+                if app.showSearch && !searchPresented { searchPresented = true }
+            }
         }
         .onSubmit(of: .search) { remember() }
         .actionSheets($sheet)
