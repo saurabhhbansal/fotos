@@ -50,7 +50,7 @@ enum StandIn {
     static func prepare(_ a: PHAsset, name: String, albums: [String]) async -> Prepared? {
         let stem = ((name.isEmpty ? "IMG" : name) as NSString).deletingPathExtension
         let video = a.mediaType == .video
-        let shown = name(stem, video ? "mp4" : "heic")
+        let shown = Self.name(stem, video ? "mp4" : "heic")
         let file = folder.appendingPathComponent("\(UUID().uuidString)-\(shown)")
         let ok = video ? await exportVideo(a, to: file) : await exportPhoto(a, to: file)
         guard ok else { try? FileManager.default.removeItem(at: file); return nil }
