@@ -844,6 +844,32 @@ struct PhotoGrid: UIViewRepresentable {
         func scrollViewDidScroll(_ sv: UIScrollView) {
             checkTop()
             scrubber?.update(scrolling: true)
+            warmAround()
+        }
+
+        /// Like Photos: the tiles two screens above and below are loaded and decoded before they scroll in, so fast
+        /// flicks up and down show pictures at once (UIKit's own prefetch only looks a little ahead, one way).
+        /// The memory cache keeps them, so scrolling back is instant too.
+        private var lastWarm: CGFloat = -.greatestFiniteMagnitude
+        private func warmAround() {
+            guard let v = view, columns < GridZoom.steps.last! else { return }
+            let h = max(v.bounds.height, 1)
+            guard abs(v.contentOffset.y - lastWarm) > h / 3 else { return }
+            lastWarm = v.contentOffset.y
+            let rect = CGRect(x: 0, y: v.contentOffset.y - 2 * h, width: v.bounds.width, height: 5 * h)
+            let items = parent.items
+            // nearest first: the screen in view, then outwards
+            let mid = v.contentOffset.y + h / 2
+            let ids = (v.collectionViewLayout.layoutAttributesForElements(in: rect) ?? [])
+                .filter { $0.representedElementCategory == .cell && $0.indexPath.item < items.count }
+                .sorted { abs($0.frame.midY - mid) < abs($1.frame.midY - mid) }
+                .compactMap { a -> String? in
+                    if case .asset(let x, _) = items[a.indexPath.item] { return x.id }
+                    return nil
+                }
+            guard !ids.isEmpty else { return }
+            MediaSource.shared.startCaching(ids)          // PhotoKit's own cache for photos on the iPhone
+            ThumbPrefetcher.shared.prefetch(ids)          // decoded into the memory cache (also Drime-only items)
         }
 
         private var lastRange: (Int, Int, LibraryScrollState)?

@@ -322,16 +322,9 @@ private struct LibraryScaleBar: View {
 
                 ZStack {
                     if compact {
-                        Picker(String(localized: "Mediathek"), selection: $app.scale) {
-                            ForEach(LibraryScale.allCases) { scale in
-                                Text(L(scale.rawValue)).tag(scale)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .controlSize(.large)
-                        .accessibilityIdentifier("library.scale")
-                        .padding(.horizontal, 4)
-                        .transition(.opacity)
+                        ScaleSegments(scale: $app.scale)
+                            .padding(.horizontal, 4)
+                            .transition(.opacity)
                     } else {
                         Button { selection = .collections } label: {
                             tabLabel("square.stack.fill", title: String(localized: "Sammlungen"))
@@ -383,5 +376,51 @@ private struct LibraryScaleBar: View {
             Image(systemName: symbol).font(.system(size: 22, weight: .medium))
             if let title { Text(title).font(.caption2.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7) }
         }
+    }
+}
+
+/// Years · Months · All on the bar's own glass: one surface, one selection pill (the system segmented control drew a
+/// second grey track inside the glass, so the pill and the bar never matched). Tap a segment or slide across them.
+private struct ScaleSegments: View {
+    @Binding var scale: LibraryScale
+    @Namespace private var pill
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let cases = LibraryScale.allCases
+
+    var body: some View {
+        GeometryReader { g in
+            let w = g.size.width / CGFloat(max(cases.count, 1))
+            HStack(spacing: 0) {
+                ForEach(cases) { s in
+                    Text(L(s.rawValue))
+                        .font(.system(size: 17, weight: s == scale ? .semibold : .regular))
+                        .foregroundStyle(.primary)
+                        .frame(width: w, height: g.size.height)
+                        .background {
+                            if s == scale {
+                                Capsule().fill(.white.opacity(0.18)).padding(4)
+                                    .matchedGeometryEffect(id: "pill", in: pill)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(L(s.rawValue))
+                        .accessibilityAddTraits(s == scale ? [.isButton, .isSelected] : .isButton)
+                        .accessibilityAction { choose(s) }
+                }
+            }
+            .gesture(DragGesture(minimumDistance: 0).onChanged { v in
+                let i = min(max(Int(v.location.x / w), 0), cases.count - 1)
+                choose(cases[i])
+            })
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("library.scale")
+    }
+
+    private func choose(_ s: LibraryScale) {
+        guard s != scale else { return }
+        UISelectionFeedbackGenerator().selectionChanged()
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { scale = s }
     }
 }

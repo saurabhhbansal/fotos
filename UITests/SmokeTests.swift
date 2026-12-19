@@ -183,7 +183,7 @@ final class SmokeTests: XCTestCase {
         // should leave them in place until we actually reach the newest end.
         let tabs = app.buttons
         let collectionTab = tabs["tabs.collections"]
-        let scale = app.segmentedControls["library.scale"]
+        let scale = app.otherElements["library.scale"]
         let years = scale.buttons.element(boundBy: 0)
         XCTAssertTrue(collectionTab.waitForExistence(timeout: 5))
         let nativeSearch = tabs["tabs.search"]
@@ -220,7 +220,7 @@ final class SmokeTests: XCTestCase {
             let months = scale.buttons.element(boundBy: 1)
             years.press(forDuration: 0.4, thenDragTo: months)
             sleep(1)
-            XCTAssertTrue(months.isSelected, "Dragging the native segment should change scale")
+            XCTAssertTrue(months.isSelected, "Dragging across the segments should change scale")
             shot("8a-months")
             XCTAssertTrue(tapFirst([scale.buttons.element(boundBy: 2)]))
             sleep(1)
