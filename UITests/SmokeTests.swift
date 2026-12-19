@@ -182,11 +182,15 @@ final class SmokeTests: XCTestCase {
         // A scroll toward older photos should reveal the scale controls. A short reverse drag
         // should leave them in place until we actually reach the newest end.
         let tabs = app.buttons
-        let collectionTab = tabs["tabs.collections"]
+        // The resting bar is the system tab bar (Library and Collections alike): find its buttons by id or title.
+        func tab(_ id: String, _ title: String) -> XCUIElement {
+            tabs.matching(NSPredicate(format: "identifier == %@ OR (label == %@ AND NOT (identifier IN {'library.search', 'library.newest'}))", id, title)).firstMatch
+        }
+        let collectionTab = tab("tabs.collections", "Collections")
         let scale = app.otherElements["library.scale"]
         let years = scale.buttons.element(boundBy: 0)
         XCTAssertTrue(collectionTab.waitForExistence(timeout: 5))
-        let nativeSearch = tabs["tabs.search"]
+        let nativeSearch = tab("tabs.search", "Search")
         let searchCenter = nativeSearch.frame.midX
         let rowCenter = nativeSearch.frame.midY
         let searchButton = tabs["library.search"]
@@ -229,7 +233,7 @@ final class SmokeTests: XCTestCase {
             XCTAssertFalse(scale.exists)
             XCTAssertFalse(compactLibrary.exists)
             shot("8b-newest")
-            XCTAssertTrue(tapFirst([tabs["tabs.library"]]))
+            XCTAssertTrue(tapFirst([tab("tabs.library", "Library")]))
             XCTAssertTrue(collectionTab.exists)
         }
 
@@ -238,7 +242,7 @@ final class SmokeTests: XCTestCase {
 
         // On-device search: the seeded receipt is found by the text in it, and under Receipts
         // Type directly. A second tap on Search or the field would hide a focus regression.
-        XCTAssertTrue(tapFirst([tabs["tabs.search"]]))
+        XCTAssertTrue(tapFirst([tab("tabs.search", "Search")]))
         let field = app.searchFields.firstMatch
         _ = tapFirst([app.buttons["Continue"]], timeout: 2)
         XCTAssertTrue(field.waitForExistence(timeout: 8))
