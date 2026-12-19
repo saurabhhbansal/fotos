@@ -316,6 +316,9 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         var standInOf: [String: String] = [:]
         for r in records.values { if let s = r.standIn { standInOf[s] = r.localID } }
         var standInFlags: [String: (favorite: Bool, hidden: Bool)] = [:]
+        // name stem + capture time of everything on the iPhone or freed: a second copy of one of them in Drime is
+        // the same photo, not an item of its own
+        var moments: [String: [Date]] = [:]
         if canRead {
             let selfies = smartAlbum(.smartAlbumSelfPortraits)
             let animated = smartAlbum(.smartAlbumAnimated)
@@ -330,6 +333,11 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
                     present.insert(lid)
                     let id = records[lid]?.assetID ?? assetID(forLocal: lid)
                     let rec = records[lid]
+                    if let name = rec?.name ?? (a.value(forKey: "filename") as? String), let taken = a.creationDate {
+                        let stem = BackupEngine.stem(name)
+                        moments[stem + (a.mediaType == .video ? "|v" : "|p"), default: []].append(taken)
+                        if a.mediaSubtypes.contains(.photoLive) { moments[stem + "|v", default: []].append(taken) }   // its motion
+                    }
                     add(localItem(a, id: id, record: rec, tags: tags(a, selfies: selfies, animated: animated, raw: raw)))
                     b.byLocal[lid] = id
                 }
@@ -338,6 +346,8 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         // Freed: no longer on the iPhone, shown from the snapshot taken before removal.
         for r in records.values where r.freed && !present.contains(r.localID) {
             guard let s = r.snapshot else { continue }
+            moments[BackupEngine.stem(s.filename) + (s.isVideo ? "|v" : "|p"), default: []].append(s.date)
+            if s.live { moments[BackupEngine.stem(s.filename) + "|v", default: []].append(s.date) }
             let ratio = s.width > 0 && s.height > 0 ? Double(s.width) / Double(s.height) : 1
             let flags = standInFlags[r.localID]
             let asset = Asset(id: r.assetID, isImage: !s.isVideo, isFavorite: flags?.favorite ?? favorites[r.assetID] ?? s.favorite,
@@ -353,6 +363,18 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         }
         // Drime-only files: pair Live Photo stills with their video (same folder and name, like Drime's own gallery).
         var loose = cloud.values.filter { !claimed.contains($0.entryID) }
+        // Drime copies of photos already shown (on the iPhone or freed): the same bytes as a backed-up item or another
+        // Drime file, or the same name and capture moment as an item whose backup has not linked them yet. Shown once.
+        var seenHashes = Set(records.values.compactMap(\.sha256))
+        loose = loose.sorted { $0.entryID < $1.entryID }.filter { c in
+            if let h = c.fileHash {
+                guard !seenHashes.contains(h) else { return false }
+                seenHashes.insert(h)
+            }
+            if let taken = c.captured, let dates = moments[BackupEngine.stem(c.name) + (c.isVideo ? "|v" : "|p")],
+               dates.contains(where: { BackupEngine.sameMoment($0, taken) }) { return false }
+            return true
+        }
         #if DEBUG && targetEnvironment(simulator)
         // Exercise real cloud preview, editing and sharing without a token or a persistent ledger row.
         if ProcessInfo.processInfo.environment["HR_VIEWER_SAMPLE"] == "cloud",

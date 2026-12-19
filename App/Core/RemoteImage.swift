@@ -305,7 +305,7 @@ final class ThumbPrefetcher {
         pump()
     }
     private func pump() {
-        while running.count < 6, !queue.isEmpty {
+        while running.count < 10, !queue.isEmpty {   // photos on the iPhone decode fast; Drime ones share the session
             let (id, size) = queue.removeFirst()
             running[id] = Task {
                 _ = await ImageCache.shared.load(id, size)

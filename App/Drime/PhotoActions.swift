@@ -58,7 +58,12 @@ enum Albums {
     }
 
     private static func ref(_ c: PHAssetCollection, freed: [String: Set<String>]) -> PhotoAlbum {
-        let n = PHAsset.fetchAssets(in: c, options: PhotoIndex.fetchOptions(hidden: false)).count
+        // a freed item's compressed copy is in the album too: it counts once, as the freed item (`moved`)
+        let ledger = Ledger.shared
+        var n = 0
+        PHAsset.fetchAssets(in: c, options: PhotoIndex.fetchOptions(hidden: false)).enumerateObjects { a, _, _ in
+            if !ledger.isStandIn(a.localIdentifier) { n += 1 }
+        }
         let moved = freed[c.localIdentifier] ?? []
         return PhotoAlbum(id: id(c), title: c.localizedTitle ?? "", collection: c, count: n + moved.count, moved: moved)
     }
