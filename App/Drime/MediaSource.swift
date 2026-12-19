@@ -155,7 +155,12 @@ final class MediaSource: @unchecked Sendable {
             return await request(a, edge: edge, network: size != .thumbnail || isShared(id))
         case .freed, .cloud:
             // freed: the compressed copy in Photos is the preview – no second copy in the app
-            if let a = standInAsset(id), let img = await request(a, edge: edge, network: false) { return img }
+            // (iCloud Photos may have offloaded it: then from iCloud when there is a connection)
+            if let a = standInAsset(id) {
+                if let img = await request(a, edge: edge, network: false) { return img }
+                if await MainActor.run(body: { !Connectivity.shared.serverOffline }),
+                   let img = await request(a, edge: edge, network: true) { return img }
+            }
             let kind: OfflineStore.Kind = size == .thumbnail ? .thumbnail : .preview
             // ImageIO, decoded now at the size asked for (never a full-size decode for a screen-size image)
             if let d = OfflineStore.shared.data(kind, id), let img = Self.downscale(d, edge: edge) { return img }

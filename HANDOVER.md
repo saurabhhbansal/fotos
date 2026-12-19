@@ -144,9 +144,13 @@ simulator/device directly instead of waiting for CI.
 - **Free Up Space leaves a compressed copy in Photos** (`App/Backup/StandIn.swift`, `BackupRecord.standIn`): 2048 px
   HEIC / 720p video with date, place, favorite, hidden and albums. Previews of freed items come from it (no OfflineStore
   copy). The ledger keeps the copies out of the backup and the index; deleting the item deletes the copy. Items freed
-  by earlier builds are migrated by OfflineSync (photos from their stored preview, videos from the Drime original on Wi-Fi).
+  by earlier builds are migrated by OfflineSync (photos from their stored preview, videos from the kept small copy or the
+  Drime original on Wi-Fi; items that fail are skipped until the next launch). Copies are named "… (Drime preview).heic"
+  (`StandIn.marker`): backup and the stem matcher skip them even before the ledger knows them and after a reinstall.
+  Open: after a reinstall the copies show as local photos next to the Drime originals (not re-adopted as freed yet);
+  with iCloud Photos' Optimize Storage iOS may offload a copy, then its preview needs a connection.
 - **Hidden** works for freed and Drime-only items (`ItemExtra.hidden`, snapshot `hidden`); a freed item's hidden/favorite
-  follows its copy in Apple's Photos.
+  follows its copy in Apple's Photos (hidden in either place counts as hidden).
 - **Offline**: OfflineSync now also stores large previews of Drime-only items (it skipped them before).
 - **Info panel** (`App/Viewer/StorageCard.swift`): backup state and the sizes of original / large preview / small preview.
 - **Background backup**: background runs hand plain photos/videos to the background URLSession without waiting

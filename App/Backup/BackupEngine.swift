@@ -302,6 +302,8 @@ final class BackupEngine {
         else { return false }
         let res = PHAssetResource.assetResources(for: a)
         let name = res.first?.originalFilename ?? ""
+        // a freed item's compressed copy (Photos may report it before the ledger knows it, or after a reinstall)
+        if StandIn.isMarked(name) { finished += 1; return false }
         current = name
         uploading[p.lid] = 0
         LocalPending.shared.progressChanged(p.lid)
@@ -310,7 +312,7 @@ final class BackupEngine {
             let isNew = try await (p.edited ? backupEdit(a, res) : backup(a, res))
             if isNew { uploaded += 1 } else { duplicates += 1 }
         } catch is BackgroundUploader.HandedOff {
-            handedOff += 1   // iOS sends it; `adopt` records it when done
+            handedOff += 1; background += 1   // iOS sends it; `adopt` records it when done
         } catch is CancellationError {
             return true
         } catch let e as URLError where e.code == .cancelled {
@@ -580,7 +582,7 @@ final class BackupEngine {
                 autoreleasepool {
                     let res = PHAssetResource.assetResources(for: a)
                     let mainType: PHAssetResourceType = a.mediaType == .video ? .video : .photo
-                    guard let main = res.first(where: { $0.type == mainType }),
+                    guard let main = res.first(where: { $0.type == mainType }), !StandIn.isMarked(main.originalFilename),
                           let candidates = byStem[Self.stem(main.originalFilename)] else { return }
                     for c in candidates where !used.contains(c.entryID) && Self.sameMoment(taken, c.captured!) {
                         // a photo's alternates are pictures, a video's are videos (a Live Photo's motion is matched separately)

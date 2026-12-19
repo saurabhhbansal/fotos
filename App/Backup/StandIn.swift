@@ -14,6 +14,17 @@ import UIKit
 enum StandIn {
     static let edge: CGFloat = 2048
 
+    /// Part of every copy's file name ("IMG_1234 (Drime preview).heic"): recognizable without the ledger, so the copy
+    /// is never uploaded or matched as a photo of its own – also right after Photos adds it, and after a reinstall.
+    static let marker = " (Drime preview)"
+    static func isMarked(_ filename: String) -> Bool {
+        (filename as NSString).deletingPathExtension.hasSuffix(marker)
+    }
+    static func name(_ stem: String, _ ext: String) -> String { "\(stem.isEmpty ? "IMG" : stem)\(marker).\(ext)" }
+
+    /// Freed items whose copy could not be made in this session (not retried until the next launch)
+    @MainActor private static var failed: Set<String> = []
+
     /// Files made before the originals are removed (iOS asks first), put into Photos after.
     static let folder: URL = {
         let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("stand-ins")
@@ -39,7 +50,7 @@ enum StandIn {
     static func prepare(_ a: PHAsset, name: String, albums: [String]) async -> Prepared? {
         let stem = ((name.isEmpty ? "IMG" : name) as NSString).deletingPathExtension
         let video = a.mediaType == .video
-        let shown = "\(stem).\(video ? "mp4" : "heic")"
+        let shown = name(stem, video ? "mp4" : "heic")
         let file = folder.appendingPathComponent("\(UUID().uuidString)-\(shown)")
         let ok = video ? await exportVideo(a, to: file) : await exportPhoto(a, to: file)
         guard ok else { try? FileManager.default.removeItem(at: file); return nil }
@@ -85,10 +96,10 @@ enum StandIn {
     static func prepare(previewData d: Data, record r: BackupRecord, hidden: Bool) -> Prepared? {
         guard let s = r.snapshot, !s.isVideo, let img = UIImage(data: d) else { return nil }
         let stem = (s.filename as NSString).deletingPathExtension
-        let file = folder.appendingPathComponent("\(UUID().uuidString)-\(stem.isEmpty ? "IMG" : stem).heic")
+        let file = folder.appendingPathComponent("\(UUID().uuidString)-\(name(stem, "heic"))")
         guard let out = img.heicData() ?? img.jpegData(compressionQuality: 0.85), (try? out.write(to: file, options: .atomic)) != nil
         else { return nil }
-        return Prepared(localID: r.localID, file: file, video: false, name: "\(stem.isEmpty ? "IMG" : stem).heic", created: s.date,
+        return Prepared(localID: r.localID, file: file, video: false, name: name(stem, "heic"), created: s.date,
                         location: s.latitude.flatMap { la in s.longitude.map { CLLocation(latitude: la, longitude: $0) } },
                         favorite: s.favorite, hidden: hidden, albums: s.albums)
     }
@@ -98,9 +109,9 @@ enum StandIn {
         guard let s = r.snapshot, s.isVideo,
               let session = AVAssetExportSession(asset: AVURLAsset(url: src), presetName: AVAssetExportPreset1280x720) else { return nil }
         let stem = (s.filename as NSString).deletingPathExtension
-        let file = folder.appendingPathComponent("\(UUID().uuidString)-\(stem.isEmpty ? "VID" : stem).mp4")
+        let file = folder.appendingPathComponent("\(UUID().uuidString)-\(name(stem.isEmpty ? "VID" : stem, "mp4"))")
         do { try await session.export(to: file, as: .mp4) } catch { return nil }
-        return Prepared(localID: r.localID, file: file, video: true, name: "\(stem.isEmpty ? "VID" : stem).mp4", created: s.date,
+        return Prepared(localID: r.localID, file: file, video: true, name: name(stem.isEmpty ? "VID" : stem, "mp4"), created: s.date,
                         location: s.latitude.flatMap { la in s.longitude.map { CLLocation(latitude: la, longitude: $0) } },
                         favorite: s.favorite, hidden: hidden, albums: s.albums)
     }
@@ -152,12 +163,14 @@ enum StandIn {
     /// Moves the previews of items freed by an earlier version from the app's own store into Photos (as
     /// stand-ins) and drops the app's copies. Photos use the stored large preview; videos need their original from
     /// Drime once (only on Wi-Fi). Runs with the offline sync, a batch at a time.
-    @MainActor
-    static func migrate(limit: Int = 200, videos: Bool) async {
+    /// false: nothing was tried (all done, all failed this session, or no access).
+    @MainActor @discardableResult
+    static func migrate(limit: Int = 200, videos: Bool) async -> Bool {
         let auth = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        guard auth == .authorized else { return }
-        let todo = Ledger.shared.records.values.filter { $0.freed && $0.standIn == nil && $0.snapshot != nil }
-        guard !todo.isEmpty else { return }
+        guard auth == .authorized else { return false }
+        // items that failed this session are skipped, so they cannot hold back the rest batch after batch
+        let todo = Ledger.shared.records.values.filter { $0.freed && $0.standIn == nil && $0.snapshot != nil && !failed.contains($0.localID) }
+        guard !todo.isEmpty else { return false }
         var prepared: [Prepared] = []
         var byLocal: [String: BackupRecord] = [:]
         for r in todo.prefix(limit) {
@@ -178,10 +191,11 @@ enum StandIn {
             } else if let it = PhotoIndex.shared.item(r.assetID), let d = await MediaSource.shared.remotePreview(it, edge: edge) {
                 p = await Task.detached(priority: .utility) { prepare(previewData: d, record: r, hidden: hidden) }.value
             }
-            if let p { prepared.append(p); byLocal[r.localID] = r }
+            if let p { prepared.append(p); byLocal[r.localID] = r } else { failed.insert(r.localID) }
         }
-        guard !prepared.isEmpty else { return }
+        guard !prepared.isEmpty else { return true }   // this batch failed; the next one tries others
         let added = await add(prepared)
+        for p in prepared where added[p.localID] == nil { failed.insert(p.localID) }
         for (local, made) in added {
             guard var r = Ledger.shared.record(local: local) ?? byLocal[local] else { continue }
             r.standIn = made.lid; r.standInSize = made.size
@@ -190,5 +204,6 @@ enum StandIn {
             try? FileManager.default.removeItem(at: VideoCopies.url(r.assetID))
         }
         if !added.isEmpty { PhotoIndex.shared.rebuildSoon(after: 0.5) }
+        return true
     }
 }
