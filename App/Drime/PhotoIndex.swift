@@ -343,7 +343,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             let asset = Asset(id: r.assetID, isImage: !s.isVideo, isFavorite: flags?.favorite ?? favorites[r.assetID] ?? s.favorite,
                               date: s.date.addingTimeInterval(TimeInterval(s.offset)), ratio: ratio,
                               durationMs: s.durationMs, livePhotoVideoId: s.live && r.liveEntryHash != nil ? "live-\(r.assetID)" : nil,
-                              city: nil, country: nil, isHidden: flags?.hidden ?? false)
+                              city: nil, country: nil, isHidden: (flags?.hidden ?? false) || hidden.contains(r.assetID))
             var t: [String] = s.screenshot ? [tagPrefix + "Bildschirmfotos"] : []
             if s.live && r.liveEntryHash != nil { t.append(tagPrefix + "Live Photos") }
             add(CatalogItem(asset: asset, source: .freed(r.localID), token: token(modified: r.modified), taken: s.date,

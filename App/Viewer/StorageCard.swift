@@ -104,9 +104,11 @@ struct StorageCard: View {
     private static func storedPreviews(_ id: String, large: String, small: String) -> [Row] {
         let s = OfflineStore.shared
         let l = s.size(.preview, id), t = s.size(.thumbnail, id)
+        let off = OfflineSync.shared.previewLimitGB < 0   // Settings: no large previews
         return [
             Row(title: large, detail: l != nil ? String(localized: "Stored on this iPhone – works offline")
-                                               : String(localized: "Not stored yet – downloads on Wi-Fi"), size: l.map(Int64.init)),
+                                               : off ? String(localized: "Not stored – turned off in Settings")
+                                                     : String(localized: "Not stored yet – downloads on Wi-Fi"), size: l.map(Int64.init)),
             Row(title: small, detail: t != nil ? String(localized: "Stored on this iPhone")
                                                : String(localized: "Not stored yet – downloads on Wi-Fi"), size: t.map(Int64.init)),
         ]

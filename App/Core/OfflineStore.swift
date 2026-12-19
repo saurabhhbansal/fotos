@@ -249,8 +249,7 @@ final class OfflineSync {
         while !Task.isCancelled, enabled, Connectivity.shared.onWiFi {
             let before = Ledger.shared.records.values.filter { $0.freed && $0.standIn == nil }.count
             guard before > 0 else { break }
-            await StandIn.migrate(limit: 100, videos: true)
-            if Ledger.shared.records.values.filter({ $0.freed && $0.standIn == nil }).count >= before { break }   // no progress
+            guard await StandIn.migrate(limit: 100, videos: true) else { break }   // nothing left to try this session
         }
         // Neueste zuerst – das schaut man am häufigsten an
         let all = t.allLoaded.reversed().map(\.id)
