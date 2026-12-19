@@ -40,7 +40,8 @@ struct StorageCard: View {
                             Text(r.detail).font(.system(size: 13)).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Text(r.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "–")
+                        // 0 = made on the fly, nothing stored; nil = not stored yet
+                        Text(r.size.map { $0 == 0 ? String(localized: "None") : ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "–")
                             .font(.system(size: 15)).foregroundStyle(.secondary).monospacedDigit()
                     }
                     .padding(.horizontal, 14).padding(.vertical, 11)
