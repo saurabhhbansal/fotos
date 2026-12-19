@@ -21,6 +21,21 @@ struct RootView: View {
     }
 
     @State private var compact = false
+    /// Search asked for from our bar: the system tab bar shows first, then its Search tab is selected – iOS only
+    /// expands its search field for a selection made while that bar is on screen.
+    @State private var searchHandoff = false
+
+    private func openSearch() {
+        guard browsingLibrary else { app.showSearch = true; return }
+        guard !searchHandoff else { return }
+        searchHandoff = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            app.showSearch = true
+            try? await Task.sleep(for: .milliseconds(100))
+            searchHandoff = false
+        }
+    }
 
     /// Fold while the scroll is still moving (the morph follows `showScale` at once, not when scrolling stops).
     private func updateLibraryBar() {
@@ -35,7 +50,7 @@ struct RootView: View {
         Binding(get: { app.showSearch ? .search : (app.tab == .library ? .library : .collections) },
                 set: { v in
                     switch v {
-                    case .search: app.showSearch = true
+                    case .search: openSearch()
                     case .library:
                         if app.tab == .library && !app.showSearch { app.goToNewest() }
                         selectBrowserTab(.library)
@@ -59,7 +74,7 @@ struct RootView: View {
             SwiftUI.Tab(String(localized: "Mediathek"), systemImage: "photo.on.rectangle.angled", value: RootTab.library) {
                 LibraryView()
                     .environment(\.zoomNamespace, zoom)
-                    .toolbar(browsingLibrary ? .hidden : systemTabBar, for: .tabBar)
+                    .toolbar(browsingLibrary && !searchHandoff ? .hidden : systemTabBar, for: .tabBar)
             }
             .accessibilityIdentifier("tabs.library")
             SwiftUI.Tab(String(localized: "Sammlungen"), systemImage: "square.stack.fill", value: RootTab.collections) {
@@ -82,8 +97,8 @@ struct RootView: View {
                 .padding(.bottom, 21)
                 .frame(maxWidth: 600, maxHeight: .infinity, alignment: .bottom)
                 .ignoresSafeArea(.container, edges: .bottom)
-                .opacity(browsingLibrary ? 1 : 0)
-                .allowsHitTesting(browsingLibrary)
+                .opacity(browsingLibrary && !searchHandoff ? 1 : 0)
+                .allowsHitTesting(browsingLibrary && !searchHandoff)
                 .accessibilityHidden(!browsingLibrary)
         }
         .onChange(of: showScale, initial: true) { updateLibraryBar() }

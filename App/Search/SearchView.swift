@@ -106,10 +106,8 @@ struct SearchView: View {
         }
         .searchFocused($focused)
         // Native tab selection activates the field. Never re-focus it after Cancel.
-        .onChange(of: app.showSearch, initial: true) { _, showing in
-            if !showing { focused = false; searchPresented = false; return }
-            // opened from the Library's own bar (not a tap on the system tab): activate the field like the tab does
-            if !searchPresented { DispatchQueue.main.async { searchPresented = true; focused = true } }
+        .onChange(of: app.showSearch) { _, showing in
+            if !showing { focused = false; searchPresented = false }
         }
         .onSubmit(of: .search) { remember() }
         .actionSheets($sheet)
