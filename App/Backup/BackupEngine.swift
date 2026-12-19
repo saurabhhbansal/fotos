@@ -521,6 +521,7 @@ final class BackupEngine {
         let items = try await DrimeLayout.shared.listLibrary()
         Ledger.shared.replaceCloud(items)
         lastListing = Date(); UserDefaults.standard.set(lastListing, forKey: "backup.lastListing")
+        await adoptStandIns(items)
         await matchByNameAndSize(items)
         await matchAlternates(items)
         PhotoIndex.shared.ledgerChanged()
@@ -562,6 +563,60 @@ final class BackupEngine {
             return out
         }.value
         for r in found { Ledger.shared.save(r) }
+    }
+
+    /// After a reinstall (empty ledger) the compressed copies Free Up Space left in Photos ("… (Drime preview)") are
+    /// still there: each becomes a freed item again, linked to its original in Drime by name stem and capture time –
+    /// so it shows once (not as a photo on the iPhone next to the Drime original), and opening or sharing loads the original.
+    private func adoptStandIns(_ items: [CloudItem]) async {
+        let claimed = Ledger.shared.claimedEntries
+        let known = Set(Ledger.shared.standIns.keys)
+        let loose = items.filter { !claimed.contains($0.entryID) && $0.captured != nil }
+        guard !loose.isEmpty else { return }
+        struct Found: Sendable { let lid: String; let main: CloudItem; let live: CloudItem?; let snapshot: ItemSnapshot; let size: Int64 }
+        let found = await Task.detached(priority: .utility) { () -> [Found] in
+            var byStem: [String: [CloudItem]] = [:]
+            for c in loose { byStem[Self.stem(c.name), default: []].append(c) }
+            var out: [Found] = []
+            var used = Set<Int64>()
+            PHAsset.fetchAssets(with: PhotoIndex.fetchOptions(hidden: true)).enumerateObjects { a, _, _ in
+                guard !known.contains(a.localIdentifier), let taken = a.creationDate else { return }
+                autoreleasepool {
+                    let res = PHAssetResource.assetResources(for: a)
+                    guard let name = res.first?.originalFilename, StandIn.isMarked(name) else { return }
+                    let stem = String((name as NSString).deletingPathExtension.dropLast(StandIn.marker.count))
+                    let video = a.mediaType == .video
+                    let candidates = (byStem[Self.stem(stem)] ?? []).filter { !used.contains($0.entryID) && Self.sameMoment(taken, $0.captured!) }
+                    guard let main = candidates.first(where: { $0.isVideo == video }) else { return }
+                    let live = video ? nil : candidates.first { $0.isVideo }
+                    used.insert(main.entryID); if let live { used.insert(live.entryID) }
+                    var albums: [String] = []
+                    PHAssetCollection.fetchAssetCollectionsContaining(a, with: .album, options: nil).enumerateObjects { c, _, _ in albums.append(c.localIdentifier) }
+                    let loc = a.location?.coordinate
+                    let snap = ItemSnapshot(date: taken, offset: TimeZone.current.secondsFromGMT(for: taken), isVideo: video,
+                                            width: a.pixelWidth, height: a.pixelHeight,
+                                            durationMs: video ? Int(a.duration * 1000) : nil, favorite: a.isFavorite,
+                                            latitude: loc?.latitude, longitude: loc?.longitude, filename: main.name,
+                                            live: live != nil, screenshot: false, albums: albums)
+                    let size = (res.first?.value(forKey: "fileSize") as? NSNumber)?.int64Value ?? 0
+                    out.append(Found(lid: a.localIdentifier, main: main, live: live, snapshot: snap, size: size))
+                }
+            }
+            return out
+        }.value
+        for f in found {
+            // the original's localIdentifier is gone with it: the record gets one of its own
+            let lid = "freed/" + f.lid
+            var r = BackupRecord(localID: lid, assetID: PhotoIndex.assetID(forLocal: lid),
+                                 modified: f.snapshot.date.timeIntervalSince1970, entryID: f.main.entryID, entryHash: f.main.hash,
+                                 sha256: f.main.fileHash, size: f.main.size, name: f.main.name)
+            r.liveEntryID = f.live?.entryID; r.liveEntryHash = f.live?.hash
+            r.verified = true; r.freed = true; r.snapshot = f.snapshot
+            r.standIn = f.lid
+            r.standInSize = f.size
+            Ledger.shared.save(r)
+        }
+        if !found.isEmpty { Log.note("stand-ins re-adopted: \(found.count)") }
     }
 
     /// Drime files that are an iPhone photo in another form – same name stem (IMG_E1234 → IMG_1234, any extension)

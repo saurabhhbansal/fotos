@@ -147,8 +147,9 @@ simulator/device directly instead of waiting for CI.
   by earlier builds are migrated by OfflineSync (photos from their stored preview, videos from the kept small copy or the
   Drime original on Wi-Fi; items that fail are skipped until the next launch). Copies are named "… (Drime preview).heic"
   (`StandIn.marker`): backup and the stem matcher skip them even before the ledger knows them and after a reinstall.
-  Open: after a reinstall the copies show as local photos next to the Drime originals (not re-adopted as freed yet);
-  with iCloud Photos' Optimize Storage iOS may offload a copy, then its preview needs a connection.
+  After a reinstall `BackupEngine.adoptStandIns` turns each marked copy back into a freed item (stem + capture time →
+  Drime original; record key "freed/<copy lid>"), so nothing shows twice. Free Up removes only items whose copy was
+  made. With iCloud Photos' Optimize Storage iOS may offload a copy (README tells users to keep originals).
 - **Hidden** works for freed and Drime-only items (`ItemExtra.hidden`, snapshot `hidden`); a freed item's hidden/favorite
   follows its copy in Apple's Photos (hidden in either place counts as hidden).
 - **Offline**: OfflineSync now also stores large previews of Drime-only items (it skipped them before).
