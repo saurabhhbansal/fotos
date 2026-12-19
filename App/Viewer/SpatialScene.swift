@@ -53,9 +53,9 @@ struct SpatialSceneView: View {
         }
         .overlay(alignment: .topLeading) {
             Button(action: close) {
-                Image(systemName: "xmark").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white).frame(width: 46, height: 46).contentShape(.rect)
+                Image(systemName: "xmark").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white).frame(width: 34, height: 34)
             }
-            .glassEffect(.regular.interactive(), in: .circle)
+            .buttonStyle(.glass).buttonBorderShape(.circle)
             .padding(.leading, 16).padding(.top, 8)
             .accessibilityLabel(String(localized: "Schließen"))
         }

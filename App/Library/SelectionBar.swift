@@ -1,5 +1,49 @@
 import SwiftUI
 
+/// Keep the same glass identity while iOS changes the Select capsule into a Close button.
+struct SelectionToggle: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var glass
+    var localSelection: Binding<Bool>? = nil
+
+    private var selecting: Bool { localSelection?.wrappedValue ?? app.selecting }
+    private func toggle() {
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.32)) {
+            if let localSelection { localSelection.wrappedValue.toggle() }
+            else if app.selecting { app.endSelection() }
+            else { app.selecting = true }
+        }
+    }
+
+    var body: some View {
+        GlassEffectContainer {
+            if selecting {
+                Button(role: .close, action: toggle) {
+                    Label(String(localized: "Abbrechen"), systemImage: "xmark")
+                        .labelStyle(.iconOnly)
+                        .font(.body.weight(.semibold))
+                }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
+                    .controlSize(.large)
+                    .accessibilityIdentifier("library.cancel")
+                    .glassEffectID("selection", in: glass)
+                    .glassEffectTransition(.matchedGeometry)
+            } else {
+                Button(String(localized: "Auswählen"), action: toggle)
+                    .font(.body.weight(.semibold))
+                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                    .buttonStyle(.glass)
+                    .controlSize(.large)
+                    .accessibilityIdentifier("library.select")
+                    .glassEffectID("selection", in: glass)
+                    .glassEffectTransition(.matchedGeometry)
+            }
+        }
+    }
+}
+
 /// Untere Leiste im Auswahlmodus: Teilen · „N Fotos ausgewählt“ · Löschen (wie Fotos in iOS 26).
 /// Weitere Aktionen stecken im „…“-Menü oben (`SelectionMenuButton`).
 struct SelectionBar: View {
@@ -13,34 +57,46 @@ struct SelectionBar: View {
         HStack(spacing: 12) {
             Menu {
                 Button(String(localized: "Datei senden"), systemImage: "doc") { Task { await ShareService.share(ids, app: app) } }
-                Button(String(localized: "Link teilen (Heimnetz/VPN)"), systemImage: "link") { app.sheet = .shareLink(ids) }
                 Button(String(localized: "Teilen-Optionen …"), systemImage: "slider.horizontal.3") { app.sheet = .shareOptions(ids) }
             } label: {
-                Image(systemName: "square.and.arrow.up").frame(width: 58, height: 58).contentShape(.rect)
+                Image(systemName: "square.and.arrow.up").frame(width: 32, height: 32).contentShape(.rect)
             } primaryAction: { Task { await ShareService.share(ids, app: app) } }
-            .glassEffect(.regular.interactive(), in: .circle)
             .disabled(ids.isEmpty)
-            Text(SelectionText.make(app.selected, timeline))
-                .font(.system(size: 17, weight: .semibold))
-                .frame(maxWidth: .infinity)
-                .shadow(color: Color.appBackground.opacity(0.5), radius: 6)
-            Button { confirmDelete = true } label: {
-                Image(systemName: "trash").frame(width: 58, height: 58).contentShape(.rect)
+            Group {
+                if app.selected.isEmpty {
+                    Text(SelectionText.make(app.selected, timeline))
+                        .padding(.horizontal, 14).frame(minHeight: 46)
+                        .glassEffect(.regular, in: .capsule)
+                } else {
+                    Button(String(localized: "Show Selected (\(app.selected.count))")) {
+                        let selected = app.selected.compactMap { PhotoIndex.shared.anyItem($0)?.asset }
+                            .filter { !$0.isHidden || app.privateUnlocked }
+                            .sorted { $0.date < $1.date }
+                        app.open(selected, at: 0)
+                    }
+                    .buttonBorderShape(.capsule)
+                }
             }
-            .glassEffect(.regular.interactive(), in: .circle)
+            .font(.system(size: 17, weight: .semibold))
+            .lineLimit(1).minimumScaleFactor(0.7)
+            .frame(maxWidth: .infinity)
+            .accessibilityIdentifier("library.selectionCount")
+            Button { confirmDelete = true } label: {
+                Image(systemName: "trash").frame(width: 32, height: 32).contentShape(.rect)
+            }
             .disabled(ids.isEmpty)
+            .confirmationDialog("", isPresented: $confirmDelete) {
+                Button(SelectionText.deleteTitle(app.selected, timeline), role: .destructive) {
+                    AssetActions.delete(ids, app: app, timeline: timeline)
+                    withAnimation(.snappy) { app.endSelection() }
+                }
+            } message: { Text(SelectionText.deleteMessage(ids)) }
         }
         .font(.system(size: 21, weight: .medium))
         .foregroundStyle(.primary)
-        .buttonStyle(.plain)
-        .confirmationDialog("", isPresented: $confirmDelete) {
-            Button(SelectionText.deleteTitle(app.selected, timeline), role: .destructive) {
-                AssetActions.delete(ids, timeline: timeline)
-                withAnimation(.snappy) { app.endSelection() }
-            }
-        } message: {
-            Text(String(localized: "Diese Objekte kommen in „Zuletzt gelöscht“ und bleiben dort 30 Tage wiederherstellbar."))
-        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .controlSize(.large)
     }
 }
 
@@ -55,11 +111,23 @@ enum SelectionText {
         if !list.isEmpty && list.allSatisfy(\.isVideo) { return n == 1 ? String(localized: "1 Video ausgewählt") : String(localized: "\(n) Videos ausgewählt") }
         return n == 1 ? String(localized: "1 Objekt ausgewählt") : String(localized: "\(n) Objekte ausgewählt")
     }
+    @MainActor static func deleteMessage(_ ids: [String]) -> String {
+        let items = ids.compactMap { PhotoIndex.shared.item($0) }
+        let local = items.contains { $0.isLocal }
+        let remote = items.contains {
+            guard let id = $0.localID else { return true }
+            return Ledger.shared.record(local: id) != nil
+        }
+        if !local { return String(localized: "Move to Drime Trash?") }
+        if !remote { return String(localized: "Move to Recently Deleted in Apple Photos?") }
+        return String(localized: "iPhone copies move to Recently Deleted. Backups move to Drime Trash.")
+    }
+
     /// „1 Foto löschen“, „3 Videos löschen“ …
     @MainActor static func deleteTitle(_ sel: Set<String>, _ t: TimelineStore) -> String {
         let list = t.assets(sel), n = sel.count
-        if !list.isEmpty && list.allSatisfy(\.isImage) { return n == 1 ? String(localized: "1 Foto löschen") : String(localized: "\(n) Fotos löschen") }
-        if !list.isEmpty && list.allSatisfy(\.isVideo) { return n == 1 ? String(localized: "1 Video löschen") : String(localized: "\(n) Videos löschen") }
+        if !list.isEmpty && list.allSatisfy(\.isImage) { return n == 1 ? String(localized: "Delete Photo") : String(localized: "\(n) Fotos löschen") }
+        if !list.isEmpty && list.allSatisfy(\.isVideo) { return n == 1 ? String(localized: "Delete Video") : String(localized: "\(n) Videos löschen") }
         return n == 1 ? String(localized: "1 Objekt löschen") : String(localized: "\(n) Objekte löschen")
     }
 }

@@ -57,8 +57,7 @@ enum AppInfo {
     }
 }
 
-/// The tabs of the system tab bar. Search is a tab of its own (TabRole.search), like Photos in iOS 26.
-enum Tab: Hashable { case library, collections, search }
+enum Tab: Hashable { case library, collections }
 enum LibraryScale: String, CaseIterable, Identifiable {
     case years = "Jahre", months = "Monate", all = "Alle"
     var id: String { rawValue }
@@ -112,7 +111,7 @@ final class AppModel {
         }
         loggedIn = false
     }
-    var tab: Tab = .library { didSet { if tab != .search { lastContentTab = tab } } }
+    var tab: Tab = .library
     /// Erscheinungsbild: Automatisch (wie das iPhone), Hell oder Dunkel – bleibt gespeichert (Einstellungen)
     var theme = AppTheme.saved { didSet {
         UserDefaults.standard.set(theme.rawValue, forKey: AppTheme.key)
@@ -123,16 +122,7 @@ final class AppModel {
     /// Backup-Fenster (aus der Mediathek-Fußzeile)
     var showBackup = false
     var scale: LibraryScale = .all
-    /// Search is the tab bar's search tab; closing it returns to the tab it was opened from.
-    var showSearch: Bool {
-        get { tab == .search }
-        set {
-            if newValue { if tab != .search { tab = .search } }
-            else if tab == .search { tab = lastContentTab }
-        }
-    }
-    /// Library or Collections – where Search returns to
-    var lastContentTab: Tab = .library
+    var showSearch = false
     /// Suchbegriff aus Siri/Kurzbefehlen (wird von der Suche übernommen)
     var pendingQuery: String?
     /// Aus Spotlight/Link: diese Sammlung öffnen (CollectionsView übernimmt sie in den Navigationspfad)
@@ -195,10 +185,14 @@ final class AppModel {
         withAnimation(.snappy) { toastText = t }
         Task { try? await Task.sleep(for: .seconds(1.8)); withAnimation(.snappy) { if toastText == t { toastText = nil } } }
     }
-    /// Untere Leiste in der Mediathek aufgeklappt (Mediathek/Sammlungen wie bei Apple)
-    var tabsExpanded = false
-    /// The "All" grid rests at its newest end: Apple shows the full tab bar and "N Items" only there.
-    var libraryAtBottom = true
+    func goToNewest() {
+        scrollTarget = nil
+        scale = .all
+        NotificationCenter.default.post(name: .scrollToNewest, object: nil)
+    }
+
+    /// The grid keeps the full tabs through small drags near the newest end.
+    var libraryShowsTabs = true
     /// Collections is being reordered in place: Photos hides the bottom tab bar meanwhile (RootView honours this).
     var hideTabBar = false
 

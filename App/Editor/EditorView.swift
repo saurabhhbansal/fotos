@@ -11,6 +11,7 @@ struct EditorView: View {
     @State private var current: DialItem? = .adjust(.exposure)
     @State private var scrubbing = false
     @State private var confirmDiscard = false
+    @State private var saveError: String?
     @State private var geo: Geo = .straighten
     @State private var showOriginal = false
     @State private var aspect: AspectChoice = .free
@@ -40,6 +41,9 @@ struct EditorView: View {
     var body: some View {
         VStack(spacing: 0) {
             topBar
+            if session.savesCopy {
+                Text("Edits will be saved as a new photo.").font(.footnote).foregroundStyle(.secondary)
+            }
             ZStack {
                 if mode == .cleanup, let img = session.cleanupPreview ?? session.fullOriginal {
                     CleanupCanvas(image: img, strokes: session.state.cleanup, brush: brush) { st in
@@ -47,7 +51,7 @@ struct EditorView: View {
                     }
                     .padding(.horizontal, 12)
                     if session.cleaning {
-                        VStack(spacing: 10) { ProgressView().tint(.white); Text(String(localized: "Wird bereinigt …")).font(.headline) }
+                        VStack(spacing: 10) { LoadingIndicator().tint(.white); Text(String(localized: "Wird bereinigt …")).font(.headline) }
                             .padding(22).glassEffect(.regular, in: .rect(cornerRadius: 20))
                     }
                 } else if mode == .crop, let img = session.fullPreview {
@@ -57,6 +61,8 @@ struct EditorView: View {
                     .padding(28)
                 } else if let img = showOriginal ? session.fullOriginal : session.preview {
                     Image(uiImage: img).resizable().scaledToFit()
+                        .accessibilityLabel("Photo")
+                        .accessibilityIdentifier("editor.ready")
                         .overlay {
                             // Fokus per Tippen (nur ohne Drehen/Spiegeln, damit der Punkt eindeutig im Original liegt)
                             if depthMode, portraitActive, session.state.angle % 360 == 0, !session.state.mirrored {
@@ -74,23 +80,30 @@ struct EditorView: View {
                         .padding(.horizontal, 12)
                         .onLongPressGesture(minimumDuration: 0.15, perform: {}, onPressingChanged: { showOriginal = $0 })
                 } else if session.loading {
-                    ProgressView().tint(.white)
+                    LoadingIndicator().tint(.white)
                 } else if let e = session.error {
                     ContentUnavailableView(e, systemImage: "exclamationmark.triangle")
                 }
                 if session.saving {
-                    VStack(spacing: 10) { ProgressView().tint(.white); Text(String(localized: "Wird gesichert …")).font(.headline) }
+                    VStack(spacing: 10) { LoadingIndicator().tint(.white); Text(String(localized: "Wird gesichert …")).font(.headline) }
                         .padding(24).glassEffect(.regular, in: .rect(cornerRadius: 22))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            controls
-            modeBar.opacity(scrubbing ? 0 : 1)
+            controls.disabled(session.preview == nil)
+            modeBar.opacity(scrubbing ? 0 : 1).disabled(session.preview == nil)
         }
+        .disabled(session.saving)
+        .alert("Couldn’t Save Changes", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(saveError ?? "") }
         .animation(.easeInOut(duration: 0.2), value: scrubbing)
         .background(Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255).ignoresSafeArea())   // Photos' editor: #1C1C1E
         .preferredColorScheme(.dark)
-        .task { await session.load(); committed = session.state }
+        .task { if session.loading { await session.load() } }
+        .onChange(of: session.loading) { _, loading in
+            if !loading { committed = session.initial }
+        }
         // Bereinigen: bei jedem neuen/entfernten Strich (auch Widerrufen) neu rechnen lassen
         .task(id: session.state.cleanup) { if !session.loading { await session.applyCleanup() } }
         .task(id: session.state) {
@@ -110,7 +123,10 @@ struct EditorView: View {
         }
         .confirmationDialog(String(localized: "Original wiederherstellen?"), isPresented: $confirmRestore, titleVisibility: .visible) {
             Button(String(localized: "Original wiederherstellen"), role: .destructive) {
-                Task { if let a = try? await session.restore() { onDone(a) }; dismiss() }
+                Task {
+                    do { onDone(try await session.restore()); dismiss() }
+                    catch { saveError = error.localizedDescription }
+                }
             }
         } message: { Text(String(localized: "Alle Änderungen an diesem Foto werden entfernt.")) }
     }
@@ -118,7 +134,7 @@ struct EditorView: View {
     // MARK: Kopf
 
     private var topBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
             circle("xmark") { if session.changed { confirmDiscard = true } else { dismiss() } }
                 .confirmationDialog(String(localized: "Möchtest du deine Änderungen wirklich verwerfen?"), isPresented: $confirmDiscard, titleVisibility: .visible) {
                     Button(String(localized: "Änderungen verwerfen"), role: .destructive) { dismiss() }
@@ -129,7 +145,7 @@ struct EditorView: View {
                     capsuleItem("rotate.left") { rotate() }
                 }
                 .glassEffect(.regular.interactive(), in: .capsule)
-                Spacer()
+                Spacer(minLength: 0)
                 HStack(spacing: 0) {
                     Menu {
                         Picker(String(localized: "Format"), selection: $aspect) { ForEach(AspectChoice.allCases) { Text($0.title).tag($0) } }
@@ -150,10 +166,10 @@ struct EditorView: View {
                         Text(portraitActive ? "ƒ " + Self.fText(session.state.aperture ?? 4.5) : "ƒ")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(portraitActive ? Color.black : .white)
-                            .padding(.horizontal, 12).frame(height: 46)
-                            .background { if portraitActive { Capsule().fill(Color.yellow) } }
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                            .padding(.horizontal, 10).frame(minHeight: 46)
                     }
-                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .glassEffect(.regular.tint(portraitActive ? .yellow : nil).interactive(), in: .capsule)
                     .accessibilityLabel(String(localized: "Porträt-Blende"))
                 }
                 HStack(spacing: 0) {
@@ -161,22 +177,24 @@ struct EditorView: View {
                     capsuleItem("arrow.uturn.forward", disabled: redo.isEmpty) { redoStep() }
                 }
                 .glassEffect(.regular.interactive(), in: .capsule)
-                Spacer()
-                Menu { moreMenu } label: { capsuleLabel("ellipsis").frame(width: 46) }
-                    .glassEffect(.regular.interactive(), in: .circle)
+                Spacer(minLength: 0)
+                Menu { moreMenu } label: { Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold)).frame(width: 34, height: 34) }
+                    .buttonStyle(.glass).buttonBorderShape(.circle)
+                    .disabled(session.preview == nil)
             }
             Button {
                 Task {
-                    if let a = try? await session.save() { onDone(a) }
-                    dismiss()
+                    do { onDone(try await session.save()); dismiss() }
+                    catch { saveError = error.localizedDescription }
                 }
             } label: {
                 Image(systemName: "checkmark").font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(session.changed ? Color.black : .white.opacity(0.4)).frame(width: 46, height: 46).contentShape(.rect)
-                    .background { if session.changed { Circle().fill(Color.yellow) } }
+                    .foregroundStyle(session.changed ? Color.black : .white).frame(width: 34, height: 34)
             }
-            .glassEffect(.regular.interactive(), in: .circle)
-            .disabled(!session.changed || session.saving)
+            .buttonStyle(.glassProminent).buttonBorderShape(.circle)
+            .tint(session.changed ? .yellow : .gray)
+            .accessibilityIdentifier("editor.done")
+            .disabled(!session.changed || session.preview == nil)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 8)
@@ -212,8 +230,11 @@ struct EditorView: View {
         Divider()
         Button(String(localized: "Als Duplikat sichern"), systemImage: "plus.square.on.square") {
             Task {
-                if (try? await session.saveAsDuplicate()) != nil { app.toast(String(localized: "Als Duplikat gesichert")) }
-                dismiss()
+                do {
+                    _ = try await session.saveAsDuplicate()
+                    app.toast(String(localized: "Als Duplikat gesichert"))
+                    dismiss()
+                } catch { saveError = error.localizedDescription }
             }
         }
         .disabled(!session.changed)
@@ -246,15 +267,15 @@ struct EditorView: View {
 
     private func circle(_ icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon).font(.system(size: 18, weight: .semibold)).frame(width: 46, height: 46).contentShape(.rect)
+            Image(systemName: icon).font(.system(size: 18, weight: .semibold)).frame(width: 34, height: 34)
         }
-        .glassEffect(.regular.interactive(), in: .circle)
+        .buttonStyle(.glass).buttonBorderShape(.circle)
     }
     private func capsuleItem(_ icon: String, disabled: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) { capsuleLabel(icon) }.disabled(disabled).opacity(disabled ? 0.4 : 1)
     }
     private func capsuleLabel(_ icon: String) -> some View {
-        Image(systemName: icon).font(.system(size: 18, weight: .semibold)).frame(width: 50, height: 46)
+        Image(systemName: icon).font(.system(size: 18, weight: .semibold)).frame(minWidth: 44, idealWidth: 50, maxWidth: 50, minHeight: 46).contentShape(.rect)
     }
 
     // MARK: Werkzeuge
@@ -364,7 +385,7 @@ struct EditorView: View {
                             Text(f.title).font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(session.state.filter == f ? .yellow : .secondary).lineLimit(1)
                         }
-                        .frame(width: 80)
+                        .frame(minWidth: 80)
                     }
                     .buttonStyle(.plain)
                 }
@@ -420,7 +441,7 @@ struct EditorView: View {
                 })
             }
             .frame(height: 60).padding(.horizontal, 20)
-            if session.liveFrames.isEmpty { ProgressView().tint(.white) }
+            if session.liveFrames.isEmpty { LoadingIndicator().tint(.white) }
             Button(String(localized: "Original-Schlüsselbild")) { Task { await session.useKeyFrame(nil) } }
                 .font(.system(size: 13, weight: .semibold)).foregroundStyle(.yellow)
                 .disabled(session.state.keyFrame == nil)
@@ -444,7 +465,7 @@ struct EditorView: View {
                                 Text(st.title).font(.system(size: 10, weight: .medium)).lineLimit(1)
                                     .foregroundStyle(session.state.style == st ? .yellow : .secondary)
                             }
-                            .frame(width: 70)
+                            .frame(minWidth: 70)
                         }
                         .buttonStyle(.plain)
                     }
@@ -504,10 +525,10 @@ struct EditorView: View {
                 } label: {
                     Text(String(localized: "PORTRÄT")).font(.system(size: 13, weight: .bold))
                         .foregroundStyle(portraitActive ? Color.black : .white)
-                        .padding(.horizontal, 14).frame(height: 30)
-                        .background(Capsule().fill(portraitActive ? Color.yellow : Color(white: 0.2)))
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .padding(.horizontal, 14).frame(minHeight: 30)
                 }
-                .buttonStyle(.plain)
+                .glassEffect(.regular.tint(portraitActive ? .yellow : nil).interactive(), in: .capsule)
                 .accessibilityLabel(String(localized: "Porträtsteuerungen"))
                 // Unterbereiche: Licht | Blende (Licht nur mit Personen-Maske, wie Fotos)
                 if session.hasMatte {
@@ -550,9 +571,8 @@ struct EditorView: View {
                         Image(systemName: l.symbol).font(.system(size: 18))
                             .foregroundStyle(light == l && portraitActive ? Color.black : .white)
                             .frame(width: 48, height: 48)
-                            .background(Circle().fill(light == l && portraitActive ? Color.yellow : Color(white: 0.18)))
                     }
-                    .buttonStyle(.plain)
+                    .glassEffect(.regular.tint(light == l && portraitActive ? .yellow : nil).interactive(), in: .circle)
                     .accessibilityLabel(l.title)
                 }
             }
@@ -597,10 +617,10 @@ struct EditorView: View {
                     }
                 } label: {
                     Text("AUTO").font(.system(size: 12, weight: .bold)).foregroundStyle(.yellow)
-                        .padding(.horizontal, 10).frame(height: 24)
-                        .overlay(Capsule().stroke(Color.yellow, lineWidth: 1.2))
+                        .lineLimit(1)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.small)
+                .fixedSize()
             }
             if let n = straightenNote { Text(n).font(.system(size: 12)).foregroundStyle(.secondary) }
             HStack(spacing: 18) {
@@ -610,10 +630,9 @@ struct EditorView: View {
                             .font(.system(size: 19))
                             .foregroundStyle(geo == g ? .yellow : .white)
                             .frame(width: 52, height: 52)
-                            .background(Circle().fill(Color(white: 0.15)))
-                            .overlay { if geoValue(g) != 0 { Circle().stroke(Color.white, lineWidth: 2) } }
                     }
-                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .overlay { if geoValue(g) != 0 { Circle().stroke(Color.white, lineWidth: 2).allowsHitTesting(false) } }
                 }
             }
             TickScrubber(value: Binding(get: { geoValue(geo) }, set: { setGeo(geo, $0) })).frame(height: 44)
@@ -642,6 +661,19 @@ struct EditorView: View {
 
     /// Schmale Kapsel in der Mitte, gewählter Modus mit gelbem Punkt darüber (wie iOS 26).
     private var modeBar: some View {
+        ViewThatFits(in: .horizontal) {
+            modeButtons(inset: 10)
+            modeButtons(inset: 4)
+            ScrollView(.horizontal) { modeButtons(inset: 4) }
+                .scrollIndicators(.hidden)
+                .fixedSize(horizontal: false, vertical: true)
+                .clipShape(.capsule)
+        }
+        .glassEffect(.regular, in: .capsule)
+        .padding(.horizontal, 8).padding(.bottom, 6)
+    }
+
+    private func modeButtons(inset: CGFloat) -> some View {
         HStack(spacing: 6) {
             // Clean Up needed the server's own model (LaMa); everything else runs on the iPhone
             ForEach(Mode.allCases.filter { ($0 != .live || asset.isLivePhoto) && $0 != .cleanup }, id: \.self) { m in
@@ -652,17 +684,16 @@ struct EditorView: View {
                         Image(systemName: m == .live ? "livephoto" : m == .cleanup ? "eraser" : m == .adjust ? "dial.medium.fill" : m == .filter ? "camera.filters"
                               : m == .styles ? "square.grid.2x2.fill" : "crop.rotate")
                             .font(.system(size: 20))
-                        Text(L(m.rawValue)).font(.system(size: 12, weight: .medium))
+                        Text(L(m.rawValue)).font(.caption.weight(.medium)).lineLimit(1)
                     }
                     .foregroundStyle(mode == m ? Color.white : .secondary)
-                    .padding(.horizontal, 10).frame(height: 62)
+                    .padding(.horizontal, inset).frame(minWidth: 44, minHeight: 62)
+                    .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 12)
-        .glassEffect(.regular, in: .capsule)
-        .padding(.bottom, 6)
     }
 
     private func valueText(_ v: Double) -> String { v == 0 ? "" : String(Int((v * 100).rounded())) }

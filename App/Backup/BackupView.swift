@@ -20,7 +20,7 @@ struct BackupView: View {
                     }
                     .padding(.vertical, 4)
                     if engine.running, engine.total > 0 {
-                        ProgressView(value: Double(engine.finished), total: Double(engine.total))
+                        LoadingIndicator(value: Double(engine.finished), total: Double(engine.total))
                         if !engine.current.isEmpty { Text(engine.current).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
                     }
                     if engine.paused, let until = engine.pausedUntil {
@@ -92,7 +92,9 @@ struct BackupView: View {
     }
     private var subtitle: String {
         var parts: [String] = []
-        if engine.uploaded > 0 { parts.append(String(localized: "\(engine.uploaded) hochgeladen")) }
+        // originals Drime did not have vs. only a Live Photo's motion / an edit of a photo already there
+        if engine.uploadedOriginals > 0 { parts.append(String(localized: "\(engine.uploadedOriginals) new originals")) }
+        if engine.uploadedCompanions > 0 { parts.append(String(localized: "\(engine.uploadedCompanions) Live Photo videos or edits")) }
         if engine.duplicates > 0 { parts.append(String(localized: "\(engine.duplicates) schon da")) }
         if engine.failed > 0 { parts.append(String(localized: "\(engine.failed) fehlgeschlagen")) }
         if parts.isEmpty, let l = engine.lastRun { parts.append(String(localized: "Zuletzt \(l.formatted(.relative(presentation: .named).locale(.autoupdatingCurrent)))")) }
@@ -118,13 +120,13 @@ private struct OfflineSection: View {
                 Text("2 GB").tag(2); Text("10 GB").tag(10); Text("30 GB").tag(30); Text(String(localized: "Alle")).tag(0)
             }
             if sync.running {
-                HStack { ProgressView(); Text(String(localized: "\(sync.note) werden geladen …")).foregroundStyle(.secondary) }
+                LoadingIndicator(label: String(localized: "\(sync.note) werden geladen …"))
             } else if !sync.note.isEmpty {
                 Text(sync.note).foregroundStyle(.orange)
             }
             Button(String(localized: "Offline-Speicher leeren"), role: .destructive) { confirmClear = true }
         } header: { Text(String(localized: "Ohne Internet")) } footer: {
-            Text(String(localized: "Ohne Verbindung zum Server siehst du alle Fotos als Vorschau; Videos und Originale brauchen den Server. Kleine Vorschauen sind für das Raster, große für die Einzelansicht. Geladen wird nur im WLAN, und das iPhone behält mindestens 10 GB frei."))
+            Text(String(localized: "Counted among the items that are not in this iPhone’s Photos library – removed by Free Up Space or only in Drime. Photos on the iPhone need no stored preview. Small previews are for the grid, large ones for the single view; each item counts once per size. Loaded on Wi-Fi only, and the iPhone keeps at least 10 GB free."))
         }
         .confirmationDialog(String(localized: "Gespeicherte Vorschauen löschen?"), isPresented: $confirmClear, titleVisibility: .visible) {
             Button(String(localized: "Löschen"), role: .destructive) { sync.stop(); OfflineStore.shared.clear(); sync.refreshStats() }
@@ -154,13 +156,43 @@ private struct AnalysisSection: View {
             if indexer.enabled {
                 LabeledContent(String(localized: "Analysed")) {
                     HStack(spacing: 6) {
-                        if indexer.running { ProgressView().controlSize(.mini) }
+                        if indexer.running {
+                            LoadingIndicator(value: Double(indexer.analyzed), total: Double(indexer.total), diameter: 22)
+                        }
                         Text(String(localized: "\(indexer.analyzed.formatted()) of \(indexer.total.formatted())")).monospacedDigit()
                     }
                 }
+                // what the total is made of: the whole library = this iPhone + what only Drime has
+                LabeledContent(String(localized: "On This iPhone")) {
+                    Text(String(localized: "\(indexer.localAnalyzed.formatted()) of \(indexer.localTotal.formatted())")).monospacedDigit()
+                }
+                // People at a glance (to tell whether faces are found and recognised on this iPhone)
+                LabeledContent(String(localized: "Faces")) {
+                    let visible = LocalServer.shared.visibleIDs
+                    let faces = FaceStore.shared.allFaces().filter { visible.contains($0.asset) }
+                    Text(String(localized: "\(faces.count.formatted()) found · \(faces.filter { $0.face.usable }.count.formatted()) recognisable · \(indexer.peopleShown.formatted()) people"))
+                        .monospacedDigit()
+                }
+                // faces found before that are being recognised again (faces-only pass, also on battery)
+                if let p = indexer.faceProgress {
+                    LabeledContent(String(localized: "Recognising Faces")) {
+                        HStack(spacing: 6) {
+                            LoadingIndicator(value: Double(p.done), total: Double(p.total), diameter: 22)
+                            Text(String(localized: "\(p.done.formatted()) of \(p.total.formatted())")).monospacedDigit()
+                        }
+                    }
+                } else if indexer.facesDue > 0 {
+                    LabeledContent(String(localized: "Faces Waiting")) {
+                        Text(String(localized: "\(indexer.facesDue.formatted()) photos")).monospacedDigit()
+                    }
+                }
+                LabeledContent(String(localized: "Only in Drime")) {
+                    Text(String(localized: "\((indexer.analyzed - indexer.localAnalyzed).formatted()) of \((indexer.total - indexer.localTotal).formatted())"))
+                        .monospacedDigit()
+                }
             }
         } header: { Text(String(localized: "On-Device Search")) } footer: {
-            Text(String(localized: "Search finds what is in your photos – things, places, text, receipts, documents, pets – using the iPhone’s Neural Engine. Nothing leaves the iPhone except a copy of the results in your Drime, so your other devices skip the work. The full library is analysed while the iPhone is charging; on battery only recent photos are."))
+            Text(String(localized: "Search finds what is in your photos – things, places, text, receipts, documents, pets – using the iPhone’s Neural Engine. Nothing leaves the iPhone except a copy of the results in your Drime, so your other devices skip the work. The full library is analysed while the iPhone is charging; on battery only recent photos are. Faces found before are recognised again while the app is open, up to 600 photos at a time."))
         }
         .task { while !Task.isCancelled { indexer.refreshCounts(); try? await Task.sleep(for: .seconds(3)) } }
     }

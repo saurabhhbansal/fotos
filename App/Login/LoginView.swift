@@ -27,7 +27,7 @@ struct DrimeConnectForm: View {
             .glassEffect(.regular, in: .capsule)
             if let error { Text(error).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center) }
             Button { Task { await connect() } } label: {
-                Group { if busy { ProgressView() } else { Text(String(localized: "Connect Drime")).font(.headline) } }
+                Group { if busy { LoadingIndicator().tint(.white) } else { Text(String(localized: "Connect Drime")).font(.headline) } }
                     .frame(maxWidth: .infinity, minHeight: 50)
             }
             .buttonStyle(.glassProminent)

@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import Photos
 import AVFoundation
 import ImageIO
@@ -13,17 +14,53 @@ final class MediaSource: @unchecked Sendable {
     private let lock = NSLock()
     private var items: [String: CatalogItem] = [:]
     private let manager = PHCachingImageManager()
-    /// Downloaded Drime originals (zooming, editing, sharing freed items) – oldest removed beyond 2 GB.
+    /// Downloaded Drime originals (sharing, editing, exporting, copying items not on this iPhone – viewing uses
+    /// previews). A small, short-lived cache: at most `originalsLimit`, nothing older than `originalsMaxAge`.
     let originals: URL = {
         let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("drime-originals")
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
     }()
+    static let originalsLimit = 500 << 20
+    static let originalsMaxAge: TimeInterval = 24 * 3600
 
-    init() {}
+    init() {
+        // on launch and whenever the app goes to the background: drop old originals and leftover share files
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5) { [weak self] in self?.cleanUp(launch: true) }
+        NotificationCenter.default.addObserver(forName: Notification.Name("UIApplicationDidEnterBackgroundNotification"),
+                                               object: nil, queue: nil) { [weak self] _ in
+            DispatchQueue.global(qos: .utility).async { self?.cleanUp(launch: false) }
+        }
+    }
 
-    func update(_ items: [String: CatalogItem]) { lock.withLock { self.items = items } }
+    /// Temporary files of originals: the Drime originals cache, the files prepared for sharing (left by an earlier
+    /// run: older than 10 min on launch, else an hour – an open share sheet keeps its files) and, on launch,
+    /// copies of iPhone originals an earlier run wrote for the editor or an export.
+    func cleanUp(launch: Bool) {
+        trimOriginals()
+        ShareService.removeStaleFiles(olderThan: launch ? 600 : 3600)
+        guard launch else { return }
+        let fm = FileManager.default, now = Date()
+        for f in (try? fm.contentsOfDirectory(at: fm.temporaryDirectory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        where f.lastPathComponent.hasPrefix("original-") {
+            let d = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            if now.timeIntervalSince(d) > 600 { try? fm.removeItem(at: f) }
+        }
+    }
+
+    /// IDs of items in iCloud Shared Albums (looked up like library items, but read-only and not in the library)
+    private var sharedIDs = Set<String>()
+    /// their PhotoKit objects by localIdentifier (a fetch by identifier only searches the library)
+    private var sharedAssets = SharedAssets()
+
+    func update(_ items: [String: CatalogItem], shared: [String: CatalogItem] = [:], sharedAssets: SharedAssets = SharedAssets()) {
+        let all = shared.isEmpty ? items : items.merging(shared) { library, _ in library }
+        let ids = Set(shared.keys.filter { items[$0] == nil })
+        lock.withLock { self.items = all; self.sharedIDs = ids; self.sharedAssets = sharedAssets }
+    }
     func item(_ id: String) -> CatalogItem? { lock.withLock { items[id] } }
+    /// In an iCloud Shared Album: view-only, may need the network (Apple keeps only small copies on the iPhone).
+    func isShared(_ id: String) -> Bool { lock.withLock { sharedIDs.contains(id) } }
 
     /// Size in pixels the screens ask for (thumbnail = grid tile, preview = full screen).
     static func pixels(_ size: ImmichClient.Size) -> CGFloat {
@@ -39,15 +76,28 @@ final class MediaSource: @unchecked Sendable {
     func phAsset(_ id: String) -> PHAsset? {
         guard let item = item(id) else { return nil }
         if case .local(let lid) = item.source {
+            if let a = lock.withLock({ sharedAssets.map[lid] }) { return a }
             return PHAsset.fetchAssets(withLocalIdentifiers: [lid], options: PhotoIndex.fetchOptions(hidden: true)).firstObject
         }
         return nil
     }
 
-    /// The compressed copy of a freed item in the Photos library (its small and large preview).
+    /// The compressed copy of a freed item in the Photos library (its small and large preview, offline video).
     func standInAsset(_ id: String) -> PHAsset? {
         guard let lid = item(id)?.standIn else { return nil }
         return PHAsset.fetchAssets(withLocalIdentifiers: [lid], options: PhotoIndex.fetchOptions(hidden: true)).firstObject
+    }
+
+    private func localVideo(_ a: PHAsset) async -> AVURLAsset? {
+        let o = PHVideoRequestOptions()
+        o.version = .current
+        o.deliveryMode = .highQualityFormat
+        o.isNetworkAccessAllowed = false
+        final class Box: @unchecked Sendable { let av: AVURLAsset?; init(_ av: AVAsset?) { self.av = av as? AVURLAsset } }
+        let box: Box = await withCheckedContinuation { c in
+            PHImageManager.default().requestAVAsset(forVideo: a, options: o) { av, _, _ in c.resume(returning: Box(av)) }
+        }
+        return box.av
     }
 
     private func request(_ a: PHAsset, edge: CGFloat, network: Bool) async -> UIImage? {
@@ -74,10 +124,19 @@ final class MediaSource: @unchecked Sendable {
 
     /// Keeps the next screens of grid tiles ready (Apple's own prefetch for PhotoKit).
     func startCaching(_ ids: [String]) {
-        let lids = lock.withLock { ids.compactMap { id -> String? in if case .local(let l) = items[id]?.source { return l }; return nil } }
-        guard !lids.isEmpty else { return }
-        var assets: [PHAsset] = []
-        PHAsset.fetchAssets(withLocalIdentifiers: lids, options: nil).enumerateObjects { a, _, _ in assets.append(a) }
+        let (lids, shared) = lock.withLock { () -> ([String], [PHAsset]) in
+            var lids: [String] = [], shared: [PHAsset] = []
+            for id in ids {
+                guard case .local(let l) = items[id]?.source else { continue }
+                if let a = sharedAssets.map[l] { shared.append(a) } else { lids.append(l) }
+            }
+            return (lids, shared)
+        }
+        guard !lids.isEmpty || !shared.isEmpty else { return }
+        var assets: [PHAsset] = shared
+        if !lids.isEmpty {
+            PHAsset.fetchAssets(withLocalIdentifiers: lids, options: nil).enumerateObjects { a, _, _ in assets.append(a) }
+        }
         let o = PHImageRequestOptions(); o.deliveryMode = .highQualityFormat; o.resizeMode = .fast
         manager.startCachingImages(for: assets, targetSize: CGSize(width: 400, height: 400), contentMode: .aspectFill, options: o)
     }
@@ -92,12 +151,14 @@ final class MediaSource: @unchecked Sendable {
         switch it.source {
         case .local:
             guard let a = phAsset(id) else { return nil }
-            return await request(a, edge: edge, network: size != .thumbnail)
+            // shared-album items: iOS keeps small copies only, the rest comes from iCloud
+            return await request(a, edge: edge, network: size != .thumbnail || isShared(id))
         case .freed, .cloud:
             // freed: the compressed copy in Photos is the preview – no second copy in the app
             if let a = standInAsset(id), let img = await request(a, edge: edge, network: false) { return img }
             let kind: OfflineStore.Kind = size == .thumbnail ? .thumbnail : .preview
-            if let d = OfflineStore.shared.data(kind, id), let img = UIImage(data: d) { return await img.byPreparingForDisplay() ?? img }
+            // ImageIO, decoded now at the size asked for (never a full-size decode for a screen-size image)
+            if let d = OfflineStore.shared.data(kind, id), let img = Self.downscale(d, edge: edge) { return img }
             if size == .thumbnail, let d = OfflineStore.shared.data(.preview, id), let img = Self.downscale(d, edge: edge) {
                 return img
             }
@@ -149,6 +210,11 @@ final class MediaSource: @unchecked Sendable {
     /// File with the original (or, `edited`, the current rendition) – for local items written from PhotoKit,
     /// for Drime items downloaded once and cached.
     func originalFile(_ id: String, edited: Bool = true) async throws -> URL {
+        try await namedOriginal(id, edited: edited).url
+    }
+
+    /// Sharing needs the name and file from the same resource, without a separate EXIF lookup.
+    func namedOriginal(_ id: String, edited: Bool, progress: (@Sendable (Double) -> Void)? = nil) async throws -> (url: URL, name: String, temporary: Bool) {
         guard let it = item(id) else { throw DrimeError.invalidResponse }
         switch it.source {
         case .local:
@@ -161,20 +227,65 @@ final class MediaSource: @unchecked Sendable {
             guard let r = want.lazy.compactMap({ t in res.first { $0.type == t } }).first else { throw DrimeError.invalidResponse }
             let ext = (r.originalFilename as NSString).pathExtension
             let f = FileManager.default.temporaryDirectory.appendingPathComponent("original-\(UUID().uuidString).\(ext.isEmpty ? "bin" : ext)")
-            try await Self.write(r, to: f, network: true)
-            return f
-        case .freed, .cloud:
-            guard let hash = it.entryHash else { throw DrimeError.invalidResponse }
-            let ext = ((it.filename ?? "") as NSString).pathExtension
-            let f = originals.appendingPathComponent("\(hash).\(ext.isEmpty ? "bin" : ext)")
-            if FileManager.default.fileExists(atPath: f.path) {
-                try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: f.path)
-                return f
+            try await Self.write(r, to: f, network: true, progress: progress)
+            let name = res.first { $0.type == (video ? .video : .photo) }?.originalFilename ?? r.originalFilename
+            return (f, name, true)
+        case .freed(let localID):
+            // The catalog's hash points to the current rendition, but its name and size describe the original.
+            let (record, rendition) = await MainActor.run {
+                let record = Ledger.shared.record(local: localID)
+                return (record, record?.editedEntryID.flatMap { Ledger.shared.cloud[$0] })
             }
-            try await DrimeAPI.shared.download(hash, to: f)
-            trimOriginals()
-            return f
+            guard let record, record.assetID == id else { throw DrimeError.invalidResponse }
+            if edited, let hash = record.editedEntryHash {
+                let file = try await cachedOriginal(hash, name: record.name, size: rendition?.size, progress: progress)
+                // Keep the capture name, with the actual format of the edited resource (e.g. HEIC → JPEG).
+                var ext = ((rendition?.name ?? "") as NSString).pathExtension
+                if ext.isEmpty, it.asset.isImage, let src = CGImageSourceCreateWithURL(file as CFURL, nil),
+                   let type = CGImageSourceGetType(src) {
+                    ext = UTType(type as String)?.preferredFilenameExtension ?? ""
+                }
+                let stem = (record.name as NSString).deletingPathExtension
+                return (file, ext.isEmpty ? record.name : "\(stem).\(ext)", false)
+            }
+            return (try await cachedOriginal(record.entryHash, name: record.name, size: record.size, progress: progress), record.name, false)
+        case .cloud:
+            guard let hash = it.entryHash else { throw DrimeError.invalidResponse }
+            #if DEBUG && targetEnvironment(simulator)
+            // Hold only the generated sample long enough to inspect and cancel its progress dialog.
+            if let progress, id == PhotoIndex.cloudID(-1), ProcessInfo.processInfo.environment["HR_SLOW_SHARE"] == "1" {
+                progress(0.45)
+                try await Task.sleep(for: .seconds(30))
+            }
+            #endif
+            let name = it.filename ?? ""
+            return (try await cachedOriginal(hash, name: name, size: it.size, progress: progress), name, false)
         }
+    }
+
+    /// A Drime entry hash identifies the file. Keep the existing cache paths used by video playback.
+    private func cachedOriginal(_ hash: String, name: String, size: Int64?, progress: (@Sendable (Double) -> Void)?) async throws -> URL {
+        guard !hash.isEmpty, !hash.contains("/") else { throw DrimeError.invalidResponse }
+        let fm = FileManager.default
+        let ext = (name as NSString).pathExtension
+        let file = originals.appendingPathComponent("\(hash).\(ext.isEmpty ? "bin" : ext)")
+        func complete(_ url: URL) -> Bool {
+            guard let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, bytes > 0 else { return false }
+            return (size ?? 0) <= 0 || size == Int64(bytes)
+        }
+        if complete(file) {
+            try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+            return file
+        }
+        // Publish only a complete file. Concurrent preview, share and edit requests can use the same entry.
+        let tmp = fm.temporaryDirectory.appendingPathComponent("original-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tmp) }
+        try await DrimeAPI.shared.download(hash, to: tmp, progress: progress)
+        guard complete(tmp) else { throw DrimeError.integrity }
+        try fm.createDirectory(at: originals, withIntermediateDirectories: true)
+        if rename(tmp.path, file.path) != 0 { throw CocoaError(.fileWriteUnknown) }
+        trimOriginals()
+        return file
     }
 
     func originalData(_ id: String, edited: Bool = true) async throws -> Data {
@@ -187,28 +298,35 @@ final class MediaSource: @unchecked Sendable {
             }
             if let d { return d }
         }
-        let f = try await originalFile(id, edited: edited)
-        defer { if case .local = it.source { try? FileManager.default.removeItem(at: f) } }
+        let (f, _, temporary) = try await namedOriginal(id, edited: edited)
+        defer { if temporary { try? FileManager.default.removeItem(at: f) } }
         return try Data(contentsOf: f, options: .mappedIfSafe)
     }
 
-    private func trimOriginals() {
+    /// Removes originals not used for a day, then the least recently used beyond the size limit.
+    func trimOriginals() {
         let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
         guard let files = try? FileManager.default.contentsOfDirectory(at: originals, includingPropertiesForKeys: keys) else { return }
-        var list = files.map { u -> (URL, Date, Int) in
+        let now = Date()
+        var list = files.compactMap { u -> (URL, Date, Int)? in
             let v = try? u.resourceValues(forKeys: Set(keys))
-            return (u, v?.contentModificationDate ?? .distantPast, v?.fileSize ?? 0)
+            let date = v?.contentModificationDate ?? .distantPast
+            if now.timeIntervalSince(date) > Self.originalsMaxAge { try? FileManager.default.removeItem(at: u); return nil }
+            return (u, date, v?.fileSize ?? 0)
         }.sorted { $0.1 < $1.1 }
         var total = list.reduce(0) { $0 + $1.2 }
-        while total > 2 << 30, !list.isEmpty {
+        while total > Self.originalsLimit, let first = list.first {
+            // files of the last minutes may be in use (just downloaded for a share, an edit or an export)
+            if now.timeIntervalSince(first.1) < 600 { break }
             let (u, _, s) = list.removeFirst()
             try? FileManager.default.removeItem(at: u); total -= s
         }
     }
 
-    static func write(_ r: PHAssetResource, to url: URL, network: Bool) async throws {
+    static func write(_ r: PHAssetResource, to url: URL, network: Bool, progress: (@Sendable (Double) -> Void)? = nil) async throws {
         let o = PHAssetResourceRequestOptions()
         o.isNetworkAccessAllowed = network
+        o.progressHandler = progress
         try? FileManager.default.removeItem(at: url)
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
             PHAssetResourceManager.default().writeData(for: r, toFile: url, options: o) { err in
@@ -239,32 +357,27 @@ final class MediaSource: @unchecked Sendable {
             let ext = ((it.filename ?? "") as NSString).pathExtension
             let cached = originals.appendingPathComponent("\(hash).\(ext.isEmpty ? "mov" : ext)")
             if FileManager.default.fileExists(atPath: cached.path) { return AVURLAsset(url: cached) }
-            // offline: the compressed copy of a freed video plays from Photos
-            if !Self.online, let a = standInAsset(id), let av = await localVideo(a) { return av }
-            if let av = stream(hash) { return av }
-            if let a = standInAsset(id) { return await localVideo(a) }
-            return nil
+            // the original streams from Drime when there is a connection; offline the small copy kept by Free Up plays
+            let small = VideoCopies.url(id)
+            let offline = await MainActor.run { Connectivity.shared.serverOffline }
+            if offline, let a = standInAsset(id), let av = await localVideo(a) { return av }
+            if offline, FileManager.default.fileExists(atPath: small.path) { return AVURLAsset(url: small) }
+            return stream(hash, filename: it.filename) ?? (FileManager.default.fileExists(atPath: small.path) ? AVURLAsset(url: small) : nil)
         }
     }
 
-    /// Network reachable (kept by `Connectivity`, readable off the main actor)
-    nonisolated(unsafe) static var online = true
-
-    private func localVideo(_ a: PHAsset) async -> AVURLAsset? {
-        let o = PHVideoRequestOptions()
-        o.version = .current
-        o.deliveryMode = .highQualityFormat
-        o.isNetworkAccessAllowed = false
-        final class Box: @unchecked Sendable { let av: AVURLAsset?; init(_ av: AVAsset?) { self.av = av as? AVURLAsset } }
-        let box: Box = await withCheckedContinuation { c in
-            PHImageManager.default().requestAVAsset(forVideo: a, options: o) { av, _, _ in c.resume(returning: Box(av)) }
+    /// For watching: the small copy Free Up kept on this iPhone plays at once and offline;
+    /// editing, sharing and exporting still use the original (`avAsset`, `originalFile`).
+    func playbackAsset(_ id: String) async -> AVURLAsset? {
+        if let a = standInAsset(id), let av = await localVideo(a) { return av }   // compressed copy in Photos
+        if let it = item(id), !it.isLocal, FileManager.default.fileExists(atPath: VideoCopies.url(id).path) {
+            return AVURLAsset(url: VideoCopies.url(id))
         }
-        return box.av
+        return await avAsset(id)
     }
 
-    func stream(_ hash: String) -> AVURLAsset? {
-        guard let (url, headers) = DrimeAPI.shared.streamURL(hash) else { return nil }
-        return AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+    func stream(_ hash: String, filename: String?) -> AVURLAsset? {
+        DrimeAPI.shared.streamAsset(hash, filename: filename)
     }
 
     /// Video or Live Photo motion ("live-<id>"), ready for AVPlayer.

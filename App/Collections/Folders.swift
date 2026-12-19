@@ -151,7 +151,10 @@ import SwiftUI
     /// bis zum nächsten Start „leer“ (leere Kacheln und Ordner auf dem iPhone, GitHub #60). Höchstens 3 Ordner
     /// gleichzeitig, mit zwei Wiederholungen – jede Kachel lädt dafür den ganzen Ordnerinhalt.
     func assets(_ dir: String) async -> [Asset] {
-        if let c = contents[dir] { return c }
+        if let c = contents[dir] {
+            // The folder can outlive a hide or deletion, even when its path never changes.
+            return c.filter { PhotoIndex.shared.item($0.id)?.asset.isHidden == false }
+        }
         if let t = loading[dir] { return await t.value ?? [] }
         let t = Task { () -> [Asset]? in
             await acquire()
@@ -184,7 +187,7 @@ import SwiftUI
 
     /// Titelbild: neuestes Foto im Ordner selbst, sonst im ersten Unterordner mit Fotos
     func cover(_ dir: String) async -> String? {
-        if let c = covers[dir] { return c }
+        if let c = covers[dir], PhotoIndex.shared.item(c)?.asset.isHidden == false { return c }
         let source = hasPhotos(dir) ? dir : paths.first { $0.hasPrefix(dir + "/") }
         guard let source else { return nil }
         let list = await assets(source)

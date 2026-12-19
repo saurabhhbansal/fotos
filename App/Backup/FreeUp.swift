@@ -1,5 +1,6 @@
 import SwiftUI
 import Photos
+import AVFoundation
 
 /// "Free Up Space" – like iCloud's "Optimize iPhone Storage": the original stays in Drime, the iPhone keeps a
 /// small and a screen-size preview so the library looks exactly the same; zooming, sharing or editing downloads the
@@ -24,6 +25,8 @@ final class FreeUp {
         fetched.enumerateObjects { a, _, _ in
             if days > 0, (a.creationDate ?? Date()) > limit { return }
             if keepFavorites, a.isFavorite { return }
+            // Drime holds another form of it only (edited/converted by Drime's app): the original can't be proven
+            if Ledger.shared.record(local: a.localIdentifier)?.alternateOnly == true { return }
             if !BackupEngine.shared.currentVersionBackedUp(a) { return }
             ok.append(a)
         }
@@ -44,7 +47,7 @@ final class FreeUp {
         await remove(verified, estimate: plan.bytes * Int64(verified.count) / Int64(max(1, plan.assets.count)))
     }
 
-    /// Everything before the deletion: Drime proves it holds the same bytes.
+    /// Everything before the deletion: Drime proves it holds the same bytes, and the previews are stored.
     /// false: not provable now (offline, missing in Drime) → stays on the iPhone.
     func prepare(_ a: PHAsset) async -> Bool {
         guard var r = Ledger.shared.record(local: a.localIdentifier), !r.freed else { return false }
@@ -54,6 +57,9 @@ final class FreeUp {
                 r.verified = true
                 Ledger.shared.save(r)
             }
+            // nothing is removed unless its previews are really stored – a fallback only: once the compressed copy is
+            // in Photos (see `remove`) these app copies are dropped, so nothing is kept twice
+            guard await keepPreviews(a, r) else { return false }
             return true
         } catch {
             return false
@@ -87,6 +93,10 @@ final class FreeUp {
         var bytes: Int64 = 0
         for a in assets {
             guard var r = Ledger.shared.record(local: a.localIdentifier) else { continue }
+            // Once Photos no longer owns this item, its hidden flag must survive in our catalog.
+            if a.isHidden || Ledger.shared.extra(r.assetID).hidden == true {
+                Ledger.shared.updateExtra(r.assetID) { $0.hidden = a.isHidden }
+            }
             r.freed = true
             r.snapshot = snapshots[a.localIdentifier]
             if let made = added[a.localIdentifier] {
@@ -98,9 +108,6 @@ final class FreeUp {
         }
         PhotoIndex.shared.rebuild()
         phase = .done(assets.count, max(bytes, estimate))
-        // a copy Photos did not take: keep previews in the app instead (as before)
-        let missing = assets.filter { added[$0.localIdentifier] == nil }.compactMap { Ledger.shared.record(local: $0.localIdentifier) }
-        if !missing.isEmpty { Task { await StandIn.migrate(limit: missing.count, videos: false) } }
         return assets.count
     }
 
@@ -125,6 +132,19 @@ final class FreeUp {
         return try await Task.detached(priority: .utility) { try BackupEngine.sha256(of: f).0 }.value
     }
 
+    /// Thumbnail and screen-size preview stay on the iPhone (like iCloud's optimized versions).
+    /// true when both are stored – without a thumbnail the item would show as an empty tile once the original is gone.
+    private func keepPreviews(_ a: PHAsset, _ r: BackupRecord) async -> Bool {
+        guard let id = PhotoIndex.shared.id(forLocal: a.localIdentifier), let it = PhotoIndex.shared.item(id) else { return false }
+        ImageCache.shared.setHash(id, it.token, video: a.mediaType == .video)
+        for (kind, size) in [(OfflineStore.Kind.thumbnail, ImmichClient.Size.thumbnail), (.preview, .preview)] where !OfflineStore.shared.has(kind, id) {
+            if let img = await MediaSource.shared.image(id, size), let d = img.jpegData(compressionQuality: kind == .thumbnail ? 0.8 : 0.85) {
+                OfflineStore.shared.store(kind, id, d)
+            }
+        }
+        return OfflineStore.shared.has(.thumbnail, id) && OfflineStore.shared.has(.preview, id)
+    }
+
     private static func snapshot(_ a: PHAsset, _ r: BackupRecord) -> ItemSnapshot {
         let taken = a.creationDate ?? a.modificationDate ?? Date()
         var albums: [String] = []
@@ -135,7 +155,7 @@ final class FreeUp {
                             durationMs: a.mediaType == .video ? Int(a.duration * 1000) : nil, favorite: a.isFavorite,
                             latitude: loc?.latitude, longitude: loc?.longitude, filename: r.name,
                             live: a.mediaSubtypes.contains(.photoLive), screenshot: a.mediaSubtypes.contains(.photoScreenshot),
-                            albums: albums, hidden: a.isHidden)
+                            albums: albums)
     }
 
     /// Photos runs the change block on its own queue – hence without MainActor isolation.
@@ -170,7 +190,7 @@ struct FreeUpSection: View {
                 }
                 LabeledContent(String(localized: "Ready Now")) {
                     HStack(spacing: 6) {
-                        if optimize.preparing { ProgressView().controlSize(.mini) }
+                        if optimize.preparing { LoadingIndicator(diameter: 22) }
                         Text(optimize.ready.isEmpty ? String(localized: "Nothing yet")
                                                     : ByteCountFormatter.string(fromByteCount: optimize.readyBytes, countStyle: .file))
                     }
@@ -189,7 +209,7 @@ struct FreeUpSection: View {
             } label: {
                 HStack {
                     Label(String(localized: "Speicher freigeben …"), systemImage: "externaldrive.badge.checkmark")
-                    if free.phase == .checking { Spacer(); ProgressView() }
+                    if free.phase == .checking { Spacer(); LoadingIndicator(diameter: 22) }
                 }
             }
             .disabled(free.phase == .checking)
@@ -216,5 +236,47 @@ struct FreeUpSection: View {
         guard let p = plan else { return "" }
         let size = ByteCountFormatter.string(fromByteCount: p.bytes, countStyle: .file)
         return String(localized: "\(p.assets.count) Objekte vom iPhone löschen (\(size))?")
+    }
+}
+
+
+/// Small copies of videos removed by Free Up Space (540p, a few MB per minute): they play without a connection;
+/// with one, the original streams from Drime. Kept with the backup ledger (Application Support, not a cache).
+enum VideoCopies {
+    static let key = "freeup.videoCopies"
+    static var enabled: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+
+    static let dir: URL = {
+        let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Drime/video-copies", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        var u = d; var v = URLResourceValues(); v.isExcludedFromBackup = true; try? u.setResourceValues(v)
+        return d
+    }()
+
+    static func url(_ id: String) -> URL { dir.appendingPathComponent("\(id).mp4") }
+
+    /// Exports the small copy from the iPhone's video (never downloads from iCloud). true when it exists afterwards.
+    static func make(_ a: PHAsset, id: String) async -> Bool {
+        let out = url(id)
+        if FileManager.default.fileExists(atPath: out.path) { return true }
+        let o = PHVideoRequestOptions()
+        o.version = .current
+        o.deliveryMode = .mediumQualityFormat
+        o.isNetworkAccessAllowed = false
+        final class Box: @unchecked Sendable { let av: AVAsset?; init(_ av: AVAsset?) { self.av = av } }
+        let box: Box = await withCheckedContinuation { c in
+            PHImageManager.default().requestAVAsset(forVideo: a, options: o) { av, _, _ in c.resume(returning: Box(av)) }
+        }
+        guard let av = box.av, let session = AVAssetExportSession(asset: av, presetName: AVAssetExportPreset960x540) else { return false }
+        let tmp = dir.appendingPathComponent("\(id)-\(UUID().uuidString).mp4")
+        do {
+            try await session.export(to: tmp, as: .mp4)
+            try FileManager.default.moveItem(at: tmp, to: out)
+            return true
+        } catch {
+            try? FileManager.default.removeItem(at: tmp)
+            return false
+        }
     }
 }

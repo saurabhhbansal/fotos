@@ -1,5 +1,7 @@
 import Foundation
 import CryptoKit
+import AppKit
+import AVFoundation
 
 // Live check of the app's Drime client against a real account. Prints only counts and yes/no results (public logs):
 // no names, emails, file names or hashes. Reads "Camera uploads" without changing it; writes only inside a temporary
@@ -23,6 +25,15 @@ func shape(_ path: String) -> String {
     }.joined(separator: "/")
 }
 func sha(_ d: Data) -> String { SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined() }
+
+final class TransferProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seen = false
+    func observe(_ value: Double) {
+        if value > 0 && value <= 1 { lock.withLock { seen = true } }
+    }
+    var reported: Bool { lock.withLock { seen } }
+}
 
 var created: [Int64] = []
 do {
@@ -78,7 +89,17 @@ do {
         check("create temp folder", folder.isFolder)
         created = [folder.id]
         let tmp = FileManager.default.temporaryDirectory
-        let small = Data((0..<4096).map { _ in UInt8.random(in: 0...255) })
+        // Use a decodable and unique photo so the test also exercises the private album preview.
+        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 240, pixelsHigh: 180,
+                                           bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false,
+                                           isPlanar: false, colorSpaceName: .deviceRGB,
+                                           bytesPerRow: 0, bitsPerPixel: 0), let pixels = bitmap.bitmapData else {
+            throw DrimeError.invalidResponse
+        }
+        arc4random_buf(pixels, bitmap.bytesPerRow * bitmap.pixelsHigh)
+        guard let small = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.75]) else {
+            throw DrimeError.invalidResponse
+        }
         let sf = tmp.appendingPathComponent("small.jpg"); try small.write(to: sf)
         let taken = Int64(Date(timeIntervalSince1970: 1_700_000_000).timeIntervalSince1970 * 1000)
         let up = DrimeAPI.Upload(file: sf, name: "IMG_0001.JPG", size: Int64(small.count), mime: "image/jpeg",
@@ -111,8 +132,77 @@ do {
         created.append(me2.id)
         check("multipart upload", me2.parentId == folder.id && me2.name == "IMG_0002.MOV")
         check("multipart verify-integrity", try await api.verify(me2.id, sha256: sha(big)))
-        let streamed = try await api.data(me2.hash)
-        check("multipart download matches", streamed == big)
+        let progress = TransferProbe()
+        let download = tmp.appendingPathComponent("download.mov")
+        try await api.download(me2.hash, to: download) { progress.observe($0) }
+        check("multipart download matches", try Data(contentsOf: download) == big)
+        check("share download reports progress", progress.reported)
+
+        // A freed video plays by streaming the original from Drime, exactly as the viewer asks for it.
+        let movie = URL(fileURLWithPath: "scripts/fixtures/portrait.mp4")
+        if let clip = try? Data(contentsOf: movie) {
+            let cu = DrimeAPI.Upload(file: movie, name: "IMG_0003.MP4", size: Int64(clip.count), mime: "video/mp4",
+                                     parentID: folder.id, sha256: sha(clip), lastModified: taken)
+            let (cd, cr) = try await URLSession.shared.upload(for: try api.directUploadRequest(cu, body: body), fromFile: body)
+            let ce = try DrimeAPI.uploadResult(cd, cr)
+            created.append(ce.id)
+            guard let (url, headers) = api.streamURL(ce.hash) else { throw DrimeError.invalidResponse }
+            var probe = URLRequest(url: url)
+            for (k, v) in headers { probe.setValue(v, forHTTPHeaderField: k) }
+            probe.setValue("bytes=0-1", forHTTPHeaderField: "Range")
+            let (pd, pr) = try await URLSession.shared.data(for: probe)
+            let h = pr as? HTTPURLResponse
+            print("INFO stream range: status \(h?.statusCode ?? 0), bytes \(pd.count), accept-ranges \(h?.value(forHTTPHeaderField: "Accept-Ranges") ?? "none"), "
+                  + "type \(h?.value(forHTTPHeaderField: "Content-Type") ?? "none"), redirected \(h?.url?.host != url.host)")
+            check("stream honours byte ranges", h?.statusCode == 206 && pd.count == 2)
+            func why(_ e: Error?) -> String {
+                guard let ns = e as NSError? else { return "none" }
+                let u = ns.userInfo[NSUnderlyingErrorKey] as? NSError
+                return "\(ns.domain) \(ns.code)" + (u.map { ", under \($0.domain) \($0.code)" } ?? "")
+            }
+            let bare = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+            print("INFO stream without a named container playable: \((try? await bare.load(.isPlayable)) ?? false)")
+            guard let av = api.streamAsset(ce.hash, filename: "IMG_0003.MP4") else { throw DrimeError.invalidResponse }
+            let playable = (try? await av.load(.isPlayable)) ?? false
+            let seconds = (try? await av.load(.duration).seconds) ?? 0
+            check("streamed video is playable", playable, String(format: "%.1f s", seconds))
+            let gen = AVAssetImageGenerator(asset: av)
+            gen.appliesPreferredTrackTransform = true
+            let frame = try? await gen.image(at: CMTime(seconds: 1, preferredTimescale: 600)).image
+            check("streamed video decodes a frame", frame != nil)
+            let item = AVPlayerItem(asset: av)
+            let player = AVPlayer(playerItem: item)
+            player.isMuted = true
+            player.play()
+            for _ in 0..<60 where player.currentTime().seconds < 1 && item.status != .failed {
+                try await Task.sleep(for: .milliseconds(250))
+            }
+            check("streamed video advances in a player", player.currentTime().seconds >= 1,
+                  "status \(item.status.rawValue), at \(String(format: "%.1f", player.currentTime().seconds)) s, error \(why(item.error))")
+            player.pause()
+        } else {
+            check("video fixture present", false)
+        }
+
+        // Restore only the exact synthetic upload created in this run. No other trash entry is touched.
+        guard e.parentId == folder.id, back == small else { throw DrimeError.invalidResponse }
+        try await api.trash([e.id])
+        let trash = try await api.trashedMedia()
+        guard let deleted = trash.first(where: { $0.id == e.id }) else {
+            check("temporary photo in Trash", false)
+            throw DrimeError.invalidResponse
+        }
+        check("Trash excludes active video", !trash.contains { $0.id == me2.id })
+        let preview = try? await api.data(deleted.hash)
+        let image = preview.flatMap { NSBitmapImageRep(data: $0) }
+        let thumbnail = if let path = deleted.thumbnailURL { try? await api.thumbnail(path) } else { nil as Data? }
+        let thumbnailWorks = thumbnail.flatMap { NSBitmapImageRep(data: $0) } != nil
+        print("INFO Trash image available: \(image != nil), thumbnail available: \(thumbnailWorks)")
+        check("decodable Trash preview", (image != nil && preview == small) || thumbnailWorks)
+        try await api.restoreFromTrash(deleted)
+        let restored = try await api.children(of: folder)
+        check("restored to original folder", restored.contains { $0.id == e.id })
+        check("restored bytes match", try await api.data(e.hash) == small)
 
         let sub = try await api.folder(named: "2026", in: folder)
         let sub2 = try await api.folder(named: "2026", in: folder)

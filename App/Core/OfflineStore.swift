@@ -151,7 +151,6 @@ final class Connectivity {
     init() {
         monitor.pathUpdateHandler = { p in
             let wifi = p.status == .satisfied && !p.isExpensive && !p.isConstrained
-            MediaSource.online = p.status == .satisfied
             Task { @MainActor in
                 Connectivity.shared.onWiFi = wifi
                 if p.status != .satisfied { Connectivity.shared.serverOffline = true }
@@ -206,14 +205,20 @@ final class OfflineSync {
     /// iPhone muss mindestens so viel frei behalten
     static let minFree: Int64 = 10 << 30
 
+    /// Counted among the items NOT on this iPhone (freed or only in Drime): photos in the iPhone's library are drawn
+    /// from Photos and need nothing stored, so they are not part of "x of y".
     func refreshStats() {
         let s = OfflineStore.shared
         let all = timeline?.allLoaded ?? []
-        if all.count != idSet.count { idSet = Set(all.map(\.id)) }
+        if all.count != seen {
+            seen = all.count
+            idSet = Set(all.lazy.filter { MediaSource.shared.item($0.id)?.isLocal == false }.map(\.id))
+        }
         thumbs = s.count(.thumbnail, among: idSet); previews = s.count(.preview, among: idSet)
         thumbBytes = s.bytes(.thumbnail); previewBytes = s.bytes(.preview)
-        total = all.count
+        total = idSet.count
     }
+    @ObservationIgnored private var seen = -1
     @ObservationIgnored private var idSet: Set<String> = []
 
     /// Bei Bedarf starten (WLAN da, eingeschaltet, Zeitleiste geladen); stoppt selbst ohne WLAN.

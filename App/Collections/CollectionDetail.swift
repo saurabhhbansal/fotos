@@ -21,11 +21,13 @@ struct CollectionDetail: View {
         case .category(.duplicates): DuplicatesScreen()
         case .category(.largeVideos): LargeVideosScreen()
         case .category(.lockedFolder): LockGate(title: Category.lockedFolder.title) { LockedFolderScreen() }
-        case .category(let c) where c.locked: LockGate(title: c.title) { grid }
+        case .category(.hidden): LockGate(title: Category.hidden.title) { HiddenAlbum() }
+        case .category(.trash): LockGate(title: Category.trash.title) { RecentlyDeletedAlbum() }
         case .allMemories: MemoriesScreen()
         case .allMediaTypes: CategoryListScreen(title: String(localized: "Medienarten"), items: Category.mediaTypes)
         case .allOthers: CategoryListScreen(title: String(localized: "Sonstige"), items: Category.others)
         case .allAlbums: AlbumsListScreen(model: model)
+        case .allSharedAlbums: SharedAlbumsListScreen(model: model)
         case .albumFolder(let id): AlbumsListScreen(model: model, folderID: id)
         case .album(let a): AlbumScreen(ref: a)
         case .folder(let p): FolderScreen(path: p)
@@ -44,11 +46,6 @@ struct CollectionDetail: View {
             .task {
                 guard loaded == nil else { return }
                 if case .person(let p) = route { await streamPerson(p.id) } else { loaded = await load() }
-            }
-            // nach Einblenden/Wiederherstellen in der Einzelansicht die Liste auffrischen
-            .onChange(of: app.viewer == nil) { _, closed in
-                guard closed, case .category(let c) = route, c.locked else { return }
-                Task { loaded = await load() }
             }
     }
 
@@ -162,7 +159,7 @@ struct AssetGridScreen: View {
         }
         .onDisappear { app.endSelection() }
         .overlay {
-            if loading { ProgressView() }
+            if loading { LoadingIndicator() }
             else if assets.isEmpty { ContentUnavailableView(String(localized: "Keine Fotos oder Videos"), systemImage: "photo.on.rectangle") }
         }
         .toolbar(.hidden, for: .navigationBar)
@@ -180,18 +177,12 @@ struct AssetGridScreen: View {
             }
             .glassEffect(.regular.interactive(), in: .circle)
             .disabled(app.selected.isEmpty)
-            Button(String(localized: "Fertig")) { withAnimation(.snappy) { app.endSelection() } }
-                .font(.system(size: 17, weight: .semibold)).lineLimit(1).fixedSize().padding(.horizontal, 16).frame(height: 44)
-                .glassEffect(.regular.interactive(), in: .capsule)
         } else {
             sortMenu
             if let menu { menu }
-            // „Zuletzt gelöscht“ hat sein eigenes Raster ohne Auswahl
-            if !list.isEmpty, !list.contains(where: { $0.trashedAt != nil }) {
-                Button(String(localized: "Auswählen")) { withAnimation(.snappy) { app.selecting = true } }
-                    .font(.system(size: 17, weight: .semibold)).lineLimit(1).fixedSize().padding(.horizontal, 16).frame(height: 44)
-                    .glassEffect(.regular.interactive(), in: .capsule)
-            }
+        }
+        if app.selecting || (!list.isEmpty && !list.contains(where: { $0.trashedAt != nil })) {
+            SelectionToggle()
         }
     }
 
@@ -311,6 +302,18 @@ struct PeopleScreen: View {
             }
         }
         .task { all = try? await ImmichClient.shared.allPeople(withHidden: true) }
+        // new people grouped while the screen is open (faces recognised again, the night's analysis)
+        .onReceive(NotificationCenter.default.publisher(for: .peopleChanged)) { _ in
+            Task { if let p = try? await ImmichClient.shared.allPeople(withHidden: true) { all = p } }
+        }
+    }
+}
+
+extension CollectionsModel {
+    /// The people row again, after People was grouped anew (`peopleChanged`): named first, like `load()`.
+    func reloadPeople() async {
+        guard let p = try? await ImmichClient.shared.people() else { return }
+        people = p.filter { !$0.name.isEmpty } + p.filter { $0.name.isEmpty }
     }
 }
 
@@ -329,6 +332,7 @@ struct PersonMenu: View {
     @State private var favorite = false
     @State private var hidden = false
     @State private var linked = false
+    @State private var contactPhoto = false
     @State private var notFeatured = false
 
     var body: some View {
@@ -345,8 +349,19 @@ struct PersonMenu: View {
                 birthdayDraft = birthday ?? Calendar.current.date(byAdding: .year, value: -30, to: Date())!; askBirthday = true
             }
             if linked {
+                // the person's picture: the linked contact's photo or their face (needs access to Contacts)
+                if ContactSearch.access == .allowed {
+                    Button(contactPhoto ? String(localized: "Use Face as Picture") : String(localized: "Use Contact Photo"),
+                           systemImage: contactPhoto ? "face.smiling" : "person.crop.square") {
+                        contactPhoto.toggle()
+                        ContactLinks.setUsesPhoto(contactPhoto, for: person.id)
+                        PersonThumbs.forget(person.id); ImageCache.shared.bumpPerson(person.id)
+                    }
+                }
                 Button(String(localized: "Kontakt trennen"), systemImage: "person.crop.circle.badge.xmark") {
-                    ContactLinks.set(nil, for: person.id); linked = false
+                    let hadPhoto = contactPhoto
+                    ContactLinks.set(nil, for: person.id); linked = false; contactPhoto = false
+                    if hadPhoto { PersonThumbs.forget(person.id); ImageCache.shared.bumpPerson(person.id) }
                     app.toast(String(localized: "Kontakt getrennt"))
                 }
             } else {
@@ -373,10 +388,15 @@ struct PersonMenu: View {
         .glassEffect(.regular.interactive(), in: .circle)
         .onAppear { notFeatured = NotFeatured.contains(person.id) }
         .sheet(isPresented: $askName) {
-            TextPrompt(title: person.name.isEmpty ? String(localized: "Name hinzufügen") : String(localized: "Umbenennen"),
-                       placeholder: String(localized: "Name"), text: person.name) { n in
-                Task { try? await ImmichClient.shared.updatePerson(person.id, ["name": n]) }
-                renamed(n)
+            // typing offers matching contacts; choosing one names the person and links the contact
+            PersonNamePrompt(title: person.name.isEmpty ? String(localized: "Name hinzufügen") : String(localized: "Umbenennen"),
+                             text: person.name) { n, contact in
+                if let contact {
+                    link(id: contact.id, name: n, born: contact.birthday)
+                } else {
+                    Task { try? await ImmichClient.shared.updatePerson(person.id, ["name": n]) }
+                    renamed(n)
+                }
             }
         }
         .sheet(isPresented: $merging) { MergePeopleSheet(target: person) { dismiss() } }
@@ -402,6 +422,7 @@ struct PersonMenu: View {
         }
         .task {
             linked = ContactLinks.contact(for: person.id) != nil
+            contactPhoto = linked && ContactLinks.usesPhoto(person.id)
             if let all = try? await ImmichClient.shared.allPeople(withHidden: true), let me = all.first(where: { $0.id == person.id }) {
                 favorite = me.isFavorite == true; hidden = me.isHidden == true
                 if let b = me.birthDate { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; birthday = f.date(from: String(b.prefix(10))) }
@@ -413,11 +434,15 @@ struct PersonMenu: View {
 extension PersonMenu {
     /// Kontakt übernehmen: Name (Vor- und Nachname) und – falls im Kontakt – Geburtstag auf den Server schreiben
     fileprivate func link(_ c: CNContact) {
-        ContactLinks.set(c.identifier, for: person.id); linked = true
-        let n = [c.givenName, c.familyName].filter { !$0.isEmpty }.joined(separator: " ")
+        link(id: c.identifier, name: [c.givenName, c.familyName].filter { !$0.isEmpty }.joined(separator: " "), born: c.birthday)
+    }
+
+    /// Link a contact (from the picker or chosen while typing the name): its name and birthday go to the person.
+    fileprivate func link(id contact: String, name n: String, born: DateComponents?) {
+        ContactLinks.set(contact, for: person.id); linked = true
         var fields: [String: String] = [:]   // nur Text → Sendable (Swift 6: kein Datenrennen beim Weitergeben an den Task)
         if !n.isEmpty { fields["name"] = n; renamed(n) }
-        if let b = c.birthday, let y = b.year, let m = b.month, let d = b.day {
+        if let b = born, let y = b.year, let m = b.month, let d = b.day {
             fields["birthDate"] = String(format: "%04d-%02d-%02d", y, m, d)
             birthday = Calendar.current.date(from: DateComponents(year: y, month: m, day: d))
         }
@@ -455,7 +480,7 @@ struct FaceReviewSheet: View {
                 if let queue, let f = current {
                     Text(String(localized: "\(index + 1) von \(queue.count)")).font(.subheadline).foregroundStyle(.secondary)
                     ZStack {
-                        if let face { Image(uiImage: face).resizable().scaledToFill() } else { Color.appFill2; ProgressView() }
+                        if let face { Image(uiImage: face).resizable().scaledToFill() } else { Color.appFill2; LoadingIndicator() }
                     }
                     .frame(width: 220, height: 220).clipShape(Circle())
                     .overlay(Circle().stroke(Color.primary.opacity(0.2), lineWidth: 1))
@@ -464,9 +489,9 @@ struct FaceReviewSheet: View {
                     Text(String(localized: "Ist das \(name)?")).font(.title2.bold())
                     HStack(spacing: 14) {
                         Button { answer(false) } label: { Text(String(localized: "Nein")).frame(maxWidth: .infinity).frame(height: 50) }
-                            .buttonStyle(.bordered).tint(.primary)
+                            .buttonStyle(.glass).tint(.primary)
                         Button { answer(true) } label: { Text("Ja").bold().frame(maxWidth: .infinity).frame(height: 50) }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.glassProminent)
                     }
                     .padding(.horizontal, 30)
                 } else if queue != nil {
@@ -474,7 +499,7 @@ struct FaceReviewSheet: View {
                                            systemImage: "person.crop.circle.badge.checkmark",
                                            description: Text(String(localized: "Sobald der Server weitere Gesichter erkannt hat, erscheinen hier neue Vorschläge.")))
                 } else {
-                    ProgressView(String(localized: "Ähnliche Gesichter werden gesucht …"))
+                    LoadingIndicator(label: String(localized: "Ähnliche Gesichter werden gesucht …"))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

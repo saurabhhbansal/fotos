@@ -17,8 +17,6 @@ struct ItemSnapshot: Codable, Sendable, Hashable {
     var live: Bool
     var screenshot: Bool = false
     var albums: [String] = []
-    /// In Hidden when it was freed (later changes live in the stand-in or the item's extra)
-    var hidden: Bool?
 }
 
 /// One iPhone asset and where its files are in Drime.
@@ -42,12 +40,19 @@ struct BackupRecord: Codable, Sendable, Hashable {
     /// Removed from the iPhone by Free Up Space; shown from `snapshot` + Drime.
     var freed: Bool = false
     var snapshot: ItemSnapshot?
+    /// Other files in Drime that are this photo in another form (edited or converted by Drime's app,
+    /// "IMG_E1234", HEIC → JPG): shown as one item, never uploaded again.
+    /// Optional on purpose: records saved by earlier versions decode unchanged (new fields must stay optional).
+    var alternates: [Int64]? = nil
+    /// Drime holds only such another form, not these exact original bytes: kept as backed up (no re-upload),
+    /// but Free Up Space never removes it (it could not prove the original).
+    var alternateOnly: Bool? = nil
     /// Freed items: localIdentifier of the compressed copy ("large preview") Free Up Space put back into the Photos
     /// library in the original's place – so the item still shows in Apple's Photos and the system photo picker, and
     /// the app needs no second copy of its previews. Never backed up (the original is in Drime).
-    var standIn: String?
+    var standIn: String? = nil
     /// Bytes of that compressed copy
-    var standInSize: Int64?
+    var standInSize: Int64? = nil
 }
 
 /// A media file in the Drime library folders (e.g. "Camera uploads"), from the last listing.
@@ -73,9 +78,8 @@ struct ItemExtra: Codable, Sendable, Hashable {
     var caption: String?
     var ratio: Double?
     var favorite: Bool?
+    var hidden: Bool?   // local visibility for Drime-only items, including freed originals
     var metadata: [String: String] = [:]
-    /// Hidden flag of items that are not in the Photos library (only in Drime)
-    var hidden: Bool?
 }
 
 /// Backup memory on the iPhone (SQLite, excluded from iCloud backup). Everything is loaded into memory at launch
@@ -130,6 +134,7 @@ final class Ledger {
 
     func record(local id: String) -> BackupRecord? { records[id] }
     func record(asset id: String) -> BackupRecord? { byAsset[id].flatMap { records[$0] } }
+
     /// The compressed copy of a freed item, not an item of its own
     func isStandIn(_ lid: String) -> Bool { standIns[lid] != nil }
 
@@ -160,6 +165,7 @@ final class Ledger {
             s.insert(r.entryID)
             if let l = r.liveEntryID { s.insert(l) }
             if let e = r.editedEntryID { s.insert(e) }
+            for a in r.alternates ?? [] { s.insert(a) }
         }
         return s
     }

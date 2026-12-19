@@ -5,7 +5,7 @@ enum CollectionRoute: Hashable {
     case assets(title: String, ids: [String])
     case category(Category)
     case album(AlbumRef), person(PersonRef)
-    case allAlbums, allPeople, allTrips, allMemories, allMediaTypes, allOthers, allPinned
+    case allAlbums, allSharedAlbums, allPeople, allTrips, allMemories, allMediaTypes, allOthers, allPinned
     case albumFolder(String)
     /// Server-Ordner (GitHub #42): Übersicht eines Ordners bzw. nur seine Fotos
     case folder(String), folderPhotos(String)
@@ -27,6 +27,8 @@ struct Trip: Identifiable, Hashable {
 final class CollectionsModel {
     var memories: [MemoryDTO] = []
     var albums: [AlbumDTO] = []
+    /// iCloud Shared Albums (view-only, own section like in Photos)
+    var sharedAlbums: [AlbumDTO] = []
     var people: [PersonDTO] = []
     var featured: [Asset] = []
     var markers: [MapMarkerDTO] = []
@@ -47,19 +49,21 @@ final class CollectionsModel {
               let d = UserDefaults.standard.data(forKey: "featured.cache.\(account)"),
               let saved = try? JSONDecoder().decode([Asset].self, from: d) else { return }
         let removed = Set(UserDefaults.standard.stringArray(forKey: "featured.removed") ?? [])
-        featured = saved.filter { !removed.contains($0.id) }
+        featured = saved.filter { !removed.contains($0.id) && PhotoIndex.shared.item($0.id)?.asset.isHidden == false }
     }
 
     func reloadAlbums() async {
         guard let a = try? await ImmichClient.shared.albums() else { return }
         albums = a
         AlbumNames.byID = Dictionary(a.map { ($0.id, $0.albumName) }, uniquingKeysWith: { x, _ in x })
+        if let s = try? await ImmichClient.shared.sharedAlbums() { sharedAlbums = s }
     }
 
     func load() async {
         let c = ImmichClient.shared
         async let m = try? c.memories()
         async let a = try? c.albums()
+        async let sa = try? c.sharedAlbums()
         async let p = try? c.people()
         async let r = try? c.random(size: 12)
         async let mk = try? c.mapMarkers()
@@ -67,6 +71,7 @@ final class CollectionsModel {
         async let folders: Void = FolderStore.shared.load()
         memories = (await m ?? []).filter { !$0.assets.isEmpty }
         if let a = await a { albums = a; AlbumNames.byID = Dictionary(a.map { ($0.id, $0.albumName) }, uniquingKeysWith: { x, _ in x }) }
+        if let s = await sa { sharedAlbums = s }
         people = (await p ?? []).filter { !$0.name.isEmpty } + (await p ?? []).filter { $0.name.isEmpty }
         let account = (await me)?.id ?? ""
         let random = (await r ?? []).map(\.asset)
@@ -78,7 +83,7 @@ final class CollectionsModel {
         for a in random where a.isImage && !sensitive.contains(a.id) && !removed.contains(a.id) {
             if await !TextHeavy.check(a) { picks.append(a) }
         }
-        featured = picks
+        featured = picks.filter { PhotoIndex.shared.item($0.id)?.asset.isHidden == false }
         markers = await mk ?? []
         await folders
         userName = (await me)?.name ?? ""
@@ -125,8 +130,12 @@ struct CollectionsView: View {
     @State private var albumName = ""
 
     private var order: [Sec] {
-        let saved = orderRaw.split(separator: ",").compactMap { Sec(rawValue: String($0)) }
-        return saved + Sec.allCases.filter { !saved.contains($0) }
+        var out = orderRaw.split(separator: ",").compactMap { Sec(rawValue: String($0)) }
+        // a section added in an update goes after its neighbour in the default order, not to the end
+        for (i, sec) in Sec.allCases.enumerated() where !out.contains(sec) {
+            if i > 0, let j = out.firstIndex(of: Sec.allCases[i - 1]) { out.insert(sec, at: j + 1) } else { out.append(sec) }
+        }
+        return out
     }
 
     var body: some View {
@@ -136,10 +145,10 @@ struct CollectionsView: View {
                 if reordering { reorderList.transition(.opacity) } else { sectionsScroll.transition(.opacity) }
             }
             .background(Color.appBackground)
-            .overlay(alignment: .top) {
-                header.padding(.bottom, 26).background(alignment: .top) { TopBlur() }
-            }
-            .toolbar(.hidden, for: .navigationBar)
+            // the system's large title and toolbar buttons (Liquid Glass, scroll edge effect) – no hand-made header
+            .navigationTitle(String(localized: "Sammlungen"))
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar { headerItems }
             .navigationDestination(for: CollectionRoute.self) { r in
                 if r == .allPinned { PinnedScreen(items: PinItem.parse(pinnedRaw), model: model) }
                 else { CollectionDetail(route: r, model: model) }
@@ -149,6 +158,7 @@ struct CollectionsView: View {
         }
         .environment(\.cardSide, Self.side(cardSize))
         .task {
+            await PhotoIndex.shared.settled()
             model.restore(account: timeline.account)
             memories.restore(account: timeline.account)
             if !model.loaded { await model.load() }
@@ -165,6 +175,10 @@ struct CollectionsView: View {
             if reordering { endReorder() }
             path = NavigationPath(); path.append(r)
         }
+        .onChange(of: PhotoIndex.shared.version) {
+            model.featured.removeAll { PhotoIndex.shared.item($0.id)?.asset.isHidden != false }
+            memories.removeUnavailable()
+        }
         .onChange(of: timeline.totalCount) { Task { await memories.rebuild(timeline: timeline, server: model.memories) } }
         .task(id: timeline.version) { await rebuildDerived() }
         .sheet(isPresented: $editPinned) { PinnedEditor(raw: $pinnedRaw) }
@@ -175,6 +189,8 @@ struct CollectionsView: View {
         }
         .onDisappear { if reordering { endReorder() } }
         .onReceive(NotificationCenter.default.publisher(for: .albumsChanged)) { _ in Task { await model.reloadAlbums() } }
+        // people found by the on-device analysis show up while the app is open
+        .onReceive(NotificationCenter.default.publisher(for: .peopleChanged)) { _ in Task { await model.reloadPeople() } }
         .onReceive(NotificationCenter.default.publisher(for: .notFeaturedChanged)) { _ in
             Task { await model.load(); await memories.rebuild(timeline: timeline, server: model.memories, force: true) }
         }
@@ -183,7 +199,6 @@ struct CollectionsView: View {
     private var sectionsScroll: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 30) {
-                Color.clear.frame(height: 64)
                 ForEach(order, id: \.self) { sec in sectionView(sec) }
                 // like Photos: a blue "Reorder" at the end of the page
                 Button(String(localized: "Neu anordnen")) { startReorder() }
@@ -235,6 +250,10 @@ struct CollectionsView: View {
         case .memories: section(String(localized: "Rückblicke"), route: .allMemories) { memoriesRow }
         case .pinned: section(String(localized: "Angepinnt"), route: .allPinned, edit: true) { pinnedRow }
         case .albums: section(String(localized: "Alben"), route: model.albums.isEmpty ? nil : .allAlbums) { albumsRow }
+        case .sharedAlbums:
+            if !model.sharedAlbums.isEmpty {
+                section(String(localized: "Shared Albums"), route: .allSharedAlbums) { sharedAlbumsRow }
+            }
         case .folders:
             if !FolderStore.shared.paths.isEmpty {
                 section(String(localized: "Ordner"), route: .folder(FolderStore.shared.root)) { foldersRow }
@@ -250,23 +269,15 @@ struct CollectionsView: View {
 
     // MARK: Kopf
 
-    private var header: some View {
-        HStack(alignment: .top) {
-            Text(String(localized: "Sammlungen")).font(.system(size: 34, weight: .bold))
-            Spacer()
-            if reordering {
-                // "…" and the avatar merge into one blue ✓ that ends reordering
-                Button { endReorder() } label: {
-                    Image(systemName: "checkmark").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
-                        .frame(width: 44, height: 44).contentShape(.circle)
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.tint(.blue).interactive(), in: .circle)
-                .accessibilityLabel(String(localized: "Fertig"))
-                .transition(.scale(scale: 0.6).combined(with: .opacity))
-            } else {
-                HStack(spacing: 12) {
-                    Menu {
+    @ToolbarContentBuilder private var headerItems: some ToolbarContent {
+        if reordering {
+            // "…" and the avatar give way to one ✓ that ends reordering, like Photos
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(role: .confirm) { endReorder() }
+            }
+        } else {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
                         Section {
                             // like Photos: a palette that shows the current layout and keeps the menu open
                             Picker(String(localized: "Layout"), selection: Binding(get: { cardSize },
@@ -284,21 +295,18 @@ struct CollectionsView: View {
                         }
                         Divider()
                         Button(String(localized: "Neu anordnen")) { startReorder() }
-                    } label: {
-                        Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
-                            .foregroundStyle(.primary).frame(width: 44, height: 44).contentShape(.rect)
-                    }
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    // like Photos: the avatar opens an account sheet (counts, settings, sign out), not a menu
-                    Button { showAccount = true } label: { AccountAvatar(name: model.userName, size: 44) }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(String(localized: "Account"))
+                } label: {
+                    Label(String(localized: "More"), systemImage: "ellipsis")
                 }
-                .transition(.scale(scale: 0.6).combined(with: .opacity))
+            }
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            // like Photos: the avatar opens an account sheet (counts, settings, sign out), not a menu
+            ToolbarItem(placement: .topBarTrailing) {
+                // the picture sits in the toolbar's own glass, like the account button in Photos
+                Button { showAccount = true } label: { AccountAvatar(name: model.userName, size: 30) }
+                    .accessibilityLabel(String(localized: "Account"))
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
     }
 
     // MARK: Abschnitts-Gerüst (einklappbar wie in Fotos)
@@ -322,14 +330,12 @@ struct CollectionsView: View {
                     .foregroundStyle(.primary)
                 }
                 .buttonStyle(.plain)
-                Spacer()
+                Spacer(minLength: 0)
                 if edit {
-                    Button { editPinned = true } label: {
-                        Text(String(localized: "Bearbeiten")).font(.system(size: 15, weight: .semibold)).foregroundStyle(.blue)
-                            .padding(.horizontal, 12).frame(height: 28)
-                            .background(Capsule().fill(Color.appFill2))
-                    }
-                    .buttonStyle(.plain)
+                    Button(String(localized: "Bearbeiten")) { editPinned = true }
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(.blue)
+                        .lineLimit(1).layoutPriority(1)
+                        .buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.small)
                 }
                 Button {
                     withAnimation(.snappy) { toggle(title) }
@@ -338,10 +344,9 @@ struct CollectionsView: View {
                         .font(.system(size: 13, weight: .bold))
                         .rotationEffect(.degrees(collapsed ? -90 : 0))
                         .foregroundStyle(.blue)
-                        .frame(width: 28, height: 28)
-                        .background(Circle().fill(Color.appFill2))
+                        .frame(width: 16, height: 16)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.small)
             }
             .padding(.horizontal, 16)
             if collapsed {
@@ -378,7 +383,6 @@ struct CollectionsView: View {
     @ViewBuilder private var memoriesRow: some View {
         if memories.items.isEmpty && memories.settled {
             EmptyCard(icon: "clock.arrow.circlepath", title: String(localized: "Keine Rückblicke verfügbar"),
-                      text: String(localized: "Rückblicke erscheinen hier, wenn mehr Fotos und Videos zur Mediathek hinzugefügt werden."),
                       action: (String(localized: "Erstellen"), { createMemory = true }))
         } else {
             row {
@@ -426,20 +430,31 @@ struct CollectionsView: View {
     @ViewBuilder private var albumsRow: some View {
         if model.albums.isEmpty {
             EmptyCard(icon: "rectangle.stack", title: String(localized: "Keine Alben verfügbar"),
-                      text: String(localized: "Hier werden Alben angezeigt, sobald du eines erstellst oder Fotos hinzufügst."),
                       action: (String(localized: "Erstellen"), { albumName = ""; newAlbum = true }))
         } else { albumsList }
     }
 
     private var albumsList: some View {
         row {
-            Button { albumName = ""; newAlbum = true } label: { NewAlbumCard() }.buttonStyle(.plain)
             ForEach((AlbumSort(rawValue: albumSortRaw) ?? .modified).apply(model.albums)) { a in
                 NavigationLink(value: CollectionRoute.album(AlbumRef(id: a.id, name: a.albumName))) {
                     SmallCard(assetID: a.albumThumbnailAssetId, title: a.albumName)
                 }
                 .buttonStyle(.plain)
                 .albumContextMenu(a)
+            }
+            Button { albumName = ""; newAlbum = true } label: { NewAlbumCard() }.buttonStyle(.plain)
+        }
+    }
+
+    /// Like Photos: shared albums in a row of their own, newest activity first; view-only.
+    private var sharedAlbumsRow: some View {
+        row {
+            ForEach(AlbumSort.modified.apply(model.sharedAlbums)) { a in
+                NavigationLink(value: CollectionRoute.album(AlbumRef(id: a.id, name: a.albumName))) {
+                    SmallCard(assetID: a.albumThumbnailAssetId, title: a.albumName, badge: "person.2.fill")
+                }
+                .buttonStyle(.plain)
             }
         }
     }
@@ -459,8 +474,7 @@ struct CollectionsView: View {
 
     @ViewBuilder private var peopleRow: some View {
         if model.people.isEmpty {
-            EmptyCard(icon: "person.crop.circle", title: String(localized: "Noch keine Personen"),
-                      text: String(localized: "Personen erscheinen hier, sobald der Server Gesichter in deinen Fotos erkannt hat."))
+            EmptyCard(icon: "person.crop.circle", title: String(localized: "Noch keine Personen"))
         } else { peopleList }
     }
 
@@ -641,15 +655,20 @@ struct CreateMemoryTile: View {
         .overlay { Color.black.opacity(0.12) }
         .clipShape(shape)
         .overlay(alignment: .bottom) {
-            HStack(spacing: 6) {
-                Image(systemName: "sparkles").font(.system(size: hero ? 17 : 14, weight: .semibold))
-                Text(label).font(.system(size: hero ? 17 : 15, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles").font(.system(size: hero ? 17 : 14, weight: .semibold))
+                    Text(label)
+                }
+                Text(label)
+                Text(String(localized: "Erstellen")).minimumScaleFactor(0.8)
             }
+            .font(.system(size: hero ? 17 : 15, weight: .semibold))
+            .lineLimit(1)
             .foregroundStyle(.white)
-            .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, alignment: size < 150 ? .center : .leading)
-            .frame(height: hero ? 34 : 30)
-            .glassEffect(.regular, in: .capsule)
+            .padding(.horizontal, size < 150 ? 8 : 12)
+            .frame(maxWidth: .infinity, minHeight: hero ? 34 : 30, alignment: size < 150 ? .center : .leading)
+            .glassEffect(.regular.interactive(), in: .capsule)
             .padding(8)
         }
         .contentShape(shape)

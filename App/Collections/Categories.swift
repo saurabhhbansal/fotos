@@ -103,9 +103,16 @@ enum Category: String, CaseIterable, Hashable, Identifiable {
 enum RecentStore {
     static func ids(_ c: Category) -> [String] { UserDefaults.standard.stringArray(forKey: "recent.\(c.rawValue)") ?? [] }
     static func add(_ id: String, to c: Category) {
-        var l = ids(c).filter { $0 != id }
-        l.insert(id, at: 0)
-        UserDefaults.standard.set(Array(l.prefix(300)), forKey: "recent.\(c.rawValue)")
+        add([id], to: c)
+    }
+    static func add(_ newIDs: [String], to c: Category) {
+        var seen = Set<String>()
+        var recent: [String] = []
+        for id in newIDs + ids(c) where seen.insert(id).inserted {
+            recent.append(id)
+            if recent.count == 300 { break }
+        }
+        UserDefaults.standard.set(recent, forKey: "recent.\(c.rawValue)")
     }
     /// „Verlauf löschen“ wie bei Apple (nur die Liste, die Fotos bleiben)
     static func clear(_ c: Category) { UserDefaults.standard.removeObject(forKey: "recent.\(c.rawValue)") }
@@ -130,9 +137,7 @@ enum CategoryLoader {
             let have = Set(out.map(\.id))
             out += timeline.allLoaded.filter { $0.isLivePhoto && !have.contains($0.id) }
             return out
-        // Gelöschtes gehört nach „Zuletzt gelöscht“, nicht zusätzlich hierher
-        case .hidden: return await s(["visibility": ["eq": "archive"], "trashedAt": ["eq": NSNull()]])
-        case .trash: return await s(["trashedAt": ["ne": NSNull()]])
+        case .hidden, .trash: return []  // dedicated views behind LockGate
         case .recentlySaved:
             let since = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-30 * 86400))
             return await s(["createdAt": ["gte": since]], 1000)
@@ -188,6 +193,7 @@ struct CategoryRows: View {
                 ForEach(items) { c in
                     NavigationLink(value: CollectionRoute.category(c)) { CategoryTile(category: c) }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("collection.\(c.rawValue)")
                 }
             }
             .scrollTargetLayout()
@@ -208,10 +214,32 @@ struct CategoryListScreen: View {
                 Label { Text(c.title) } icon: { Image(systemName: c.icon) }
                     .badge(c.locked ? Text(Image(systemName: "lock.fill")) : nil)
             }
+            .accessibilityIdentifier("collection.\(c.rawValue)")
         }
         .navigationTitle(title)
         .scrollContentBackground(.hidden)
         .background(Color.appBackground)
+    }
+}
+
+struct PrivateAlbumHeader: ViewModifier {
+    let title: String
+    var busy = false
+    @Environment(\.dismiss) private var dismiss
+
+    func body(content: Content) -> some View {
+        content
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.large)
+            .navigationBarBackButtonHidden()
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(String(localized: "Zurück"), systemImage: "chevron.left") { dismiss() }
+                        .labelStyle(.iconOnly)
+                        .disabled(busy)
+                        .accessibilityIdentifier("collection.close")
+                }
+            }
     }
 }
 
@@ -222,6 +250,7 @@ struct LockGate<Content: View>: View {
     let title: String
     @ViewBuilder let content: () -> Content
     @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var phase
     @State private var hint: String?
     @State private var asking = false
 
@@ -230,12 +259,17 @@ struct LockGate<Content: View>: View {
         // „inaktiv“ – das ließ die Ansicht zwischen Sperre und Inhalt springen und die Abfrage abbrechen (GitHub #69)
         if app.privateUnlocked {
             content()
+                .privacySensitive()
+                .overlay {
+                    if phase != .active { Color.appBackground.ignoresSafeArea() }
+                }
         } else {
             VStack(spacing: 16) {
                 Image(systemName: "lock.fill").font(.system(size: 44)).foregroundStyle(.secondary)
                 Text(Self.prompt).font(.system(size: 22, weight: .bold)).multilineTextAlignment(.center)
                 Button(String(localized: "Album anzeigen")) { Task { await unlock() } }
-                    .font(.system(size: 17)).foregroundStyle(.blue).disabled(asking)
+                    .font(.body).buttonStyle(.borderless).disabled(asking)
+                    .accessibilityIdentifier("privateAlbum.unlock")
                 if let hint {
                     Text(hint).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     Button(String(localized: "Einstellungen öffnen")) {
@@ -246,9 +280,12 @@ struct LockGate<Content: View>: View {
             .padding(.horizontal, 44)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.appBackground)
-            .overlay(alignment: .top) { ScreenHeader(title: title) }
-            .toolbar(.hidden, for: .navigationBar)
+            .modifier(PrivateAlbumHeader(title: title))
             .task {
+                #if DEBUG && targetEnvironment(simulator)
+                // The UI test taps View Album to simulate a successful authentication.
+                if ProcessInfo.processInfo.environment["HR_TEST_ALBUM_AUTH"] == "manual" { return }
+                #endif
                 // erst nach dem Hereinschieben der Seite fragen – sonst brach iOS die Face-ID-Abfrage oft sofort ab
                 try? await Task.sleep(for: .milliseconds(450))
                 await unlock()
@@ -257,6 +294,11 @@ struct LockGate<Content: View>: View {
     }
 
     static var prompt: String {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["HR_TEST_ALBUM_AUTH"] == "manual" {
+            return String(localized: "Code eingeben, um dieses Album anzuzeigen")
+        }
+        #endif
         let ctx = LAContext()
         _ = ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
         switch ctx.biometryType {
@@ -269,7 +311,13 @@ struct LockGate<Content: View>: View {
 
     /// Face ID mit Code als Ausweg (wie Fotos). Jede Abfrage mit frischem Kontext; abgebrochene System-Abfragen einmal wiederholen.
     private func unlock(retry: Bool = true) async {
-        guard !app.privateUnlocked, !asking else { return }
+        guard !Task.isCancelled, !app.privateUnlocked, !asking, UIApplication.shared.applicationState == .active else { return }
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["HR_TEST_ALBUM_AUTH"] == "manual" {
+            app.privateUnlocked = true
+            return
+        }
+        #endif
         asking = true; defer { asking = false }
         let ctx = LAContext()
         ctx.localizedCancelTitle = String(localized: "Abbrechen")
@@ -288,6 +336,7 @@ struct LockGate<Content: View>: View {
         }
         do {
             if try await ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: String(localized: "Geschützte Alben anzeigen")) {
+                guard !Task.isCancelled, UIApplication.shared.applicationState != .background else { return }
                 withAnimation(.snappy) { app.privateUnlocked = true }
             }
         } catch let e as LAError where retry && (e.code == .systemCancel || e.code == .appCancel) {
@@ -330,7 +379,7 @@ struct LargeVideosScreen: View {
             .padding(.top, 8)
         }
         .overlay {
-            if videos == nil { ProgressView(loaded > 0 ? String(localized: "\(loaded) Videos geprüft …") : String(localized: "Videos werden geprüft …")) }
+            if videos == nil { LoadingIndicator(label: loaded > 0 ? String(localized: "\(loaded) Videos geprüft …") : String(localized: "Videos werden geprüft …")) }
             else if list.isEmpty { ContentUnavailableView(String(localized: "Keine Videos"), systemImage: "video") }
         }
         .navigationTitle(String(localized: "Große Videos"))
@@ -442,6 +491,8 @@ struct ScreenHeader: View {
                     Image(systemName: "xmark").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44).contentShape(.rect)
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel(String(localized: "Close"))
+                .accessibilityIdentifier("collection.close")
             }
         }
         .foregroundStyle(.primary)

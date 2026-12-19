@@ -20,6 +20,9 @@ enum PeopleClusterer {
 
     /// `library`: the photos still in the library (not deleted, not hidden). Faces of other photos are left as they
     /// are but neither start nor grow a person. nil: all faces take part.
+    /// What the last run saw (diagnostics): faces, pool, group sizes as faces/photos.
+    nonisolated(unsafe) static var lastNote = ""
+
     @discardableResult
     static func run(_ store: FaceStore = .shared, library: Set<String>? = nil) -> Result {
         // one run at a time (the import from Drime and the analysis may both cluster): two runs over the same
@@ -61,10 +64,12 @@ enum PeopleClusterer {
         }
 
         // 2. group the rest
+        var note = "faces \(all.count), pool \(pool.count)"
         if pool.count >= FaceStore.minPhotos {
             let labels = whispers(pool.map { $0.face.embedding! })
             var groups: [Int: [Int]] = [:]
             for (i, l) in labels.enumerated() { groups[l, default: []].append(i) }
+            note += ", groups " + groups.values.map { m in "\(m.count)/\(Set(m.map { pool[$0].asset }).count)" }.joined(separator: " ")
             for members in groups.values {
                 let assets = Set(members.map { pool[$0].asset })
                 guard assets.count >= FaceStore.minPhotos else { continue }
@@ -76,6 +81,7 @@ enum PeopleClusterer {
             }
         }
         store.update(changed)
+        lastNote = note
 
         // 3. merge unnamed duplicates
         result.merged = mergeDuplicates(store, library: library)
@@ -96,25 +102,33 @@ enum PeopleClusterer {
         for p in people { centroid[p.id] = normalized(vectors[p.id]!) }
         // biggest (and named) first: they absorb the others
         let order = people.sorted { (!$0.name.isEmpty ? 1 : 0, counts[$0.id] ?? 0) > (!$1.name.isEmpty ? 1 : 0, counts[$1.id] ?? 0) }
-        var gone = Set<String>(), merged = 0
+        var gone = Set<String>()
         for (i, a) in order.enumerated() where !gone.contains(a.id) {
             var into: [String] = []
             for b in order[(i + 1)...] where !gone.contains(b.id) && b.name.isEmpty && !b.hidden {
-                if dot(centroid[a.id]!, centroid[b.id]!) >= mergeCentroids { into.append(b.id); gone.insert(b.id) }
+                if dot(centroid[a.id]!, centroid[b.id]!) >= mergeCentroids { into.append(b.id) }
             }
-            if !into.isEmpty { mergeKeepingAutomatic(store, into: a.id, into); merged += into.count }
+            if !into.isEmpty { gone.formUnion(mergeKeepingAutomatic(store, into: a.id, into)) }
         }
-        return merged
+        return gone.count
     }
 
     /// Like a merge by hand, but the faces stay movable (they were grouped automatically).
-    private static func mergeKeepingAutomatic(_ store: FaceStore, into target: String, _ others: [String]) {
-        let set = Set(others)
-        let moved = store.allFaces().filter { $0.person.map(set.contains) ?? false }
-            .filter { !$0.rejected.contains(target) }
+    private static func mergeKeepingAutomatic(_ store: FaceStore, into target: String, _ others: [String]) -> Set<String> {
+        // Removing a person affects every face, including hidden photos and faces without vectors.
+        // Keep the entire group if a move would undo a correction or invalidate a rejection.
+        let all = store.allFaces()
+        var eligible = Set(others)
+        for f in all {
+            eligible.subtract(f.rejected)
+            if let p = f.person, f.manual || f.rejected.contains(target) { eligible.remove(p) }
+        }
+        guard !eligible.isEmpty else { return [] }
+        let moved = all.filter { $0.person.map(eligible.contains) ?? false }
             .map { f -> FaceRecord in var f = f; f.person = target; return f }
         store.update(moved)
-        store.removePeople(others)
+        store.removePeople(Array(eligible))
+        return eligible
     }
 
     // MARK: Math
