@@ -106,6 +106,48 @@ func peopleChecks(model: String?, faces dir: String?) throws {
           && store.face("candidate#0")?.person == duplicate.target && store.face("candidate#0")?.manual == false)
     store.reset()
 
+    // Even identical embeddings must not join two detections of the same photo.
+    var secondFace = face
+    secondFace.x = 0.7
+    let originalGroup = store.createPerson()
+    for i in 0..<5 {
+        let id = "pair-\(i)"
+        store.put(asset: id, [face, secondFace])
+        store.update(store.faces(of: id).map { f in var g = f; g.person = originalGroup.id; return g })
+    }
+    PeopleClusterer.run(store, regroup: true)
+    check("regroup separates co-occurring faces and blocks re-merging", (0..<5).allSatisfy {
+        Set(store.faces(of: "pair-\($0)").compactMap(\.person)).count == 2
+    })
+    store.reset()
+    let anchor = store.createPerson("Anchor")
+    add("base", to: anchor)
+    store.put(asset: "pair", [face, secondFace])
+    PeopleClusterer.run(store)
+    check("a person can join a photo only once", store.faces(of: "pair").filter { $0.person == anchor.id }.count == 1)
+    store.assign("pair#0", to: anchor.id)
+    PeopleClusterer.run(store, regroup: true)
+    check("manual assignments survive regrouping", store.face("pair#0")?.person == anchor.id && store.face("pair#0")?.manual == true)
+    store.reset()
+
+    var scored = face
+    scored.captureQuality = 0.9
+    var other = secondFace
+    other.captureQuality = 0.2
+    store.put(asset: "rescan", [face, secondFace])
+    let kept = store.createPerson("Kept")
+    store.assign("rescan#1", to: kept.id)
+    store.refreshDetections(asset: "rescan", found: [other, scored])
+    check("Vision refresh follows position instead of detection order",
+          store.face("rescan#0")?.face.captureQuality == 0.9 && store.face("rescan#1")?.person == kept.id)
+    check("ambiguous or missing detections keep previous records",
+          store.refreshDetections(asset: "rescan", found: [face, scored]) == 0 && store.faces(of: "rescan").count == 2)
+    check("capture quality ranks covers without changing identity eligibility", scored.coverScore > other.coverScore && scored.usable == other.usable)
+    let unrelated: [Float] = [0, 1] + Array(repeating: 0, count: 126)
+    check("one lookalike cannot admit a stranger", !PeopleClusterer.supported(vector, by: [vector, unrelated, unrelated]))
+    check("two corroborating matches admit a face", PeopleClusterer.supported(vector, by: [vector, vector, unrelated]))
+    store.reset()
+
     // A local assignment or rejection can exist before the face has an embedding.
     let local = store.createPerson("Local"), remote = store.createPerson("Remote")
     var pending = face

@@ -169,25 +169,52 @@ final class MediaSource: @unchecked Sendable {
             }
             guard let d = await remotePreview(it, edge: edge) else { return nil }
             if OfflineSync.enabledFlag || { if case .freed = it.source { return true }; return false }() {
-                OfflineStore.shared.store(kind, id, d)
+                let optionalCopy: Bool
+                if case .cloud = it.source { optionalCopy = true } else { optionalCopy = false }
+                OfflineStore.shared.store(kind, id, d, optionalCopy: optionalCopy)
             }
             return Self.downscale(d, edge: edge)
         }
     }
 
     /// JPEG of a Drime item: Drime's own thumbnail when it is big enough, else the original scaled down.
-    func remotePreview(_ it: CatalogItem, edge: CGFloat) async -> Data? {
+    func remotePreview(_ it: CatalogItem, edge: CGFloat, batch: Bool = false) async -> Data? {
         if edge <= 400, case .cloud(let e) = it.source, let path = Ledger.cloudThumbnail(e),
            let d = try? await DrimeAPI.shared.thumbnail(path), UIImage(data: d) != nil { return d }
         if it.asset.isVideo {
-            guard let av = await avAsset(it.asset.id) else { return nil }
+            // Prefer the offline viewing copy. A short clip may have no frame at 0.3 s.
+            guard let av = await playbackAsset(it.asset.id) else { return nil }
             let gen = AVAssetImageGenerator(asset: av)
             gen.appliesPreferredTrackTransform = true
             gen.maximumSize = CGSize(width: edge, height: edge)
-            guard let cg = try? await gen.image(at: CMTime(seconds: 0.3, preferredTimescale: 600)).image else { return nil }
-            return UIImage(cgImage: cg).jpegData(compressionQuality: 0.8)
+            for time in [CMTime(seconds: 0.3, preferredTimescale: 600), .zero] {
+                guard !Task.isCancelled else { return nil }
+                if let cg = try? await gen.image(at: time).image,
+                   let data = UIImage(cgImage: cg).jpegData(compressionQuality: 0.8) { return data }
+            }
+            return nil
         }
-        guard let file = try? await originalFile(it.asset.id) else { return nil }
+        // Bulk preview generation must not fill the separate originals cache or
+        // repeatedly enumerate it. Each worker owns just one temporary download.
+        var temporary: URL?
+        defer { if let temporary { try? FileManager.default.removeItem(at: temporary) } }
+        let file: URL
+        if batch, case .cloud = it.source, let hash = it.entryHash, !hash.isEmpty, !hash.contains("/") {
+            let ext = ((it.filename ?? "") as NSString).pathExtension
+            let cached = originals.appendingPathComponent("\(hash).\(ext.isEmpty ? "bin" : ext)")
+            if Self.complete(cached, size: it.size) {
+                file = cached
+            } else {
+                let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("original-\(UUID().uuidString)")
+                temporary = tmp
+                do { try await DrimeAPI.shared.download(hash, to: tmp) } catch { return nil }
+                guard !Task.isCancelled, Self.complete(tmp, size: it.size) else { return nil }
+                file = tmp
+            }
+        } else {
+            guard let original = try? await originalFile(it.asset.id) else { return nil }
+            file = original
+        }
         guard let src = CGImageSourceCreateWithURL(file as CFURL, nil),
               let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -268,17 +295,18 @@ final class MediaSource: @unchecked Sendable {
         }
     }
 
+    private static func complete(_ url: URL, size: Int64?) -> Bool {
+        guard let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, bytes > 0 else { return false }
+        return (size ?? 0) <= 0 || size == Int64(bytes)
+    }
+
     /// A Drime entry hash identifies the file. Keep the existing cache paths used by video playback.
     private func cachedOriginal(_ hash: String, name: String, size: Int64?, progress: (@Sendable (Double) -> Void)?) async throws -> URL {
         guard !hash.isEmpty, !hash.contains("/") else { throw DrimeError.invalidResponse }
         let fm = FileManager.default
         let ext = (name as NSString).pathExtension
         let file = originals.appendingPathComponent("\(hash).\(ext.isEmpty ? "bin" : ext)")
-        func complete(_ url: URL) -> Bool {
-            guard let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, bytes > 0 else { return false }
-            return (size ?? 0) <= 0 || size == Int64(bytes)
-        }
-        if complete(file) {
+        if Self.complete(file, size: size) {
             try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
             return file
         }
@@ -286,7 +314,7 @@ final class MediaSource: @unchecked Sendable {
         let tmp = fm.temporaryDirectory.appendingPathComponent("original-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: tmp) }
         try await DrimeAPI.shared.download(hash, to: tmp, progress: progress)
-        guard complete(tmp) else { throw DrimeError.integrity }
+        guard Self.complete(tmp, size: size) else { throw DrimeError.integrity }
         try fm.createDirectory(at: originals, withIntermediateDirectories: true)
         if rename(tmp.path, file.path) != 0 { throw CocoaError(.fileWriteUnknown) }
         trimOriginals()
