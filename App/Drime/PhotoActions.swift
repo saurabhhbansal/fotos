@@ -171,6 +171,20 @@ enum Actions {
         var touched = false
         for it in items where !it.isLocal {
             if let favorite { Ledger.shared.updateExtra(it.asset.id) { $0.favorite = favorite }; touched = true }
+            // Hidden works for items in Drime too (freed from the iPhone, from another phone): kept by the app
+            if let visibility { Ledger.shared.updateExtra(it.asset.id) { $0.hidden = visibility == "archive" }; touched = true }
+        }
+        // freed items: their compressed copy in Photos follows, so Apple's Photos shows the same
+        let standIns = items.compactMap(\.standIn)
+        if !standIns.isEmpty, favorite != nil || visibility != nil {
+            let copies = PHAsset.fetchAssets(withLocalIdentifiers: standIns, options: PhotoIndex.fetchOptions(hidden: true))
+            try? await PHPhotoLibrary.shared().performChanges {
+                copies.enumerateObjects { a, _, _ in
+                    let r = PHAssetChangeRequest(for: a)
+                    if let favorite { r.isFavorite = favorite }
+                    if let visibility { r.isHidden = visibility == "archive" }
+                }
+            }
         }
         if let caption = f["description"] as? String {
             for id in ids { Ledger.shared.updateExtra(id) { $0.caption = caption.isEmpty ? nil : caption } }
@@ -182,7 +196,8 @@ enum Actions {
     /// copy moves to the Drime trash (restorable there).
     static func delete(_ ids: [String]) async throws {
         let items = ids.compactMap { PhotoIndex.shared.item($0) }
-        let local = items.compactMap(\.localID)
+        // freed items take their compressed copy in Photos with them (one iOS prompt for all)
+        let local = items.compactMap(\.localID) + items.compactMap(\.standIn)
         if !local.isEmpty {
             let assets = PHAsset.fetchAssets(withLocalIdentifiers: local, options: PhotoIndex.fetchOptions(hidden: true))
             try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.deleteAssets(assets) }

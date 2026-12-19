@@ -52,12 +52,19 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
 
     func reconnect() { _ = session }
 
-    func upload(_ req: URLRequest, body: URL, meta: Meta) async throws -> DrimeEntry {
+    /// Thrown when an upload was handed to iOS without waiting for it (see `handOff`).
+    struct HandedOff: Error {}
+
+    /// `handOff`: in the background, give the transfer to iOS and return at once (throws `HandedOff`); iOS sends it
+    /// when it suits the system – also after the app is suspended – and relaunches the app to record it
+    /// (`BackupEngine.adopt`). So one short background wake-up queues many photos instead of waiting for one.
+    func upload(_ req: URLRequest, body: URL, meta: Meta, handOff: Bool = false) async throws -> DrimeEntry {
         if await UIApplication.shared.applicationState == .active {
             return try await uploadNow(req, body: body, meta: meta)
         }
         let task = session.uploadTask(with: req, fromFile: body)
         task.taskDescription = (try? String(data: JSONEncoder().encode(meta), encoding: .utf8)) ?? nil
+        if handOff { task.resume(); throw HandedOff() }
         let id = task.taskIdentifier
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { c in

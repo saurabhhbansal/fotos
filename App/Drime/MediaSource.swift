@@ -44,6 +44,12 @@ final class MediaSource: @unchecked Sendable {
         return nil
     }
 
+    /// The compressed copy of a freed item in the Photos library (its small and large preview).
+    func standInAsset(_ id: String) -> PHAsset? {
+        guard let lid = item(id)?.standIn else { return nil }
+        return PHAsset.fetchAssets(withLocalIdentifiers: [lid], options: PhotoIndex.fetchOptions(hidden: true)).firstObject
+    }
+
     private func request(_ a: PHAsset, edge: CGFloat, network: Bool) async -> UIImage? {
         let o = PHImageRequestOptions()
         o.deliveryMode = .highQualityFormat
@@ -88,6 +94,8 @@ final class MediaSource: @unchecked Sendable {
             guard let a = phAsset(id) else { return nil }
             return await request(a, edge: edge, network: size != .thumbnail)
         case .freed, .cloud:
+            // freed: the compressed copy in Photos is the preview – no second copy in the app
+            if let a = standInAsset(id), let img = await request(a, edge: edge, network: false) { return img }
             let kind: OfflineStore.Kind = size == .thumbnail ? .thumbnail : .preview
             if let d = OfflineStore.shared.data(kind, id), let img = UIImage(data: d) { return await img.byPreparingForDisplay() ?? img }
             if size == .thumbnail, let d = OfflineStore.shared.data(.preview, id), let img = Self.downscale(d, edge: edge) {
@@ -231,8 +239,27 @@ final class MediaSource: @unchecked Sendable {
             let ext = ((it.filename ?? "") as NSString).pathExtension
             let cached = originals.appendingPathComponent("\(hash).\(ext.isEmpty ? "mov" : ext)")
             if FileManager.default.fileExists(atPath: cached.path) { return AVURLAsset(url: cached) }
-            return stream(hash)
+            // offline: the compressed copy of a freed video plays from Photos
+            if !Self.online, let a = standInAsset(id), let av = await localVideo(a) { return av }
+            if let av = stream(hash) { return av }
+            if let a = standInAsset(id) { return await localVideo(a) }
+            return nil
         }
+    }
+
+    /// Network reachable (kept by `Connectivity`, readable off the main actor)
+    nonisolated(unsafe) static var online = true
+
+    private func localVideo(_ a: PHAsset) async -> AVURLAsset? {
+        let o = PHVideoRequestOptions()
+        o.version = .current
+        o.deliveryMode = .highQualityFormat
+        o.isNetworkAccessAllowed = false
+        final class Box: @unchecked Sendable { let av: AVURLAsset?; init(_ av: AVAsset?) { self.av = av as? AVURLAsset } }
+        let box: Box = await withCheckedContinuation { c in
+            PHImageManager.default().requestAVAsset(forVideo: a, options: o) { av, _, _ in c.resume(returning: Box(av)) }
+        }
+        return box.av
     }
 
     func stream(_ hash: String) -> AVURLAsset? {

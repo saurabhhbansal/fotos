@@ -83,6 +83,24 @@ final class OfflineStore: @unchecked Sendable {
         }
     }
 
+    /// Drops both previews of an item (its compressed copy in Photos took their place).
+    func remove(_ id: String) {
+        for kind in Kind.allCases {
+            lock.lock(); let n = keys[kind]?.removeValue(forKey: id); lock.unlock()
+            guard let n else { continue }
+            let u = url(kind, n)
+            let size = (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            try? FileManager.default.removeItem(at: u)
+            lock.lock(); sizes[kind, default: 0] -= size; lock.unlock()
+        }
+    }
+
+    /// Bytes of one stored preview (info panel)
+    func size(_ kind: Kind, _ id: String) -> Int? {
+        guard has(kind, id), let n = name(id) else { return nil }
+        return (try? url(kind, n).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? nil
+    }
+
     func count(_ kind: Kind) -> Int { lock.lock(); defer { lock.unlock() }; return keys[kind]?.count ?? 0 }
     /// Nur Vorschauen von Objekten, die noch in der Mediathek sind (gelöschte/fremde zählen nicht mit – sonst
     /// stand dort „89 760 von 56 885“, GitHub #51)
@@ -133,6 +151,7 @@ final class Connectivity {
     init() {
         monitor.pathUpdateHandler = { p in
             let wifi = p.status == .satisfied && !p.isExpensive && !p.isConstrained
+            MediaSource.online = p.status == .satisfied
             Task { @MainActor in
                 Connectivity.shared.onWiFi = wifi
                 if p.status != .satisfied { Connectivity.shared.serverOffline = true }
@@ -220,15 +239,26 @@ final class OfflineSync {
         running = true
         await t.loadAll()                     // Offline braucht die ganze Zeitleiste, nicht nur Angesehenes
         let s = OfflineStore.shared
+        // items freed by an earlier version: their previews move into Photos as compressed copies
+        note = String(localized: "Moving previews into Photos")
+        while !Task.isCancelled, enabled, Connectivity.shared.onWiFi {
+            let before = Ledger.shared.records.values.filter { $0.freed && $0.standIn == nil }.count
+            guard before > 0 else { break }
+            await StandIn.migrate(limit: 100, videos: true)
+            if Ledger.shared.records.values.filter({ $0.freed && $0.standIn == nil }).count >= before { break }   // no progress
+        }
         // Neueste zuerst – das schaut man am häufigsten an
         let all = t.allLoaded.reversed().map(\.id)
         for kind in OfflineStore.Kind.allCases {
             // 80 000 Prüfungen im Hintergrund (auf dem Hauptthread ≈ 1 s Hänger)
-            // Photos on the iPhone need nothing stored; freed ones got both sizes in Free Up Space; items only in
-            // Drime get the small one (Drime's thumbnail) – big ones load on demand instead of downloading originals.
-            if kind == .preview { continue }
+            // Photos on the iPhone need nothing stored, and neither do freed ones (their compressed copy is in
+            // Photos). Items only in Drime get both: the small one for the grid and the large one, so every photo
+            // that shows in the grid also opens sharp without a connection.
             let todo = await Task.detached(priority: .utility) {
-                all.filter { MediaSource.shared.item($0)?.isLocal == false && ImageCache.shared.hash($0) != nil && !s.has(kind, $0) }
+                all.filter { id in
+                    guard let it = MediaSource.shared.item(id), !it.isLocal, it.standIn == nil else { return false }
+                    return ImageCache.shared.hash(id) != nil && !s.has(kind, id)
+                }
             }.value
             // „Keine“ große Vorschauen: nur die kleinen fürs Raster behalten (GitHub #51)
             if kind == .preview, previewLimitGB < 0 { s.evict(.preview, limit: 0); refreshStats(); continue }

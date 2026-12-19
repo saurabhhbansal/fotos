@@ -44,7 +44,7 @@ final class FreeUp {
         await remove(verified, estimate: plan.bytes * Int64(verified.count) / Int64(max(1, plan.assets.count)))
     }
 
-    /// Everything before the deletion: Drime proves it holds the same bytes, and the previews are stored.
+    /// Everything before the deletion: Drime proves it holds the same bytes.
     /// false: not provable now (offline, missing in Drime) → stays on the iPhone.
     func prepare(_ a: PHAsset) async -> Bool {
         guard var r = Ledger.shared.record(local: a.localIdentifier), !r.freed else { return false }
@@ -54,7 +54,6 @@ final class FreeUp {
                 r.verified = true
                 Ledger.shared.save(r)
             }
-            await keepPreviews(a, r)
             return true
         } catch {
             return false
@@ -68,23 +67,41 @@ final class FreeUp {
         phase = .checking
         var snapshots: [String: ItemSnapshot] = [:]
         for a in assets { if let r = Ledger.shared.record(local: a.localIdentifier) { snapshots[a.localIdentifier] = Self.snapshot(a, r) } }
+        // The compressed copies that stay in Photos in the originals' place (made now, added after iOS' prompt)
+        var copies: [StandIn.Prepared] = []
+        for (i, a) in assets.enumerated() {
+            guard !Task.isCancelled else { break }
+            progress = String(localized: "Making previews … \(i + 1) of \(assets.count)")
+            let s = snapshots[a.localIdentifier]
+            if let p = await StandIn.prepare(a, name: s?.filename ?? "", albums: s?.albums ?? []) { copies.append(p) }
+        }
+        progress = ""
         do {
             try await Self.deleteFromLibrary(assets)
-            var bytes: Int64 = 0
-            for a in assets {
-                guard var r = Ledger.shared.record(local: a.localIdentifier) else { continue }
-                r.freed = true
-                r.snapshot = snapshots[a.localIdentifier]
-                Ledger.shared.save(r)
-                bytes += r.size
-            }
-            PhotoIndex.shared.rebuild()
-            phase = .done(assets.count, max(bytes, estimate))
-            return assets.count
         } catch {
+            for p in copies { try? FileManager.default.removeItem(at: p.file) }
             phase = .idle   // "Don't Allow" in iOS' prompt ends here too
             return 0
         }
+        let added = await StandIn.add(copies)
+        var bytes: Int64 = 0
+        for a in assets {
+            guard var r = Ledger.shared.record(local: a.localIdentifier) else { continue }
+            r.freed = true
+            r.snapshot = snapshots[a.localIdentifier]
+            if let made = added[a.localIdentifier] {
+                r.standIn = made.lid; r.standInSize = made.size
+                OfflineStore.shared.remove(r.assetID)   // previews come from the copy in Photos: no second copy
+            }
+            Ledger.shared.save(r)
+            bytes += r.size - (added[a.localIdentifier]?.size ?? 0)
+        }
+        PhotoIndex.shared.rebuild()
+        phase = .done(assets.count, max(bytes, estimate))
+        // a copy Photos did not take: keep previews in the app instead (as before)
+        let missing = assets.filter { added[$0.localIdentifier] == nil }.compactMap { Ledger.shared.record(local: $0.localIdentifier) }
+        if !missing.isEmpty { Task { await StandIn.migrate(limit: missing.count, videos: false) } }
+        return assets.count
     }
 
     /// Drime hashes its stored copy; it must equal the SHA-256 of the file on this iPhone (photo and Live Photo motion).
@@ -108,17 +125,6 @@ final class FreeUp {
         return try await Task.detached(priority: .utility) { try BackupEngine.sha256(of: f).0 }.value
     }
 
-    /// Thumbnail and screen-size preview stay on the iPhone (like iCloud's optimized versions).
-    private func keepPreviews(_ a: PHAsset, _ r: BackupRecord) async {
-        guard let id = PhotoIndex.shared.id(forLocal: a.localIdentifier), let it = PhotoIndex.shared.item(id) else { return }
-        ImageCache.shared.setHash(id, it.token, video: a.mediaType == .video)
-        for (kind, size) in [(OfflineStore.Kind.thumbnail, ImmichClient.Size.thumbnail), (.preview, .preview)] where !OfflineStore.shared.has(kind, id) {
-            if let img = await MediaSource.shared.image(id, size), let d = img.jpegData(compressionQuality: kind == .thumbnail ? 0.8 : 0.85) {
-                OfflineStore.shared.store(kind, id, d)
-            }
-        }
-    }
-
     private static func snapshot(_ a: PHAsset, _ r: BackupRecord) -> ItemSnapshot {
         let taken = a.creationDate ?? a.modificationDate ?? Date()
         var albums: [String] = []
@@ -129,7 +135,7 @@ final class FreeUp {
                             durationMs: a.mediaType == .video ? Int(a.duration * 1000) : nil, favorite: a.isFavorite,
                             latitude: loc?.latitude, longitude: loc?.longitude, filename: r.name,
                             live: a.mediaSubtypes.contains(.photoLive), screenshot: a.mediaSubtypes.contains(.photoScreenshot),
-                            albums: albums)
+                            albums: albums, hidden: a.isHidden)
     }
 
     /// Photos runs the change block on its own queue – hence without MainActor isolation.
@@ -194,7 +200,7 @@ struct FreeUpSection: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
         } header: { Text(String(localized: "iPhone-Speicher")) } footer: {
-            Text(String(localized: "Like “Optimize iPhone Storage”: originals stay in Drime and the iPhone keeps previews, so your library looks the same. Zooming in, sharing or editing downloads the original. Only items Drime proves it holds unchanged are removed. iOS asks first, and Recently Deleted keeps them for 30 days. Automatically: the checks run in the background (mostly at night), and the app asks you – in the library, by notification or both – once enough space can be freed; iOS then confirms once for the whole batch."))
+            Text(String(localized: "Like “Optimize iPhone Storage”: originals stay in Drime and a compressed copy (≈ 2048 px, videos 720p) takes their place in the Photos library, so your library – and the photo picker of other apps – looks the same. Zooming in, sharing or editing downloads the original. Only items Drime proves it holds unchanged are removed. iOS asks first, and Recently Deleted keeps them for 30 days. Automatically: the checks run in the background (mostly at night), and the app asks you – in the library, by notification or both – once enough space can be freed; iOS then confirms once for the whole batch."))
         }
         .confirmationDialog(confirmTitle, isPresented: Binding(get: { (plan?.assets.count ?? 0) > 0 }, set: { if !$0 { plan = nil } }),
                             titleVisibility: .visible) {
@@ -202,7 +208,7 @@ struct FreeUpSection: View {
                 if let p = plan { Task { await free.delete(p) } }
                 plan = nil
             }
-        } message: { Text(String(localized: "Originals stay in Drime; previews stay on this iPhone.")) }
+        } message: { Text(String(localized: "Originals stay in Drime. A compressed copy stays in your Photos library, so every app still sees it.")) }
         .onChange(of: plan?.assets.count) { _, n in if n == 0 { free.phase = .done(0, 0) } }
     }
 

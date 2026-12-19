@@ -1115,6 +1115,7 @@ private struct InfoPanel: View {
                     .padding(.horizontal, 14).padding(.vertical, 13)
                     .background(Self.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 metaCard
+                StorageCard(asset: asset)
                 mapCard
                 peopleRow
                 albumsRow
