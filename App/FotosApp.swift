@@ -57,7 +57,8 @@ enum AppInfo {
     }
 }
 
-enum Tab: Hashable { case library, collections }
+/// The tabs of the system tab bar. Search is a tab of its own (TabRole.search), like Photos in iOS 26.
+enum Tab: Hashable { case library, collections, search }
 enum LibraryScale: String, CaseIterable, Identifiable {
     case years = "Jahre", months = "Monate", all = "Alle"
     var id: String { rawValue }
@@ -111,7 +112,7 @@ final class AppModel {
         }
         loggedIn = false
     }
-    var tab: Tab = .library
+    var tab: Tab = .library { didSet { if tab != .search { lastContentTab = tab } } }
     /// Erscheinungsbild: Automatisch (wie das iPhone), Hell oder Dunkel – bleibt gespeichert (Einstellungen)
     var theme = AppTheme.saved { didSet {
         UserDefaults.standard.set(theme.rawValue, forKey: AppTheme.key)
@@ -122,7 +123,16 @@ final class AppModel {
     /// Backup-Fenster (aus der Mediathek-Fußzeile)
     var showBackup = false
     var scale: LibraryScale = .all
-    var showSearch = false
+    /// Search is the tab bar's search tab; closing it returns to the tab it was opened from.
+    var showSearch: Bool {
+        get { tab == .search }
+        set {
+            if newValue { if tab != .search { tab = .search } }
+            else if tab == .search { tab = lastContentTab }
+        }
+    }
+    /// Library or Collections – where Search returns to
+    var lastContentTab: Tab = .library
     /// Suchbegriff aus Siri/Kurzbefehlen (wird von der Suche übernommen)
     var pendingQuery: String?
     /// Aus Spotlight/Link: diese Sammlung öffnen (CollectionsView übernimmt sie in den Navigationspfad)

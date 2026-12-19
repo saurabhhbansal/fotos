@@ -32,6 +32,8 @@ struct CatalogItem: Sendable {
     let entryHash: String?
     let liveHash: String?
     let tags: [String]
+    /// Freed items: localIdentifier of their compressed copy in the Photos library (previews come from there)
+    var standIn: String? = nil
     var isLocal: Bool { if case .local = source { return true }; return false }
     var localID: String? { if case .local(let l) = source { return l }; return nil }
 }
@@ -103,6 +105,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         let records = ledger.records, cloud = ledger.cloud, claimed = ledger.claimedEntries
         let ratios = ledger.extras.compactMapValues(\.ratio)
         let favorites = ledger.extras.compactMapValues(\.favorite)
+        let hiddenFlags = ledger.extras.compactMapValues(\.hidden)
         let revision = ledger.revision
         let canRead = authorized
         builtAccess = canRead
@@ -111,7 +114,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             await previous?.value
             let built = await Task.detached(priority: .userInitiated) {
                 Self.build(canRead: canRead, records: records, cloud: cloud, claimed: claimed,
-                           ratios: ratios, favorites: favorites)
+                           ratios: ratios, favorites: favorites, hiddenFlags: hiddenFlags)
             }.value
             MediaSource.shared.update(built.items)
             CloudThumbs.shared.set(Dictionary(cloud.values.compactMap { c in c.thumbnail.map { (c.entryID, $0) } },
@@ -206,7 +209,8 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
     }
 
     nonisolated static func build(canRead: Bool, records: [String: BackupRecord], cloud: [Int64: CloudItem],
-                                  claimed: Set<Int64>, ratios: [String: Double], favorites: [String: Bool]) -> Built {
+                                  claimed: Set<Int64>, ratios: [String: Double], favorites: [String: Bool],
+                                  hiddenFlags: [String: Bool] = [:]) -> Built {
         var b = Built()
         func add(_ it: CatalogItem, hidden: Bool) {
             b.items[it.asset.id] = it
@@ -215,6 +219,11 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             for t in it.tags { b.tags[t, default: []].append(it.asset.id) }
         }
         var present = Set<String>()
+        // compressed copies of freed items: not items of their own; their favorite/hidden flags are the item's
+        // (so hiding or favoriting it in Apple's Photos shows here too)
+        var standInOf: [String: String] = [:]
+        for r in records.values { if let s = r.standIn { standInOf[s] = r.localID } }
+        var standInFlags: [String: (favorite: Bool, hidden: Bool)] = [:]
         if canRead {
             let selfies = smartAlbum(.smartAlbumSelfPortraits)
             let animated = smartAlbum(.smartAlbumAnimated)
@@ -223,6 +232,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             result.enumerateObjects { a, _, _ in
                 autoreleasepool {
                     let lid = a.localIdentifier
+                    if let owner = standInOf[lid] { standInFlags[owner] = (a.isFavorite, a.isHidden); return }
                     present.insert(lid)
                     let id = records[lid]?.assetID ?? assetID(forLocal: lid)
                     let taken = a.creationDate ?? a.modificationDate ?? Date(timeIntervalSince1970: 0)
@@ -253,16 +263,18 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         for r in records.values where r.freed && !present.contains(r.localID) {
             guard let s = r.snapshot else { continue }
             let ratio = s.width > 0 && s.height > 0 ? Double(s.width) / Double(s.height) : 1
-            let asset = Asset(id: r.assetID, isImage: !s.isVideo, isFavorite: favorites[r.assetID] ?? s.favorite,
+            let flags = standInFlags[r.localID]
+            let hidden = flags?.hidden ?? hiddenFlags[r.assetID] ?? s.hidden ?? false
+            let asset = Asset(id: r.assetID, isImage: !s.isVideo, isFavorite: flags?.favorite ?? favorites[r.assetID] ?? s.favorite,
                               date: s.date.addingTimeInterval(TimeInterval(s.offset)), ratio: ratio,
                               durationMs: s.durationMs, livePhotoVideoId: s.live && r.liveEntryHash != nil ? "live-\(r.assetID)" : nil,
-                              city: nil, country: nil)
+                              city: nil, country: nil, isHidden: hidden)
             var t: [String] = s.screenshot ? [tagPrefix + "Bildschirmfotos"] : []
             if s.live && r.liveEntryHash != nil { t.append(tagPrefix + "Live Photos") }
             add(CatalogItem(asset: asset, source: .freed(r.localID), token: token(modified: r.modified), taken: s.date,
                             offset: s.offset, width: s.width, height: s.height, latitude: s.latitude, longitude: s.longitude,
                             filename: s.filename, size: r.size, mime: nil, entryID: r.entryID, entryHash: r.editedEntryHash ?? r.entryHash,
-                            liveHash: r.liveEntryHash, tags: t), hidden: false)
+                            liveHash: r.liveEntryHash, tags: t, standIn: flags != nil ? r.standIn : nil), hidden: hidden)
         }
         // Drime-only files: pair Live Photo stills with their video (same folder and name, like Drime's own gallery).
         let loose = cloud.values.filter { !claimed.contains($0.entryID) }
@@ -277,15 +289,17 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             let taken = c.captured ?? c.modified ?? Date(timeIntervalSince1970: 0)
             let offset = TimeZone.current.secondsFromGMT(for: taken)
             let liveVideo = c.isVideo ? nil : videosByStem["\(c.folder)/\(c.stem.lowercased())"]
+            let hidden = hiddenFlags[id] ?? false
             let asset = Asset(id: id, isImage: !c.isVideo, isFavorite: favorites[id] ?? false,
                               date: taken.addingTimeInterval(TimeInterval(offset)), ratio: ratios[id] ?? 1,
-                              durationMs: nil, livePhotoVideoId: liveVideo.map { _ in "live-\(id)" }, city: nil, country: nil)
+                              durationMs: nil, livePhotoVideoId: liveVideo.map { _ in "live-\(id)" }, city: nil, country: nil,
+                              isHidden: hidden)
             var t: [String] = []
             if liveVideo != nil { t.append(tagPrefix + "Live Photos") }
             if c.name.lowercased().hasPrefix("screenshot") || c.name.hasPrefix("Bildschirmfoto") { t.append(tagPrefix + "Bildschirmfotos") }
             add(CatalogItem(asset: asset, source: .cloud(c.entryID), token: "~c\(c.entryID)", taken: taken, offset: offset,
                             width: 0, height: 0, latitude: nil, longitude: nil, filename: c.name, size: c.size, mime: c.mime,
-                            entryID: c.entryID, entryHash: c.hash, liveHash: liveVideo?.hash, tags: t), hidden: false)
+                            entryID: c.entryID, entryHash: c.hash, liveHash: liveVideo?.hash, tags: t), hidden: hidden)
         }
         for (k, ids) in b.months {
             let sorted = ids.sorted { (b.items[$0]!.asset.date, $0) < (b.items[$1]!.asset.date, $1) }

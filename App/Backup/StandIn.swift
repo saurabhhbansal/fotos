@@ -1,0 +1,186 @@
+import Foundation
+import Photos
+import AVFoundation
+import CoreLocation
+import UIKit
+
+/// The compressed copy ("large preview") that Free Up Space leaves in the iPhone's Photos library in place of the
+/// original, like iCloud's optimized versions: the item keeps showing in Apple's Photos and in the system photo
+/// picker (other apps can still pick it), and this app takes its small and large previews from it – so there is no
+/// second copy inside the app. The original stays in Drime; opening, zooming, sharing and editing in this app load it.
+///
+/// Photos ≈ 2048 px HEIC (≈ 0.3–0.6 MB), videos 720p (Live Photos keep their still; the motion is in Drime).
+/// The copy is never backed up (the ledger knows it) and goes with the item when it is deleted.
+enum StandIn {
+    static let edge: CGFloat = 2048
+
+    /// Files made before the originals are removed (iOS asks first), put into Photos after.
+    static let folder: URL = {
+        let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("stand-ins")
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
+
+    struct Prepared: @unchecked Sendable {
+        let localID: String
+        let file: URL
+        let video: Bool
+        let name: String
+        let created: Date?
+        let location: CLLocation?
+        let favorite: Bool
+        let hidden: Bool
+        let albums: [String]
+    }
+
+    // MARK: Making the file
+
+    /// Compressed file of an asset that is still on the iPhone (current version, with edits).
+    static func prepare(_ a: PHAsset, name: String, albums: [String]) async -> Prepared? {
+        let stem = ((name.isEmpty ? "IMG" : name) as NSString).deletingPathExtension
+        let video = a.mediaType == .video
+        let shown = "\(stem).\(video ? "mp4" : "heic")"
+        let file = folder.appendingPathComponent("\(UUID().uuidString)-\(shown)")
+        let ok = video ? await exportVideo(a, to: file) : await exportPhoto(a, to: file)
+        guard ok else { try? FileManager.default.removeItem(at: file); return nil }
+        return Prepared(localID: a.localIdentifier, file: file, video: video, name: shown,
+                        created: a.creationDate, location: a.location, favorite: a.isFavorite, hidden: a.isHidden, albums: albums)
+    }
+
+    private static func exportPhoto(_ a: PHAsset, to file: URL) async -> Bool {
+        let o = PHImageRequestOptions()
+        o.version = .current
+        o.deliveryMode = .highQualityFormat
+        o.resizeMode = .exact
+        o.isNetworkAccessAllowed = true
+        o.isSynchronous = false
+        final class Box: @unchecked Sendable { var img: UIImage? }
+        let box = Box()
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            PHImageManager.default().requestImage(for: a, targetSize: CGSize(width: edge, height: edge), contentMode: .aspectFit,
+                                                  options: o) { img, _ in box.img = img; c.resume() }
+        }
+        guard let img = box.img, let d = img.heicData() ?? img.jpegData(compressionQuality: 0.8) else { return false }
+        return (try? d.write(to: file, options: .atomic)) != nil
+    }
+
+    private static func exportVideo(_ a: PHAsset, to file: URL) async -> Bool {
+        let o = PHVideoRequestOptions()
+        o.version = .current
+        o.deliveryMode = .highQualityFormat
+        o.isNetworkAccessAllowed = true
+        final class Box: @unchecked Sendable { var session: AVAssetExportSession? }
+        let box = Box()
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            PHImageManager.default().requestExportSession(forVideo: a, options: o, exportPreset: AVAssetExportPreset1280x720) { s, _ in
+                box.session = s; c.resume()
+            }
+        }
+        guard let s = box.session else { return false }
+        try? FileManager.default.removeItem(at: file)
+        do { try await s.export(to: file, as: .mp4); return true } catch { return false }
+    }
+
+    /// Compressed file from a preview that is already on the iPhone (items freed before stand-ins existed).
+    static func prepare(previewData d: Data, record r: BackupRecord) -> Prepared? {
+        guard let s = r.snapshot, !s.isVideo, let img = UIImage(data: d) else { return nil }
+        let stem = (s.filename as NSString).deletingPathExtension
+        let file = folder.appendingPathComponent("\(UUID().uuidString)-\(stem.isEmpty ? "IMG" : stem).heic")
+        guard let out = img.heicData() ?? img.jpegData(compressionQuality: 0.85), (try? out.write(to: file, options: .atomic)) != nil
+        else { return nil }
+        return Prepared(localID: r.localID, file: file, video: false, name: "\(stem.isEmpty ? "IMG" : stem).heic", created: s.date,
+                        location: s.latitude.flatMap { la in s.longitude.map { CLLocation(latitude: la, longitude: $0) } },
+                        favorite: s.favorite, hidden: s.hidden ?? false, albums: s.albums)
+    }
+
+    /// Compressed video from a Drime original already downloaded (items freed before stand-ins existed).
+    static func prepare(videoFile src: URL, record r: BackupRecord) async -> Prepared? {
+        guard let s = r.snapshot, s.isVideo,
+              let session = AVAssetExportSession(asset: AVURLAsset(url: src), presetName: AVAssetExportPreset1280x720) else { return nil }
+        let stem = (s.filename as NSString).deletingPathExtension
+        let file = folder.appendingPathComponent("\(UUID().uuidString)-\(stem.isEmpty ? "VID" : stem).mp4")
+        do { try await session.export(to: file, as: .mp4) } catch { return nil }
+        return Prepared(localID: r.localID, file: file, video: true, name: "\(stem.isEmpty ? "VID" : stem).mp4", created: s.date,
+                        location: s.latitude.flatMap { la in s.longitude.map { CLLocation(latitude: la, longitude: $0) } },
+                        favorite: s.favorite, hidden: s.hidden ?? false, albums: s.albums)
+    }
+
+    // MARK: Into Photos
+
+    /// Adds the files to the Photos library (date, place, favorite, hidden and albums like the original) and
+    /// returns localIdentifier and size of each copy by the original's localIdentifier. Files are moved into Photos.
+    static func add(_ items: [Prepared]) async -> [String: (lid: String, size: Int64)] {
+        var out: [String: (lid: String, size: Int64)] = [:]
+        for chunk in stride(from: 0, to: items.count, by: 25).map({ Array(items[$0..<min(items.count, $0 + 25)]) }) {
+            let sizes = Dictionary(chunk.map { ($0.localID, Int64((try? $0.file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)) },
+                                   uniquingKeysWith: { a, _ in a })
+            let box = Created()
+            do {
+                try await PHPhotoLibrary.shared().performChanges {
+                    for p in chunk {
+                        let r = PHAssetCreationRequest.forAsset()
+                        let o = PHAssetResourceCreationOptions()
+                        o.originalFilename = p.name
+                        o.shouldMoveFile = true
+                        r.addResource(with: p.video ? .video : .photo, fileURL: p.file, options: o)
+                        r.creationDate = p.created
+                        r.location = p.location
+                        r.isFavorite = p.favorite
+                        r.isHidden = p.hidden
+                        guard let ph = r.placeholderForCreatedAsset else { continue }
+                        box.lids[p.localID] = ph.localIdentifier
+                        if !p.albums.isEmpty {
+                            PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: p.albums, options: nil).enumerateObjects { c, _, _ in
+                                PHAssetCollectionChangeRequest(for: c)?.addAssets([ph] as NSArray)
+                            }
+                        }
+                    }
+                }
+                for (k, lid) in box.lids { out[k] = (lid, sizes[k] ?? 0) }
+            } catch {
+                Log.note("stand-ins not added: \(error.localizedDescription)")
+            }
+            for p in chunk { try? FileManager.default.removeItem(at: p.file) }   // left over when Photos refused
+        }
+        return out
+    }
+
+    private final class Created: @unchecked Sendable { var lids: [String: String] = [:] }
+
+    // MARK: Items freed before stand-ins existed
+
+    /// Moves the previews of items freed by an earlier version from the app's own store into Photos (as
+    /// stand-ins) and drops the app's copies. Photos use the stored large preview; videos need their original from
+    /// Drime once (only on Wi-Fi). Runs with the offline sync, a batch at a time.
+    @MainActor
+    static func migrate(limit: Int = 200, videos: Bool) async {
+        let auth = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard auth == .authorized else { return }
+        let todo = Ledger.shared.records.values.filter { $0.freed && $0.standIn == nil && $0.snapshot != nil }
+        guard !todo.isEmpty else { return }
+        var prepared: [Prepared] = []
+        var byLocal: [String: BackupRecord] = [:]
+        for r in todo.prefix(limit) {
+            guard !Task.isCancelled, let s = r.snapshot else { break }
+            var p: Prepared?
+            if s.isVideo {
+                guard videos, let f = try? await MediaSource.shared.originalFile(r.assetID) else { continue }
+                p = await prepare(videoFile: f, record: r)
+            } else if let d = OfflineStore.shared.data(.preview, r.assetID) {
+                p = await Task.detached(priority: .utility) { prepare(previewData: d, record: r) }.value   // encoding off the main thread
+            } else if let it = PhotoIndex.shared.item(r.assetID), let d = await MediaSource.shared.remotePreview(it, edge: edge) {
+                p = await Task.detached(priority: .utility) { prepare(previewData: d, record: r) }.value
+            }
+            if let p { prepared.append(p); byLocal[r.localID] = r }
+        }
+        guard !prepared.isEmpty else { return }
+        let added = await add(prepared)
+        for (local, made) in added {
+            guard var r = Ledger.shared.record(local: local) ?? byLocal[local] else { continue }
+            r.standIn = made.lid; r.standInSize = made.size
+            Ledger.shared.save(r)
+            OfflineStore.shared.remove(r.assetID)   // Photos has it now: no second copy
+        }
+        if !added.isEmpty { PhotoIndex.shared.rebuildSoon(after: 0.5) }
+    }
+}

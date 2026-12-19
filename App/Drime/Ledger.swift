@@ -17,6 +17,8 @@ struct ItemSnapshot: Codable, Sendable, Hashable {
     var live: Bool
     var screenshot: Bool = false
     var albums: [String] = []
+    /// In Hidden when it was freed (later changes live in the stand-in or the item's extra)
+    var hidden: Bool?
 }
 
 /// One iPhone asset and where its files are in Drime.
@@ -40,6 +42,12 @@ struct BackupRecord: Codable, Sendable, Hashable {
     /// Removed from the iPhone by Free Up Space; shown from `snapshot` + Drime.
     var freed: Bool = false
     var snapshot: ItemSnapshot?
+    /// Freed items: localIdentifier of the compressed copy ("large preview") Free Up Space put back into the Photos
+    /// library in the original's place – so the item still shows in Apple's Photos and the system photo picker, and
+    /// the app needs no second copy of its previews. Never backed up (the original is in Drime).
+    var standIn: String?
+    /// Bytes of that compressed copy
+    var standInSize: Int64?
 }
 
 /// A media file in the Drime library folders (e.g. "Camera uploads"), from the last listing.
@@ -66,6 +74,8 @@ struct ItemExtra: Codable, Sendable, Hashable {
     var ratio: Double?
     var favorite: Bool?
     var metadata: [String: String] = [:]
+    /// Hidden flag of items that are not in the Photos library (only in Drime)
+    var hidden: Bool?
 }
 
 /// Backup memory on the iPhone (SQLite, excluded from iCloud backup). Everything is loaded into memory at launch
@@ -77,6 +87,7 @@ final class Ledger {
     private var db: OpaquePointer?
     private(set) var records: [String: BackupRecord] = [:]      // localID → record
     private(set) var byAsset: [String: String] = [:]            // assetID → localID
+    private(set) var standIns: [String: String] = [:]           // stand-in localID → record's localID
     private(set) var cloud: [Int64: CloudItem] = [:]
     private(set) var extras: [String: ItemExtra] = [:]
     /// Changes whenever records or the cloud index change (catalog rebuilds compare it).
@@ -102,7 +113,10 @@ final class Ledger {
             """)
         let dec = JSONDecoder()
         for (k, v) in rows("SELECT local_id, value FROM backup") {
-            if let r = try? dec.decode(BackupRecord.self, from: v) { records[k] = r; byAsset[r.assetID] = k }
+            if let r = try? dec.decode(BackupRecord.self, from: v) {
+                records[k] = r; byAsset[r.assetID] = k
+                if let s = r.standIn { standIns[s] = k }
+            }
         }
         for (_, v) in rows("SELECT entry_id, value FROM cloud") {
             if let c = try? dec.decode(CloudItem.self, from: v) { cloud[c.entryID] = c }
@@ -116,11 +130,17 @@ final class Ledger {
 
     func record(local id: String) -> BackupRecord? { records[id] }
     func record(asset id: String) -> BackupRecord? { byAsset[id].flatMap { records[$0] } }
+    /// The compressed copy of a freed item, not an item of its own
+    func isStandIn(_ lid: String) -> Bool { standIns[lid] != nil }
 
     func save(_ r: BackupRecord) {
-        if let old = records[r.localID], old.assetID != r.assetID { byAsset[old.assetID] = nil }
+        if let old = records[r.localID] {
+            if old.assetID != r.assetID { byAsset[old.assetID] = nil }
+            if let s = old.standIn, s != r.standIn { standIns[s] = nil }
+        }
         records[r.localID] = r
         byAsset[r.assetID] = r.localID
+        if let s = r.standIn { standIns[s] = r.localID }
         write("INSERT OR REPLACE INTO backup VALUES (?, ?)", r.localID, r)
         revision += 1
     }
@@ -128,6 +148,7 @@ final class Ledger {
     func remove(local id: String) {
         guard let r = records.removeValue(forKey: id) else { return }
         byAsset[r.assetID] = nil
+        if let s = r.standIn { standIns[s] = nil }
         delete("DELETE FROM backup WHERE local_id = ?", text: id)
         revision += 1
     }
@@ -183,7 +204,7 @@ final class Ledger {
     /// Disconnect: forget everything about the Drime account.
     func reset() {
         exec("DELETE FROM backup; DELETE FROM cloud;")
-        records = [:]; byAsset = [:]; cloud = [:]
+        records = [:]; byAsset = [:]; cloud = [:]; standIns = [:]
         revision += 1
     }
 

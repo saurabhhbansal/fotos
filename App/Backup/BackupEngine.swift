@@ -69,6 +69,8 @@ final class BackupEngine {
     var problems: [String] = []
     var running: Bool { phase == .scanning || phase == .uploading }
     var background = 0
+    /// Handed to iOS in this run (background): uploads on its own, recorded by `adopt`
+    @ObservationIgnored var handedOff = 0
     @ObservationIgnored private var task: Task<Void, Never>?
 
     /// While backing up with the app open on the charger, the screen stays on (iOS stops uploads at auto-lock).
@@ -196,7 +198,7 @@ final class BackupEngine {
 
     func run() async {
         guard !running, !paused, enabled, connected else { return }
-        problems = []; total = 0; finished = 0; uploaded = 0; duplicates = 0; failed = 0; current = ""
+        problems = []; total = 0; finished = 0; uploaded = 0; duplicates = 0; failed = 0; current = ""; handedOff = 0
         phase = .scanning
         DrimeAPI.shared.allowsCellular = !wifiOnly
         let auth = PHPhotoLibrary.authorizationStatus(for: .readWrite)
@@ -271,6 +273,7 @@ final class BackupEngine {
         let ledger = Ledger.shared
         PHAsset.fetchAssets(with: o).enumerateObjects { a, _, _ in
             let lid = a.localIdentifier
+            if ledger.isStandIn(lid) { return }   // compressed copy of a freed item: its original is in Drime
             let video = a.mediaType == .video
             guard let r = ledger.record(local: lid) else { out.append(Pending(lid: lid, video: video, edited: false)); return }
             if !r.freed, let m = a.modificationDate?.timeIntervalSince1970, m > r.modified + 1 {
@@ -299,6 +302,8 @@ final class BackupEngine {
         do {
             let isNew = try await (p.edited ? backupEdit(a, res) : backup(a, res))
             if isNew { uploaded += 1 } else { duplicates += 1 }
+        } catch is BackgroundUploader.HandedOff {
+            handedOff += 1   // iOS sends it; `adopt` records it when done
         } catch is CancellationError {
             return true
         } catch let e as URLError where e.code == .cancelled {
@@ -323,7 +328,9 @@ final class BackupEngine {
         let taken = a.creationDate ?? a.modificationDate ?? Date()
         let folder = try await DrimeLayout.shared.folder(for: lid)
 
-        let photo = try await send(main, of: a, folder: folder, network: network, kind: "main", assetID: assetID)
+        // a plain photo or video (no motion, no edit) can go to iOS in the background without waiting for it
+        let plain = !a.mediaSubtypes.contains(.photoLive) && !res.contains { $0.type == .fullSizePhoto || $0.type == .fullSizeVideo }
+        let photo = try await send(main, of: a, folder: folder, network: network, kind: "main", assetID: assetID, handOff: plain)
         var live: Sent?
         if a.mediaSubtypes.contains(.photoLive), let pv = res.first(where: { $0.type == .pairedVideo }) {
             live = try await send(pv, of: a, folder: folder, network: network, kind: "live", assetID: assetID)
@@ -384,7 +391,7 @@ final class BackupEngine {
 
     /// Copy out of Photos, hash, ask Drime whether it has these bytes, upload if not.
     private func send(_ res: PHAssetResource, of a: PHAsset, folder: DrimeLayout.Folder, network: Bool, kind: String,
-                      assetID: String, name: String? = nil) async throws -> Sent {
+                      assetID: String, name: String? = nil, handOff: Bool = false) async throws -> Sent {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("backup-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: file) }
         do { try await MediaSource.write(res, to: file, network: network) }
@@ -412,7 +419,7 @@ final class BackupEngine {
             do { req = try api.directUploadRequest(up, body: body) } catch { try? FileManager.default.removeItem(at: body); throw error }
             let meta = BackgroundUploader.Meta(localID: lid, assetID: assetID, kind: kind, body: body.path, sha256: sha, size: size,
                                                folder: folder.path, modified: (a.modificationDate ?? taken).timeIntervalSince1970)
-            entry = try await BackgroundUploader.shared.upload(req, body: body, meta: meta)
+            entry = try await BackgroundUploader.shared.upload(req, body: body, meta: meta, handOff: handOff)
         }
         Ledger.shared.addCloud(CloudItem(entryID: entry.id, hash: entry.hash, name: entry.name, size: size, fileHash: sha,
                                          parentID: folder.entry.id, folder: folder.path, mime: mime, captured: taken,
@@ -466,11 +473,20 @@ final class BackupEngine {
         Ledger.shared.addCloud(CloudItem(entryID: e.id, hash: e.hash, name: e.name, size: meta.size, fileHash: meta.sha256,
                                          parentID: e.parentId, folder: meta.folder, mime: e.mime, captured: nil, modified: nil, thumbnail: nil))
         guard meta.kind == "main", Ledger.shared.record(local: meta.localID) == nil,
-              let a = PHAsset.fetchAssets(withLocalIdentifiers: [meta.localID], options: nil).firstObject else { return }
+              let a = PHAsset.fetchAssets(withLocalIdentifiers: [meta.localID], options: PhotoIndex.fetchOptions(hidden: true)).firstObject
+        else { return }
         let res = PHAssetResource.assetResources(for: a)
         guard !a.mediaSubtypes.contains(.photoLive), !res.contains(where: { $0.type == .fullSizePhoto || $0.type == .fullSizeVideo }) else { return }
         Ledger.shared.save(BackupRecord(localID: meta.localID, assetID: meta.assetID, modified: meta.modified, entryID: e.id,
                                         entryHash: e.hash, sha256: meta.sha256, size: meta.size, name: e.name))
+        // what `send` does after an upload it waited for: capture date and place for Drime's timeline and map
+        let taken = a.creationDate ?? Date()
+        var exif: [String: Any] = ["DateTimeOriginal": ISO8601DateFormatter().string(from: taken)]
+        if let l = a.location?.coordinate { exif["latitude"] = l.latitude; exif["longitude"] = l.longitude }
+        if a.pixelWidth > 0 { exif["ImageWidth"] = a.pixelWidth; exif["ImageHeight"] = a.pixelHeight }
+        nonisolated(unsafe) let fields = exif
+        Task { try? await DrimeAPI.shared.setMetadata(e.id, lastModified: Int64(taken.timeIntervalSince1970 * 1000), exif: fields, livePhotoCID: nil) }
+        PhotoIndex.shared.ledgerChanged()
         if let p = storedPending, p > 0 { storedPending = p - 1; UserDefaults.standard.set(p - 1, forKey: "backup.pending") }
     }
 
@@ -493,7 +509,7 @@ final class BackupEngine {
     /// Name + exact byte size, like Drime's app recognises its own uploads – no file reads, no uploads.
     /// The hash is still checked against Drime before "Free Up Space" removes anything.
     private func matchByNameAndSize(_ items: [CloudItem]) async {
-        let known = Set(Ledger.shared.records.keys)
+        let known = Set(Ledger.shared.records.keys).union(Ledger.shared.standIns.keys)
         let found = await Task.detached(priority: .utility) { () -> [BackupRecord] in
             var byKey: [String: CloudItem] = [:]
             for c in items { byKey["\(c.name.lowercased())|\(c.size)"] = c }

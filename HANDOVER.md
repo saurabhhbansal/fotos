@@ -110,3 +110,22 @@ xcodegen generate && open HomeRollDrime.xcodeproj                         # sche
 
 Then start Claude Code in the repo and point it at this file. With Xcode locally you can build and run on the
 simulator/device directly instead of waiting for CI.
+
+## 19 Dec 2026 (local session, Windows – not compiled locally)
+
+- **Tab bar is the system one now** (`RootView`): `TabView` with Library / Collections and Search as `Tab(role: .search)`;
+  `tabBarMinimizeBehavior(.onScrollUp)` in Library (the grid starts at the newest end, so scrolling up = to older photos);
+  Years/Months/All is the `tabViewBottomAccessory` (inline next to the minimized circle). Selection and Reorder hide the
+  bar with `toolbarVisibility(.hidden, for: .tabBar)`; spring loading is the tab bar's own. Search uses the native
+  `.searchable(text:tokens:)` field of the search tab. The hand-made `BottomBar`/`TabSwitcher`/`SpringLoadWindow` are gone.
+  Check on a device: minimizing follows the UIKit grid's scroll view; Months/Years no longer force the minimized bar.
+- **Free Up Space leaves a compressed copy in Photos** (`App/Backup/StandIn.swift`, `BackupRecord.standIn`): 2048 px
+  HEIC / 720p video with date, place, favorite, hidden and albums. Previews of freed items come from it (no OfflineStore
+  copy). The ledger keeps the copies out of the backup and the index; deleting the item deletes the copy. Items freed
+  by earlier builds are migrated by OfflineSync (photos from their stored preview, videos from the Drime original on Wi-Fi).
+- **Hidden** works for freed and Drime-only items (`ItemExtra.hidden`, snapshot `hidden`); a freed item's hidden/favorite
+  follows its copy in Apple's Photos.
+- **Offline**: OfflineSync now also stores large previews of Drime-only items (it skipped them before).
+- **Info panel** (`App/Viewer/StorageCard.swift`): backup state and the sizes of original / large preview / small preview.
+- **Background backup**: background runs hand plain photos/videos to the background URLSession without waiting
+  (`BackgroundUploader.HandedOff`), `adopt` records them and sets Drime metadata.
