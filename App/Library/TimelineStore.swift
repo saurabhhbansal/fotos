@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct DayGroup: Identifiable, Hashable, Sendable {
     let day: Date
@@ -104,6 +105,65 @@ final class TimelineStore {
     func assets(_ b: String) -> [Asset]? { bucket(b).assets }
     func days(in b: String) -> [DayGroup] { bucket(b).days }
 
+    // MARK: First frame
+
+    /// End of the timeline from the last use (month → its newest items), shown until that month has loaded.
+    @ObservationIgnored private var tail: [String: [Asset]] = [:]
+    /// The month list is the one of the last use, too.
+    @ObservationIgnored private var provisional = false
+    @ObservationIgnored private var savedLook = 0
+
+    init() {
+        guard let s = LaunchSnapshot.load(user: user) else { return }
+        provisional = true
+        buckets = s.months.map { TimeBucket(timeBucket: $0.key, count: $0.count) }
+        tail = Dictionary(grouping: s.tiles, by: \.month).mapValues { $0.map(\.asset) }
+        let (_, cells, idx) = Self.build(buckets, buckets.map { _ in nil }, tail: tail)
+        gridCells = cells; gridIndex = idx
+        Task { @MainActor [weak self] in
+            let gone = await Task.detached(priority: .userInitiated) { s.gone() }.value
+            guard let self, !gone.isEmpty else { return }
+            self.tail = self.tail.mapValues { $0.filter { !gone.contains($0.id) } }
+            self.scheduleRebuild()
+        }
+    }
+
+    /// Remembers the newest rows for the next start (app goes to the background, and once after a start).
+    func saveLaunchSnapshot(columns: Int) async {
+        guard !user.isEmpty, !restoring else { return }
+        // dense steps show the tiny pictures the app has anyway
+        var rows = 1_300, shown = 0
+        var edge: CGFloat = 400
+        if columns == 1 { rows = 12; shown = 4 }
+        else if columns == 3 { rows = 150; shown = 33 }
+        else if columns == 5 { rows = 200; shown = 70; edge = 240 }
+        var tiles: [LaunchSnapshot.Tile] = []
+        let index = PhotoIndex.shared
+        for cell in gridCells.reversed() {
+            guard tiles.count < rows, case .asset(let a, let month) = cell, month != "local" else { break }
+            let item = index.item(a.id)
+            guard item?.asset.isHidden != true else { continue }
+            tiles.append(.init(asset: a, month: month, token: ImageCache.shared.hash(a.id), local: item?.localID ?? item?.standIn, picture: nil))
+        }
+        guard !tiles.isEmpty else { return }
+        var h = Hasher()
+        h.combine(columns); h.combine(buckets)
+        for t in tiles { h.combine(t.asset); h.combine(t.token) }
+        let look = h.finalize()
+        guard look != savedLook else { return }
+        let first = tiles.prefix(shown).map(\.asset.id)
+        let snapshot = LaunchSnapshot(user: user, months: buckets.map { .init(key: $0.timeBucket, count: $0.count) }, tiles: tiles.reversed())
+        let keep = UIApplication.shared.beginBackgroundTask(withName: "launch snapshot")
+        var pictures: [String: UIImage] = [:]
+        await withTaskGroup(of: (String, UIImage?).self) { g in
+            for id in first { g.addTask { (id, await ImageCache.shared.load(id, .thumbnail)) } }
+            for await (id, img) in g { pictures[id] = img }
+        }
+        snapshot.save(pictures: pictures, edge: edge)
+        savedLook = look
+        UIApplication.shared.endBackgroundTask(keep)
+    }
+
     // MARK: Zeitleiste auf dem iPhone (sofort da beim Start, auch offline)
 
     /// Konto, zu dem der Speicher gehört (aus /users/me, siehe RootView).
@@ -138,7 +198,7 @@ final class TimelineStore {
         if first { await reload(); return true }
         generation += 1
         loadAllTask?.cancel(); loadAllTask = nil
-        buckets = []; data = [:]; restored = false
+        buckets = []; data = [:]; tail = [:]; provisional = false; restored = false
         await rebuildNow()
         await reload()
         return true
@@ -155,7 +215,11 @@ final class TimelineStore {
         restored = true
         guard let raw = try? Data(contentsOf: dir.appendingPathComponent("buckets.json")),
               let b = try? JSONDecoder().decode([TimeBucket].self, from: raw) else { return }
-        if buckets.isEmpty { buckets = b.sorted { $0.timeBucket < $1.timeBucket } }
+        if buckets.isEmpty || provisional {
+            let sorted = b.sorted { $0.timeBucket < $1.timeBucket }
+            if sorted != buckets { buckets = sorted }
+            provisional = false
+        }
         let files = buckets.reversed().compactMap { t in file(t.timeBucket).map { (t.timeBucket, $0) } }
         let gen = generation
         restoring = true
@@ -206,6 +270,7 @@ final class TimelineStore {
             let b = try JSONDecoder().decode([TimeBucket].self, from: raw).sorted { $0.timeBucket < $1.timeBucket }
             let old = Dictionary(buckets.map { ($0.timeBucket, $0.count) }, uniquingKeysWith: { a, _ in a })
             if buckets != b { buckets = b }
+            provisional = false
             let keep = Set(b.map(\.timeBucket))
             for k in data.keys where !keep.contains(k) { forget(k) }
             // auch Monatsdateien, die noch nicht eingelesen sind
@@ -331,8 +396,8 @@ final class TimelineStore {
             await prev?.value
             guard builtRevision != contentRevision else { return }
             let rev = contentRevision
-            let bs = buckets, lists = bs.map { data[$0.timeBucket]?.assets }, local = localAssets
-            let (all, cells, idx) = await Task.detached(priority: .userInitiated) { Self.build(bs, lists, local) }.value
+            let bs = buckets, lists = bs.map { data[$0.timeBucket]?.assets }, local = localAssets, tail = self.tail
+            let (all, cells, idx) = await Task.detached(priority: .userInitiated) { Self.build(bs, lists, local, tail: tail) }.value
             allLoaded = all; gridCells = cells; gridIndex = idx
             builtRevision = rev
             version += 1
@@ -345,7 +410,8 @@ final class TimelineStore {
         await t.value
     }
 
-    private nonisolated static func build(_ bs: [TimeBucket], _ lists: [[Asset]?], _ local: [Asset] = []) -> ([Asset], [GridItemRef], [String: Int]) {
+    private nonisolated static func build(_ bs: [TimeBucket], _ lists: [[Asset]?], _ local: [Asset] = [],
+                                          tail: [String: [Asset]] = [:]) -> ([Asset], [GridItemRef], [String: Int]) {
         let total = bs.reduce(0) { $0 + $1.count }
         var all: [Asset] = []; all.reserveCapacity(total)
         var cells: [GridItemRef] = []; cells.reserveCapacity(total)
@@ -354,7 +420,9 @@ final class TimelineStore {
                 all += list
                 cells += list.map { .asset($0, bucket: b.timeBucket) }
             } else {
-                cells += (0..<b.count).map { .placeholder(bucket: b.timeBucket, index: $0) }
+                let known = (tail[b.timeBucket] ?? []).suffix(b.count)
+                cells += (0..<(b.count - known.count)).map { .placeholder(bucket: b.timeBucket, index: $0) }
+                cells += known.map { .asset($0, bucket: b.timeBucket) }
             }
         }
         // iPhone-Fotos ohne Server-Gegenstück: die neuesten Aufnahmen → ganz unten wie in Fotos
@@ -374,6 +442,7 @@ final class TimelineStore {
     }
 
     func remove(_ id: String) {
+        tail = tail.mapValues { $0.filter { $0.id != id } }
         for (k, d) in data where d.assets?.contains(where: { $0.id == id }) == true {
             d.set(d.assets!.filter { $0.id != id }); forget(k)
         }
@@ -386,7 +455,7 @@ final class TimelineStore {
         user = ""; UserDefaults.standard.removeObject(forKey: "timeline.user")
         generation += 1
         loadAllTask?.cancel(); loadAllTask = nil
-        buckets = []; data = [:]; restored = false
+        buckets = []; data = [:]; tail = [:]; provisional = false; restored = false
         allLoaded = []; gridCells = []; gridIndex = [:]; version += 1
     }
 }
