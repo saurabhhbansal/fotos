@@ -175,6 +175,9 @@ struct CollectionsView: View {
             if reordering { endReorder() }
             path = NavigationPath(); path.append(r)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .collectionsReselected)) { _ in
+            if !path.isEmpty { path = NavigationPath() }
+        }
         .onChange(of: PhotoIndex.shared.version) {
             model.featured.removeAll { PhotoIndex.shared.item($0.id)?.asset.isHidden != false }
             memories.removeUnavailable()

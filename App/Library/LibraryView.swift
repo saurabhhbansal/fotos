@@ -662,6 +662,10 @@ struct MonthsList: View {
                 Task { await arrive(proxy, first: false) }
             }
             .onChange(of: wanted, initial: true) { _, id in if let id, id != backdrop { backdrop = id } }
+            .onReceive(NotificationCenter.default.publisher(for: .scaleReselected)) { n in
+                guard n.object as? LibraryScale == .months else { return }
+                withAnimation(.smooth(duration: 0.4)) { proxy.scrollTo("ende", anchor: .bottom) }
+            }
         }
     }
 
@@ -920,6 +924,16 @@ struct YearsList: View {
     private static let top: CGFloat = 40
 
     var body: some View {
+        ScrollViewReader { proxy in
+            cards
+                .onReceive(NotificationCenter.default.publisher(for: .scaleReselected)) { n in
+                    guard n.object as? LibraryScale == .years else { return }
+                    withAnimation(.smooth(duration: 0.4)) { proxy.scrollTo("ende", anchor: .bottom) }
+                }
+        }
+    }
+
+    @ViewBuilder private var cards: some View {
         // iPad: zwei Spalten statt bildschirmbreiter Karten (GitHub #47); Reihen von oben, das neueste Jahr unten rechts
         let n = width > 700 ? 2 : 1
         let cardHeight: CGFloat = n == 2 ? 340 : 270
@@ -952,6 +966,7 @@ struct YearsList: View {
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 60)
+            .id("ende")
         }
         .defaultScrollAnchor(.bottom)
         .onScrollPhaseChange { _, phase in OfflineSync.shared.userBusy(phase != .idle) }

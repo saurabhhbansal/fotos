@@ -248,6 +248,13 @@ final class SmokeTests: XCTestCase {
             shot("8b-newest")
             XCTAssertTrue(tapFirst([tab("tabs.library", "Library")]))
             XCTAssertTrue(collectionTab.exists)
+            // "All" tapped while it is selected goes back to the newest photos
+            app.swipeDown()
+            XCTAssertTrue(years.waitForExistence(timeout: 6))
+            sleep(1)
+            XCTAssertTrue(tapFirst([scale.buttons.element(boundBy: 2)]))
+            XCTAssertTrue(collectionTab.waitForExistence(timeout: 6), "Tapping All again should scroll to the newest photos")
+            XCTAssertFalse(scale.exists)
         }
 
         // On-device analysis of the sample photos (labels, Live Text, faces, picture vectors), then People

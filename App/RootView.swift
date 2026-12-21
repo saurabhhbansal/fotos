@@ -57,7 +57,11 @@ struct RootView: View {
                     case .library:
                         if app.tab == .library && !app.showSearch { app.goToNewest() }
                         selectBrowserTab(.library)
-                    case .collections: selectBrowserTab(.collections)
+                    case .collections:
+                        if app.tab == .collections && !app.showSearch {
+                            NotificationCenter.default.post(name: .collectionsReselected, object: nil)
+                        }
+                        selectBrowserTab(.collections)
                     }
                 })
     }
@@ -292,6 +296,10 @@ struct BusyBadge: View {
 extension Notification.Name {
     static let notFeaturedChanged = Notification.Name("notFeaturedChanged")
     static let scrollToNewest = Notification.Name("scrollToNewest")
+    /// The selected scale (object: LibraryScale) was tapped again
+    static let scaleReselected = Notification.Name("scaleReselected")
+    /// The Collections tab was tapped while it was selected
+    static let collectionsReselected = Notification.Name("collectionsReselected")
     static let openFotosURL = Notification.Name("openFotosURL")
     static let personThumbChanged = Notification.Name("personThumbChanged")
 }
@@ -564,6 +572,6 @@ private struct ScaleSegments: View {
     }
 
     private func choose(_ s: LibraryScale) {
-        if s != scale { scale = s }
+        if s == scale { app.reselect(s) } else { scale = s }
     }
 }
