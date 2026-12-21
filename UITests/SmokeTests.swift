@@ -272,6 +272,16 @@ final class SmokeTests: XCTestCase {
         note("collections tab: \(collections ? "opened" : "not found")")
         sleep(3)
         shot("10-collections")
+        // The account sheet counts the library: the seeded clip is its only video (Live Photo motion is none)
+        if tapFirst([app.buttons["Account"]], timeout: 3) {
+            let counts = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Photos, '")).firstMatch
+            XCTAssertTrue(counts.waitForExistence(timeout: 5))
+            note("account counts: \(counts.label)")
+            XCTAssertTrue(counts.label.hasSuffix(" 1 Videos"), counts.label)
+            shot("10-account")
+            if !tapFirst([app.buttons["Close"]], timeout: 3) { app.swipeDown(velocity: .fast) }
+            sleep(1)
+        }
         for key in ["hidden", "trash"] {
             let pin = app.buttons["pin.\(key)"]
             guard tapFirst([pin]) else { XCTFail("Missing private album \(key)"); continue }
