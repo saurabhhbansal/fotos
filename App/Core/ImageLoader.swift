@@ -44,6 +44,7 @@ final class ImageLoader: @unchecked Sendable {
     private var draining = false
     private var counter = 0
     private var manager = PHCachingImageManager()
+    private var leftAt: Date?
     private let issue = DispatchQueue(label: "tiles.issue", qos: .userInteractive)
     private let decode: OperationQueue = {
         let q = OperationQueue(); q.name = "tiles.decode"; q.maxConcurrentOperationCount = 4; q.qualityOfService = .userInteractive
@@ -53,6 +54,24 @@ final class ImageLoader: @unchecked Sendable {
         let q = OperationQueue(); q.name = "tiles.disk"; q.maxConcurrentOperationCount = 3; q.qualityOfService = .userInteractive
         return q
     }()
+
+    init() {
+        let nc = NotificationCenter.default
+        nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.lock.withLock { self?.leftAt = Date() }
+        }
+        nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { [weak self] _ in
+            guard let self, self.lock.withLock({ () -> Bool in defer { self.leftAt = nil }; return self.leftAt != nil }) else { return }
+            self.restartAll()
+        }
+        // after restartAll (observers are called in the order they were added): tiles that had given up ask again
+        for name in [UIApplication.willEnterForegroundNotification, UIApplication.didBecomeActiveNotification,
+                     Notification.Name("DrimeNetworkRestored")] {
+            nc.addObserver(forName: name, object: nil, queue: .main) { _ in
+                NotificationCenter.default.post(name: .retryPictures, object: nil)
+            }
+        }
+    }
 
     // MARK: Asking
 
