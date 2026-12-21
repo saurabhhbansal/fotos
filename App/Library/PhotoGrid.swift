@@ -761,7 +761,7 @@ struct PhotoGrid: UIViewRepresentable {
                 return
             }
             guard case .asset(let a, _) = parent.items[ip.item] else { return }
-            if parent.selection != nil { parent.onToggle(a.id) }
+            if parent.selection != nil { Haptics.selection(); parent.onToggle(a.id) }
             else { parent.onOpen(ip.item, attr.frame.offsetBy(dx: 0, dy: -cv.contentOffset.y)) }
         }
 
@@ -894,7 +894,6 @@ struct PhotoGrid: UIViewRepresentable {
         private var swipeBase: Set<String> = []
         private var autoScroll: CADisplayLink?
         private var swipePoint = CGPoint.zero
-        private let haptic = UISelectionFeedbackGenerator()
 
         @objc func swipeSelect(_ g: UIPanGestureRecognizer) {
             guard let v = view else { return }
@@ -908,7 +907,6 @@ struct PhotoGrid: UIViewRepresentable {
                 swipeBase = parent.selection ?? []
                 swipeSelecting = !swipeBase.contains(a.id)      // erste Kachel bestimmt: auswählen oder abwählen
                 swipeStart = i; swipeLast = nil
-                haptic.prepare()
                 extendSwipe()
                 let l = CADisplayLink(target: self, selector: #selector(autoScrollTick))
                 l.add(to: .main, forMode: .common); autoScroll = l
@@ -932,7 +930,7 @@ struct PhotoGrid: UIViewRepresentable {
             for k in min(s, i)...max(s, i) where k < items.count {
                 if case .asset(let a, _) = items[k] { if swipeSelecting { sel.insert(a.id) } else { sel.remove(a.id) } }
             }
-            haptic.selectionChanged()
+            Haptics.selection()
             parent.onSelect(sel)
         }
 
@@ -1107,6 +1105,7 @@ struct PhotoGrid: UIViewRepresentable {
                 }
                 let new = steps[next]
                 let ratio = CGFloat(columns) / CGFloat(new)          // > 1 = hineinzoomen
+                Haptics.soft()          // the grid snaps to its new step
                 parent.onColumns(new)          // zuerst: Überschrift/Kapsel richten sich nach der neuen Stufe
                 apply(columns: new, anchorIndex: a.index, anchorY: a.point.y)
                 UIView.animate(withDuration: 0.28, delay: 0, options: [.curveEaseOut]) {
