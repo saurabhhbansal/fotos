@@ -485,7 +485,7 @@ struct ViewerView: View {
                 }
                 .buttonStyle(.glass).buttonBorderShape(.circle)   // the system glass button
                 .confirmationDialog("", isPresented: $confirmTrash, titleVisibility: .hidden) {
-                    Button(a.isVideo ? String(localized: "Delete Video") : String(localized: "Delete Photo"), role: .destructive) { trash(a) }
+                    Button(a.isVideo ? String(localized: "Delete Video") : String(localized: "Delete Photo"), role: .destructive) { Haptics.medium(); trash(a) }
                 } message: {
                     Text(a.isVideo ? String(localized: "This video will be moved to the Drime trash.")
                                    : String(localized: "This photo will be moved to the Drime trash."))
@@ -503,6 +503,7 @@ struct ViewerView: View {
     private func toggleFavorite(_ a: Asset) {
         guard !PhotoIndex.shared.isShared(a.id) else { return }
         guard let i = assets.firstIndex(of: a) else { return }
+        Haptics.light()
         var b = a; b.isFavorite.toggle()
         assets[i] = b; timeline.update(b)
         Task { try? await ImmichClient.shared.setFavorite(a.id, b.isFavorite) }
@@ -826,7 +827,7 @@ private struct ZoomableImage: View {
     /// built a player and loaded its movie.)
     private func held(_ h: ZoomHold) {
         switch h {
-        case .began: if holds { playLive = true }
+        case .began: if holds { Haptics.medium(); playLive = true }
         case .moved: break
         case .ended: playLive = false
         }

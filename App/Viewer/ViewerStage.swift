@@ -667,7 +667,9 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
         let v = g.velocity(in: view), t = g.translation(in: view)
         switch m {
         case .info?:
-            setInfo(g.state == .ended ? config.geometry.opens(at: progress, velocity: v.y) : stage.infoOpen, velocity: v.y)
+            let open = g.state == .ended ? config.geometry.opens(at: progress, velocity: v.y) : stage.infoOpen
+            if open != stage.infoOpen { Haptics.soft() }   // snaps into its other place
+            setInfo(open, velocity: v.y)
         case .dismiss(let d)?:
             if g.state == .ended, d.closes(CGSize(width: t.x, height: t.y), velocity: v) { close(velocity: v); return }
             let speed = SpringSpeed.unit(v, from: CGPoint(x: pull.offset.width, y: pull.offset.height), to: .zero)

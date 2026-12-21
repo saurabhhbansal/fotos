@@ -84,6 +84,7 @@ struct ZoomScroll<Content: View>: UIViewRepresentable {
     final class Coordinator: NSObject, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         var parent: ZoomScroll
         var host: UIHostingController<Content>?
+        private var atLimit = false
         init(_ p: ZoomScroll) { parent = p }
 
         func viewForZooming(in scrollView: UIScrollView) -> UIView? { (scrollView as? ZoomScrollView)?.zoomView }
@@ -93,12 +94,15 @@ struct ZoomScroll<Content: View>: UIViewRepresentable {
             v.center()
             v.isScrollEnabled = v.zoomScale > 1.01
             ViewerZoom.zoomed = v.zoomScale > 1.01
+            // the end of the zoom, once per pinch
+            if v.zoomScale > v.maximumZoomScale, !atLimit { atLimit = true; Haptics.soft() }
             // SwiftUI nur beim Überschreiten der Schwelle informieren (sonst bei jedem Zoomschritt neu zeichnen)
             let s = v.zoomScale
             if (s > 1.01) != (parent.scale > 1.01) { parent.scale = s }
         }
 
         func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+            atLimit = false
             parent.scale = scale
             ViewerZoom.zoomed = scale > 1.01
         }
