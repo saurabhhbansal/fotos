@@ -12,9 +12,7 @@ struct HiddenAlbum: View {
         let index = PhotoIndex.shared
         Group {
             if let assets, !assets.isEmpty {
-                AssetGridScreen(title: Category.hidden.title,
-                                subtitle: assets.count == 1 ? String(localized: "1 Objekt") : String(localized: "\(assets.count) Objekte"),
-                                assets: assets)
+                AssetGridScreen(title: Category.hidden.title, assets: assets, hero: false)
             } else {
                 ZStack {
                     Color.appBackground.ignoresSafeArea()

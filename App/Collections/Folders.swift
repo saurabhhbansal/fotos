@@ -292,7 +292,7 @@ struct FolderScreen: View {
         let subs = store.children(of: path)
         let title = path == store.root ? String(localized: "Ordner") : FolderStore.name(path)
         if subs.isEmpty {
-            AssetGridScreen(title: title, subtitle: subtitle, assets: assets ?? [], loading: assets == nil, back: true)
+            AssetGridScreen(title: title, assets: assets ?? [], loading: assets == nil)
                 .task { if assets == nil { assets = await store.assets(path) } }
         } else {
             ScrollView {
@@ -321,11 +321,6 @@ struct FolderScreen: View {
             }
             .task(id: sortRaw) { order = await store.sorted(subs, by: FolderSort(rawValue: sortRaw) ?? .nameAsc) }
         }
-    }
-
-    private var subtitle: String {
-        guard let assets else { return "" }
-        return assets.count == 1 ? String(localized: "1 Objekt") : String(localized: "\(assets.count) Objekte")
     }
 }
 
