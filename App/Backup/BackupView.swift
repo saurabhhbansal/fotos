@@ -25,10 +25,8 @@ struct BackupView: View {
                     }
                     Button(String(localized: "Protokoll leeren"), role: .destructive) { PerfLog.clear() }
                 } header: { HeaderWithInfo(title: String(localized: "Leistung"), topic: .performance) }
-                if !engine.problems.isEmpty {
-                    Section(String(localized: "Nicht gesichert (\(engine.problems.count))")) {
-                        ForEach(engine.problems.prefix(50), id: \.self) { Text($0).font(.footnote) }
-                    }
+                if (engine.pending ?? 0) > 0 {
+                    Section { NavigationLink("Not Backed Up (\(engine.pending ?? 0))") { NotBackedUpPage() } }
                 }
                 Section {
                     NavigationLink {
@@ -267,7 +265,7 @@ private struct StatusSection: View {
             } else if engine.running {
                 Button(String(localized: "Für einen Tag pausieren")) { engine.pause() }
             } else if engine.enabled {
-                Button(String(localized: "Jetzt sichern")) { engine.start() }
+                Button(String(localized: "Jetzt sichern")) { engine.startNow() }
             }
             if sync.enabled {
                 ActivityStatusRow(title: String(localized: "Offline Previews"), state: previewState,
@@ -311,7 +309,8 @@ private struct StatusSection: View {
         default:
             let pending = engine.pending ?? 0
             if pending > 0 {
-                if engine.failed > 0 { return .problem("\(engine.failed) failed. Tap Back Up Now to retry.") }
+                let issues = BackupIssues.shared.all.count
+                if issues > 0 { return .problem("\(issues.formatted()) couldn’t be backed up. See Not Backed Up below.") }
                 if engine.background > 0 { return .waiting("iOS is handling background uploads") }
                 return .waiting("\(pending.formatted()) pending. Tap Back Up Now to retry.")
             }
