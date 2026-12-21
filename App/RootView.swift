@@ -128,7 +128,6 @@ struct RootView: View {
             PhotoIndex.shared.start()
             if timeline.buckets.isEmpty { await timeline.showCached() }
             Task { await ImmichClient.shared.prepareVideo() }
-            Task { await LockedFolder.lock() }   // falls die App mit offenem gesperrten Ordner beendet wurde
             var reloaded = false
             if let me = try? await ImmichClient.shared.me() {
                 app.userID = me.id; app.userName = me.name; reloaded = await timeline.setUser(me.id)
@@ -190,8 +189,7 @@ struct RootView: View {
             OfflineSync.shared.stop()
             Task { await MemoryNotifications.schedule(timeline: timeline); await WidgetFeeder.update(timeline: timeline) }
             app.privateUnlocked = false
-            Task { await LockedFolder.lock() }   // Immich-Sitzung wieder sperren (GitHub #68)
-            if app.viewer?.assets.contains(where: { $0.isHidden || $0.isLocked || $0.trashedAt != nil }) == true { app.viewer = nil }
+            if app.viewer?.assets.contains(where: { $0.isHidden || $0.trashedAt != nil }) == true { app.viewer = nil }
         }
         .fullScreenCover(item: $app.viewer) { req in
             // ohne Apples Zoom-Übergang: der verkleinerte das Raster dahinter (weiße Ränder, GitHub #63);

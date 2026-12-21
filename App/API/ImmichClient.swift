@@ -213,14 +213,6 @@ final class ImmichClient: @unchecked Sendable {
         try await raw("tags/assets", method: "PUT", body: json(["tagIds": [path], "assetIds": ids]))
     }
 
-    // MARK: Locked folder (needs Immich's PIN session – not available)
-
-    struct AuthStatus: Decodable { let pinCode: Bool; let isElevated: Bool }
-    func authStatus() async throws -> AuthStatus { try await request("auth/status") }
-    func setupPin(_ pin: String) async throws { throw APIError.badURL }
-    func unlockSession(_ pin: String) async throws { throw APIError.badURL }
-    func lockSession() async {}
-
     // MARK: Changes
 
     func update(_ ids: [String], _ fields: [String: Any]) async throws {
