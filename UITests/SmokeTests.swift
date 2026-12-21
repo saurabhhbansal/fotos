@@ -137,6 +137,16 @@ final class SmokeTests: XCTestCase {
             }
         }
         shot("2-library")
+        // Every visible tile gets its picture, also after the app sat in the background.
+        let waitingTile = app.images["tile.loading"].firstMatch
+        XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 20), "The grid must show pictures")
+        XCTAssertTrue(waitingTile.waitForNonExistence(timeout: 20), "A visible tile has no picture")
+        XCUIDevice.shared.press(.home)
+        sleep(3)
+        app.activate()
+        XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitingTile.waitForNonExistence(timeout: 10), "A visible tile has no picture after returning")
+        shot("2c-returned")
         let select = app.buttons["library.select"]
         XCTAssertTrue(tapFirst([select]))
         let cancel = app.buttons["library.cancel"]
