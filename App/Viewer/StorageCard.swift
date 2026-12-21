@@ -7,7 +7,7 @@ import Photos
 /// - On the iPhone: the original is in Photos; iOS draws both previews from it (nothing extra stored).
 /// - Freed (Free Up Space): the original is in Drime; a compressed copy in Photos is the large preview and iOS
 ///   makes the small one from it.
-/// - Only in Drime: both previews are stored by this app (so the photo also opens without a connection).
+/// - Only in Drime: the small preview is stored by this app, the large one once the photo was opened (a cache with a limit).
 struct StorageCard: View {
     let asset: Asset
     @State private var info: Info?
@@ -104,11 +104,11 @@ struct StorageCard: View {
     private static func storedPreviews(_ id: String, large: String, small: String) -> [Row] {
         let s = OfflineStore.shared
         let l = s.size(.preview, id), t = s.size(.thumbnail, id)
-        let off = OfflineSync.shared.previewLimitGB < 0   // Settings: no large previews
+        let off = !LargePreviews.stored   // Settings: no large previews
         return [
             Row(title: large, detail: l != nil ? String(localized: "Stored on this iPhone – works offline")
                                                : off ? String(localized: "Not stored – turned off in Settings")
-                                                     : String(localized: "Not stored yet – downloads on Wi-Fi"), size: l.map(Int64.init)),
+                                                     : String(localized: "Not stored – saved when you open the photo"), size: l.map(Int64.init)),
             Row(title: small, detail: t != nil ? String(localized: "Stored on this iPhone")
                                                : String(localized: "Not stored yet – downloads on Wi-Fi"), size: t.map(Int64.init)),
         ]
