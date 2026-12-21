@@ -20,7 +20,6 @@ struct CollectionDetail: View {
         case .category(.map): MapScreen(markers: model.markers)
         case .category(.duplicates): DuplicatesScreen()
         case .category(.largeVideos): LargeVideosScreen()
-        case .category(.lockedFolder): LockGate(title: Category.lockedFolder.title) { LockedFolderScreen() }
         case .category(.hidden): LockGate(title: Category.hidden.title) { HiddenAlbum() }
         case .category(.trash): LockGate(title: Category.trash.title) { RecentlyDeletedAlbum() }
         case .allMemories: MemoriesScreen()
