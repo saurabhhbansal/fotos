@@ -1,6 +1,20 @@
 import SwiftUI
 import UIKit
 
+/// Ist das gerade gezeigte Foto gezoomt? (setzt `ZoomScroll`) – dann gehört Wischen dem Foto, nicht dem Schließen.
+@MainActor enum ViewerZoom {
+    static var zoomed = false
+    /// Zoom view of the photo on screen (the closing flight starts from its frame)
+    static weak var current: ZoomScrollView?
+    /// The photo is held: the finger's way belongs to it, not to paging or closing
+    static var holding = false
+    /// Size of the photo under a pinch that closes it (1 = none)
+    static var pinch: CGFloat = 1
+}
+
+/// Holding the photo, with the way the finger has gone since
+enum ZoomHold { case began, moved(CGSize), ended }
+
 /// Zoom für die Einzelansicht wie in Apple Fotos (GitHub #52). Bewusst UIKit: nur eine `UIScrollView` zoomt am
 /// Fingerpunkt, schiebt mit Schwung und federt am Rand zurück; SwiftUIs `MagnifyGesture` fühlte sich nicht so an
 /// und wurde vom Zoom-Übergang als „Schließen“ gedeutet.
@@ -16,6 +30,11 @@ struct ZoomScroll<Content: View>: UIViewRepresentable {
     /// Pixelbreite des geladenen Originals (0 = unbekannt): erlaubt Zoom bis zur echten Pixelgröße
     var pixelWidth: CGFloat = 0
     @Binding var scale: CGFloat
+    /// The photo is held (Live Photo plays, a spatial scene follows the finger): begins after a quarter second, so
+    /// swipes and taps don't start anything
+    var onHold: ((ZoomHold) -> Void)? = nil
+    /// Pinched together below its fitted size: back to the grid, like Photos
+    var onPinchClose: (() -> Void)? = nil
     /// gerade gezeigte Seite – beim Weiterblättern springt der Zoom zurück (wie in Fotos)
     var active = true
     let onTap: () -> Void
@@ -41,6 +60,12 @@ struct ZoomScroll<Content: View>: UIViewRepresentable {
         let single = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.singleTap(_:)))
         single.require(toFail: double)
         v.addGestureRecognizer(single)
+        let hold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.hold(_:)))
+        hold.minimumPressDuration = 0.25
+        hold.delegate = context.coordinator
+        v.addGestureRecognizer(hold)
+        v.pinchGestureRecognizer?.addTarget(context.coordinator, action: #selector(Coordinator.pinched(_:)))
+        if active { ViewerZoom.current = v }
         return v
     }
 
@@ -52,12 +77,11 @@ struct ZoomScroll<Content: View>: UIViewRepresentable {
         // preview and original (< 1 %) must not reset a zoom in progress
         if abs(v.ratio - r) > r * 0.01 { v.ratio = r; v.relayout() }
         if v.pixelWidth != pixelWidth { v.pixelWidth = pixelWidth; v.updateMaxZoom() }
-        if !active, v.zoomScale > 1.01 {
-            v.setZoomScale(1, animated: false)
-        }
+        if active { ViewerZoom.current = v }
+        else if v.zoomScale > 1.01 { v.setZoomScale(1, animated: false) }
     }
 
-    final class Coordinator: NSObject, UIScrollViewDelegate {
+    final class Coordinator: NSObject, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         var parent: ZoomScroll
         var host: UIHostingController<Content>?
         init(_ p: ZoomScroll) { parent = p }
@@ -79,6 +103,29 @@ struct ZoomScroll<Content: View>: UIViewRepresentable {
             ViewerZoom.zoomed = scale > 1.01
         }
 
+        private var holdStart = CGPoint.zero
+        @objc func hold(_ g: UILongPressGestureRecognizer) {
+            let p = g.location(in: nil)
+            switch g.state {
+            case .began: holdStart = p; ViewerZoom.holding = true; parent.onHold?(.began)
+            case .changed: parent.onHold?(.moved(CGSize(width: p.x - holdStart.x, height: p.y - holdStart.y)))
+            case .ended, .cancelled, .failed: ViewerZoom.holding = false; parent.onHold?(.ended)
+            default: break
+            }
+        }
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            !(g is UILongPressGestureRecognizer) || (parent.onHold != nil && !ViewerZoom.zoomed)
+        }
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool { true }
+
+        @objc func pinched(_ g: UIPinchGestureRecognizer) {
+            guard let v = g.view as? ZoomScrollView else { return }
+            // the scroll view may have started its bounce back by the time the pinch ends: keep the last size
+            if g.state == .changed { ViewerZoom.pinch = min(1, v.zoomScale) }
+            guard g.state == .ended || g.state == .cancelled else { return }
+            if g.state == .ended, ViewerZoom.pinch < 0.82, let close = parent.onPinchClose { close() }
+            ViewerZoom.pinch = 1
+        }
 
         @objc func singleTap(_ g: UITapGestureRecognizer) { parent.onTap() }
 
