@@ -7,13 +7,16 @@ import AVFoundation
 final class ImageCache: @unchecked Sendable {
     static let shared = ImageCache()
     private let cache = NSCache<NSString, UIImage>()
-    init() { cache.totalCostLimit = 200 << 20 }
+    /// Room for several screens of tiles each way (one 400 px tile ≈ 0.8 MB): 1/16 of the iPhone's memory, 200–512 MB.
+    /// iOS empties it under memory pressure and while the app is in the background.
+    init() { cache.totalCostLimit = min(512 << 20, max(200 << 20, Int(ProcessInfo.processInfo.physicalMemory / 16))) }
     func get(_ k: String) -> UIImage? { cache.object(forKey: k as NSString) }
     /// Abmelden: alle Bilder und Fassungen des Kontos vergessen
     func purge() {
         cache.removeAllObjects()
         lock.withLock { hashes = [:]; missing = []; versions = [:]; videos = []; noFrame = [] }
         UserDefaults.standard.removeObject(forKey: "thumbVersions")
+        MicroThumbs.shared.clear()
         try? FileManager.default.removeItem(at: Self.frameFolder)
     }
     /// Fingerabdruck der Server-Vorschau (thumbhash). Ändert er sich (Bearbeitung, auch von anderem Gerät),
@@ -45,7 +48,8 @@ final class ImageCache: @unchecked Sendable {
         lock.unlock()
         if let old, old != h {
             for s in ["thumbnail", "preview", "fullsize"] { cache.removeObject(forKey: "\(id)-\(s)" as NSString) }
-            cache.removeObject(forKey: "ph-\(id)" as NSString)
+            cache.removeObject(forKey: "\(id)-launch" as NSString)
+            ImageLoader.shared.restart(id)
         }
         if arrived || (old != nil && old != h) {
             DispatchQueue.main.async { NotificationCenter.default.post(name: .thumbChanged, object: id) }
@@ -58,16 +62,8 @@ final class ImageCache: @unchecked Sendable {
         lock.withLock { !missing.contains(id) || (videos.contains(id) && (!noFrame.contains(id) || LocalCopy.allowed)) }
     }
 
-    /// Unscharfes Sofortbild aus dem thumbhash (≈ 0,1 ms, im Speicher gemerkt).
-    func placeholder(_ id: String) -> UIImage? {
-        let key = "ph-\(id)" as NSString
-        if let i = cache.object(forKey: key) { return i }
-        guard var h = hash(id) else { return nil }
-        while h.count % 4 != 0 { h += "=" }          // Immich liefert base64 ohne Auffüllung
-        guard let img = ThumbHash.image(base64: h) else { return nil }
-        cache.setObject(img, forKey: key, cost: 32 * 32 * 4)
-        return img
-    }
+    /// Small picture for the first frame, at once (see MicroThumbs; Drime has no thumbhashes to draw one from).
+    func placeholder(_ id: String) -> UIImage? { get("\(id)-launch") ?? MicroThumbs.shared.image(id) }
 
     /// Nach dem Bearbeiten: neue Bildfassung erzwingen (bleibt über Neustarts gemerkt).
     func version(_ id: String) -> String? {
@@ -82,6 +78,8 @@ final class ImageCache: @unchecked Sendable {
             cache.removeObject(forKey: "\(id)-\(s)" as NSString)
             try? FileManager.default.removeItem(at: Self.frameFolder.appendingPathComponent("\(id)-\(s).jpg"))
         }
+        cache.removeObject(forKey: "\(id)-launch" as NSString)
+        ImageLoader.shared.restart(id)
         NotificationCenter.default.post(name: .thumbChanged, object: id)
     }
     /// Personenbild neu laden (nach „Als Titelbild für …“); URLSession-Cache umgehen über `v`
@@ -101,47 +99,21 @@ final class ImageCache: @unchecked Sendable {
         size == .thumbnail ? .thumbnail : size == .preview ? .preview : nil
     }
 
-    /// Speicher → iPhone (Offline-Speicher) → Server; vom Server Geholtes landet auch im Offline-Speicher.
-    /// Gleichzeitige Anfragen für dasselbe Bild teilen sich Laden und Entpacken (Kachel + Vorausladen; vorher las
-    /// jede das Bild einzeln vom iPhone – Idee aus dem Fork vands2013); bricht der
-    /// letzte Wartende ab (Kachel weggescrollt), wird auch der Download abgebrochen – wie Apple: Verbindungen
-    /// gehören den Kacheln, die man gleich sieht, nicht denen, an denen man vorbeigewischt ist.
+    /// Memory → iPhone (Photos or the stored preview) → Drime. Requests for the same picture share one job
+    /// (`ImageLoader`); cancelling the task gives nil at once and stops the job when nobody else waits for it.
     func load(_ id: String, _ size: ImmichClient.Size) async -> UIImage? {
-        let key = "\(id)-\(size.rawValue)"
-        if let i = get(key) { return i }
-        let entry: (task: Task<UIImage?, Never>, token: UUID) = lock.withLock {
-            if let e = inflight[key] { inflight[key]!.waiters += 1; return (e.task, e.token) }
-            let token = UUID()
-            let t = Task<UIImage?, Never> { [weak self] in
-                // nur den eigenen Eintrag entfernen (nach einem Abbruch kann schon ein neuer Download laufen)
-                defer { self?.lock.withLock { if self?.inflight[key]?.token == token { self?.inflight.removeValue(forKey: key) } } }
-                // iPhone library: straight from Photos (no copy, no network)
-                if MediaSource.shared.item(id)?.isLocal == true {
-                    let img = await MediaSource.shared.image(id, size)
-                    if let img, !Task.isCancelled { self?.set(key, img) }
-                    return img
-                }
-                // Drime: preview saved on the iPhone, else Drime (saved for next time)
-                if let i = await self?.loadStored(id, size) { return i }
-                guard !Task.isCancelled, let self else { return nil }
-                guard let img = await MediaSource.shared.image(id, size), !Task.isCancelled else { return nil }
-                self.set(key, img)
-                return img
-            }
-            inflight[key] = (t, 1, token)
-            return (t, token)
-        }
+        if let i = get("\(id)-\(size.rawValue)") { return i }
+        let answer = OneAnswer()
         return await withTaskCancellationHandler {
-            await entry.task.value
-        } onCancel: { [weak self] in
-            self?.lock.withLock {
-                guard var e = self?.inflight[key], e.token == entry.token else { return }
-                e.waiters -= 1
-                if e.waiters <= 0 { e.task.cancel(); self?.inflight.removeValue(forKey: key) } else { self?.inflight[key] = e }
+            await withCheckedContinuation { (c: CheckedContinuation<UIImage?, Never>) in
+                guard answer.wait(c) else { return }
+                let ticket = ImageLoader.shared.load(id, size, urgent: false) { img, final in if final { answer.give(img) } }
+                answer.onCancel { ticket.cancel() }
             }
+        } onCancel: {
+            answer.cancel()
         }
     }
-    private var inflight: [String: (task: Task<UIImage?, Never>, waiters: Int, token: UUID)] = [:]
 
     /// Server hat für ein Video kein Vorschaubild (z. B. scheitert dort die Umwandlung, GitHub-Issue #1):
     /// 1. vom iPhone, wenn das Video auch dort liegt (wie die Immich-App), 2. Standbild selbst aus dem Video holen –
@@ -236,80 +208,85 @@ final class ImageCache: @unchecked Sendable {
 struct AssetThumb: View {
     let id: String
     var size: ImmichClient.Size = .thumbnail
-    @State private var image: UIImage?
-    @State private var blur: UIImage?
+    @State private var loaded: Loaded?
     @State private var reload = 0
+    private struct Loaded { let id: String; let image: UIImage; let sharp: Bool }
+
+    /// What there is right now, already in the first frame: the picture itself, a smaller one, the tiny one.
+    private var shown: UIImage? {
+        let cache = ImageCache.shared
+        if let loaded, loaded.id == id, loaded.sharp { return loaded.image }
+        return cache.get("\(id)-\(size.rawValue)") ?? (loaded?.id == id ? loaded?.image : nil)
+            ?? cache.get("\(id)-thumbnail") ?? cache.placeholder(id)
+    }
 
     var body: some View {
         Rectangle()
             .fill(Color.appFill)
             .overlay {
-                if let image {
-                    Image(uiImage: image).resizable().scaledToFill()
-                        .transition(.opacity)
-                } else if let blur {
-                    Image(uiImage: blur).resizable().interpolation(.medium).scaledToFill()
-                }
+                if let shown { Image(uiImage: shown).resizable().interpolation(.medium).scaledToFill() }
             }
             .clipped()
             .onReceive(NotificationCenter.default.publisher(for: .thumbChanged)) { n in
-                if n.object as? String == id { image = nil; reload += 1 }
+                if n.object as? String == id { loaded = nil; reload += 1 }
             }
-            .task(id: "\(id)\(size.rawValue)\(reload)") {
-                let cache = ImageCache.shared
-                if let cached = cache.get("\(id)-\(size.rawValue)") { image = cached; return }
-                if size != .thumbnail { image = await cache.loadStored(id, .thumbnail) }
-                if image == nil { blur = cache.placeholder(id) }
-                // Noch keine Vorschau auf dem Server → nicht anfragen (außer Videos: Standbild aus dem Video);
-                // `.thumbChanged` meldet, wenn sie da ist.
-                if !cache.canLoad(id) { return }
-                for attempt in 0..<2 {
-                    if let img = await cache.load(id, size) {
-                        withAnimation(.easeOut(duration: 0.15)) { image = img }
-                        return
-                    }
-                    if attempt == 0 { try? await Task.sleep(for: .seconds(3)) }
-                    if Task.isCancelled { return }
-                }
+            .onReceive(NotificationCenter.default.publisher(for: .retryPictures)) { _ in
+                if loaded?.id != id || loaded?.sharp != true { reload += 1 }
             }
+            .task(id: "\(id)\(size.rawValue)\(reload)") { await load() }
+    }
+
+    private func load() async {
+        let cache = ImageCache.shared, key = "\(id)-\(size.rawValue)", want = id
+        if let i = cache.get(key) { loaded = Loaded(id: want, image: i, sharp: true); return }
+        // Noch keine Vorschau auf dem Server → nicht anfragen (außer Videos: Standbild aus dem Video);
+        // `.thumbChanged` meldet, wenn sie da ist.
+        guard cache.canLoad(want) else { return }
+        // a large picture (cover, memory card): the grid-size one first, it is there much sooner
+        if size != .thumbnail, cache.get("\(want)-thumbnail") == nil, let i = await cache.loadStored(want, .thumbnail) {
+            loaded = Loaded(id: want, image: i, sharp: false)
+        }
+        for attempt in 0..<3 {
+            if let i = await cache.load(want, size) {
+                if Task.isCancelled { return }
+                loaded = Loaded(id: want, image: i, sharp: true)
+                return
+            }
+            if Task.isCancelled { return }
+            try? await Task.sleep(for: .seconds(2 << attempt))
+            if Task.isCancelled { return }
+        }
     }
 }
 
-/// Lädt Vorschaubilder für Kacheln, die gleich ins Bild scrollen (höchstens 6 gleichzeitig, Neueste zuerst).
-/// `cancel` nimmt Kacheln wieder heraus, an denen man schon vorbei ist (bricht laufende Downloads ab).
+/// Pictures for the screens around the visible one, ready before they scroll in. Always just the current window: what
+/// left it is dropped, also when it is being loaded – the tiles on screen come first.
 @MainActor
 final class ThumbPrefetcher {
     static let shared = ThumbPrefetcher()
-    private var queue: [(String, ImmichClient.Size)] = []
-    private var running: [String: Task<Void, Never>] = [:]
-    func prefetch(_ ids: [String], size: ImmichClient.Size = .thumbnail) {
+    private var queue: [(id: String, size: ImmichClient.Size)] = []
+    private var running: [String: ImageLoader.Ticket] = [:]
+
+    /// `ids`: nearest first
+    func window(_ ids: [String], size: ImmichClient.Size = .thumbnail) {
         let c = ImageCache.shared
-        let fresh = ids.filter { c.hash($0) != nil && c.get("\($0)-\(size.rawValue)") == nil && running[$0] == nil }
-        guard !fresh.isEmpty else { return }
-        let set = Set(fresh)
-        queue.removeAll { set.contains($0.0) }
-        queue = Array((fresh.map { ($0, size) } + queue).prefix(240))
+        let keys = Set(ids.map { "\($0)-\(size.rawValue)" })
+        for (key, ticket) in running where !keys.contains(key) { ticket.cancel(); running[key] = nil }
+        queue = ids.filter { c.canLoad($0) && running["\($0)-\(size.rawValue)"] == nil && c.get("\($0)-\(size.rawValue)") == nil }
+            .map { ($0, size) }
         pump()
     }
-    /// Schwung endet bei `ids`: diese zuerst, alles andere Wartende verwerfen, laufende Fremde abbrechen.
-    func focus(on ids: [String], size: ImmichClient.Size) {
-        let keep = Set(ids)
-        queue.removeAll { !keep.contains($0.0) }
-        for (id, t) in running where !keep.contains(id) { t.cancel(); running[id] = nil }
-        prefetch(ids, size: size)
-    }
-    func cancel(_ ids: [String]) {
-        let set = Set(ids)
-        queue.removeAll { set.contains($0.0) }
-        for id in ids { running.removeValue(forKey: id)?.cancel() }
-        pump()
-    }
+    func stop() { window([]) }
+
     private func pump() {
-        while running.count < 10, !queue.isEmpty {   // photos on the iPhone decode fast; Drime ones share the session
+        while running.count < 8, !queue.isEmpty {
             let (id, size) = queue.removeFirst()
-            running[id] = Task {
-                _ = await ImageCache.shared.load(id, size)
-                running[id] = nil; pump()
+            let key = "\(id)-\(size.rawValue)"
+            guard ImageCache.shared.get(key) == nil else { continue }
+            running[key] = ImageLoader.shared.load(id, size, urgent: false) { [weak self] _, final in
+                guard final, let self else { return }
+                self.running[key] = nil
+                self.pump()
             }
         }
     }
