@@ -21,7 +21,7 @@ struct CollectionDetail: View {
         case .category(.duplicates): DuplicatesScreen()
         case .category(.largeVideos): LargeVideosScreen()
         case .category(.hidden): LockGate(title: Category.hidden.title) { HiddenAlbum() }
-        case .category(.trash): LockGate(title: Category.trash.title) { RecentlyDeletedAlbum() }
+        case .category(.trash): LockGate(title: Category.trash.title, mode: .large) { RecentlyDeletedAlbum() }
         case .allMemories: MemoriesScreen()
         case .allMediaTypes: CategoryListScreen(title: String(localized: "Medienarten"), items: Category.mediaTypes)
         case .allOthers: CategoryListScreen(title: String(localized: "Sonstige"), items: Category.others)
@@ -464,7 +464,6 @@ struct MergePeopleSheet: View {
 struct MapScreen: View {
     let markers: [MapMarkerDTO]
     @Environment(TimelineStore.self) private var timeline
-    @Environment(\.dismiss) private var dismiss
     @State private var position: MapCameraPosition = .automatic
     @State private var groups: [MapGroup] = []
     @State private var clustering: Task<Void, Never>?
@@ -497,16 +496,11 @@ struct MapScreen: View {
         .mapControls { MapCompass() }
         .onMapCameraChange(frequency: .onEnd) { ctx in recluster(ctx.region) }
         .ignoresSafeArea()
-        .overlay(alignment: .top) {
-            HStack {
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).frame(width: 46, height: 46).contentShape(.rect)
-                }
-                .glassEffect(.regular.interactive(), in: .circle)
-                Spacer()
-                Text(String(localized: "Karte")).font(.system(size: 17, weight: .semibold))
-                    .padding(.horizontal, 16).frame(height: 40).glassEffect(.regular, in: .capsule)
-                Spacer()
+        .navigationTitle(String(localized: "Karte"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Picker(String(localized: "Kartenart"), selection: $kind) {
                         Label(String(localized: "Erkunden"), systemImage: "map").tag(0)
@@ -518,14 +512,11 @@ struct MapScreen: View {
                         Text("2D").tag(true)
                     }
                 } label: {
-                    Image(systemName: kind == 0 ? "map" : "globe.europe.africa").font(.system(size: 18)).frame(width: 46, height: 46).contentShape(.rect)
+                    Image(systemName: kind == 0 ? "map" : "globe.europe.africa")
                 }
-                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel(String(localized: "Kartenart"))
             }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 16)
         }
-        .toolbar(.hidden, for: .navigationBar)
         // Startausschnitt im Hintergrund berechnen – bei großen Mediatheken (80 000 Orte) hing hier der Hauptthread (#67)
         .task {
             let m = markers

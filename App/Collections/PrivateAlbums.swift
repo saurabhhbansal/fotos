@@ -81,7 +81,7 @@ struct RecentlyDeletedAlbum: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.appBackground)
-        .modifier(PrivateAlbumHeader(title: Category.trash.title, busy: busy))
+        .modifier(PrivateAlbumHeader(title: Category.trash.title, mode: .large, busy: busy || selecting))
         .toolbar { actions }
         .safeAreaInset(edge: .bottom) {
             if selecting {

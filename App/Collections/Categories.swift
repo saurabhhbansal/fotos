@@ -220,24 +220,18 @@ struct CategoryListScreen: View {
     }
 }
 
+/// Title of a private album in the system bar. The system's back button stays (it carries the swipe back); it only
+/// goes while an action runs.
 struct PrivateAlbumHeader: ViewModifier {
     let title: String
+    var mode: NavigationBarItem.TitleDisplayMode = .inline
     var busy = false
-    @Environment(\.dismiss) private var dismiss
 
     func body(content: Content) -> some View {
         content
             .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.large)
-            .navigationBarBackButtonHidden()
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(String(localized: "Zurück"), systemImage: "chevron.left") { dismiss() }
-                        .labelStyle(.iconOnly)
-                        .disabled(busy)
-                        .accessibilityIdentifier("collection.close")
-                }
-            }
+            .navigationBarTitleDisplayMode(mode)
+            .navigationBarBackButtonHidden(busy)
     }
 }
 
@@ -246,6 +240,7 @@ struct PrivateAlbumHeader: ViewModifier {
 /// Einmal entsperrt bleiben beide Alben offen, bis die App in den Hintergrund geht.
 struct LockGate<Content: View>: View {
     let title: String
+    var mode: NavigationBarItem.TitleDisplayMode = .inline
     @ViewBuilder let content: () -> Content
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var phase
@@ -278,7 +273,7 @@ struct LockGate<Content: View>: View {
             .padding(.horizontal, 44)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.appBackground)
-            .modifier(PrivateAlbumHeader(title: title))
+            .modifier(PrivateAlbumHeader(title: title, mode: mode))
             .task {
                 #if DEBUG && targetEnvironment(simulator)
                 // The UI test taps View Album to simulate a successful authentication.
@@ -395,13 +390,17 @@ struct LargeVideosScreen: View {
 /// Duplikate: Gruppen mit „Zusammenführen“ (behält das beste Foto, Rest in „Zuletzt gelöscht“).
 struct DuplicatesScreen: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.dismiss) private var dismiss
     @State private var groups: [DuplicateGroupDTO]?
     @State private var confirm: DuplicateGroupDTO?
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 26) {
+                if let groups, !groups.isEmpty {
+                    Text(groups.count == 1 ? String(localized: "1 group") : String(localized: "\(groups.count) Gruppen"))
+                        .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 20).padding(.bottom, -14)
+                }
                 ForEach(groups ?? []) { g in
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
@@ -436,13 +435,13 @@ struct DuplicatesScreen: View {
                     .padding(.horizontal, 20)
                 }
             }
-            .padding(.top, 130).padding(.bottom, 110)
+            .padding(.top, 4).padding(.bottom, 110)
         }
-        .ignoresSafeArea(edges: .top)
         .background(Color.appBackground)
-        .overlay(alignment: .top) { ScreenHeader(title: String(localized: "Duplikate"), subtitle: groups.map { String(localized: "\($0.count) Gruppen") } ?? "") }
+        .navigationTitle(String(localized: "Duplikate"))
+        .navigationBarTitleDisplayMode(.large)
+        .overlay { if groups == nil { LoadingIndicator() } }
         .overlay { if groups?.isEmpty == true { ContentUnavailableView(String(localized: "Keine Duplikate"), systemImage: "square.on.square") } }
-        .toolbar(.hidden, for: .navigationBar)
         .task { if groups == nil { groups = (try? await ImmichClient.shared.duplicates()) ?? [] } }
         .confirmationDialog(String(localized: "Duplikate zusammenführen?"), isPresented: .init(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
                             titleVisibility: .visible) {
@@ -457,44 +456,5 @@ struct DuplicatesScreen: View {
         } message: {
             Text(String(localized: "Das beste Foto bleibt, die anderen kommen in „Zuletzt gelöscht“ (30 Tage wiederherstellbar)."))
         }
-    }
-}
-
-/// Kopfzeile der Unterseiten: großer Titel + Glas-Schließen-Knopf.
-struct ScreenHeader: View {
-    let title: String
-    var subtitle: String = ""
-    /// zusätzlicher Knopf links vom Schließen (z. B. „…“ einer Person)
-    var menu: AnyView? = nil
-    /// tiefer in einem Stapel (z. B. Ordner in Ordnern): Zurück-Pfeil links statt Schließen-Kreuz (GitHub #46)
-    var back = false
-    @Environment(\.dismiss) private var dismiss
-    var body: some View {
-        HStack(alignment: .top) {
-            if back {
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44).contentShape(.rect)
-                }
-                .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel(String(localized: "Zurück"))
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 30, weight: .bold)).lineLimit(1)
-                if !subtitle.isEmpty { Text(subtitle).font(.system(size: 16, weight: .semibold)).opacity(0.8) }
-            }
-            Spacer()
-            if let menu { menu }
-            if !back {
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44).contentShape(.rect)
-                }
-                .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel(String(localized: "Close"))
-                .accessibilityIdentifier("collection.close")
-            }
-        }
-        .foregroundStyle(.primary)
-        .padding(.horizontal, 20).padding(.bottom, 28)
-        .background(alignment: .top) { TopBlur() }
     }
 }
