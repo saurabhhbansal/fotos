@@ -45,7 +45,7 @@ struct AccountSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
     @Environment(\.dismiss) private var dismiss
-    @State private var stats: (images: Int, videos: Int)?
+    @State private var index = PhotoIndex.shared
     @State private var showBackup = false
     @State private var showShared = false
     @State private var confirmSignOut = false
@@ -71,7 +71,7 @@ struct AccountSheet: View {
                     Button {
                         guard !refreshing else { return }
                         refreshing = true
-                        Task { await refresh(); stats = await ImmichClient.shared.statistics() ?? stats; refreshing = false }
+                        Task { await refresh(); refreshing = false }
                     } label: {
                         HStack {
                             Text(String(localized: "Aktualisieren")).foregroundStyle(.primary)
@@ -101,7 +101,6 @@ struct AccountSheet: View {
         .presentationDetents([.large])
         .sheet(isPresented: $showBackup) { BackupView() }
         .sheet(isPresented: $showShared) { SharedLibraryView() }
-        .task { stats = await ImmichClient.shared.statistics() }
     }
 
     /// Avatar ≈ 90 pt, name 28 pt bold, counts 15 pt semibold, centred.
@@ -129,8 +128,8 @@ struct AccountSheet: View {
             Text(displayName).font(.system(size: 28, weight: .bold)).lineLimit(1).minimumScaleFactor(0.6)
                 .padding(.top, 14)
             Group {
-                if let stats {
-                    Text(String(localized: "\(stats.images.formatted()) Photos, \(stats.videos.formatted()) Videos"))
+                if index.ready {
+                    Text(String(localized: "\(index.counts.photos.formatted()) Photos, \(index.counts.videos.formatted()) Videos"))
                 } else {
                     Text(String(localized: "\(timeline.totalCount.formatted()) Objekte auf deinem Server"))
                 }
