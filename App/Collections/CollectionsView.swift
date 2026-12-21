@@ -55,7 +55,7 @@ final class CollectionsModel {
     func reloadAlbums() async {
         guard let a = try? await ImmichClient.shared.albums() else { return }
         albums = a
-        AlbumNames.byID = Dictionary(a.map { ($0.id, $0.albumName) }, uniquingKeysWith: { x, _ in x })
+        AlbumNames.update(a)
         if let s = try? await ImmichClient.shared.sharedAlbums() { sharedAlbums = s }
     }
 
@@ -70,8 +70,8 @@ final class CollectionsModel {
         async let me = try? c.me()
         async let folders: Void = FolderStore.shared.load()
         memories = (await m ?? []).filter { !$0.assets.isEmpty }
-        if let a = await a { albums = a; AlbumNames.byID = Dictionary(a.map { ($0.id, $0.albumName) }, uniquingKeysWith: { x, _ in x }) }
-        if let s = await sa { sharedAlbums = s }
+        if let a = await a { albums = a; AlbumNames.update(a) }
+        if let s = await sa { sharedAlbums = s; AlbumNames.remember(s) }
         people = (await p ?? []).filter { !$0.name.isEmpty } + (await p ?? []).filter { $0.name.isEmpty }
         let account = (await me)?.id ?? ""
         let random = (await r ?? []).map(\.asset)
@@ -153,7 +153,7 @@ struct CollectionsView: View {
                 if r == .allPinned { PinnedScreen(items: PinItem.parse(pinnedRaw), model: model) }
                 else { CollectionDetail(route: r, model: model) }
             }
-            .navigationDestination(for: Trip.self) { t in AssetGridScreen(title: t.title, subtitle: tripRange(t), assets: t.assets) }
+            .navigationDestination(for: Trip.self) { t in AssetGridScreen(title: t.title, assets: t.assets) }
             .navigationDestination(for: DayGroup.self) { d in AssetGridScreen(title: d.title, subtitle: Fmt.weekdayDay.string(from: d.day), assets: d.assets) }
         }
         .environment(\.cardSide, Self.side(cardSize))
@@ -591,10 +591,6 @@ struct CollectionsView: View {
         }
         flush()
         return out.reversed()
-    }
-
-    private func tripRange(_ t: Trip) -> String {
-        Fmt.dayMonthYear.string(from: t.start) + (Calendar.wall.isDate(t.start, inSameDayAs: t.end) ? "" : " – " + Fmt.dayMonthYear.string(from: t.end))
     }
 
     private var tripsRow: some View {
