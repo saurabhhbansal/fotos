@@ -5,7 +5,7 @@ import Foundation
 enum CheckCatalog {
     typealias R = CatalogRules
     static func main() {
-        names(); moments(); copies(); counts()
+        names(); moments(); copies(); motion(); counts()
         print("Passed catalog checks")
     }
 
@@ -77,6 +77,37 @@ enum CheckCatalog {
         // a copy of a copy (freed once more by an earlier version)
         expect(one([thing(.record("r"), "IMG_1234.HEIC", 0)], thing(.record("x"), "IMG_1234 (Drime preview) (Drime preview).heic", 0))?.ref == .record("r"), "nested")
         expect(R.fold([thing(.local("o"), "IMG_1234.HEIC", 0)], into: [thing(.local("p"), "IMG_1234.HEIC", 0)]).isEmpty, "not a copy")
+    }
+
+    static func file(_ id: Int64, _ name: String, _ d: TimeInterval?, _ mb: Double = 3, folder: String = "Phone", dated: Bool = true) -> R.CloudFile {
+        R.CloudFile(id: id, folder: folder, name: name, size: Int64(mb * 1_000_000), date: d.map(after), dated: dated)
+    }
+
+    static func motion() {
+        let still = file(1, "IMG_1234.HEIC", 0)
+        func of(_ v: R.CloudFile, _ stills: [R.CloudFile]? = nil) -> Int64? { R.pairMotions(videos: [v], stills: stills ?? [still]).stillOf[v.id] }
+        expect(of(file(2, "IMG_1234.MOV", 1)) == 1, "pair")
+        expect(of(file(2, "img_1234.mov", 3.5, folder: "Phone/Paris")) == 1, "other folder")
+        expect(of(file(2, "IMG_E1234.MOV", 0)) == 1, "edited motion")
+        expect(of(file(2, "IMG_1234 (1).MOV", 5.5 * 3600)) == 1, "numbered, other zone")
+        // real videos that share the counter
+        expect(of(file(2, "IMG_1234.MOV", 400 * 86400)) == nil, "other year")
+        expect(of(file(2, "IMG_1234.MOV", 60)) == nil, "a minute later")
+        expect(of(file(2, "IMG_1234.MOV", 0, 80)) == nil, "too big")
+        expect(of(file(2, "IMG_1235.MOV", 0)) == nil, "other name")
+        // only a file date: the same folder and name, and small
+        expect(of(file(2, "IMG_1234.MOV", 9 * 86400, dated: false)) == 1, "file date")
+        expect(of(file(2, "IMG_1234.MOV", nil)) == 1, "no date")
+        expect(of(file(2, "IMG_1234.MOV", nil, 20)) == nil, "no date, big")
+        expect(of(file(2, "IMG_1234.MOV", nil, 0)) == nil, "no date, unknown size")
+        expect(of(file(2, "IMG_1234.MOV", nil, folder: "Other")) == nil, "no date, other folder")
+        // still and edited still, each with its motion; a copy of the motion in another folder is folded as well
+        let m = R.pairMotions(videos: [file(4, "IMG_E1234.MOV", 0), file(3, "IMG_1234.MOV", 0), file(5, "IMG_1234.MOV", 0, folder: "Album")],
+                              stills: [still, file(2, "IMG_E1234.JPG", 0)])
+        expect(m.stillOf == [3: 1, 4: 2, 5: 1] && m.motionOf == [1: 3, 2: 4], "edited pair")
+        // the right year among two stills
+        expect(of(file(9, "IMG_1234.MOV", 1), [file(1, "IMG_1234.HEIC", 400 * 86400), file(2, "IMG_1234.HEIC", 0, folder: "Album")]) == 2, "right still")
+        expect(R.pairMotions(videos: [], stills: [still]) == R.Motions(), "empty")
     }
 
     static func counts() {

@@ -728,17 +728,23 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             }
         }
         #endif
-        var videosByStem: [String: CloudItem] = [:]
-        for c in loose where c.isVideo { videosByStem["\(c.folder)/\(c.stem.lowercased())"] = c }
-        var pairedVideos = Set<Int64>()
-        for c in loose where !c.isVideo {
-            if let v = videosByStem["\(c.folder)/\(c.stem.lowercased())"] { pairedVideos.insert(v.entryID) }
+        // Live Photos: the motion belongs to its still – one in Drime only, or one that is on the iPhone or freed
+        func file(_ c: CloudItem) -> CatalogRules.CloudFile {
+            .init(id: c.entryID, folder: c.folder, name: c.name, size: c.size, date: c.captured, dated: c.hasCaptureTime)
         }
-        for c in loose where !pairedVideos.contains(c.entryID) {
+        let claimedStills = cloud.values.filter { !$0.isVideo && links.owner[$0.entryID] != nil }
+        let motions = CatalogRules.pairMotions(videos: loose.filter(\.isVideo).map(file),
+                                               stills: (loose.filter { !$0.isVideo } + claimedStills).map(file))
+        for c in loose {
+            if c.isVideo {
+                if motions.stillOf[c.entryID] != nil { continue }
+                if c.size <= CatalogRules.motionLimit, let taken = c.captured,
+                   !shown.at(taken, CatalogRules.stem(c.name), video: false, slack: CatalogRules.motionSlack).isEmpty { continue }
+            }
             let id = cloudID(c.entryID)
             let taken = c.captured ?? c.modified ?? Date(timeIntervalSince1970: 0)
             let offset = TimeZone.current.secondsFromGMT(for: taken)
-            let liveVideo = c.isVideo ? nil : videosByStem["\(c.folder)/\(c.stem.lowercased())"]
+            let liveVideo = motions.motionOf[c.entryID].flatMap { cloud[$0] }
             let asset = Asset(id: id, isImage: !c.isVideo, isFavorite: favorites[id] ?? false,
                               date: taken.addingTimeInterval(TimeInterval(offset)), ratio: ratios[id] ?? 1,
                               durationMs: nil, livePhotoVideoId: liveVideo.map { _ in "live-\(id)" }, city: nil, country: nil)
