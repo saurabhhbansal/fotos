@@ -431,6 +431,7 @@ private struct LibraryScaleBar: View {
 
     /// The pill travels first, then the tab changes underneath – the same bar, not a swap to another one.
     private func slide(to tab: RootTab) {
+        Haptics.selection()
         guard !reduceMotion else { selection = tab; return }
         withAnimation(.snappy(duration: 0.2)) { highlighted = tab }
         Task { @MainActor in

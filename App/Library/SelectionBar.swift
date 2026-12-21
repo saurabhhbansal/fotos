@@ -9,6 +9,7 @@ struct SelectionToggle: View {
 
     private var selecting: Bool { localSelection?.wrappedValue ?? app.selecting }
     private func toggle() {
+        if !selecting { Haptics.selection() }
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.32)) {
             if let localSelection { localSelection.wrappedValue.toggle() }
             else if app.selecting { app.endSelection() }
