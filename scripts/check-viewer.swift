@@ -91,6 +91,13 @@ enum CheckViewer {
                 precondition(input.fraction == (reversed ? 1 : 0))
             }
         }
+        // Touching the bar leaves the movie where it is; only a tap goes to the tapped place
+        var held = PlaybackInput(touch: CGPoint(x: 180, y: 320), track: track, reversed: false, from: 0.25)
+        precondition(held.fraction == 0.25 && close(held.tapped, 0.8) && !held.moved)
+        held.move(to: CGPoint(x: 182, y: 321))
+        precondition(!held.moved)
+        held.move(to: CGPoint(x: 200, y: 320))
+        precondition(held.moved && close(held.fraction, 0.35))
         for muted in [true, false] {
             precondition(!PlaybackInput.muted(after: 0.6, from: 0.5, wasMuted: muted))
             precondition(!PlaybackInput.muted(after: 0.1, from: 0, wasMuted: muted))
@@ -99,6 +106,10 @@ enum CheckViewer {
             precondition(PlaybackInput.muted(after: 0, from: 0.1, wasMuted: muted))
         }
         print("Passed variable speed scrubbing and volume change checks")
+
+        checkSeeks()
+        checkStage()
+        checkTilt()
 
         let progress = ShareProgress(total: 2)
         progress.received(.nan, for: 0)
@@ -120,5 +131,100 @@ enum CheckViewer {
         cancelled.received(0.5, for: 0)
         precondition(cancelled.value == nil)
         print("Passed concurrent share progress, cancellation and late callback checks")
+    }
+
+    /// One seek at a time, always on to the newest target, exact once the finger holds still.
+    static func checkSeeks() {
+        var c = SeekChaser()
+        let first = c.want(1, exact: false)!
+        for t in stride(from: 1.1, through: 5, by: 0.1) { precondition(c.want(t, exact: false) == nil) }
+        precondition(c.outrun)
+        let second = c.landed(first.ticket)!
+        precondition(abs(second.target - 5) < 0.001 && second.tolerance > 0 && second.tolerance <= 0.25)
+        precondition(c.landed(first.ticket) == nil && c.busy)        // a late callback of an older seek is ignored
+        let hold = c.landed(second.ticket)!
+        precondition(hold.target == second.target && hold.tolerance == 0)
+        precondition(c.landed(hold.ticket) == nil && !c.busy)
+        // a tiny move must be allowed less slack than the move itself, or the same frame comes back
+        let tiny = c.want(second.target + 0.04, exact: false)!
+        precondition(tiny.tolerance <= 0.0201)
+        // released while a loose seek hangs: dropped, then straight and exactly to the release position
+        precondition(c.want(2, exact: true) == nil && c.outrun)
+        let end = c.abandon()!
+        precondition(end.target == 2 && end.tolerance == 0 && c.landed(tiny.ticket) == nil && c.isCurrent(end.ticket))
+        precondition(c.landed(end.ticket) == nil && !c.busy && c.abandon() == nil)
+        let old = c.want(3, exact: true)!
+        c.reset()
+        precondition(!c.busy && c.landed(old.ticket) == nil)
+        let new = c.want(3, exact: true)!
+        precondition(new.ticket != old.ticket)
+        print("Passed seek coalescing checks")
+    }
+
+    static func checkStage() {
+        func near(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 0.001 }
+        func near(_ a: CGRect, _ b: CGRect) -> Bool { near(a.minX, b.minX) && near(a.minY, b.minY) && near(a.width, b.width) && near(a.height, b.height) }
+        for size in [CGSize(width: 375, height: 667), CGSize(width: 402, height: 874), CGSize(width: 440, height: 956)] {
+            for ratio: CGFloat in [0.46, 9.0 / 16, 0.75, 1, 4.0 / 3, 3] {
+                let rest = ViewerFit(screen: size, top: 106, bottom: size.height - 126).frame(ratio: ratio)
+                let g = InfoGeometry(screen: size, safeTop: 62, rest: rest, ratio: ratio)
+                precondition(g.page(0) == PageFit() && near(g.page(1).apply(rest, in: size), g.photo))
+                // the photo never leaves a gap to the info, its edge follows the finger one to one
+                precondition(g.photo.maxY >= g.panel - 0.001 || g.photo.minY >= 62 - 0.001)
+                precondition(near(g.panelOffset(g.progress(from: 0, dragged: -120)), g.travel - 120))
+                precondition(near(g.panelOffset(g.progress(from: 1, dragged: 90)), 90))
+                for p: CGFloat in [0, 0.3, 1] { precondition(near(g.progress(panelOffset: g.panelOffset(p)), p)) }
+                precondition(g.progress(from: 0, dragged: 50) == 0)
+                let over = g.progress(from: 1, dragged: -100)
+                precondition(over > 1 && over < 1.1)
+                // detents: a flick decides, else the half the info is heading for
+                precondition(g.opens(at: 0.05, velocity: -400) && !g.opens(at: 0.95, velocity: 400))
+                precondition(g.opens(at: 0.6, velocity: 0) && !g.opens(at: 0.4, velocity: 0) && g.opens(at: 0.45, velocity: -250))
+
+                let start = CGPoint(x: 90, y: size.height * 0.6)
+                for edge in [false, true] {
+                    let d = DismissDrag(screen: size, start: start, edge: edge)
+                    precondition(near(d.transform(.zero).scale, 1) && near(d.transform(.zero).offset.width, 0))
+                    precondition(d.black(.zero) == 1 && d.black(CGSize(width: 0, height: 200)) == 0)
+                    let t = CGSize(width: 60, height: 220)
+                    // the touched spot of the photo stays under the finger
+                    let spot = d.transform(t).apply(CGRect(x: start.x, y: start.y, width: 0, height: 0), in: size)
+                    precondition(near(spot.minX, start.x + 60) && near(spot.minY, start.y + 220))
+                }
+                let down = DismissDrag(screen: size, start: start)
+                precondition(down.closes(CGSize(width: 0, height: 130), velocity: .zero))
+                precondition(down.closes(CGSize(width: 0, height: 40), velocity: CGPoint(x: 0, y: 900)))
+                precondition(!down.closes(CGSize(width: 0, height: 50), velocity: .zero))
+                precondition(!down.closes(CGSize(width: 0, height: 300), velocity: CGPoint(x: 0, y: -400)))
+                let side = DismissDrag(screen: size, start: CGPoint(x: 2, y: 300), edge: true)
+                precondition(side.closes(CGSize(width: size.width * 0.5, height: 0), velocity: .zero))
+                precondition(side.closes(CGSize(width: 40, height: 0), velocity: CGPoint(x: 900, y: 0)))
+                precondition(!side.closes(CGSize(width: 40, height: 0), velocity: .zero))
+
+                // caught in mid-flight: the page takes over exactly where the photo is, and stays under the finger
+                let flying = CGRect(x: 120, y: 260, width: rest.width * 0.5, height: rest.height * 0.5)
+                let base = PageFit.placing(rest, at: flying, in: size)
+                precondition(near(base.apply(rest, in: size), flying))
+                let caught = DismissDrag(screen: size, start: CGPoint(x: 150, y: 300), base: base)
+                precondition(near(caught.transform(.zero).apply(rest, in: size), flying))
+                let a = PageFit(scale: 1.2, offset: CGSize(width: 5, height: -40)), b = PageFit(scale: 0.8, offset: CGSize(width: 30, height: 90))
+                precondition(near(a.then(b).apply(rest, in: size), b.apply(a.apply(rest, in: size), in: size)))
+            }
+        }
+        precondition(SpringSpeed.unit(-800, over: -400) == 2 && SpringSpeed.unit(500, over: 0) == 0)
+        precondition(SpringSpeed.unit(CGPoint(x: 0, y: 600), from: .zero, to: CGPoint(x: 0, y: 300)) == 2)
+        precondition(SpringSpeed.unit(CGPoint(x: 500, y: 0), from: .zero, to: CGPoint(x: 0, y: 300)) == 0)
+        print("Passed info detent, dismissal and mid-flight checks")
+    }
+
+    static func checkTilt() {
+        var c = TiltCamera()
+        for _ in 0..<30 { c.turn(rateX: 0, rateY: 0.4, dt: 1.0 / 60) }
+        precondition(c.x > 0.4 && c.x <= 1 && c.y == 0)
+        for _ in 0..<600 { c.turn(rateX: 0, rateY: 9, dt: 1.0 / 60) }
+        precondition(c.x <= 1)
+        for _ in 0..<900 { c.turn(rateX: 0, rateY: 0, dt: 1.0 / 60) }
+        precondition(abs(c.x) < 0.02)
+        print("Passed tilt checks")
     }
 }
