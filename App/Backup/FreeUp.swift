@@ -205,7 +205,9 @@ final class FreeUp {
     }
 }
 
-struct FreeUpSection: View {
+/// "Free Up Space" in Backup & Offline: which items may leave the iPhone, how Optimize asks, and a check by hand.
+/// Dialogs hang on the button that opens them: a presentation on a `Section` of a `List` is made once per row.
+struct FreeUpPage: View {
     @State private var free = FreeUp.shared
     @AppStorage("freeup.days") private var days = 30
     @AppStorage("freeup.keepFavorites") private var keepFavorites = true
@@ -213,30 +215,47 @@ struct FreeUpSection: View {
     @State private var optimize = OptimizeStorage.shared
 
     var body: some View {
-        @Bindable var optimize = optimize
+        List {
+            filters
+            if optimize.auto { reminders }
+            checkNow
+        }
+        .navigationTitle(String(localized: "Free Up Space"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var filters: some View {
         Section {
-            Toggle(String(localized: "Optimize Automatically"), isOn: $optimize.auto)
-            if optimize.auto {
-                Picker(String(localized: "Ask Me"), selection: $optimize.reminder) {
-                    ForEach(OptimizeStorage.Reminder.allCases) { Text($0.title).tag($0) }
-                }
-                Picker(String(localized: "When at Least"), selection: $optimize.minimumMB) {
-                    Text("100 MB").tag(100); Text("500 MB").tag(500); Text("2 GB").tag(2000); Text("10 GB").tag(10000)
-                }
-                if optimize.preparing {
-                    Label("Checking backups and preparing previews…", systemImage: "clock")
-                        .font(.footnote).foregroundStyle(.secondary)
-                } else if !optimize.ready.isEmpty {
-                    let bytes = ByteCountFormatter.string(fromByteCount: optimize.readyBytes, countStyle: .file)
-                    NavigationLink("Review \(optimize.ready.count) Verified Items · \(bytes)") { OptimizeReviewPage() }
-                        .accessibilityIdentifier("optimize.review")
-                }
-            }
             Picker(String(localized: "Fotos älter als"), selection: $days) {
                 Text(String(localized: "7 Tage")).tag(7); Text(String(localized: "30 Tage")).tag(30)
                 Text(String(localized: "1 Jahr")).tag(365); Text(String(localized: "Alle")).tag(0)
             }
             Toggle(String(localized: "Favoriten auf dem iPhone behalten"), isOn: $keepFavorites)
+        } header: {
+            HeaderWithInfo(title: String(localized: "iPhone-Speicher"), topic: .storage)
+        } footer: {
+            Text("Which originals may leave this iPhone once Drime has them.")
+        }
+    }
+
+    private var reminders: some View {
+        @Bindable var optimize = optimize
+        return Section {
+            Picker(String(localized: "Ask Me"), selection: $optimize.reminder) {
+                ForEach(OptimizeStorage.Reminder.allCases) { Text($0.title).tag($0) }
+            }
+            Picker(String(localized: "When at Least"), selection: $optimize.minimumMB) {
+                Text("100 MB").tag(100); Text("500 MB").tag(500); Text("2 GB").tag(2000); Text("10 GB").tag(10000)
+            }
+        } header: {
+            Text("Optimize Automatically")
+        } footer: {
+            Text("When Optimize offers the items it has checked in the background.")
+        }
+    }
+
+    private var checkNow: some View {
+        Section {
             Button {
                 Task {
                     let p = await free.plan(olderThan: days, keepFavorites: keepFavorites)
@@ -249,7 +268,7 @@ struct FreeUpSection: View {
                 }
             }
             .disabled(free.phase == .checking || optimize.preparing)
-            .confirmationDialog(confirmTitle, isPresented: Binding(get: { (plan?.assets.count ?? 0) > 0 }, set: { if !$0 { plan = nil } }),
+            .confirmationDialog(confirmTitle, isPresented: Binding(get: { plan != nil }, set: { if !$0 { plan = nil } }),
                                 titleVisibility: .visible) {
                 Button(String(localized: "Vom iPhone löschen"), role: .destructive) {
                     if let p = plan { Task { await free.delete(p) } }
@@ -262,10 +281,8 @@ struct FreeUpSection: View {
                             : String(localized: "\(n) Objekte vom iPhone gelöscht · \(ByteCountFormatter.string(fromByteCount: b, countStyle: .file)) frei"))
                     .font(.footnote).foregroundStyle(.secondary)
             }
-        } header: {
-            HeaderWithInfo(title: String(localized: "iPhone-Speicher"), topic: .storage)
         } footer: {
-            Text("Optimize Automatically prepares items for review in the background. Check All Eligible Items looks for space you could free now. You approve removal from Photos in either case.")
+            Text("Looks for space you could free now. iOS asks before anything is removed.")
         }
     }
 
