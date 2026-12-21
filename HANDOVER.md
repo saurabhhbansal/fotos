@@ -164,3 +164,25 @@ simulator/device directly instead of waiting for CI.
 - **Info panel** (`App/Viewer/StorageCard.swift`): backup state and the sizes of original / large preview / small preview.
 - **Background backup**: background runs hand plain photos/videos to the background URLSession without waiting
   (`BackgroundUploader.HandedOff`), `adopt` records them and sets Drime metadata.
+
+## Catalog: one item per photo (21 Dec 2026)
+
+- The rules (what is a compressed copy, which original it belongs to, Live Photo motion, counting) are pure functions in
+  `App/Drime/CatalogRules.swift`, tested by `scripts/check-catalog.swift` (Linux or macOS, first step of the smoke test).
+- **Compressed copies** ("… (Drime preview)", also "(1)", "2", copies of copies and files Drime's own app uploaded) never
+  show next to their original. `PhotoIndex.build` (`CopyLinks`) matches them with the iPhone's originals, records and Drime
+  files by name stem + capture moment, and corrects the ledger (`Built.repairs`, saved only if the record did not change
+  meanwhile): lost link, app ended before Free Up saved, original back from Recently Deleted, reinstall (replaces the old
+  `adoptStandIns`; the record keeps the file's ID `drime-<entry>`). Further copies and twin records are kept on the item
+  (`CatalogItem.copies/twins/copyEntries`): favorite and delete include them. Nothing is deleted automatically; the info
+  panel lists a leftover copy. A copy without any original shows on its own and is not backed up.
+- Original names come from `PHAssetResource` (slow), so they are read once, only for items modified since 17 Dec 2026 that
+  could be a copy or are not backed up, and kept in the table `name` of `library.sqlite`: 150 per build, the rest after it.
+- `StandIn.migrate` runs once at a time (two parallel runs made two copies of the same items).
+- Same moment = within 2 s, or shifted by a real UTC offset including the half- and quarter-hour ones: whole hours only
+  missed files whose local time was stored as UTC in e.g. a +5:30 zone.
+- **Live Photo motion** in Drime folds into its still across folders and as IMG_E… (≤ 5 s apart, ≤ 30 MB); without a
+  capture time (`CloudItem.dated`) only same folder + name and ≤ 12 MB. Real videos sharing the counter stay videos.
+- **Counts and "Photos in Drime"** come from `PhotoIndex.counts` (one per build). The size is the sum of the listed media
+  files in "Camera uploads", not the account's usage.
+- Deleting an item keeps a Drime file another shown item uses (duplicates in Photos share one file).

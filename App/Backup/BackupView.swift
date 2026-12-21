@@ -200,12 +200,12 @@ private struct AnalysisSection: View {
     }
 }
 
-/// Report only measured account usage. The space endpoint does not identify the subscribed plan.
+/// The account, and the space the library's own files take in Drime (not everything stored there).
 private struct DrimeSection: View {
     @State private var engine = BackupEngine.shared
     @State private var connected = DrimeAPI.shared.isConnected
     @State private var confirmDisconnect = false
-    @State private var usage: String?
+    @State private var index = PhotoIndex.shared
 
     var body: some View {
         Section {
@@ -213,7 +213,7 @@ private struct DrimeSection: View {
                 if let email = DrimeAccountStore.account?.email {
                     Text(verbatim: email).textSelection(.enabled)
                 }
-                LabeledContent("Cloud storage used", value: usage ?? "Unavailable")
+                LabeledContent("Photos in Drime", value: PhotoStorage.text(index.counts))
                 Button(String(localized: "Disconnect Drime"), role: .destructive) { confirmDisconnect = true }
             } else {
                 DrimeConnectForm {
@@ -223,13 +223,6 @@ private struct DrimeSection: View {
                 }
             }
         } header: { HeaderWithInfo(title: "Drime", topic: .drime) }
-        .task(id: connected) {
-            guard connected else { return }
-            usage = nil
-            if let u = try? await DrimeAPI.shared.usage(), !Task.isCancelled, u.used >= 0 {
-                usage = ByteCountFormatter.string(fromByteCount: u.used, countStyle: .file)
-            }
-        }
         .confirmationDialog(String(localized: "Disconnect Drime?"), isPresented: $confirmDisconnect, titleVisibility: .visible) {
             Button(String(localized: "Disconnect"), role: .destructive) {
                 engine.cancel()

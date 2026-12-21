@@ -35,6 +35,14 @@ enum AccountPhoto {
     static let key = "account.photo"
 }
 
+/// The space the library's photos and videos take in Drime (originals, Live Photo motion and edits in "Camera uploads",
+/// as of the last listing) – not the whole Drime account.
+enum PhotoStorage {
+    static func text(_ c: LibraryCounts) -> String {
+        c.drimeFiles > 0 ? ByteCountFormatter.string(fromByteCount: c.drimeBytes, countStyle: .file) : "–"
+    }
+}
+
 /// Like the account sheet in Photos (tap on the avatar): large detent only, no title, a floating glass ✕, a header
 /// with the avatar, the name and "N Photos, M Videos", then inset-grouped settings. Holds what the avatar menu
 /// offered before (Backup, Shared Library, Refresh, Sign Out, version) and the app settings (appearance, view options).
@@ -64,6 +72,11 @@ struct AccountSheet: View {
                 Section("Drime") {
                     row(String(localized: "Backup")) { showBackup = true }
                     row(String(localized: "Geteilte Mediathek")) { showShared = true }
+                    if index.counts.drimeFiles > 0 {
+                        // only this library's files, not everything stored in Drime
+                        LabeledContent(String(localized: "Photos in Drime"), value: PhotoStorage.text(index.counts))
+                            .accessibilityIdentifier("account.photosInDrime")
+                    }
                 }
                 AppearanceSection()
                 ViewOptionsSection()

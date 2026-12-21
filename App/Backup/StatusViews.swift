@@ -202,7 +202,7 @@ enum HelpTopic: String, CaseIterable, Identifiable {
         case .backup:
             String(localized: "New photos and videos are backed up while the app is open, and by iOS in the background – best at night on Wi-Fi and power. Low Power Mode pauses background backup. Nothing is deleted from this iPhone unless you choose Free Up Space.")
         case .drime:
-            String(localized: "Cloud usage includes all files in your personal Drime space. Your phone’s previews are counted separately below. Backup checks Drime for existing files automatically.")
+            String(localized: "Photos in Drime is the space your photos and videos take there (originals, Live Photo videos and edits), not your other files in Drime. Your phone’s previews are counted separately below. Backup checks Drime for existing files automatically.")
         case .storage:
             String(localized: "Optimize Automatically checks backups and prepares previews in advance. Check All Eligible Items runs a fresh check using your filters. Both keep originals in Drime and ask for confirmation before removing anything from Photos. A compressed copy (≈ 2048 px, videos 720p) takes each original’s place in Photos, so Apple’s Photos and other apps’ photo pickers still show it; nothing is removed whose copy could not be made. If iCloud Photos is on, removal syncs to your other Apple devices – and with “Optimize iPhone Storage” iOS may offload the copies too: choose “Download and Keep Originals” (Settings → Photos).")
         case .previews:
