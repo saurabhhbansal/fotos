@@ -139,10 +139,63 @@ enum CatalogRules {
 
     // MARK: Live Photo motion
 
+    struct CloudFile: Sendable {
+        var id: Int64
+        var folder: String
+        var name: String
+        var size: Int64
+        var date: Date?
+        var dated = true
+    }
+
     /// The motion of a Live Photo is about 3 s: a larger video is a real one, whatever it is called.
     static let motionLimit: Int64 = 30_000_000
+    /// Without a matching capture time only a clip this small counts as motion.
+    static let undatedMotionLimit: Int64 = 12_000_000
     /// Still and motion are stamped up to a few seconds apart.
     static let motionSlack: TimeInterval = 5
+
+    struct Motions: Equatable, Sendable {
+        /// video → the still it moves (not an item of its own)
+        var stillOf: [Int64: Int64] = [:]
+        /// still → the video to play
+        var motionOf: [Int64: Int64] = [:]
+    }
+
+    /// Pairs Live Photo stills with their motion, also across folders (album folder / phone folder) and for edited
+    /// files (IMG_E1234). A real video that only shares the name counter keeps its place in the library: it was taken
+    /// at another time or is too big.
+    static func pairMotions(videos: [CloudFile], stills: [CloudFile]) -> Motions {
+        var out = Motions()
+        guard !videos.isEmpty else { return out }
+        let wanted = Set(videos.map { stem($0.name) })
+        var byStem: [String: [CloudFile]] = [:]
+        for s in stills {
+            let k = stem(s.name)
+            if wanted.contains(k) { byStem[k, default: []].append(s) }
+        }
+        var best: [Int64: Int] = [:]   // still → score of its motion
+        for v in videos.sorted(by: { $0.id < $1.id }) {
+            var hit: (still: Int64, score: Int)?
+            for s in (byStem[stem(v.name)] ?? []).sorted(by: { $0.id < $1.id }) {
+                if let n = motionScore(v, s), n > (hit?.score ?? 0) { hit = (s.id, n) }
+            }
+            guard let hit else { continue }
+            out.stillOf[v.id] = hit.still
+            if hit.score > best[hit.still] ?? 0 { best[hit.still] = hit.score; out.motionOf[hit.still] = v.id }
+        }
+        return out
+    }
+
+    private static func motionScore(_ v: CloudFile, _ s: CloudFile) -> Int? {
+        guard v.size <= motionLimit else { return nil }
+        let sameName = (v.name as NSString).deletingPathExtension.lowercased() == (s.name as NSString).deletingPathExtension.lowercased()
+        let sameFolder = v.folder == s.folder
+        if let a = v.date, let b = s.date, sameMoment(a, b, slack: motionSlack) { return 10 + (sameName ? 4 : 0) + (sameFolder ? 2 : 0) }
+        // No capture time to compare (only a file date): side by side under one name, and small enough
+        let unknown = v.date == nil || s.date == nil || !v.dated || !s.dated
+        return unknown && sameName && sameFolder && v.size > 0 && v.size <= undatedMotionLimit ? 1 : nil
+    }
 
     // MARK: Counting
 
