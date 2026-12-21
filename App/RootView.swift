@@ -126,7 +126,7 @@ struct RootView: View {
         .sheet(isPresented: Binding(get: { backupConsent }, set: { if !$0 { backupConsent = false } })) { BackupConsentView() }
         .task {
             PhotoIndex.shared.start()
-            if timeline.buckets.isEmpty { await timeline.showCached() }
+            await timeline.showCached()
             Task { await ImmichClient.shared.prepareVideo() }
             Task { await LockedFolder.lock() }   // falls die App mit offenem gesperrten Ordner beendet wurde
             var reloaded = false
@@ -153,7 +153,11 @@ struct RootView: View {
             WidgetFeeder.syncAccess()
             OfflineSync.shared.timeline = timeline
             // Widgets füllen, wenn die Zeitleiste steht (leise im Hintergrund)
-            Task { try? await Task.sleep(for: .seconds(12)); await WidgetFeeder.update(timeline: timeline) }
+            Task {
+                try? await Task.sleep(for: .seconds(12))
+                await timeline.saveLaunchSnapshot(columns: app.columns)   // also when iOS ends the app without notice
+                await WidgetFeeder.update(timeline: timeline)
+            }
             OfflineSync.shared.kick()
             fillSmallPictures()
             VisionIndexer.shared.kick()
@@ -167,7 +171,11 @@ struct RootView: View {
             VisionIndexer.shared.kick()   // also without a Drime account
             fillSmallPictures()
             guard !app.userID.isEmpty else { return }
-            Task { await timeline.reload(); LocalPending.shared.refresh() }
+            Task {
+                await timeline.reload(); LocalPending.shared.refresh()
+                // what was deleted or hidden must not be in the first frame of the next start
+                await timeline.saveLaunchSnapshot(columns: app.columns)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in
             let engine = BackupEngine.shared
@@ -190,6 +198,7 @@ struct RootView: View {
             VisionIndexer.shared.schedule()
             CLIPEncoder.shared?.unloadText()
             OfflineSync.shared.stop()
+            Task { await timeline.saveLaunchSnapshot(columns: app.columns) }
             Task { await MemoryNotifications.schedule(timeline: timeline); await WidgetFeeder.update(timeline: timeline) }
             app.privateUnlocked = false
             Task { await LockedFolder.lock() }   // Immich-Sitzung wieder sperren (GitHub #68)

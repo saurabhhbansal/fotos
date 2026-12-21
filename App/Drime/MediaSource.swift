@@ -55,7 +55,7 @@ final class MediaSource: @unchecked Sendable {
     func update(_ items: [String: CatalogItem], shared: [String: CatalogItem] = [:], sharedAssets: SharedAssets = SharedAssets()) {
         let all = shared.isEmpty ? items : items.merging(shared) { library, _ in library }
         let ids = Set(shared.keys.filter { items[$0] == nil })
-        lock.withLock { self.items = all; self.sharedIDs = ids; self.sharedAssets = sharedAssets }
+        lock.withLock { self.items = all; self.sharedIDs = ids; self.sharedAssets = sharedAssets; self.early = [:] }
     }
     func item(_ id: String) -> CatalogItem? { lock.withLock { items[id] } }
     /// In an iCloud Shared Album: view-only, may need the network (Apple keeps only small copies on the iPhone).

@@ -17,6 +17,7 @@ final class ImageCache: @unchecked Sendable {
         lock.withLock { hashes = [:]; missing = []; versions = [:]; videos = []; noFrame = [] }
         UserDefaults.standard.removeObject(forKey: "thumbVersions")
         MicroThumbs.shared.clear()
+        LaunchSnapshot.remove()
         try? FileManager.default.removeItem(at: Self.frameFolder)
     }
     /// Fingerabdruck der Server-Vorschau (thumbhash). Ändert er sich (Bearbeitung, auch von anderem Gerät),

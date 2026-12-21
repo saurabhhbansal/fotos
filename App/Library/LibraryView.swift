@@ -383,7 +383,12 @@ struct AllGrid: View {
                       // noch nicht gesicherte iPhone-Fotos stehen hinter der Server-Zeitleiste
                       let all = app.libraryCustomized ? (query.list ?? []) : timeline.allLoaded + timeline.localAssets.sorted { $0.date < $1.date }
                       // The grid snapshot can be ahead of the backing list during a refresh.
-                      guard let index = all.firstIndex(where: { $0.id == a.id }) else { return }
+                      guard let index = all.firstIndex(where: { $0.id == a.id }) else {
+                          // tapped in the first moments: swipe through the rows remembered from the last use
+                          let rows = items.suffix(200).compactMap { c -> Asset? in if case .asset(let x, _) = c { x } else { nil } }
+                          if let at = rows.firstIndex(where: { $0.id == a.id }) { app.open(rows, at: at, from: rect) }
+                          return
+                      }
                       app.open(all, at: index, from: rect)
                   },
                   onToggle: { app.toggle($0) },
