@@ -1,0 +1,96 @@
+import SwiftUI
+
+/// The items that are not in Drime yet, each with its reason: failed ones first (with Retry), then those that simply
+/// wait for the next run. Pushed from Backup & Offline.
+struct NotBackedUpPage: View {
+    @State private var engine = BackupEngine.shared
+    @State private var issues = BackupIssues.shared
+    private static let shown = 100
+
+    private var failed: [BackupIssue] {
+        issues.all.values.sorted { ($0.last, $0.localID) > ($1.last, $1.localID) }
+    }
+    private var waiting: [String] { engine.pendingItems.filter { issues.all[$0] == nil } }
+
+    var body: some View {
+        let failed = failed, waiting = waiting
+        List {
+            if failed.isEmpty, waiting.isEmpty {
+                ContentUnavailableView("Everything Is Backed Up", systemImage: "checkmark.icloud",
+                                       description: Text("Every photo and video on this iPhone is in Drime."))
+                    .listRowBackground(Color.clear)
+            }
+            if !failed.isEmpty {
+                Section {
+                    ForEach(failed.prefix(Self.shown)) { i in
+                        PendingRow(localID: i.localID, name: i.name, reason: i.reason, detail: Self.tried(i)) { engine.retry(i.localID) }
+                    }
+                    if failed.count > Self.shown { more(failed.count - Self.shown) }
+                } header: { Text("Couldn’t Be Backed Up") } footer: {
+                    Text("These are tried again automatically, less often after each failure. Everything stays on this iPhone.")
+                }
+            }
+            if !waiting.isEmpty {
+                Section("Waiting") {
+                    ForEach(waiting.prefix(Self.shown), id: \.self) { lid in
+                        PendingRow(localID: lid, name: "", reason: state(lid), detail: nil, retry: nil)
+                    }
+                    if waiting.count > Self.shown { more(waiting.count - Self.shown) }
+                }
+            }
+        }
+        .navigationTitle("Not Backed Up")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Retry All") { engine.startNow() }
+                    .disabled(engine.running || engine.paused || !engine.enabled || (failed.isEmpty && waiting.isEmpty))
+                    .accessibilityIdentifier("backup.retryAll")
+            }
+        }
+        .task { await engine.refreshPending() }
+    }
+
+    private func more(_ n: Int) -> some View {
+        Text("and \(n.formatted()) more").font(.footnote).foregroundStyle(.secondary)
+    }
+
+    private func state(_ lid: String) -> String {
+        if engine.uploading[lid] != nil { return "Uploading now" }
+        return Ledger.shared.record(local: lid) == nil ? "Waiting to be uploaded" : "Edited – the new version is waiting to be uploaded"
+    }
+
+    private static func tried(_ i: BackupIssue) -> String {
+        guard i.last > .distantPast else { return "Trying again" }
+        let when = i.last.formatted(.relative(presentation: .named))
+        return i.attempts == 1 ? "Tried \(when)" : "Tried \(i.attempts) times, last \(when)"
+    }
+}
+
+private struct PendingRow: View {
+    let localID: String
+    let name: String
+    let reason: String
+    let detail: String?
+    let retry: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Group {
+                if let id = PhotoIndex.shared.id(forLocal: localID) { AssetThumb(id: id) } else { Color(.tertiarySystemFill) }
+            }
+            .frame(width: 52, height: 52)
+            .clipShape(.rect(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 2) {
+                if !name.isEmpty { Text(verbatim: name).font(.subheadline).lineLimit(1).truncationMode(.middle) }
+                Text(verbatim: reason).font(name.isEmpty ? .subheadline : .footnote)
+                    .foregroundStyle(name.isEmpty ? Color.primary : Color.secondary)
+                if let detail { Text(verbatim: detail).font(.caption).foregroundStyle(.secondary) }
+            }
+            Spacer(minLength: 0)
+            if let retry {
+                Button("Retry", action: retry).buttonStyle(.bordered).controlSize(.small)
+            }
+        }
+    }
+}
