@@ -181,7 +181,7 @@ final class ScrubberView: UIView, UIScrollViewDelegate {
             let i = item(at: focus)
             if i != index, assets.indices.contains(i) {
                 index = i
-                UISelectionFeedbackGenerator().selectionChanged()
+                Haptics.selection()
                 onSelect(assets[i].id)
             }
         }
@@ -219,6 +219,7 @@ final class ScrubberView: UIView, UIScrollViewDelegate {
         let i = item(at: x)
         guard assets.indices.contains(i), i != index else { return }
         index = i
+        Haptics.selection()
         onSelect(assets[i].id)
         expanded = i
         relayout(keep: false, animated: true)
