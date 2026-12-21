@@ -58,11 +58,15 @@ enum Albums {
     }
 
     private static func ref(_ c: PHAssetCollection, freed: [String: Set<String>]) -> PhotoAlbum {
-        // a freed item's compressed copy is in the album too: it counts once, as the freed item (`moved`)
-        let ledger = Ledger.shared
+        // a freed item's compressed copy is in the album too: it counts once, as the freed item (`moved`);
+        // items hidden in this app are not counted, like the album's grid
+        let index = PhotoIndex.shared, folded = index.foldedCopies
         var n = 0
         PHAsset.fetchAssets(in: c, options: PhotoIndex.fetchOptions(hidden: false)).enumerateObjects { a, _, _ in
-            if !ledger.isStandIn(a.localIdentifier) { n += 1 }
+            let lid = a.localIdentifier
+            if folded.contains(lid) { return }
+            if let id = index.id(forLocal: lid), index.item(id)?.asset.isHidden == true { return }
+            n += 1
         }
         let moved = freed[c.localIdentifier] ?? []
         return PhotoAlbum(id: id(c), title: c.localizedTitle ?? "", collection: c, count: n + moved.count, moved: moved)
@@ -226,7 +230,7 @@ enum Actions {
             if let favorite { Ledger.shared.updateExtra(it.asset.id) { $0.favorite = favorite }; touched = true }
         }
         // freed items: their compressed copy in Photos follows, so Apple's Photos shows the same
-        let standIns = items.compactMap(\.standIn)
+        let standIns = items.compactMap(\.standIn) + items.flatMap(\.copies)
         if !standIns.isEmpty, favorite != nil || visibility != nil {
             let copies = PHAsset.fetchAssets(withLocalIdentifiers: standIns, options: PhotoIndex.fetchOptions(hidden: true))
             try? await PHPhotoLibrary.shared().performChanges {
@@ -261,23 +265,35 @@ enum Actions {
         let local = items.compactMap(\.localID)
         var entries: [Int64] = []
         var records: [BackupRecord] = []
+        func take(_ r: BackupRecord) {
+            entries += [r.entryID] + [r.liveEntryID, r.editedEntryID].compactMap { $0 }
+            records.append(r)
+        }
         for it in items {
+            // what the library shows as this one item goes with it (it would come back as an item of its own)
+            entries += it.copyEntries
+            for r in it.twins.compactMap({ Ledger.shared.record(local: $0) }) { take(r) }
             switch it.source {
             case .local(let lid), .freed(let lid):
-                if let r = Ledger.shared.record(local: lid) {
-                    entries += [r.entryID] + [r.liveEntryID, r.editedEntryID].compactMap { $0 }
-                    records.append(r)
-                } else if !it.isLocal { throw LocalServer.Failure.notFound }
+                if let r = Ledger.shared.record(local: lid) { take(r) }
+                else if !it.isLocal { throw LocalServer.Failure.notFound }
             case .cloud(let e):
                 entries.append(e)
                 if let pair = it.liveHash,
                    let v = Ledger.shared.cloud.values.first(where: { $0.hash == pair }) { entries.append(v.entryID) }
             }
         }
+        // Duplicates in Photos share one file in Drime: it stays as long as another item needs it.
+        let going = Set(records.map(\.localID))
+        var needed = Set<Int64>()
+        for r in Ledger.shared.records.values where !going.contains(r.localID) && (r.freed || PhotoIndex.shared.id(forLocal: r.localID) != nil) {
+            needed.formUnion([r.entryID] + [r.liveEntryID, r.editedEntryID].compactMap { $0 })
+        }
+        entries = Array(Set(entries).subtracting(needed)).sorted()
         guard entries.isEmpty || DrimeAPI.shared.isConnected else { throw DeleteFailure.disconnected }
         // The system prompt comes first. Cancelling must leave the cloud copy untouched.
         // freed items take their compressed copy in Photos with them (one iOS prompt for all)
-        let standIns = items.compactMap(\.standIn)
+        let standIns = items.compactMap(\.standIn) + items.flatMap(\.copies)
         if !local.isEmpty || !standIns.isEmpty {
             let assets = PHAsset.fetchAssets(withLocalIdentifiers: local, options: PhotoIndex.fetchOptions(hidden: true))
             guard assets.count == local.count else { throw LocalServer.Failure.notFound }
@@ -287,9 +303,9 @@ enum Actions {
                 if copies.count > 0 { PHAssetChangeRequest.deleteAssets(copies) }
             }
         }
-        guard !entries.isEmpty else { return }
+        guard !entries.isEmpty || !records.isEmpty else { return }
         do {
-            try await DrimeAPI.shared.trash(entries)
+            if !entries.isEmpty { try await DrimeAPI.shared.trash(entries) }
         } catch {
             throw DeleteFailure.unconfirmed(removedLocal: !local.isEmpty)
         }

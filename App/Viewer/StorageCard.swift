@@ -56,7 +56,23 @@ struct StorageCard: View {
     }
 
     static func load(_ id: String) async -> Info? {
-        guard let it = PhotoIndex.shared.item(id) else { return nil }
+        guard let it = PhotoIndex.shared.item(id), var info = await details(id, it) else { return nil }
+        // compressed copies in Photos that belong to this photo but are not needed any more (left by an earlier Free Up)
+        if !it.copies.isEmpty {
+            let lids = it.copies
+            let bytes = await Task.detached(priority: .utility) { () -> Int64 in
+                var n: Int64 = 0
+                PHAsset.fetchAssets(withLocalIdentifiers: lids, options: PhotoIndex.fetchOptions(hidden: true))
+                    .enumerateObjects { a, _, _ in n += FreeUp.size(of: a) }
+                return n
+            }.value
+            info.rows.append(Row(title: String(localized: "Extra compressed copy"),
+                                 detail: String(localized: "In your Photos library, shown as this photo here"), size: bytes))
+        }
+        return info
+    }
+
+    private static func details(_ id: String, _ it: CatalogItem) async -> Info? {
         let original = String(localized: "Original")
         let large = String(localized: "Large preview")
         let small = String(localized: "Small preview")

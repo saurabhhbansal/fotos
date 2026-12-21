@@ -16,10 +16,8 @@ enum StandIn {
 
     /// Part of every copy's file name ("IMG_1234 (Drime preview).heic"): recognizable without the ledger, so the copy
     /// is never uploaded or matched as a photo of its own – also right after Photos adds it, and after a reinstall.
-    static let marker = " (Drime preview)"
-    static func isMarked(_ filename: String) -> Bool {
-        (filename as NSString).deletingPathExtension.hasSuffix(marker)
-    }
+    static let marker = CatalogRules.marker
+    static func isMarked(_ filename: String) -> Bool { CatalogRules.isCopy(filename) }
     static func name(_ stem: String, _ ext: String) -> String { "\(stem.isEmpty ? "IMG" : stem)\(marker).\(ext)" }
 
     /// Freed items whose copy could not be made in this session (not retried until the next launch)
@@ -148,6 +146,9 @@ enum StandIn {
                     }
                 }
                 for (k, lid) in box.lids { out[k] = (lid, sizes[k] ?? 0) }
+                // known as copies from here on, even if the app ends before the caller saved the records
+                let names = Dictionary(chunk.compactMap { p in box.lids[p.localID].map { ($0, p.name) } }, uniquingKeysWith: { a, _ in a })
+                await MainActor.run { Ledger.shared.saveNames(names) }
             } catch {
                 Log.note("stand-ins not added: \(error.localizedDescription)")
             }
@@ -166,12 +167,28 @@ enum StandIn {
     /// false: nothing was tried (all done, all failed this session, or no access).
     @MainActor @discardableResult
     static func migrate(limit: Int = 200, videos: Bool, only: Set<String>? = nil) async -> Bool {
+        // one run at a time: two of them (a restarted offline sync, Unhide) each made a copy of the same items
+        while migrating { try? await Task.sleep(for: .milliseconds(200)); if Task.isCancelled { return false } }
+        migrating = true
+        defer { migrating = false }
+        guard !waiting(only).isEmpty else { return false }
+        // copies an earlier run added but did not get to record are linked first, not made again
+        await PhotoIndex.shared.linkCopies()
+        return await makeCopies(limit: limit, videos: videos, only: only)
+    }
+    @MainActor private static var migrating = false
+
+    /// Freed items without a copy. Items that failed this session are skipped, so they cannot hold back the rest batch
+    /// after batch; never items hidden in this app: a copy in Photos would show them there.
+    @MainActor private static func waiting(_ only: Set<String>?) -> [BackupRecord] {
+        Ledger.shared.records.values.filter { $0.freed && $0.standIn == nil && $0.snapshot != nil && !failed.contains($0.localID)
+            && Ledger.shared.extra($0.assetID).hidden != true && (only?.contains($0.localID) ?? true) }
+    }
+
+    @MainActor private static func makeCopies(limit: Int, videos: Bool, only: Set<String>?) async -> Bool {
         let auth = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard auth == .authorized else { return false }
-        // items that failed this session are skipped, so they cannot hold back the rest batch after batch
-        // never for items hidden in this app: a copy in Photos would show them there
-        let todo = Ledger.shared.records.values.filter { $0.freed && $0.standIn == nil && $0.snapshot != nil && !failed.contains($0.localID)
-            && Ledger.shared.extra($0.assetID).hidden != true && (only?.contains($0.localID) ?? true) }
+        let todo = waiting(only)
         guard !todo.isEmpty else { return false }
         var prepared: [Prepared] = []
         var byLocal: [String: BackupRecord] = [:]
@@ -195,6 +212,14 @@ enum StandIn {
             }
             if let p { prepared.append(p); byLocal[r.localID] = r } else { failed.insert(r.localID) }
         }
+        // linked, unhidden or removed while the files were made
+        let due = prepared.filter { p in
+            guard let r = Ledger.shared.record(local: p.localID) else { return false }
+            return r.freed && r.standIn == nil && Ledger.shared.extra(r.assetID).hidden != true
+        }
+        let dueIDs = Set(due.map(\.localID))
+        for p in prepared where !dueIDs.contains(p.localID) { try? FileManager.default.removeItem(at: p.file) }
+        prepared = due
         guard !prepared.isEmpty else { return true }   // this batch failed; the next one tries others
         let added = await add(prepared)
         for p in prepared where added[p.localID] == nil { failed.insert(p.localID) }
