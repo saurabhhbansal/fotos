@@ -56,6 +56,9 @@ struct StorageCard: View {
     }
 
     static func load(_ id: String) async -> Info? {
+        if PhotoIndex.shared.isShared(id) {   // not part of the library, so there is no backup state to show
+            return Info(backup: ("person.2.fill", String(localized: "In a shared album, not in your library"), .secondary), rows: [])
+        }
         guard let it = PhotoIndex.shared.item(id) else { return nil }
         let original = String(localized: "Original")
         let large = String(localized: "Large preview")

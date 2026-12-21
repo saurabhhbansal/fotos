@@ -9,6 +9,7 @@ struct FotosApp: App {
     @State private var timeline = TimelineStore()
 
     init() {
+        SharedAlbums.install()   // before any backup: copies in shared albums never count as a backup
         BackupEngine.registerBackgroundTask()
         VisionIndexer.registerBackgroundTask()
         AppGroup.saveTheme(AppTheme.saved.rawValue)   // Teilen-Erweiterung zeigt dasselbe Erscheinungsbild wie die App
