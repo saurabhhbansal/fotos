@@ -115,6 +115,8 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
     private enum Mode { case info(base: CGFloat), dismiss(DismissDrag) }
     private var mode: Mode?
     private let pan = UIPanGestureRecognizer()
+    /// Back, as everywhere in iOS: in from the edge of the screen
+    private let edgePan = UIScreenEdgePanGestureRecognizer()
     private let infoTap = UITapGestureRecognizer()
 
     private var stillTask: Task<Void, Never>?
@@ -155,6 +157,13 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
         pan.maximumNumberOfTouches = 1
         pan.delegate = self
         view.addGestureRecognizer(pan)
+        edgePan.edges = .left
+        edgePan.addTarget(self, action: #selector(panned(_:)))
+        edgePan.delegate = self
+        view.addGestureRecognizer(edgePan)
+        // turning pages waits until the edge has decided (it does so with the first points of a touch at the edge)
+        scroll.panGestureRecognizer.require(toFail: edgePan)
+        pan.require(toFail: edgePan)
         infoTap.addTarget(self, action: #selector(tappedAboveInfo))
         infoTap.delegate = self
         view.addGestureRecognizer(infoTap)
@@ -557,6 +566,10 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
 
     func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         if g === infoTap { return stage.infoOpen && !stage.closing && g.location(in: view).y < infoTop }
+        if g === edgePan {
+            return !config.locked && !config.scrubbing && mode == nil && !ViewerZoom.holding && !ViewerZoom.zoomed
+                && !stage.closing && stage.landed && laidOut.height > laidOut.width
+        }
         guard g === pan, !config.locked, !config.scrubbing, mode == nil, !ViewerZoom.holding else { return false }
         let v = pan.velocity(in: view), p = pan.location(in: view)
         guard abs(v.y) > abs(v.x) else { return false }
@@ -573,7 +586,7 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool {
-        g === pan && !(o.view is UIScrollView)
+        (g === pan || g === edgePan) && !(o.view is UIScrollView)
     }
 
     /// The info's own scrolling waits until it is clear that the info isn't being pulled down.
@@ -588,7 +601,9 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
             let v = g.velocity(in: view)
             // start from the finger's place now, not from where it came down: no jump of ten points
             g.setTranslation(.zero, in: view)
-            if flight == .none, stage.infoVisible || v.y < 0 {
+            if g === edgePan {
+                beginPull(at: g.location(in: view), edge: true)
+            } else if flight == .none, stage.infoVisible || v.y < 0 {
                 catchInfo()
                 beginInfo()
                 view.endEditing(true)
@@ -602,11 +617,15 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
         }
     }
 
-    private func beginPull(at p: CGPoint) {
+    private func beginPull(at p: CGPoint, edge: Bool = false) {
         if flight != .none { catchFlight() }
         config.onPull()
         if !stage.dragging { stage.dragging = true }
-        mode = .dismiss(DismissDrag(screen: laidOut, start: p, base: pull))
+        if stage.infoVisible {   // from the edge with the info open: the photo leaves from above it, the info goes
+            catchInfo()
+            UIView.animate(withDuration: 0.15) { self.infoLayer.alpha = 0 }
+        }
+        mode = .dismiss(DismissDrag(screen: laidOut, start: p, base: pull, edge: edge))
     }
 
     /// The photo is caught in mid-flight: the page takes its place and follows the finger.
@@ -658,8 +677,11 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
                            options: [.allowUserInteraction, .beginFromCurrentState]) {
                 self.applyTransforms()
                 self.black.alpha = 1
+                self.infoLayer.alpha = 1
             }
             buildPages()
+            // the info was caught on its way: let it go on
+            if stage.infoVisible, progress != (stage.infoOpen ? 1 : 0) { setInfo(stage.infoOpen) }
             if !paging { settle() }
         case nil: break
         }
