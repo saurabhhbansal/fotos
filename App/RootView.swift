@@ -155,6 +155,7 @@ struct RootView: View {
             // Widgets füllen, wenn die Zeitleiste steht (leise im Hintergrund)
             Task { try? await Task.sleep(for: .seconds(12)); await WidgetFeeder.update(timeline: timeline) }
             OfflineSync.shared.kick()
+            fillSmallPictures()
             VisionIndexer.shared.kick()
             #if DEBUG
             if ProcessInfo.processInfo.environment["FOTOS_BACKUP_NOW"] != nil { BackupEngine.shared.start() }
@@ -164,6 +165,7 @@ struct RootView: View {
         // Photos or Drime changed (new photo, edit, backup, freed items) → the timeline picks up what differs
         .onChange(of: index.version) {
             VisionIndexer.shared.kick()   // also without a Drime account
+            fillSmallPictures()
             guard !app.userID.isEmpty else { return }
             Task { await timeline.reload(); LocalPending.shared.refresh() }
         }
@@ -177,7 +179,7 @@ struct RootView: View {
         .onChange(of: perfScreen, initial: true) { _, s in PerfLog.setScreen(s) }
         .onChange(of: phase) { _, p in
             // erst nachladen, wenn das Konto feststeht (beim Start erledigt das .task)
-            if p == .active { PhotoIndex.shared.start(); VisionIndexer.shared.kick() }
+            if p == .active { PhotoIndex.shared.start(); VisionIndexer.shared.kick(); fillSmallPictures() }
             if p == .active, !app.userID.isEmpty {
                 LibraryWatcher.shared.start(); LocalPending.shared.refresh()
                 BackupEngine.shared.runIfDue(); Task { await timeline.reload(); OfflineSync.shared.kick() }
@@ -207,6 +209,13 @@ struct RootView: View {
         .onOpenURL { open($0) }
         .onReceive(NotificationCenter.default.publisher(for: .openFotosURL)) { n in if let u = n.object as? URL { open(u) } }
         .fullScreenCover(item: $app.memory) { MemoryPlayer(memory: $0).preferredColorScheme(.dark) }
+    }
+
+    /// The tiny pictures the grid shows in the first frame of a tile: draw those still missing, newest first.
+    private func fillSmallPictures() {
+        guard index.ready else { return }
+        let ids = index.months.keys.sorted(by: >).flatMap { index.months[$0]?.reversed() ?? [] }
+        MicroThumbs.shared.fill(ids, library: Set(index.items.keys).union(index.sharedItems.keys))
     }
 
     private func open(_ url: URL) {
