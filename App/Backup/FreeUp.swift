@@ -27,6 +27,8 @@ final class FreeUp {
             if keepFavorites, a.isFavorite { return }
             // hidden in this app: Hide removes it without a compressed copy (a copy would show it in Photos)
             if a.isHidden { return }
+            // a compressed copy is what Free Up leaves behind: never removed for another one
+            if Ledger.shared.isStandIn(a.localIdentifier) { return }
             if let r = Ledger.shared.record(local: a.localIdentifier), Ledger.shared.extra(r.assetID).hidden == true { return }
             // Drime holds another form of it only (edited/converted by Drime's app): the original can't be proven
             if Ledger.shared.record(local: a.localIdentifier)?.alternateOnly == true { return }
@@ -53,7 +55,7 @@ final class FreeUp {
     /// Everything before the deletion: Drime proves it holds the same bytes, and the previews are stored.
     /// false: not provable now (offline, missing in Drime) → stays on the iPhone.
     func prepare(_ a: PHAsset) async -> Bool {
-        guard var r = Ledger.shared.record(local: a.localIdentifier), !r.freed else { return false }
+        guard var r = Ledger.shared.record(local: a.localIdentifier), !r.freed, !Ledger.shared.isStandIn(a.localIdentifier) else { return false }
         do {
             if !r.verified {
                 guard try await Self.verify(a, r) else { return false }
