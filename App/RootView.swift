@@ -164,6 +164,7 @@ struct RootView: View {
             OfflineSync.shared.kick()
             fillSmallPictures()
             VisionIndexer.shared.kick()
+            AgentCenter.appeared { app.toast($0) }
             #if DEBUG
             if ProcessInfo.processInfo.environment["FOTOS_BACKUP_NOW"] != nil { BackupEngine.shared.start() }
             if let d = ProcessInfo.processInfo.environment["FOTOS_BACKUP_DEMO"] { BackupEngine.shared.demo(d) }
@@ -171,6 +172,7 @@ struct RootView: View {
         }
         // Photos or Drime changed (new photo, edit, backup, freed items) → the timeline picks up what differs
         .onChange(of: index.version) {
+            AgentCenter.libraryChanged()
             VisionIndexer.shared.kick()   // also without a Drime account
             fillSmallPictures()
             guard !app.userID.isEmpty else { return }
@@ -190,7 +192,7 @@ struct RootView: View {
         .onChange(of: perfScreen, initial: true) { _, s in PerfLog.setScreen(s) }
         .onChange(of: phase) { _, p in
             // erst nachladen, wenn das Konto feststeht (beim Start erledigt das .task)
-            if p == .active { PhotoIndex.shared.start(); VisionIndexer.shared.kick(); fillSmallPictures() }
+            if p == .active { PhotoIndex.shared.start(); VisionIndexer.shared.kick(); fillSmallPictures(); AgentCenter.appeared { app.toast($0) } }
             if p == .active, !app.userID.isEmpty {
                 LibraryWatcher.shared.start(); LocalPending.shared.refresh()
                 BackupEngine.shared.runIfDue(); Task { await timeline.reload(); OfflineSync.shared.kick() }
@@ -199,6 +201,7 @@ struct RootView: View {
             guard p == .background else { return }
             BackupEngine.shared.schedule()
             VisionIndexer.shared.schedule()
+            AgentCenter.left()
             CLIPEncoder.shared?.unloadText()
             OfflineSync.shared.stop()
             Task { await timeline.saveLaunchSnapshot(columns: app.columns) }
