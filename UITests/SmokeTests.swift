@@ -498,6 +498,8 @@ final class SmokeTests: XCTestCase {
         }
         XCTAssertTrue(more.waitForNonExistence(timeout: 12))
         XCTAssertTrue(select.waitForExistence(timeout: 10))
+        // Photos are being analysed while Collections opens: Vision used up by both once froze the app here for good.
+        app.launchEnvironment["HR_TEST_ANALYSIS"] = "busy"
         launchViewer("cloud")
         XCTAssertTrue(tapFirst([collectionTab], timeout: 12))
         XCTAssertTrue(tapFirst([app.buttons["pin.hidden"]], timeout: 10))
