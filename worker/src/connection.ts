@@ -142,7 +142,7 @@ export class Connection extends DurableObject<Env> {
   async status(key: AccessKey | null, address: string): Promise<Reply> {
     const row = await this.allowed(key, address);
     if ('status' in row) return row as Reply;
-    return json(200, { connected: row.credential !== null, last_used: row.last_used ? iso(row.last_used) : undefined });
+    return json(200, { connected: row.credential !== null, catalog_written: this.catalog?.written, last_used: row.last_used ? iso(row.last_used) : undefined });
   }
 
   async rotate(key: AccessKey | null, manage: string | null, address: string, origin: string): Promise<Reply> {

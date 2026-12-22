@@ -23,13 +23,13 @@ export async function download(token: string, hash: string, init: { range?: stri
   const headers: Record<string, string> = { accept: '*/*', 'accept-encoding': 'identity' };
   if (init.range) headers.range = init.range;
   const first = await fetch(`${BASE}file-entries/download/${encodeURIComponent(hash)}`, {
-    headers: { ...headers, authorization: `Bearer ${token}` }, redirect: 'manual', signal: init.signal,
+    headers: { ...headers, authorization: `Bearer ${token}` }, redirect: 'manual', cache: 'no-store', signal: init.signal,
   });
   if (first.status < 300 || first.status >= 400) return first;
   await first.body?.cancel();
   const to = URL.parse(first.headers.get('location') ?? '', BASE);
   if (to?.protocol !== 'https:' || to.username || to.password) throw new Problem('Drime sent an address that is not allowed.');
-  const second = await fetch(to, { headers, redirect: 'manual', signal: init.signal });
+  const second = await fetch(to, { headers, redirect: 'manual', cache: 'no-store', signal: init.signal });
   if (second.status >= 300 && second.status < 400) {
     await second.body?.cancel();
     throw new Problem('Drime sent an address that is not allowed.');
@@ -96,7 +96,7 @@ export class Drime {
   /** The status when it is not 2xx, else the answer. */
   async json(path: string, init: RequestInit = {}): Promise<{ status: number; data?: any }> {
     const r = await this.ask(1, (signal) => fetch(BASE + path, {
-      ...init, signal, redirect: 'manual', headers: { ...(init.headers as object), accept: 'application/json', authorization: `Bearer ${this.token}` },
+      ...init, signal, redirect: 'manual', cache: 'no-store', headers: { ...(init.headers as object), accept: 'application/json', authorization: `Bearer ${this.token}` },
     }), (init.method ?? 'GET') === 'GET');
     if (!r.ok) { await r.body?.cancel(); return { status: r.status }; }
     try {

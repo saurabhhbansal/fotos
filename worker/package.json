@@ -11,7 +11,7 @@
     "dev": "wrangler dev",
     "types": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
-    "measure": "node test/measure.ts",
+    "measure": "node --expose-gc test/measure.ts",
     "check-tools": "node scripts/check-tools.mjs"
   },
   "cloudflare": {

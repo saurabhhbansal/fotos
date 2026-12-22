@@ -200,6 +200,8 @@ class Tools {
     let total = 0, at = 0, after = -1, more = false, stopped = -1;
     const useful = shards.filter(({ s, n }) => possible(s, n));
     let u = 0;
+    // the index says how many there are, and a later page does not count again
+    const counting = conditions && !start;
     for (const { s, n } of shards) {
       const base = at;
       at += s.count;
@@ -208,7 +210,7 @@ class Tools {
       if (at <= start) continue;
       const full = hits.length >= limit;
       // the number of all hits is worth a few seconds, but not a second page
-      if (Date.now() - began > (full ? 6_000 : 18_000)) { stopped = base; break; }
+      if (Date.now() - began > (full ? 3_000 : 18_000)) { stopped = base; break; }
       try {
         const ahead = useful.slice(u - 1, u + 3).flatMap((x) => [x.s.items, words.length ? x.s.text : undefined]);
         this.cat.warm(this.drime, ahead);
@@ -219,20 +221,20 @@ class Tools {
           const i = v.now(raw);
           if (!matches(i, text(i.id))) continue;
           total++;
-          if (hits.length < limit) { hits.push({ item: i, shard: s }); after = base + k + 1; } else { more = true; if (start) break; }
+          if (hits.length < limit) { hits.push({ item: i, shard: s }); after = base + k + 1; } else { more = true; if (!counting) break; }
         }
       } catch (e) {
         // nothing at all yet: better say so than an empty page
         if (!(e instanceof Spent) || (base <= start && !hits.length && !this.progress(n))) throw e;
         stopped = base; break;
       }
-      if (more && start) break;
+      if (more && !counting) break;
     }
     const early = stopped >= 0;
     const cursor = hits.length >= limit && (more || early) ? after : early ? Math.max(stopped, start) : undefined;
     const notes = [moved, early && hits.length < limit ? 'Not the whole library was looked through yet. Go on with next_cursor.' : undefined];
     return pack({
-      total: !conditions ? v.index.totals.items : start || early ? undefined : total,
+      total: !conditions ? v.index.totals.items : !counting || early ? undefined : total,
       items: await this.rows(hits), next_cursor: cursor === undefined ? undefined : this.next(cursor), note: notes.filter(Boolean).join(' ') || undefined,
     });
   }
