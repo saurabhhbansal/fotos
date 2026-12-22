@@ -775,6 +775,7 @@ struct MemoryCard: View {
 struct MemoriesScreen: View {
     @Environment(AppModel.self) private var app
     @State private var center = MemoryCenter.shared
+    @Environment(\.zoomNamespace) private var space
     @State private var onlyFavs = false
     @State private var create = false
     @State private var notify = MemoryNotifications.enabled
@@ -787,7 +788,9 @@ struct MemoriesScreen: View {
         ScrollView {
             LazyVStack(spacing: 16) {
                 ForEach(list) { m in
-                    Button { app.memory = m } label: { MemoryCard(memory: m, height: 460) }
+                    Button { MemoryZoom.open(m, from: "list", app: app) } label: {
+                        MemoryCard(memory: m, height: 460).memoryCard(m, place: "list", radius: 20, in: space)
+                    }
                         .buttonStyle(.plain)
                         .contextMenu { MemoryMenuItems(memory: m) }
                 }

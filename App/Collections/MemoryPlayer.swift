@@ -138,6 +138,7 @@ struct MemoryPlayer: View {
     @State private var viewer: ViewerRequest?
     @State private var music = MemoryMusic()
     @State private var videos = StoryVideos()
+    /// a swipe down closes; the system shrinks the player into its card meanwhile
     @State private var drag: CGFloat = 0
     @State private var mixDrag: CGFloat = 0
     @State private var countdown: Int?
@@ -178,8 +179,6 @@ struct MemoryPlayer: View {
                         .onChange(of: Int(t * 10)) { tick(t) }
                 }
                 .ignoresSafeArea()
-                .offset(y: max(0, drag))
-                .scaleEffect(1 - min(0.15, max(0, drag) / 2500))
                 if ended { endOverlay(size: geo.size) }
                 else if chrome { controls(size: geo.size) }
             }
@@ -409,7 +408,7 @@ struct MemoryPlayer: View {
         guard let n = next else { return }
         countdown = nil
         app.memory = nil
-        Task { try? await Task.sleep(for: .milliseconds(450)); app.memory = n }
+        Task { try? await Task.sleep(for: .milliseconds(700)); app.memory = n   /* after the way back into the card */ }
     }
 
     private func switchMix(_ d: Int) {

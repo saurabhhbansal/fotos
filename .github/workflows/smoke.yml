@@ -60,6 +60,7 @@ jobs:
           /tmp/check-editor-pictures
           swiftc -O App/Viewer/SpatialFill.swift scripts/check-spatial.swift -o /tmp/check-spatial
           /tmp/check-spatial
+          swiftc App/Collections/SectionOrder.swift scripts/check-collections.swift -o /tmp/check-collections && /tmp/check-collections
       - name: Generate project
         run: |
           brew install xcodegen

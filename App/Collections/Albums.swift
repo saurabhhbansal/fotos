@@ -6,7 +6,18 @@ extension Notification.Name {
 }
 
 /// Albumnamen für angepinnte Alben (PinItem kennt nur die ID).
-enum AlbumNames { nonisolated(unsafe) static var byID: [String: String] = [:] }
+enum AlbumNames {
+    nonisolated(unsafe) static var byID: [String: String] = [:]
+    /// key photos, so that an album's page opens with its picture
+    nonisolated(unsafe) static var covers: [String: String] = [:]
+    static func update(_ albums: [AlbumDTO]) {
+        byID = Dictionary(albums.map { ($0.id, $0.albumName) }, uniquingKeysWith: { x, _ in x })
+        remember(albums)
+    }
+    static func remember(_ albums: [AlbumDTO]) {
+        for a in albums { covers[a.id] = a.albumThumbnailAssetId }
+    }
+}
 
 /// Sortierung der Albenliste („…“ in „Alben“), wie in Fotos.
 enum AlbumSort: String, CaseIterable, Identifiable {
@@ -36,7 +47,8 @@ enum AlbumActions {
         try? await ImmichClient.shared.updateAlbum(id, ["albumName": name]); changed()
     }
     static func delete(_ id: String) async {
-        try? await ImmichClient.shared.deleteAlbum(id); changed()
+        guard (try? await ImmichClient.shared.deleteAlbum(id)) != nil else { Haptics.error(); changed(); return }
+        Haptics.success(); changed()
     }
     static func setCover(_ id: String, _ asset: String) async {
         try? await ImmichClient.shared.updateAlbum(id, ["albumThumbnailAssetId": asset]); changed()
@@ -55,7 +67,7 @@ enum AlbumActions {
 
 // MARK: - Album-Ansicht
 
-/// Ein Album wie in Fotos: großes Schlüsselfoto mit Titel, Raster mit „+“, „…“-Menü und Auswählen.
+/// Ein Album: the shared collection page (`AssetGridScreen`) plus the album's own menu, order, key photo and contents.
 struct AlbumScreen: View {
     let ref: AlbumRef
     @Environment(AppModel.self) private var app
@@ -72,88 +84,49 @@ struct AlbumScreen: View {
     @State private var confirmDelete = false
     @State private var showMap = false
     @State private var markers: [MapMarkerDTO] = []
-    /// Zoom mit zwei Fingern wie in der Mediathek (1/3/5/7 Spalten)
-    @AppStorage("album.columns") private var columns = 3
-    /// Fensterbreite (iPad, Split View) statt Bildschirmbreite
-    @State private var width: CGFloat = 390
-    private static let zoomSteps = [1, 3, 5, 7]
 
     private var name: String { info?.albumName ?? ref.name }
     /// iCloud Shared Album: view only (PhotoKit can't change it) – no adding, removing, renaming or deleting
     private var readOnly: Bool { info?.shared == true || PhotoIndex.shared.sharedAlbum(ref.id) != nil }
     private var ascending: Bool { (info?.order ?? "asc") == "asc" }
-    private var sorted: [Asset] {
-        (assets ?? []).sorted { ascending ? $0.date < $1.date : $0.date > $1.date }
+    private var sorted: [Asset] { CollectionOrder.sorted(assets ?? [], newestFirst: !ascending) }
+    /// The tile this page zooms out of shows the same photo, so it is there from the first frame.
+    private var cover: String? { info?.albumThumbnailAssetId ?? AlbumNames.covers[ref.id] }
+    private var countText: String { CollectionText.count((loadingRest ? info?.assetCount : nil) ?? assets?.count ?? 0) }
+
+    private var actions: AlbumGridActions {
+        var a = AlbumGridActions(newestFirst: newestFirst, setCover: { setCover($0) })
+        if !readOnly {
+            a.remove = { remove($0) }
+            a.add = { picker = true }
+        } else {
+            // shared through Drime: what this person may take out or add (an iCloud Shared Album allows neither)
+            let id = ref.id
+            a.remove = { sharing = .remove($0) }
+            a.canRemove = { ids in !ids.isEmpty && SharedAlbums.shared.removable(ids, from: id).count == ids.count }
+            if SharedAlbums.shared.canAdd(id) { a.add = { sharing = .add } }
+        }
+        return a
     }
-    private var cover: String? { info?.albumThumbnailAssetId ?? sorted.first(where: \.isImage)?.id }
-    private var countText: String {
-        // solange der Rest noch nachlädt, die Gesamtzahl des Albums zeigen
-        let n = (loadingRest ? info?.assetCount : nil) ?? assets?.count ?? 0
-        return n == 1 ? String(localized: "1 Objekt") : String(localized: "\(n) Objekte")
+
+    /// Each album keeps its own order.
+    private var newestFirst: Binding<Bool> {
+        Binding(get: { !ascending }, set: { newest in
+            info?.order = newest ? "desc" : "asc"
+            Task { try? await ImmichClient.shared.updateAlbum(ref.id, ["order": newest ? "desc" : "asc"]); await load() }
+        })
     }
 
     var body: some View {
-        let list = sorted
-        ScrollView {
-            VStack(spacing: 0) {
-                if !list.isEmpty { hero(list) } else { Color.clear.frame(height: 150) }
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: columns > 5 ? 1 : 2), count: GridLayout.effective(columns, width: width)), spacing: columns > 5 ? 1 : 2) {
-                    ForEach(Array(list.enumerated()), id: \.element.id) { i, a in
-                        Button {
-                            // beim Zoomen mit zwei Fingern nicht versehentlich ein Foto öffnen (wie in der Mediathek)
-                            guard GridZoom.tapsAllowed else { return }
-                            if app.selecting { app.toggle(a.id) } else { app.open(list, at: i) }
-                        } label: {
-                            GridCell(asset: a, square: columns != 1, selected: app.selecting ? app.selected.contains(a.id) : nil)
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu { if !app.selecting { photoMenu(a) } } preview: {
-                            AssetThumb(id: a.id, size: .preview)
-                                .aspectRatio(a.ratio, contentMode: .fit)
-                                .frame(width: 360, height: 360 / max(0.5, min(2, a.ratio)))
-                        }
-                    }
-                    if !app.selecting && assets != nil && (!readOnly || SharedAlbums.shared.canAdd(ref.id)) {
-                        Button { if readOnly { sharing = .add } else { picker = true } } label: {
-                            Color.appFill.aspectRatio(1, contentMode: .fit)
-                                .overlay { Image(systemName: "plus").font(.system(size: 30, weight: .medium)).foregroundStyle(.blue) }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-            .padding(.bottom, 110)
-        }
-        .simultaneousGesture(MagnifyGesture()
-            .onChanged { _ in GridZoom.tapsBlockedUntil = Date().addingTimeInterval(0.6) }
-            .onEnded { v in
-            GridZoom.tapsBlockedUntil = Date().addingTimeInterval(0.6)
-            let i = Self.zoomSteps.firstIndex(of: columns) ?? 1
-            // auseinanderziehen = größer (weniger Spalten), zusammenziehen = kleiner
-            let next = v.magnification > 1.15 ? max(0, i - 1) : v.magnification < 0.87 ? min(Self.zoomSteps.count - 1, i + 1) : i
-            if next != i { withAnimation(.snappy) { columns = Self.zoomSteps[next] } }
-        })
-        .ignoresSafeArea(edges: .top)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .background(Color.appBackground)
-        .overlay(alignment: .top) { topBar(list) }
-        .overlay {
-            if assets == nil { LoadingIndicator() }
-            else if list.isEmpty {
-                ContentUnavailableView {
-                    Label(name, systemImage: "rectangle.stack")
-                } description: { Text(String(localized: "Dieses Album ist leer.")) } actions: {
-                    if !readOnly { Button(String(localized: "Fotos hinzufügen")) { picker = true }.buttonStyle(.glassProminent) }
-                    else if SharedAlbums.shared.canAdd(ref.id) { Button(String(localized: "Fotos hinzufügen")) { sharing = .add }.buttonStyle(.glassProminent) }
-                }
-            }
-        }
-        .toolbar(.hidden, for: .navigationBar)
+        AssetGridScreen(title: name, assets: assets ?? [], loading: assets == nil, total: loadingRest ? info?.assetCount : nil,
+                        cover: cover,
+                        menu: AnyView(Menu { albumMenu } label: { Image(systemName: "ellipsis") }
+                            .accessibilityLabel(String(localized: "Mehr")).accessibilityIdentifier("album.more")),
+                        onRemove: { id in assets?.removeAll { $0.id == id } }, album: actions)
         .task { await load() }
         .onReceive(NotificationCenter.default.publisher(for: .albumsChanged)) { _ in Task { await load() } }
         .onChange(of: app.selecting) { _, on in if !on { Task { await load() } } }
         .onChange(of: app.viewer == nil) { _, closed in if closed { Task { await load() } } }
-        .onDisappear { app.endSelection() }
         .sheet(isPresented: $picker) {
             PhotoPicker(exclude: Set((assets ?? []).map(\.id))) { ids in
                 Task { await AlbumActions.add(ref.id, ids) }
@@ -194,57 +167,17 @@ struct AlbumScreen: View {
         } catch { if assets == nil { assets = [] } }
     }
 
-    // MARK: Kopf
-
-    private func hero(_ list: [Asset]) -> some View {
-        let w = width, h = min(width * 1.12, 560)
-        return ZStack(alignment: .bottomLeading) {
-            Group { if let cover { AssetThumb(id: cover, size: .preview).scaledToFill() } else { Color.appFill } }
-                .frame(width: w, height: h).clipped()
-            LinearGradient(colors: [.black.opacity(0.35), .clear, .clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
-            HStack(alignment: .bottom) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(name).font(.system(size: 36, weight: .bold)).lineLimit(2)
-                    Label(countText, systemImage: "rectangle.stack").font(.system(size: 17, weight: .semibold))
-                }
-                .foregroundStyle(.white).shadow(color: .black.opacity(0.4), radius: 8)
-                Spacer()
-                Button { app.sheet = .slideshow(list) } label: {
-                    Image(systemName: "play.fill").font(.system(size: 22)).foregroundStyle(.white).frame(width: 56, height: 56).contentShape(.rect)
-                }
-                .glassEffect(.regular.interactive(), in: .circle)
-            }
-            .padding(20)
-        }
-        .frame(width: w, height: h)
-        .padding(.bottom, 2)
+    private func setCover(_ a: Asset) {
+        Haptics.light()
+        Task { await AlbumActions.setCover(ref.id, a.id) }
+        app.toast(String(localized: "Schlüsselfoto festgelegt"))
     }
 
-    private func topBar(_ list: [Asset]) -> some View {
-        HStack(spacing: 12) {
-            Button { app.endSelection(); dismiss() } label: {
-                Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).frame(width: 46, height: 46).contentShape(.rect)
-            }
-            .glassEffect(.regular.interactive(), in: .circle)
-            Spacer()
-            if app.selecting {
-                Menu { selectionMenu(list) } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold)).frame(width: 46, height: 46).contentShape(.rect)
-                }
-                .glassEffect(.regular.interactive(), in: .circle)
-                .disabled(app.selected.isEmpty)
-            } else {
-                Menu { albumMenu } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold)).frame(width: 46, height: 46).contentShape(.rect)
-                }
-                .glassEffect(.regular.interactive(), in: .circle)
-            }
-            if app.selecting || !list.isEmpty { SelectionToggle() }
-        }
-        .foregroundStyle(.primary)
-        .buttonStyle(.plain)
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
+    private func remove(_ ids: [String]) {
+        let gone = Set(ids)
+        withAnimation(.snappy) { assets?.removeAll { gone.contains($0.id) } }
+        Task { await AlbumActions.remove(ref.id, ids) }
+        app.toast(ids.count == 1 ? String(localized: "Aus Album entfernt") : String(localized: "\(ids.count) aus Album entfernt"))
     }
 
     // MARK: Menüs
@@ -280,54 +213,9 @@ struct AlbumScreen: View {
                 if markers.isEmpty { app.toast(String(localized: "Keine Fotos mit Ort in diesem Album")) } else { showMap = true }
             }
         }
-        Menu {
-            Picker(String(localized: "Sortieren"), selection: Binding(get: { ascending }, set: { asc in
-                Task { try? await ImmichClient.shared.updateAlbum(ref.id, ["order": asc ? "asc" : "desc"]); await load() }
-            })) {
-                Text(String(localized: "Älteste zuerst")).tag(true)
-                Text(String(localized: "Neueste zuerst")).tag(false)
-            }
-        } label: { Label(String(localized: "Sortieren"), systemImage: "arrow.up.arrow.down") }
         if !readOnly {
             Divider()
             Button(String(localized: "Album löschen"), systemImage: "trash", role: .destructive) { confirmDelete = true }
-        }
-    }
-
-    @ViewBuilder private func photoMenu(_ a: Asset) -> some View {
-        AssetMenu(assets: [a], style: .context, present: { app.sheet = $0 }) { assets?.removeAll { $0.id == a.id } }
-        Section {
-            Button(String(localized: "Als Schlüsselfoto festlegen"), systemImage: "photo") {
-                Task { await AlbumActions.setCover(ref.id, a.id) }
-                app.toast(String(localized: "Schlüsselfoto festgelegt"))
-            }
-            if !readOnly {
-                Button(String(localized: "Aus Album entfernen"), systemImage: "rectangle.stack.badge.minus") {
-                    withAnimation(.snappy) { assets?.removeAll { $0.id == a.id } }
-                    Task { await AlbumActions.remove(ref.id, [a.id]) }
-                }
-            } else { SharedAlbumRemoveButton(id: ref.id, items: [a.id], step: $sharing) }
-        }
-    }
-
-    @ViewBuilder private func selectionMenu(_ list: [Asset]) -> some View {
-        let chosen = list.filter { app.selected.contains($0.id) }
-        AssetMenu(assets: chosen, style: .selection, present: { app.sheet = $0 }) {
-            withAnimation(.snappy) { app.endSelection() }
-        }
-        Section {
-            if chosen.count == 1, let a = chosen.first {
-                Button(String(localized: "Als Schlüsselfoto festlegen"), systemImage: "photo") {
-                    Task { await AlbumActions.setCover(ref.id, a.id) }
-                    app.toast(String(localized: "Schlüsselfoto festgelegt")); app.endSelection()
-                }
-            }
-            if !readOnly { Button(String(localized: "Aus Album entfernen"), systemImage: "rectangle.stack.badge.minus") {
-                let ids = chosen.map(\.id)
-                withAnimation(.snappy) { assets?.removeAll { ids.contains($0.id) }; app.endSelection() }
-                Task { await AlbumActions.remove(ref.id, ids) }
-                app.toast(ids.count == 1 ? String(localized: "Aus Album entfernt") : String(localized: "\(ids.count) aus Album entfernt"))
-            } } else { SharedAlbumRemoveButton(id: ref.id, items: chosen.map(\.id), step: $sharing) }
         }
     }
 }
@@ -409,7 +297,8 @@ private struct AlbumContextMenu: ViewModifier {
                 Button(pinned ? String(localized: "Nicht mehr anpinnen") : String(localized: "Anpinnen"), systemImage: pinned ? "pin.slash" : "pin") {
                     var l = PinItem.parse(pinnedRaw)
                     if pinned { l.removeAll { $0 == .album(album.id) } } else { l.append(.album(album.id)) }
-                    pinnedRaw = PinItem.join(l)
+                    Haptics.light()
+                    withAnimation(.snappy) { pinnedRaw = PinItem.join(l) }
                 }
             }
             .sheet(isPresented: $picker) {
@@ -482,16 +371,16 @@ struct SharedAlbumsListScreen: View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], spacing: 18) {
                 ForEach(list) { a in
-                    NavigationLink(value: CollectionRoute.album(AlbumRef(id: a.id, name: a.albumName))) {
+                    CollectionTile(route: .album(AlbumRef(id: a.id, name: a.albumName)), place: "list") {
                         VStack(alignment: .leading, spacing: 4) {
                             Group { if let t = a.albumThumbnailAssetId { AssetThumb(id: t, size: .preview) } else { Color.appFill } }
                                 .aspectRatio(1, contentMode: .fit)
                                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                .tilePicture(radius: 18)
                             Text(a.albumName).font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
                             Text("\(a.assetCount)").font(.system(size: 14)).foregroundStyle(.secondary)
                         }
                     }
-                    .buttonStyle(.plain)
                 }
             }
             .padding(20)
@@ -552,18 +441,23 @@ struct AlbumsListScreen: View {
                 if folderID == nil {
                     ForEach(folders.folders) { f in folderTile(f) }
                     ForEach(smart.albums) { s in smartTile(s) }
+                    // the folders of the Drime drive, as one tile
+                    if !FolderStore.shared.paths.isEmpty {
+                        let root = FolderStore.shared.root
+                        CollectionTile(route: .folder(root), place: "list") { FolderTile(path: root) }
+                    }
                 }
                 ForEach(visible(sort)) { a in
-                    NavigationLink(value: CollectionRoute.album(AlbumRef(id: a.id, name: a.albumName))) {
+                    CollectionTile(route: .album(AlbumRef(id: a.id, name: a.albumName)), place: "list") {
                         VStack(alignment: .leading, spacing: 4) {
                             Group { if let t = a.albumThumbnailAssetId { AssetThumb(id: t, size: .preview) } else { Color.appFill } }
                                 .aspectRatio(1, contentMode: .fit)
                                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                .tilePicture(radius: 18)
                             Text(a.albumName).font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
                             Text("\(a.assetCount)").font(.system(size: 14)).foregroundStyle(.secondary)
                         }
                     }
-                    .buttonStyle(.plain)
                     .albumContextMenu(a)
                 }
             }
@@ -613,16 +507,16 @@ struct AlbumsListScreen: View {
 
     /// Kachel eines intelligenten Albums (Zahnrad wie in Fotos)
     private func smartTile(_ s: SmartAlbum) -> some View {
-        NavigationLink(value: CollectionRoute.smart(s.id)) {
+        CollectionTile(route: .smart(s.id), place: "list") {
             VStack(alignment: .leading, spacing: 4) {
                 RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.appFill)
                     .aspectRatio(1, contentMode: .fit)
                     .overlay { Image(systemName: "gearshape").font(.system(size: 44)).foregroundStyle(.secondary) }
+                    .tilePicture(radius: 18)
                 Text(s.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
                 Text(String(localized: "Intelligentes Album")).font(.system(size: 14)).foregroundStyle(.secondary)
             }
         }
-        .buttonStyle(.plain)
         .contextMenu {
             Button(String(localized: "Regeln bearbeiten"), systemImage: "slider.horizontal.3") { editingSmart = s }
             Button(String(localized: "Intelligentes Album löschen"), systemImage: "trash", role: .destructive) { smart.delete(s.id) }
@@ -632,7 +526,7 @@ struct AlbumsListScreen: View {
     /// Ordner-Kachel: bis zu vier Schlüsselfotos der Alben darin
     private func folderTile(_ f: AlbumFolders.Folder) -> some View {
         let covers = model.albums.filter { f.albums.contains($0.id) }.compactMap(\.albumThumbnailAssetId).prefix(4)
-        return NavigationLink(value: CollectionRoute.albumFolder(f.id)) {
+        return CollectionTile(route: .albumFolder(f.id), place: "list") {
             VStack(alignment: .leading, spacing: 4) {
                 RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.appFill)
                     .aspectRatio(1, contentMode: .fit)
@@ -647,11 +541,11 @@ struct AlbumsListScreen: View {
                             .padding(8)
                         }
                     }
+                    .tilePicture(radius: 18)
                 Label(f.name, systemImage: "folder").font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
                 Text(f.albums.count == 1 ? "1 Album" : "\(f.albums.count) Alben").font(.system(size: 14)).foregroundStyle(.secondary)
             }
         }
-        .buttonStyle(.plain)
         .contextMenu {
             Button("Umbenennen", systemImage: "pencil") { naming = (f.id, f.name) }
             Button("Ordner löschen", systemImage: "trash", role: .destructive) {
