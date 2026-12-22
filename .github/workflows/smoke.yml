@@ -40,6 +40,12 @@ jobs:
         run: |
           swiftc App/Viewer/ViewerFit.swift App/Library/LibraryScrollState.swift App/Core/ShareProgress.swift scripts/check-viewer.swift -o /tmp/check-viewer
           /tmp/check-viewer
+          swiftc App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/DialScale.swift scripts/check-editor.swift -o /tmp/check-editor && /tmp/check-editor
+      - name: Check editor pictures
+        continue-on-error: true
+        run: |
+          swiftc -D RENDER App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/DialScale.swift App/Editor/EditRenderer.swift scripts/check-editor.swift -o /tmp/check-editor-pictures
+          /tmp/check-editor-pictures
       - name: Generate project
         run: |
           brew install xcodegen
