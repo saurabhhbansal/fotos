@@ -68,6 +68,10 @@ struct CloudItem: Codable, Sendable, Hashable {
     var captured: Date?
     var modified: Date?
     var thumbnail: String?
+    /// Drime knows the capture time; false: `captured` is only the file's date. nil in listings of earlier versions.
+    var dated: Bool? = nil
+    /// `captured` can be trusted as the capture time.
+    var hasCaptureTime: Bool { captured != nil && (dated ?? (captured != modified)) }
     var isVideo: Bool { mime?.hasPrefix("video/") == true || ["mov", "mp4", "m4v", "3gp", "avi", "mkv", "webm"].contains(ext) }
     var ext: String { (name as NSString).pathExtension.lowercased() }
     var stem: String { (name as NSString).deletingPathExtension }
@@ -94,6 +98,11 @@ final class Ledger {
     private(set) var standIns: [String: String] = [:]           // stand-in localID → record's localID
     private(set) var cloud: [Int64: CloudItem] = [:]
     private(set) var extras: [String: ItemExtra] = [:]
+    /// Original file names of Photos items (localID → name) that could be compressed copies: reading them from
+    /// Photos is slow, and they never change.
+    private(set) var names: [String: String] = [:]
+    /// Photos items that are compressed copies by their name, linked to a record or not
+    private(set) var markedCopies: Set<String> = []
     /// Changes whenever records or the cloud index change (catalog rebuilds compare it).
     private(set) var revision = 0
 
@@ -114,6 +123,7 @@ final class Ledger {
             CREATE TABLE IF NOT EXISTS backup (local_id TEXT PRIMARY KEY, value BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS cloud (entry_id INTEGER PRIMARY KEY, value BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS extra (asset_id TEXT PRIMARY KEY, value BLOB NOT NULL);
+            CREATE TABLE IF NOT EXISTS name (local_id TEXT PRIMARY KEY, value BLOB NOT NULL);
             """)
         let dec = JSONDecoder()
         for (k, v) in rows("SELECT local_id, value FROM backup") {
@@ -128,6 +138,11 @@ final class Ledger {
         for (k, v) in rows("SELECT asset_id, value FROM extra") {
             if let e = try? dec.decode(ItemExtra.self, from: v) { extras[k] = e }
         }
+        for (k, v) in rows("SELECT local_id, value FROM name") {
+            guard let n = String(data: v, encoding: .utf8) else { continue }
+            names[k] = n
+            if StandIn.isMarked(n) { markedCopies.insert(k) }
+        }
     }
 
     // MARK: Backup records
@@ -135,8 +150,20 @@ final class Ledger {
     func record(local id: String) -> BackupRecord? { records[id] }
     func record(asset id: String) -> BackupRecord? { byAsset[id].flatMap { records[$0] } }
 
-    /// The compressed copy of a freed item, not an item of its own
-    func isStandIn(_ lid: String) -> Bool { standIns[lid] != nil }
+    /// The compressed copy of a freed item, not an item of its own (also when no record is linked to it)
+    func isStandIn(_ lid: String) -> Bool { standIns[lid] != nil || markedCopies.contains(lid) }
+
+    func saveNames(_ new: [String: String]) {
+        let changed = new.filter { !$0.value.isEmpty && names[$0.key] != $0.value }   // empty: not readable now
+        guard !changed.isEmpty else { return }
+        exec("BEGIN")
+        for (lid, n) in changed {
+            names[lid] = n
+            if StandIn.isMarked(n) { markedCopies.insert(lid) }
+            write("INSERT OR REPLACE INTO name VALUES (?, ?)", lid, data: Data(n.utf8))
+        }
+        exec("COMMIT")
+    }
 
     func save(_ r: BackupRecord) {
         if let old = records[r.localID] {
@@ -211,7 +238,7 @@ final class Ledger {
     func reset() {
         exec("DELETE FROM backup; DELETE FROM cloud;")
         records = [:]; byAsset = [:]; cloud = [:]; standIns = [:]
-        UserDefaults.standard.removeObject(forKey: "hidden.manifestRestored")   // read Drime's hidden list again
+        HiddenSync.reset()   // read Drime's hidden list again
         revision += 1
     }
 
@@ -237,7 +264,12 @@ final class Ledger {
     }
 
     private func write<T: Encodable>(_ sql: String, _ key: String, _ value: T) {
-        guard let db, let data = try? JSONEncoder().encode(value) else { return }
+        guard let data = try? JSONEncoder().encode(value) else { return }
+        write(sql, key, data: data)
+    }
+
+    private func write(_ sql: String, _ key: String, data: Data) {
+        guard let db else { return }
         var st: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK else { return }
         defer { sqlite3_finalize(st) }

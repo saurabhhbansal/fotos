@@ -155,7 +155,7 @@ enum TextHeavy {
         if let k = known[a.id] { return k }
         // ohne Vorschau (Server rechnet noch) nicht nehmen – sonst bleibt die Kachel leer; nicht merken, kommt später
         guard let img = await ImageCache.shared.load(a.id, .preview), let cg = img.cgImage else { return true }
-        let heavy = await Task.detached(priority: .utility) { () -> Bool in
+        let heavy = await VisionWork.run { () -> Bool in
             let req = VNRecognizeTextRequest()
             req.recognitionLevel = .fast
             req.usesLanguageCorrection = false
@@ -169,7 +169,7 @@ enum TextHeavy {
             let r = Double(px[0]) * 0.299, g = Double(px[1]) * 0.587, b = Double(px[2]) * 0.114
             let light = (r + g + b) / 255
             return lines.count >= 6 || chars >= 80 || light < 0.12
-        }.value
+        }
         known[a.id] = heavy
         return heavy
     }
@@ -775,6 +775,7 @@ struct MemoryCard: View {
 struct MemoriesScreen: View {
     @Environment(AppModel.self) private var app
     @State private var center = MemoryCenter.shared
+    @Environment(\.zoomNamespace) private var space
     @State private var onlyFavs = false
     @State private var create = false
     @State private var notify = MemoryNotifications.enabled
@@ -787,7 +788,9 @@ struct MemoriesScreen: View {
         ScrollView {
             LazyVStack(spacing: 16) {
                 ForEach(list) { m in
-                    Button { app.memory = m } label: { MemoryCard(memory: m, height: 460) }
+                    Button { MemoryZoom.open(m, from: "list", app: app) } label: {
+                        MemoryCard(memory: m, height: 460).memoryCard(m, place: "list", radius: 20, in: space)
+                    }
                         .buttonStyle(.plain)
                         .contextMenu { MemoryMenuItems(memory: m) }
                 }

@@ -208,15 +208,18 @@ final class VideoState {
     func toggle() { playing ? pause() : play() }
 
     private(set) var scrubSpeed: CGFloat = 1
-    @ObservationIgnored private var seekRevision = 0
-    @ObservationIgnored private var seeking = false
-    @ObservationIgnored private var pendingSeek: Double?
+    /// One seek at a time, the newest target next (see SeekChaser)
+    @ObservationIgnored private var chaser = SeekChaser()
+    @ObservationIgnored private var seekStarted = Date.distantPast
+    private var seeking: Bool { chaser.busy }
     @ObservationIgnored private var stalled = false
 
+    private var streamed: Bool { (player?.currentItem?.asset as? AVURLAsset)?.url.isFileURL == false }
+    /// While dragging, a stream may show the nearest picture it can get quickly; files are decoded close to the finger.
+    private var slack: Double { streamed ? 1 : 0.25 }
+
     private func invalidateSeeks() {
-        seekRevision += 1
-        seeking = false
-        pendingSeek = nil
+        chaser.reset()
         stalled = false
     }
 
@@ -233,9 +236,11 @@ final class VideoState {
         guard scrubbing, duration > 0 else { return }
         if speed != scrubSpeed { scrubSpeed = speed }
         let target = max(0, min(1, fraction)) * duration
-        guard target != time else { return }
+        guard abs(target - time) > 0.0005 else { return }
         time = target
-        seek(to: target)
+        start(chaser.want(target, exact: false, slack: slack))
+        // A stream can hang on a place far from its buffer while the finger is long somewhere else.
+        dropHangingSeek(after: 0.8)
     }
 
     func endScrub() {
@@ -243,51 +248,44 @@ final class VideoState {
         scrubbing = false
         // A playing video loops at its end. A paused video can inspect the last frame.
         if playing && time >= duration - 0.001 { time = 0 }
-        let waitingForPreview = seeking
+        let waiting = seeking
         seek(to: time)
-        // A streamed key frame near the old position can take seconds. Don't
-        // let that outdated request hold up the release position indefinitely.
-        if waitingForPreview {
-            let revision = seekRevision
+        // Don't let an outdated request for a streamed picture hold up the release position.
+        if waiting {
             Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(450))
-                guard let self, !self.scrubbing, self.seeking, self.seekRevision == revision,
-                      let target = self.pendingSeek else { return }
-                self.invalidateSeeks()
-                self.player?.currentItem?.cancelPendingSeeks()
-                self.seek(to: target)
+                guard let self, !self.scrubbing else { return }
+                self.dropHangingSeek(after: 0.4)
             }
         }
     }
 
-    /// Keep just the newest target while AVPlayer seeks. In particular, don't
-    /// issue play() against an outstanding preview or a cancelled seek.
-    private func seek(to target: Double, retry: Bool = false) {
-        guard let p = player, let item = p.currentItem else { return }
-        if seeking { pendingSeek = target; return }
-        seeking = true
-        seekRevision += 1
-        let revision = seekRevision
-        let streamed = (item.asset as? AVURLAsset)?.url.isFileURL == false
-        let tolerance = scrubbing || retry ? CMTime(seconds: 0.15, preferredTimescale: 600)
-            : (playing && streamed ? CMTime(value: 1, timescale: 30) : .zero)
-        let destination = CMTime(seconds: target, preferredTimescale: 600)
-        p.seek(to: destination, toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self, weak p, weak item] finished in
+    private func dropHangingSeek(after limit: TimeInterval) {
+        guard chaser.outrun, Date().timeIntervalSince(seekStarted) > limit else { return }
+        let next = chaser.abandon(slack: slack)
+        player?.currentItem?.cancelPendingSeeks()   // its late callback carries an old ticket and is ignored
+        start(next)
+    }
+
+    /// Exactly there (end of a drag, loop, start over). Play resumes once it has arrived: play() against a running
+    /// seek would show the old position first.
+    private func seek(to target: Double) {
+        start(chaser.want(target, exact: true))
+    }
+
+    private func start(_ seek: SeekChaser.Seek?) {
+        guard let seek else { return }
+        guard let p = player, let item = p.currentItem else { chaser.reset(); return }
+        seekStarted = Date()
+        // a playing stream goes on from the frame next to the position instead of loading twice
+        let tolerance = CMTime(seconds: seek.tolerance == 0 && !scrubbing && playing && streamed ? 1.0 / 30 : seek.tolerance,
+                               preferredTimescale: 600)
+        p.seek(to: CMTime(seconds: seek.target, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self, weak p, weak item] _ in
             Task { @MainActor in
                 guard let self, let p, let item, self.player === p, p.currentItem === item,
-                      self.seekRevision == revision else { return }
-                self.seeking = false
-                if let next = self.pendingSeek {
-                    self.pendingSeek = nil
-                    self.seek(to: next)
-                    return
-                }
-                guard !self.scrubbing else { return }
-                if !finished && !retry && item.status != .failed {
-                    self.seek(to: target, retry: true)
-                    return
-                }
-                if self.playing && item.status != .failed { p.play() }
+                      self.chaser.isCurrent(seek.ticket) else { return }
+                if let next = self.chaser.landed(seek.ticket, slack: self.slack) { self.start(next); return }
+                if !self.scrubbing && self.playing && item.status != .failed { p.play() }
             }
         }
     }
@@ -536,6 +534,7 @@ private struct PlaybackSlider: UIViewRepresentable {
     final class Track: UISlider {
         weak var video: VideoState?
         private var input: PlaybackInput?
+        private var touchedAt: TimeInterval = 0
 
         override func trackRect(forBounds bounds: CGRect) -> CGRect {
             let height: CGFloat = video?.scrubbing == true ? 15 : 7
@@ -544,10 +543,12 @@ private struct PlaybackSlider: UIViewRepresentable {
 
         override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
             guard let video, video.player != nil, video.duration > 0 else { return false }
+            // The bar takes hold of the playhead where it is; it doesn't jump to the finger (only a tap does)
             input = PlaybackInput(touch: touch.location(in: nil), track: convert(bounds, to: nil),
-                                  reversed: effectiveUserInterfaceLayoutDirection == .rightToLeft)
+                                  reversed: effectiveUserInterfaceLayoutDirection == .rightToLeft,
+                                  from: CGFloat(video.time / video.duration))
+            touchedAt = touch.timestamp
             video.beginScrub()
-            move(to: touch)
             return true
         }
 
@@ -558,14 +559,23 @@ private struct PlaybackSlider: UIViewRepresentable {
 
         private func move(to touch: UITouch) {
             guard var input else { return }
+            let before = input.fraction
             input.move(to: touch.location(in: nil))
             self.input = input
+            guard input.moved else { return }
             value = Float(input.fraction)
             video?.scrub(to: Double(input.fraction), speed: input.speed)
+            if input.fraction != before, input.fraction == 0 || input.fraction == 1 { Haptics.rigid() }
         }
 
         override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
-            if let touch { move(to: touch) }
+            if let touch {
+                move(to: touch)
+                if let input, !input.moved, touch.timestamp - touchedAt < 0.35 {
+                    value = Float(input.tapped)
+                    video?.scrub(to: Double(input.tapped))
+                }
+            }
             input = nil
             video?.endScrub()
         }

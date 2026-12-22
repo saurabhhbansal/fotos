@@ -20,8 +20,12 @@ final class GridController {
     fileprivate weak var view: GridCollectionView?
     /// Weich ans Ende (Neuestes) scrollen.
     func scrollToEnd() {
-        guard let v = view else { return }
+        guard let v = view, v.bounds.height > 0 else { return }
         let y = max(-v.contentInset.top, v.contentSize.height + v.contentInset.bottom - v.bounds.height)
+        v.setContentOffset(v.contentOffset, animated: false)      // a fling under way would carry on afterwards
+        // from years away: start a few screens before the end, so the tiles that rush past are ready
+        let start = y - 6 * v.bounds.height
+        if v.contentOffset.y < start { v.contentOffset.y = start }
         v.setContentOffset(CGPoint(x: 0, y: y), animated: true)
     }
     /// Springen, sobald das Raster seine Größe kennt (vorher ist scrollToItem wirkungslos).
@@ -35,8 +39,10 @@ final class GridController {
     func frame(of index: Int, reveal: Bool) -> CGRect? {
         guard let v = view, index < v.numberOfItems(inSection: 0),
               let f = v.collectionViewLayout.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame else { return nil }
-        let visible = CGRect(x: 0, y: v.contentOffset.y + v.contentInset.top + 100, width: v.bounds.width,
-                             height: v.bounds.height - v.contentInset.top - v.contentInset.bottom - 160)
+        // a collection's header scrolls away with the photos: only the bar above it covers tiles
+        let top = v.contentInset.top - v.headerHeight
+        let visible = CGRect(x: 0, y: v.contentOffset.y + top + 100, width: v.bounds.width,
+                             height: v.bounds.height - top - v.contentInset.bottom - 160)
         if reveal, !visible.contains(f) {
             let maxY = max(-v.contentInset.top, v.contentSize.height + v.contentInset.bottom - v.bounds.height)
             v.contentOffset.y = min(maxY, max(-v.contentInset.top, f.midY - v.bounds.height / 2))
@@ -44,6 +50,8 @@ final class GridController {
         }
         return f.offsetBy(dx: 0, dy: -v.contentOffset.y)
     }
+    /// The grid covers its whole window (not a sheet): its tile rects are screen rects, photos can fly from and to them.
+    var fillsWindow: Bool { view.map { v in v.window?.bounds.size == v.bounds.size } ?? false }
 }
 
 /// Führt einen gemerkten Sprung erst aus, wenn Breite und Inhalt da sind.
@@ -52,12 +60,20 @@ final class GridCollectionView: UICollectionView {
     /// Fußzeile unter dem letzten Objekt (Mediathek: Anzahl + Backup-Stand), liegt im unteren Abstand
     var footer: UIView?
     var footerHeight: CGFloat = 0
+    /// Above the first item (collections: key photo with the title), inside the top inset; grows with a pull down.
+    var header: UIView?
+    var headerHeight: CGFloat = 0
     /// Nach jedem Anordnen: oberste Reihe neu bestimmen (Datum in der Überschrift). Beim ersten Sprung ans Ende kam
     /// das Scroll-Ereignis, bevor die Zellen standen → Überschrift zeigte nach dem Neustart das älteste Datum (#15).
     var onLayout: (() -> Void)?
     override func layoutSubviews() {
         super.layoutSubviews()
         if let f = footer { f.frame = CGRect(x: 0, y: contentSize.height + 6, width: bounds.width, height: footerHeight) }
+        if let h = header {
+            let y = min(-headerHeight, contentOffset.y)
+            let f = CGRect(x: 0, y: y, width: bounds.width, height: -y)
+            if h.frame != f { h.frame = f }
+        }
         defer { onLayout?() }
         guard let (index, anchor) = pending, bounds.width > 0 else { return }
         let n = numberOfItems(inSection: 0)
@@ -128,23 +144,26 @@ final class GridLayout: UICollectionViewLayout {
     }
 
     override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
-        guard n > 0 else { return [] }
-        let range: ClosedRange<Int>
+        items(in: rect)?.map(attributes) ?? []
+    }
+
+    /// The items whose rows reach into `rect`, worked out from the numbers alone (asked on every scrolled frame).
+    func items(in rect: CGRect) -> ClosedRange<Int>? {
+        guard n > 0, rect.maxY > 0 else { return nil }
         if columns == 1 {
-            guard tops.count == n + 1 else { return [] }
+            guard tops.count == n + 1 else { return nil }
             // erstes Objekt, das ins Rechteck reicht (binäre Suche über die Oberkanten)
             var lo = 0, hi = n - 1
             while lo < hi { let m = (lo + hi + 1) / 2; if tops[m] <= rect.minY { lo = m } else { hi = m - 1 } }
             var last = lo
             while last + 1 < n, tops[last + 1] < rect.maxY { last += 1 }
-            range = lo...last
+            return lo...last
         } else {
             let first = max(0, Int(rect.minY / pitch)), lastRow = max(0, Int(rect.maxY / pitch))
             let lo = first * cols, hi = min(n - 1, (lastRow + 1) * cols - 1)
-            guard lo <= hi else { return [] }
-            range = lo...hi
+            guard lo <= hi else { return nil }
+            return lo...hi
         }
-        return range.map(attributes)
     }
 
     override func layoutAttributesForItem(at ip: IndexPath) -> UICollectionViewLayoutAttributes? {
@@ -167,9 +186,18 @@ final class AssetCell: UICollectionViewCell {
     private let cloud = UIImageView()
     private let ring = CAShapeLayer()
     private let ringTrack = CAShapeLayer()
+    /// The tiny picture of the item (MicroThumbs), below `image`: there in the first frame, whatever comes later
+    private let under = CALayer()
     private(set) var id = ""
+    private var asset: Asset?
     private var size: ImmichClient.Size = .thumbnail
-    private var task: Task<Void, Never>?
+    private var fit = false
+    private var fromOther = false
+    private var ticket: ImageLoader.Ticket?
+    /// `image` shows the picture in the size asked for (else: nothing, or a smaller version)
+    private(set) var sharp = false
+    private var failures = 0
+    private var retry: DispatchWorkItem?
     /// Automatisches Abspielen im Raster (Videos/Live Photos, stumm) – wie Apple in großen Zoomstufen
     private var playerLayer: AVPlayerLayer?
     private var looper: AVPlayerLooper?
@@ -179,6 +207,10 @@ final class AssetCell: UICollectionViewCell {
         super.init(frame: frame)
         contentView.backgroundColor = .systemGray6
         contentView.clipsToBounds = true
+        under.contentsGravity = .resizeAspectFill
+        under.masksToBounds = true
+        under.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        contentView.layer.addSublayer(under)
         image.clipsToBounds = true
         for b in [heart, shared] as [UIView] + [duration] {
             b.layer.shadowColor = UIColor.black.cgColor; b.layer.shadowOpacity = 0.55; b.layer.shadowRadius = 2; b.layer.shadowOffset = .zero
@@ -214,6 +246,10 @@ final class AssetCell: UICollectionViewCell {
         super.layoutSubviews()
         let b = contentView.bounds
         image.frame = b; dim.frame = b; flash.frame = b
+        if fit, let r = asset?.ratio, r > 0 {        // whole picture in the tile: the tiny one takes its place
+            let w = r >= 1 ? b.width : b.width * r, h = r >= 1 ? b.height / r : b.height
+            under.frame = CGRect(x: (b.width - w) / 2, y: (b.height - h) / 2, width: w, height: h)
+        } else { under.frame = b }
         playerLayer?.frame = b
         duration.sizeToFit()
         duration.frame.origin = CGPoint(x: b.maxX - duration.bounds.width - 5, y: b.maxY - duration.bounds.height - 4)
@@ -253,9 +289,9 @@ final class AssetCell: UICollectionViewCell {
     override func prepareForReuse() {
         super.prepareForReuse()
         // Laden abbrechen: weggescrollte Kacheln belegen sonst die Verbindungen zum Server
-        task?.cancel(); task = nil
+        stopLoading()
         stopPlayback()
-        image.image = nil; id = ""
+        image.image = nil; under.contents = nil; id = ""; asset = nil; sharp = false
     }
 
     /// Stumm in Schleife abspielen (Video bzw. Live-Teil eines Live Photos), Vorschau bleibt darunter.
@@ -294,23 +330,39 @@ final class AssetCell: UICollectionViewCell {
         playerLayer = nil; looper = nil; playing = false
     }
 
-    func show(_ a: Asset, size: ImmichClient.Size, fit: Bool, selected: Bool?, highlighted: Bool, sharedFromOther: Bool, hidden: Bool = false) {
-        let changed = id != a.id || self.size != size
-        id = a.id; self.size = size
-        image.contentMode = fit ? .scaleAspectFit : .scaleAspectFill
-        duration.text = a.isVideo ? Fmt.duration(a.durationMs) : nil
-        heart.isHidden = !a.isFavorite
-        shared.isHidden = !sharedFromOther
+    /// `later`: the grid rushes past – the small picture will do, `ensure()` fetches the sharp one when it slows down.
+    func show(_ a: Asset, size: ImmichClient.Size, fit: Bool, selected: Bool?, highlighted: Bool, sharedFromOther: Bool,
+              hidden: Bool = false, later: Bool = false) {
+        let other = id != a.id || self.size != size
+        if other || asset != a || self.fit != fit || fromOther != sharedFromOther {
+            id = a.id; asset = a; self.size = size; self.fit = fit; fromOther = sharedFromOther
+            image.contentMode = fit ? .scaleAspectFit : .scaleAspectFill
+            duration.text = a.isVideo ? Fmt.duration(a.durationMs) : nil
+            heart.isHidden = !a.isFavorite
+            shared.isHidden = !sharedFromOther
+            updateCloud()
+            setNeedsLayout()
+        }
         update(selected: selected, highlighted: highlighted, hidden: hidden)
-        #if DEBUG && targetEnvironment(simulator)
-        accessibilityIdentifier = a.id == PhotoIndex.cloudID(-1) ? "fixture.cloudPhoto" : nil
-        #endif
-        accessibilityLabel = (a.isVideo ? String(localized: "Video, ") : String(localized: "Foto, ")) + Fmt.dayLongMonthYear.string(from: a.date)
-            + (a.isLocalOnly ? String(localized: ", noch nicht gesichert") : "")
-        updateCloud()
-        if changed || (image.image == nil && task == nil) { loadImage() }
-        setNeedsLayout()
+        if other { loadImage(later: later) } else if !later { ensure() }
     }
+
+    // Worked out only when VoiceOver (or a test) asks: two date formats and a lookup per tile are too much while scrolling
+    override var accessibilityLabel: String? {
+        get {
+            guard let a = asset else { return nil }
+            return (a.isVideo ? String(localized: "Video, ") : String(localized: "Foto, ")) + Fmt.dayLongMonthYear.string(from: a.date)
+                + (a.isLocalOnly ? String(localized: ", noch nicht gesichert") : "")
+        }
+        set {}
+    }
+    #if DEBUG && targetEnvironment(simulator)
+    /// For the smoke test: is the tile still waiting for its picture?
+    override var accessibilityIdentifier: String? {
+        get { id == PhotoIndex.cloudID(-1) ? "fixture.cloudPhoto" : sharp ? "tile.sharp" : "tile.loading" }
+        set {}
+    }
+    #endif
 
     func update(selected: Bool?, highlighted: Bool, hidden: Bool = false) {
         // wie in Fotos: die Kachel des geöffneten Fotos bleibt leer, dorthin fliegt es beim Schließen zurück (#63)
@@ -322,42 +374,81 @@ final class AssetCell: UICollectionViewCell {
         accessibilityTraits = selected == true ? [.image, .selected] : .image
     }
 
-    /// Speicher → unscharfes Sofortbild (thumbhash) → iPhone/Server; neu auch nach `.thumbChanged`.
-    private var needsRetry = false
-    func retryIfNeeded() { if needsRetry { loadImage() } }
-    func loadImage() {
-        task?.cancel()
-        needsRetry = true
-        let c = ImageCache.shared, want = id, size = size
-        if let i = c.get("\(want)-\(size.rawValue)") { image.image = i; needsRetry = false; return }
-        image.image = (size != .thumbnail ? c.get("\(want)-thumbnail") : nil) ?? c.placeholder(want)
-        guard c.canLoad(want) else { return }
-        task = Task { @MainActor [weak self] in
-            if size != .thumbnail, c.get("\(want)-thumbnail") == nil, let t = await c.loadStored(want, .thumbnail),
-               let self, self.id == want { self.image.image = t }
-            for attempt in 0..<4 {
-                guard !Task.isCancelled else { return }
-                if let img = await c.load(want, size) {
-                    guard let self, self.id == want, !Task.isCancelled else { return }
-                    self.needsRetry = false
-                    UIView.transition(with: self.image, duration: 0.15, options: [.transitionCrossDissolve, .allowUserInteraction]) {
-                        self.image.image = img
-                    }
-                    return
-                }
-                if Task.isCancelled { return }
-                if attempt < 3 { try? await Task.sleep(for: .seconds(1 << attempt)) }
-            }
+    // MARK: Picture
+
+    private func stopLoading() {
+        ticket?.cancel(); ticket = nil
+        retry?.cancel(); retry = nil
+        failures = 0
+    }
+
+    /// Memory → tiny picture in this frame → sharp one from Photos or Drime. `keep`: the picture shown stays until the
+    /// new one is there (after an edit).
+    func loadImage(later: Bool = false, keep: Bool = false) {
+        stopLoading()
+        sharp = false
+        let c = ImageCache.shared
+        if let i = c.get("\(id)-\(size.rawValue)") { set(i, sharp: true); return }
+        if !keep || image.image == nil {
+            let small = (size != .thumbnail ? c.get("\(id)-thumbnail") : nil) ?? c.get("\(id)-launch")
+            image.image = small
+            under.contents = small == nil ? MicroThumbs.shared.image(id)?.cgImage : nil
         }
+        if later, image.image != nil || under.contents != nil { return }
+        ask()
+    }
+
+    /// Asks for the sharp picture if it is neither shown nor on its way. `afresh`: also after giving up.
+    func ensure(afresh: Bool = false) {
+        guard !id.isEmpty, !sharp, ticket == nil else { return }
+        if afresh { retry?.cancel(); retry = nil; failures = 0 }
+        guard retry == nil, failures < 5 else { return }
+        if let i = ImageCache.shared.get("\(id)-\(size.rawValue)") { set(i, sharp: true) } else { ask() }
+    }
+
+    private func ask() {
+        guard ImageCache.shared.canLoad(id) else { return }
+        let want = id, size = self.size
+        ticket = ImageLoader.shared.load(want, size) { [weak self] img, final in
+            guard let self, self.id == want, self.size == size, !self.sharp else { return }
+            if final { self.ticket = nil }
+            // (what is shown already – a tile of the last use, the picture before an edit – is better than the small one)
+            if let img { if final || self.image.image == nil { self.set(img, sharp: final) } }
+            else if final { self.askAgain() }
+        }
+    }
+
+    private func set(_ img: UIImage, sharp: Bool) {
+        // a tile that was empty fades in; one that showed a small picture just gets sharp, like Photos
+        if image.image == nil, under.contents == nil, window != nil {
+            let fade = CATransition(); fade.type = .fade; fade.duration = 0.12
+            image.layer.add(fade, forKey: "fade")
+        }
+        image.image = img
+        self.sharp = sharp
+        if sharp { under.contents = nil; failures = 0 }
+    }
+
+    /// Could not be loaded (no connection, iCloud): again after 1, 2, 4, 8 s, then when something changes.
+    private func askAgain() {
+        failures += 1
+        guard failures < 5 else { return }
+        let w = DispatchWorkItem { [weak self] in
+            self?.retry = nil
+            self?.ensure()
+        }
+        retry = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(1 << (failures - 1)), execute: w)
     }
 }
 
-/// Kachel der dichten Stufen: nur ein Bild. Zeigt die kleine Vorschau, wenn sie schon da ist
-/// (Speicher/iPhone), sonst den thumbhash – bei 23 Spalten (~18 pt) sieht man den Unterschied kaum.
+/// Kachel der dichten Stufen: nur ein Bild. At 15 or 23 columns the tiny picture is as sharp as the tile, so nothing
+/// else is loaded – only for an item that has none yet.
 final class DenseCell: UICollectionViewCell {
     let image = UIImageView()
     private(set) var id = ""
-    private var task: Task<Void, Never>?
+    private var ticket: ImageLoader.Ticket?
+    private var load = false
     override init(frame: CGRect) {
         super.init(frame: frame)
         image.contentMode = .scaleAspectFill; image.clipsToBounds = true
@@ -366,23 +457,28 @@ final class DenseCell: UICollectionViewCell {
     }
     required init?(coder: NSCoder) { fatalError() }
     override func layoutSubviews() { super.layoutSubviews(); image.frame = contentView.bounds }
-    override func prepareForReuse() { super.prepareForReuse(); task?.cancel(); task = nil; image.image = nil; id = "" }
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        ticket?.cancel(); ticket = nil
+        image.image = nil; id = ""
+    }
 
     func show(_ item: GridItemRef, load: Bool) {
         guard case .asset(let a, _) = item else { image.image = nil; id = ""; return }
-        id = a.id
-        let c = ImageCache.shared
-        if let i = c.get("\(a.id)-thumbnail") { image.image = i; return }
-        image.image = nil
-        guard c.hash(a.id) != nil || a.isLocalOnly else { return }
-        let want = a.id
-        // Beim Wechsel in diese Stufe entstehen ~600 Kacheln auf einmal → Unschärfe-Bild und Datei vom iPhone
-        // im Hintergrund holen, sonst blockiert der Hauptthread über eine Sekunde.
-        task = Task { @MainActor [weak self] in
-            let blur = await Task.detached(priority: .userInitiated) { c.placeholder(want) }.value
-            if let self, self.id == want, self.image.image == nil { self.image.image = blur }
-            let img = load ? await c.load(want, .thumbnail) : await c.loadStored(want, .thumbnail)
-            if let self, let img, self.id == want { self.image.image = img }
+        ticket?.cancel(); ticket = nil
+        id = a.id; self.load = load
+        image.image = MicroThumbs.shared.image(a.id) ?? ImageCache.shared.get("\(a.id)-thumbnail")
+        ensure()
+    }
+
+    func ensure() {
+        // the densest step (≈ 1 000 tiles) never asks Drime
+        guard !id.isEmpty, image.image == nil, ticket == nil, load || MediaSource.shared.item(id)?.isLocal == true else { return }
+        let want = id
+        ticket = ImageLoader.shared.load(want, .thumbnail) { [weak self] img, final in
+            guard let self, self.id == want else { return }
+            if final { self.ticket = nil }
+            if let img { self.image.image = img }
         }
     }
 }
@@ -432,6 +528,8 @@ struct PhotoGrid: UIViewRepresentable {
     /// SwiftUI-Fußzeile unter dem letzten Objekt (wie Apples Mediathek-Fußzeile)
     var footer: AnyView? = nil
     var footerHeight: CGFloat = 92
+    /// Collections: the big header above the photos (`topInset` = its height); it scrolls with them
+    var header: AnyView? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -447,6 +545,14 @@ struct PhotoGrid: UIViewRepresentable {
             v.addSubview(h.view)
             v.footer = h.view; v.footerHeight = footerHeight
             context.coordinator.footerHost = h
+        }
+        if let header {
+            let h = UIHostingController(rootView: header)
+            h.view.backgroundColor = .clear
+            h.safeAreaRegions = []
+            v.addSubview(h.view)
+            v.header = h.view; v.headerHeight = topInset
+            context.coordinator.headerHost = h
         }
         v.contentInsetAdjustmentBehavior = .never
         // The grid supplies the entire track inset, including the header and bottom controls.
@@ -472,8 +578,8 @@ struct PhotoGrid: UIViewRepresentable {
         }
         c.columns = columns; layout.columns = columns
         layout.ratio = { [weak c] i in
-            guard let c, i < c.parent.items.count, case .asset(let a, _) = c.parent.items[i] else { return 1 }
-            return a.ratio
+            guard let c, i < c.parent.items.count else { return 1 }
+            return c.parent.items[i].rowRatio
         }
         c.registration = UICollectionView.CellRegistration<AssetCell, Int> { [weak c] cell, _, i in
             guard let c, i < c.parent.items.count else { return }
@@ -511,19 +617,30 @@ struct PhotoGrid: UIViewRepresentable {
         let clearance = bottomInset ?? (96 + (v.window?.safeAreaInsets.bottom ?? 34))
         let bottom = clearance + (c.footerHost != nil ? footerHeight + 6 : 0)
         if v.contentInset.top != topInset || v.contentInset.bottom != bottom {
+            let atTop = v.contentOffset.y <= 1 - v.contentInset.top
             v.contentInset = UIEdgeInsets(top: topInset, left: 0, bottom: bottom, right: 0)
             v.verticalScrollIndicatorInsets = v.contentInset
+            if c.headerHost != nil {
+                v.headerHeight = topInset
+                if atTop { v.contentOffset.y = -topInset }
+                v.setNeedsLayout()
+            }
         }
-        // A month in the middle can finish while both ends stay identical. A plain
-        // placeholder cannot be reconfigured as an AssetCell. Ask UIKit to replace it.
-        let sameIDs = old.items.count == items.count && old.items.first?.id == items.first?.id && old.items.last?.id == items.last?.id
-        let changedVisible = sameIDs ? v.indexPathsForVisibleItems.filter {
+        if let header, let h = c.headerHost { h.rootView = header }
+        // Same number of items: the tiles stay where they are, and cells look their item up when they are made. So only
+        // visible tiles whose item changed are replaced (a month arriving, usually far away) – reloading everything
+        // for each of 100 months made the first seconds stutter.
+        let untouched = Self.sameStorage(old.items, items)
+        // one photo per row: the heights follow the photos, so a change of any of them moves the rows
+        let moved = !untouched && columns == 1 && zip(old.items, items).contains { $0.rowRatio != $1.rowRatio }
+        let sameCount = old.items.count == items.count && !moved
+        let changedVisible = sameCount && !untouched ? v.indexPathsForVisibleItems.filter {
             $0.item < items.count && old.items[$0.item].id != items[$0.item].id
         } : []
         if columns != c.columns {
             // von außen geändert (Menü „Vergrößern/Verkleinern“) – ohne Fingerposition: Mitte halten
             c.apply(columns: columns, anchorIndex: c.centerIndex(), anchorY: v.bounds.height / 2)
-        } else if !sameIDs || old.fit != fit {
+        } else if !sameCount || old.fit != fit {
             // Abstand zum Ende halten (man schaut meist auf das Neueste unten); Neueste oben: Position oben halten
             let fromBottom = v.contentSize.height - v.contentOffset.y
             v.reloadData()
@@ -534,6 +651,8 @@ struct PhotoGrid: UIViewRepresentable {
         } else if !changedVisible.isEmpty {
             UIView.performWithoutAnimation { v.reloadItems(at: changedVisible) }
             c.refreshVisible(content: true)
+        } else if sameCount, columns >= GridZoom.dense {
+            // nothing on a dense tile but its picture
         } else if old.selection != selection || old.highlight != highlight || old.hiddenID != hiddenID {
             // Auswahl/Markierung: nur die sichtbaren Kacheln umschalten
             c.refreshVisible()
@@ -548,9 +667,15 @@ struct PhotoGrid: UIViewRepresentable {
         }
     }
 
+    /// The very same array (most updates: a header text or the selection changed)?
+    private static func sameStorage(_ a: [GridItemRef], _ b: [GridItemRef]) -> Bool {
+        a.count == b.count && a.withUnsafeBufferPointer { x in b.withUnsafeBufferPointer { y in x.baseAddress == y.baseAddress } }
+    }
+
     final class Coordinator: NSObject, UICollectionViewDataSource, UICollectionViewDelegate,
                              UICollectionViewDataSourcePrefetching, UIGestureRecognizerDelegate, UICollectionViewDragDelegate {
         var footerHost: UIHostingController<AnyView>?
+        var headerHost: UIHostingController<AnyView>?
         var scrubber: GridScrubber?
         /// Ziehen am schnellen Rollbalken wirkt wie Scrollen: Videos anhalten, Offline-Laden pausieren
         func scrubbing(_ on: Bool) {
@@ -561,6 +686,13 @@ struct PhotoGrid: UIViewRepresentable {
         }
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool {
             g !== swipe && o !== swipe
+        }
+        /// On a page that grew out of its tile (collections have a header) the system closes the page with a pinch and
+        /// a swipe back too: over the photos a pinch changes their size and a swipe selects – these come first.
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy o: UIGestureRecognizer) -> Bool {
+            guard headerHost != nil, let v = view, let other = o.view, other !== v, v.isDescendant(of: other) else { return false }
+            if g === swipe { return parent.selection != nil }
+            return g is UIPinchGestureRecognizer && !(o is UIPanGestureRecognizer || o is UITapGestureRecognizer || o is UILongPressGestureRecognizer)
         }
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
             guard g === swipe, let pan = swipe, let v = view else { return true }
@@ -581,19 +713,24 @@ struct PhotoGrid: UIViewRepresentable {
         var columns = 3
         private var lastTop = -1
 
-        /// Neue Server-Vorschau für ein Objekt → nur dessen sichtbare Kachel lädt neu.
-        @objc private func retryVisible(_ note: Notification) {
-            for case let cell as AssetCell in view?.visibleCells ?? [] { cell.retryIfNeeded() }
+        /// Back in front, or connected again: every tile without its picture asks for it, also those that had given up.
+        @objc private func retryVisible(_ note: Notification) { ensureVisible(afresh: true) }
+        func ensureVisible(afresh: Bool = false) {
+            for cell in view?.visibleCells ?? [] {
+                if let c = cell as? AssetCell { c.ensure(afresh: afresh) } else { (cell as? DenseCell)?.ensure() }
+            }
         }
         func observeThumbs() {
-            for event in [UIApplication.didBecomeActiveNotification, Notification.Name("DrimeNetworkRestored")] {
-                NotificationCenter.default.addObserver(self, selector: #selector(retryVisible(_:)), name: event, object: nil)
-            }
-            NotificationCenter.default.addObserver(self, selector: #selector(thumbChanged(_:)), name: .thumbChanged, object: nil)
+            let nc = NotificationCenter.default
+            nc.addObserver(self, selector: #selector(retryVisible(_:)), name: .retryPictures, object: nil)
+            nc.addObserver(self, selector: #selector(leftScreen(_:)), name: UIApplication.didEnterBackgroundNotification, object: nil)
+            nc.addObserver(self, selector: #selector(thumbChanged(_:)), name: .thumbChanged, object: nil)
         }
+        @objc private func leftScreen(_ note: Notification) { ThumbPrefetcher.shared.stop() }
+        /// Neue Vorschau für ein Objekt → nur dessen sichtbare Kachel lädt neu.
         @objc private func thumbChanged(_ n: Notification) {
             guard let id = n.object as? String else { return }
-            for case let cell as AssetCell in view?.visibleCells ?? [] where cell.id == id { cell.loadImage() }
+            for case let cell as AssetCell in view?.visibleCells ?? [] where cell.id == id { cell.loadImage(keep: true) }
         }
 
         func configure(_ cell: AssetCell, _ item: GridItemRef) {
@@ -601,7 +738,8 @@ struct PhotoGrid: UIViewRepresentable {
             let p = parent!
             cell.show(a, size: columns == 1 ? .preview : .thumbnail, fit: p.fit && columns > 1,
                       selected: p.selection.map { $0.contains(a.id) }, highlighted: p.highlight == a.id,
-                      sharedFromOther: !p.me.isEmpty && a.ownerId != nil && a.ownerId != p.me, hidden: p.hiddenID == a.id)
+                      sharedFromOther: !p.me.isEmpty && a.ownerId != nil && a.ownerId != p.me, hidden: p.hiddenID == a.id,
+                      later: rushing)
         }
 
         /// Sichtbare Kacheln an den Zustand angleichen (ohne reloadData – das würde die Bilder neu setzen).
@@ -626,7 +764,26 @@ struct PhotoGrid: UIViewRepresentable {
         }
 
         func collectionView(_ cv: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt ip: IndexPath) {
-            if ip.item < parent.items.count { parent.onShow(parent.items[ip.item]) }
+            guard ip.item < parent.items.count else { return }
+            let item = parent.items[ip.item]
+            parent.onShow(item)
+            // UIKit makes cells ahead of time and shows them without asking again: by now the item may be another one,
+            // or its picture may have failed to load.
+            guard case .asset(let a, _) = item else { return }
+            if let c = cell as? DenseCell {
+                if c.id != a.id { c.show(item, load: columns < GridZoom.steps.last!) } else { c.ensure() }
+                return
+            }
+            guard columns < GridZoom.dense else { return }
+            if let c = cell as? AssetCell {
+                if c.id != a.id { configure(c, item) } else if !rushing { c.ensure() }
+            } else {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, let v = self.view, ip.item < v.numberOfItems(inSection: 0),
+                          let now = v.cellForItem(at: ip), !(now is AssetCell), self.columns < GridZoom.dense else { return }
+                    UIView.performWithoutAnimation { v.reloadItems(at: [ip]) }
+                }
+            }
         }
 
         /// Tippen: in den dichten Stufen dorthin zoomen (wie Apple), sonst öffnen bzw. auswählen.
@@ -641,7 +798,7 @@ struct PhotoGrid: UIViewRepresentable {
                 return
             }
             guard case .asset(let a, _) = parent.items[ip.item] else { return }
-            if parent.selection != nil { parent.onToggle(a.id) }
+            if parent.selection != nil { Haptics.selection(); parent.onToggle(a.id) }
             else { parent.onOpen(ip.item, attr.frame.offsetBy(dx: 0, dy: -cv.contentOffset.y)) }
         }
 
@@ -664,17 +821,12 @@ struct PhotoGrid: UIViewRepresentable {
             animator.addCompletion { [weak self] in self?.parent.onOpen(i, attr.frame.offsetBy(dx: 0, dy: -cv.contentOffset.y)) }
         }
 
+        /// Months about to scroll in (the pictures are up to `loadAround`).
         func collectionView(_ cv: UICollectionView, prefetchItemsAt ips: [IndexPath]) {
             guard columns < GridZoom.steps.last! else { return }
-            let items = parent.items
-            var ids: [String] = []
-            for ip in ips where ip.item < items.count {
-                switch items[ip.item] {
-                case .asset(let a, _): ids.append(a.id)
-                case .placeholder: parent.onShow(items[ip.item])
-                }
+            for ip in ips where ip.item < parent.items.count {
+                if case .placeholder = parent.items[ip.item] { parent.onShow(parent.items[ip.item]) }
             }
-            Task { @MainActor in ThumbPrefetcher.shared.prefetch(ids) }
         }
 
         func scrollViewWillBeginDragging(_ sv: UIScrollView) {
@@ -682,6 +834,7 @@ struct PhotoGrid: UIViewRepresentable {
             view?.visibleCells.forEach { ($0 as? AssetCell)?.stopPlayback() }
             PerfLog.motionBegan("Scrollen \(columns) Spalten")
             OfflineSync.shared.userBusy(true)
+            MicroThumbs.shared.hold(true)
         }
         func scrollViewDidEndDragging(_ sv: UIScrollView, willDecelerate d: Bool) {
             checkRange() // A slow release can have no further layout callbacks.
@@ -689,7 +842,11 @@ struct PhotoGrid: UIViewRepresentable {
         }
         func scrollViewDidEndDecelerating(_ sv: UIScrollView) { motionEnded() }
         func scrollViewDidEndScrollingAnimation(_ sv: UIScrollView) { motionEnded() }
-        private func motionEnded() { PerfLog.motionEnded(); OfflineSync.shared.userBusy(false); updateAutoplay() }
+        private func motionEnded() {
+            PerfLog.motionEnded(); OfflineSync.shared.userBusy(false); MicroThumbs.shared.hold(false)
+            slowedDown()
+            updateAutoplay()
+        }
 
         /// Apple spielt in großen Stufen das Video/Live Photo ab, das gerade am meisten im Bild ist.
         func updateAutoplay() {
@@ -721,16 +878,7 @@ struct PhotoGrid: UIViewRepresentable {
                 return x.id
             }
             // was nicht am Ziel liegt, wartet: laufende Vorab-Downloads für den überflogenen Bereich abbrechen
-            ThumbPrefetcher.shared.focus(on: ids, size: columns == 1 ? .preview : .thumbnail)
-        }
-
-        func collectionView(_ cv: UICollectionView, cancelPrefetchingForItemsAt ips: [IndexPath]) {
-            let items = parent.items
-            let ids = ips.compactMap { ip -> String? in
-                guard ip.item < items.count, case .asset(let a, _) = items[ip.item] else { return nil }
-                return a.id
-            }
-            Task { @MainActor in ThumbPrefetcher.shared.cancel(ids) }
+            ThumbPrefetcher.shared.window(ids, size: columns == 1 ? .preview : .thumbnail)
         }
 
         // MARK: Ziehen & Ablegen (in andere Apps, z. B. Nachrichten, Notizen, Mail)
@@ -783,7 +931,6 @@ struct PhotoGrid: UIViewRepresentable {
         private var swipeBase: Set<String> = []
         private var autoScroll: CADisplayLink?
         private var swipePoint = CGPoint.zero
-        private let haptic = UISelectionFeedbackGenerator()
 
         @objc func swipeSelect(_ g: UIPanGestureRecognizer) {
             guard let v = view else { return }
@@ -797,7 +944,6 @@ struct PhotoGrid: UIViewRepresentable {
                 swipeBase = parent.selection ?? []
                 swipeSelecting = !swipeBase.contains(a.id)      // erste Kachel bestimmt: auswählen oder abwählen
                 swipeStart = i; swipeLast = nil
-                haptic.prepare()
                 extendSwipe()
                 let l = CADisplayLink(target: self, selector: #selector(autoScrollTick))
                 l.add(to: .main, forMode: .common); autoScroll = l
@@ -821,7 +967,7 @@ struct PhotoGrid: UIViewRepresentable {
             for k in min(s, i)...max(s, i) where k < items.count {
                 if case .asset(let a, _) = items[k] { if swipeSelecting { sel.insert(a.id) } else { sel.remove(a.id) } }
             }
-            haptic.selectionChanged()
+            Haptics.selection()
             parent.onSelect(sel)
         }
 
@@ -829,7 +975,7 @@ struct PhotoGrid: UIViewRepresentable {
         @objc private func autoScrollTick() {
             guard let v = view else { return }
             let y = swipePoint.y - v.contentOffset.y, edge: CGFloat = 90
-            let top = v.contentInset.top + 120, bottom = v.bounds.height - v.contentInset.bottom
+            let top = v.contentInset.top - v.headerHeight + 120, bottom = v.bounds.height - v.contentInset.bottom
             var dy: CGFloat = 0
             if y < top + edge { dy = -(top + edge - y) / edge * 14 }
             else if y > bottom - edge { dy = (y - (bottom - edge)) / edge * 14 }
@@ -842,34 +988,68 @@ struct PhotoGrid: UIViewRepresentable {
         }
 
         func scrollViewDidScroll(_ sv: UIScrollView) {
+            measureSpeed(sv)
             checkTop()
             scrubber?.update(scrolling: true)
-            warmAround()
+            loadAround()
         }
 
-        /// Like Photos: the tiles two screens above and below are loaded and decoded before they scroll in, so fast
-        /// flicks up and down show pictures at once (UIKit's own prefetch only looks a little ahead, one way).
-        /// The memory cache keeps them, so scrolling back is instant too.
-        private var lastWarm: CGFloat = -.greatestFiniteMagnitude
-        private func warmAround() {
-            guard let v = view, columns < GridZoom.steps.last! else { return }
-            let h = max(v.bounds.height, 1)
-            guard abs(v.contentOffset.y - lastWarm) > h / 3 else { return }
-            lastWarm = v.contentOffset.y
-            let rect = CGRect(x: 0, y: v.contentOffset.y - 2 * h, width: v.bounds.width, height: 5 * h)
-            let items = parent.items
-            // nearest first: the screen in view, then outwards
-            let mid = v.contentOffset.y + h / 2
-            let ids = (v.collectionViewLayout.layoutAttributesForElements(in: rect) ?? [])
-                .filter { $0.representedElementCategory == .cell && $0.indexPath.item < items.count }
-                .sorted { abs($0.frame.midY - mid) < abs($1.frame.midY - mid) }
-                .compactMap { a -> String? in
-                    if case .asset(let x, _) = items[a.indexPath.item] { return x.id }
-                    return nil
+        // MARK: Pictures while scrolling
+
+        /// So fast that a tile is gone before a sharp picture could arrive (≈ 6 screens a second): tiles show their small
+        /// picture only, like Photos, and nothing queues up in front of the ones where the grid comes to rest.
+        private(set) var rushing = false
+        private var lastY: CGFloat = 0
+        private var lastTime: CFTimeInterval = 0
+
+        private func measureSpeed(_ sv: UIScrollView) {
+            let now = CACurrentMediaTime(), dt = now - lastTime
+            guard dt > 0.003 else { return }
+            let speed = abs(sv.contentOffset.y - lastY) / CGFloat(dt)
+            lastY = sv.contentOffset.y; lastTime = now
+            let fast = dt < 0.2 && speed > (rushing ? 3500 : 5000)
+            if fast {
+                rushing = true
+                // the last event of a fast movement may come at any speed (scroll indicator, jump)
+                NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(slowedDown), object: nil)
+                perform(#selector(slowedDown), with: nil, afterDelay: 0.12, inModes: [.common])
+            } else if rushing { slowedDown() }
+        }
+
+        @objc private func slowedDown() {
+            NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(slowedDown), object: nil)
+            guard rushing else { return }
+            rushing = false
+            ensureVisible()
+            loadedAt = -.greatestFiniteMagnitude
+            loadAround()
+        }
+
+        /// Loads the screens around the visible one ahead of time: three in the direction of travel, one behind
+        /// (memory keeps more). Not while rushing – where that ends is known at release (`willEndDragging`).
+        private var loadedAt: CGFloat = -.greatestFiniteMagnitude
+        /// Direction of travel; the Library opens at its end, so the first way to go is up
+        private var down = false
+        private func loadAround() {
+            guard !rushing, let v = view, let layout, columns < GridZoom.dense else { return }
+            let h = max(v.bounds.height, 1), y = v.contentOffset.y
+            guard abs(y - loadedAt) > h / 3 else { return }
+            if loadedAt > -.greatestFiniteMagnitude { self.down = y >= loadedAt }
+            loadedAt = y
+            let down = self.down
+            func ids(_ from: CGFloat, _ to: CGFloat) -> [String] {
+                let rect = CGRect(x: 0, y: y + from * h, width: v.bounds.width, height: (to - from) * h)
+                guard let r = layout.items(in: rect) else { return [] }
+                return r.compactMap { i in
+                    guard i < parent.items.count, case .asset(let a, _) = parent.items[i] else { return nil }
+                    return a.id
                 }
-            guard !ids.isEmpty else { return }
-            MediaSource.shared.startCaching(ids)          // PhotoKit's own cache for photos on the iPhone
-            ThumbPrefetcher.shared.prefetch(ids)          // decoded into the memory cache (also Drime-only items)
+            }
+            // nearest first; full-width photos are big, so fewer of them
+            let far: CGFloat = columns == 1 ? 2 : 4
+            let ahead = down ? ids(1, far) : ids(1 - far, 0).reversed()
+            let behind = down ? ids(-1, 0).reversed() : ids(1, 2)
+            ThumbPrefetcher.shared.window(ahead + behind, size: columns == 1 ? .preview : .thumbnail)
         }
 
         private var lastRange: (Int, Int, LibraryScrollState)?
@@ -886,12 +1066,9 @@ struct PhotoGrid: UIViewRepresentable {
                                dragging: v.isDragging)
             if scrollState.atEnd { dragStart = nil }
             let top = v.contentOffset.y + parent.topInset, bottom = v.contentOffset.y + v.bounds.height - (parent.bottomInset ?? 100)
-            var lo = Int.max, hi = Int.min
-            for c in v.visibleCells {
-                guard c.frame.maxY > top, c.frame.minY < bottom, let i = v.indexPath(for: c)?.item else { continue }
-                lo = min(lo, i); hi = max(hi, i)
-            }
-            guard lo <= hi else { return }
+            guard bottom - top > 2, let layout,
+                  let visible = layout.items(in: CGRect(x: 0, y: top + 1, width: 1, height: bottom - top - 2)) else { return }
+            let lo = visible.lowerBound, hi = visible.upperBound
             let r = (lo, hi, scrollState)
             if let lastRange, lastRange == r { return }
             lastRange = r
@@ -906,8 +1083,8 @@ struct PhotoGrid: UIViewRepresentable {
         func topIndex() -> Int? {
             guard let v = view else { return nil }
             // Reihe direkt unter der Überschrift (≈ 120 pt ab Oberkante, unabhängig vom oberen Abstand)
-            let y = v.contentOffset.y + 120
-            return v.indexPathForItem(at: CGPoint(x: 4, y: y))?.item
+            let y = max(0, v.contentOffset.y + 120)
+            return layout?.items(in: CGRect(x: 0, y: y, width: 1, height: 1))?.lowerBound
                 ?? v.indexPathsForVisibleItems.map(\.item).min()
         }
 
@@ -965,6 +1142,7 @@ struct PhotoGrid: UIViewRepresentable {
                 }
                 let new = steps[next]
                 let ratio = CGFloat(columns) / CGFloat(new)          // > 1 = hineinzoomen
+                Haptics.soft()          // the grid snaps to its new step
                 parent.onColumns(new)          // zuerst: Überschrift/Kapsel richten sich nach der neuen Stufe
                 apply(columns: new, anchorIndex: a.index, anchorY: a.point.y)
                 UIView.animate(withDuration: 0.28, delay: 0, options: [.curveEaseOut]) {
@@ -993,6 +1171,7 @@ struct PhotoGrid: UIViewRepresentable {
                 v.contentOffset.y = min(maxY, max(-v.contentInset.top, f.midY - anchorY))
             }
             lastTop = -1
+            loadedAt = -.greatestFiniteMagnitude
             if let t = topIndex() { lastTop = t; parent.onTop(t) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.updateAutoplay() }
         }

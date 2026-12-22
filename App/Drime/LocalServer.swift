@@ -63,9 +63,8 @@ final class LocalServer {
         case "assets":
             guard p.count >= 2 else { throw Failure.notFound }
             if p[1] == "statistics" {
-                let all = index.months.values.flatMap { $0 }
-                let videos = all.filter { index.items[$0]?.asset.isVideo == true }.count
-                return try json(["images": all.count - videos, "videos": videos, "total": all.count])
+                let c = index.counts   // counted once per build, for every screen
+                return try json(["images": c.photos, "videos": c.videos, "total": c.photos + c.videos])
             }
             let id = p[1]
             if p.count == 2 { return try json(await detail(id)) }
@@ -128,7 +127,6 @@ final class LocalServer {
             if p.last == "unique-paths" { return try json(folders()) }
             return try json(folderItems(q["path"] ?? "").map { dto($0) })
         case "memories": return try json(memories())
-        case "auth": return try json(["pinCode": false, "isElevated": false, "password": true])
         default:
             // search/suggestions, search/cities, duplicates, shared-links, partners, activities, faces …
             return try json([])

@@ -35,6 +35,14 @@ enum AccountPhoto {
     static let key = "account.photo"
 }
 
+/// The space the library's photos and videos take in Drime (originals, Live Photo motion and edits in "Camera uploads",
+/// as of the last listing) – not the whole Drime account.
+enum PhotoStorage {
+    static func text(_ c: LibraryCounts) -> String {
+        c.drimeFiles > 0 ? ByteCountFormatter.string(fromByteCount: c.drimeBytes, countStyle: .file) : "–"
+    }
+}
+
 /// Like the account sheet in Photos (tap on the avatar): large detent only, no title, a floating glass ✕, a header
 /// with the avatar, the name and "N Photos, M Videos", then inset-grouped settings. Holds what the avatar menu
 /// offered before (Backup, Shared Library, Refresh, Sign Out, version) and the app settings (appearance, view options).
@@ -45,7 +53,7 @@ struct AccountSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
     @Environment(\.dismiss) private var dismiss
-    @State private var stats: (images: Int, videos: Int)?
+    @State private var index = PhotoIndex.shared
     @State private var showBackup = false
     @State private var showShared = false
     @State private var confirmSignOut = false
@@ -64,6 +72,11 @@ struct AccountSheet: View {
                 Section("Drime") {
                     row(String(localized: "Backup")) { showBackup = true }
                     row(String(localized: "Geteilte Mediathek")) { showShared = true }
+                    if index.counts.drimeFiles > 0 {
+                        // only this library's files, not everything stored in Drime
+                        LabeledContent(String(localized: "Photos in Drime"), value: PhotoStorage.text(index.counts))
+                            .accessibilityIdentifier("account.photosInDrime")
+                    }
                 }
                 AppearanceSection()
                 ViewOptionsSection()
@@ -71,7 +84,7 @@ struct AccountSheet: View {
                     Button {
                         guard !refreshing else { return }
                         refreshing = true
-                        Task { await refresh(); stats = await ImmichClient.shared.statistics() ?? stats; refreshing = false }
+                        Task { await refresh(); refreshing = false }
                     } label: {
                         HStack {
                             Text(String(localized: "Aktualisieren")).foregroundStyle(.primary)
@@ -101,7 +114,6 @@ struct AccountSheet: View {
         .presentationDetents([.large])
         .sheet(isPresented: $showBackup) { BackupView() }
         .sheet(isPresented: $showShared) { SharedLibraryView() }
-        .task { stats = await ImmichClient.shared.statistics() }
     }
 
     /// Avatar ≈ 90 pt, name 28 pt bold, counts 15 pt semibold, centred.
@@ -129,8 +141,8 @@ struct AccountSheet: View {
             Text(displayName).font(.system(size: 28, weight: .bold)).lineLimit(1).minimumScaleFactor(0.6)
                 .padding(.top, 14)
             Group {
-                if let stats {
-                    Text(String(localized: "\(stats.images.formatted()) Photos, \(stats.videos.formatted()) Videos"))
+                if index.ready {
+                    Text(String(localized: "\(index.counts.photos.formatted()) Photos, \(index.counts.videos.formatted()) Videos"))
                 } else {
                     Text(String(localized: "\(timeline.totalCount.formatted()) Objekte auf deinem Server"))
                 }

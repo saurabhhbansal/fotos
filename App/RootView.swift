@@ -57,7 +57,11 @@ struct RootView: View {
                     case .library:
                         if app.tab == .library && !app.showSearch { app.goToNewest() }
                         selectBrowserTab(.library)
-                    case .collections: selectBrowserTab(.collections)
+                    case .collections:
+                        if app.tab == .collections && !app.showSearch {
+                            NotificationCenter.default.post(name: .collectionsReselected, object: nil)
+                        }
+                        selectBrowserTab(.collections)
                     }
                 })
     }
@@ -126,9 +130,8 @@ struct RootView: View {
         .sheet(isPresented: Binding(get: { backupConsent }, set: { if !$0 { backupConsent = false } })) { BackupConsentView() }
         .task {
             PhotoIndex.shared.start()
-            if timeline.buckets.isEmpty { await timeline.showCached() }
+            await timeline.showCached()
             Task { await ImmichClient.shared.prepareVideo() }
-            Task { await LockedFolder.lock() }   // falls die App mit offenem gesperrten Ordner beendet wurde
             var reloaded = false
             if let me = try? await ImmichClient.shared.me() {
                 app.userID = me.id; app.userName = me.name; reloaded = await timeline.setUser(me.id)
@@ -153,8 +156,13 @@ struct RootView: View {
             WidgetFeeder.syncAccess()
             OfflineSync.shared.timeline = timeline
             // Widgets füllen, wenn die Zeitleiste steht (leise im Hintergrund)
-            Task { try? await Task.sleep(for: .seconds(12)); await WidgetFeeder.update(timeline: timeline) }
+            Task {
+                try? await Task.sleep(for: .seconds(12))
+                await timeline.saveLaunchSnapshot(columns: app.columns)   // also when iOS ends the app without notice
+                await WidgetFeeder.update(timeline: timeline)
+            }
             OfflineSync.shared.kick()
+            fillSmallPictures()
             VisionIndexer.shared.kick()
             #if DEBUG
             if ProcessInfo.processInfo.environment["FOTOS_BACKUP_NOW"] != nil { BackupEngine.shared.start() }
@@ -164,8 +172,13 @@ struct RootView: View {
         // Photos or Drime changed (new photo, edit, backup, freed items) → the timeline picks up what differs
         .onChange(of: index.version) {
             VisionIndexer.shared.kick()   // also without a Drime account
+            fillSmallPictures()
             guard !app.userID.isEmpty else { return }
-            Task { await timeline.reload(); LocalPending.shared.refresh() }
+            Task {
+                await timeline.reload(); LocalPending.shared.refresh()
+                // what was deleted or hidden must not be in the first frame of the next start
+                await timeline.saveLaunchSnapshot(columns: app.columns)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in
             let engine = BackupEngine.shared
@@ -177,7 +190,7 @@ struct RootView: View {
         .onChange(of: perfScreen, initial: true) { _, s in PerfLog.setScreen(s) }
         .onChange(of: phase) { _, p in
             // erst nachladen, wenn das Konto feststeht (beim Start erledigt das .task)
-            if p == .active { PhotoIndex.shared.start(); VisionIndexer.shared.kick() }
+            if p == .active { PhotoIndex.shared.start(); VisionIndexer.shared.kick(); fillSmallPictures() }
             if p == .active, !app.userID.isEmpty {
                 LibraryWatcher.shared.start(); LocalPending.shared.refresh()
                 BackupEngine.shared.runIfDue(); Task { await timeline.reload(); OfflineSync.shared.kick() }
@@ -188,10 +201,10 @@ struct RootView: View {
             VisionIndexer.shared.schedule()
             CLIPEncoder.shared?.unloadText()
             OfflineSync.shared.stop()
+            Task { await timeline.saveLaunchSnapshot(columns: app.columns) }
             Task { await MemoryNotifications.schedule(timeline: timeline); await WidgetFeeder.update(timeline: timeline) }
             app.privateUnlocked = false
-            Task { await LockedFolder.lock() }   // Immich-Sitzung wieder sperren (GitHub #68)
-            if app.viewer?.assets.contains(where: { $0.isHidden || $0.isLocked || $0.trashedAt != nil }) == true { app.viewer = nil }
+            if app.viewer?.assets.contains(where: { $0.isHidden || $0.trashedAt != nil }) == true { app.viewer = nil }
         }
         .fullScreenCover(item: $app.viewer) { req in
             // ohne Apples Zoom-Übergang: der verkleinerte das Raster dahinter (weiße Ränder, GitHub #63);
@@ -206,7 +219,21 @@ struct RootView: View {
         // Tippen aufs Widget: homeroll://memory/<id> bzw. homeroll://asset/<id>
         .onOpenURL { open($0) }
         .onReceive(NotificationCenter.default.publisher(for: .openFotosURL)) { n in if let u = n.object as? URL { open(u) } }
-        .fullScreenCover(item: $app.memory) { MemoryPlayer(memory: $0).preferredColorScheme(.dark) }
+        .fullScreenCover(item: $app.memory) { m in
+            // grows out of the card that was tapped
+            MemoryPlayer(memory: m).preferredColorScheme(.dark).grown(from: MemoryZoom.source(m), in: zoom)
+        }
+    }
+
+    /// The tiny pictures the grid shows in the first frame of a tile: draw those still missing, newest first.
+    private func fillSmallPictures() {
+        guard index.ready else { return }
+        let months = index.months, items = index.items, shared = index.sharedItems
+        MicroThumbs.shared.fill {
+            var ids: [String] = []
+            for m in months.keys.sorted(by: >) { ids += (months[m] ?? []).reversed() }
+            return (ids, Set(items.keys).union(shared.keys))
+        }
     }
 
     private func open(_ url: URL) {
@@ -274,6 +301,10 @@ struct BusyBadge: View {
 extension Notification.Name {
     static let notFeaturedChanged = Notification.Name("notFeaturedChanged")
     static let scrollToNewest = Notification.Name("scrollToNewest")
+    /// The selected scale (object: LibraryScale) was tapped again
+    static let scaleReselected = Notification.Name("scaleReselected")
+    /// The Collections tab was tapped while it was selected
+    static let collectionsReselected = Notification.Name("collectionsReselected")
     static let openFotosURL = Notification.Name("openFotosURL")
     static let personThumbChanged = Notification.Name("personThumbChanged")
 }
@@ -331,9 +362,10 @@ private struct LibraryScaleBar: View {
 
                 ZStack {
                     if compact {
-                        ScaleSegments(scale: $app.scale)
-                            .padding(.horizontal, 4)
-                            .transition(.opacity)
+                        // only the place: the control lies above the bar's glass (glass cannot show other glass
+                        // of the same container through, and its lens must be able to leave the bar)
+                        Color.clear
+                            .anchorPreference(key: ScaleFrame.self, value: .bounds) { $0 }
                     } else {
                         Button { slide(to: .collections) } label: {
                             tabLabel("square.stack.fill", title: String(localized: "Sammlungen"))
@@ -379,6 +411,17 @@ private struct LibraryScaleBar: View {
             .padding(.horizontal, compact ? 28 : 21)
             .frame(height: 62)
         }
+        .overlayPreferenceValue(ScaleFrame.self) { anchor in
+            GeometryReader { g in
+                if compact, let anchor {
+                    let r = g[anchor]
+                    ScaleSegments(scale: $app.scale)
+                        .frame(width: r.width, height: r.height)
+                        .offset(x: r.minX, y: r.minY)
+                        .transition(.opacity)
+                }
+            }
+        }
         .onChange(of: selection) { _, tab in
             if tab == .library { highlighted = .library }   // back in the Library: the pill rests on it again
         }
@@ -393,6 +436,7 @@ private struct LibraryScaleBar: View {
 
     /// The pill travels first, then the tab changes underneath – the same bar, not a swap to another one.
     private func slide(to tab: RootTab) {
+        Haptics.selection()
         guard !reduceMotion else { selection = tab; return }
         withAnimation(.snappy(duration: 0.2)) { highlighted = tab }
         Task { @MainActor in
@@ -409,48 +453,131 @@ private struct LibraryScaleBar: View {
     }
 }
 
-/// Years · Months · All on the bar's own glass: one surface, one selection pill (the system segmented control drew a
-/// second grey track inside the glass, so the pill and the bar never matched). Tap a segment or slide across them.
+/// Where the bar leaves room for Years · Months · All
+private struct ScaleFrame: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
+}
+
+/// Years · Months · All, behaving like the system tab bar's pill: at rest a flat pill in the bar; touched, it lifts off
+/// as a glass lens larger than the bar, follows the finger and enlarges the word below it; let go, it settles there.
+/// (The system's segmented control has this lens too, but always draws its own grey track, which cannot be removed
+/// without losing the lens – inside the glass bar that looked like a bar in a bar.)
 private struct ScaleSegments: View {
     @Binding var scale: LibraryScale
-    @Namespace private var pill
+    @Environment(AppModel.self) private var app
+    @GestureState private var finger: CGFloat?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let cases = LibraryScale.allCases
 
     var body: some View {
         GeometryReader { g in
-            let w = g.size.width / CGFloat(max(cases.count, 1))
-            HStack(spacing: 0) {
-                ForEach(cases) { s in
-                    Text(L(s.rawValue))
-                        .font(.system(size: 17, weight: s == scale ? .semibold : .regular))
-                        .foregroundStyle(.primary)
-                        .frame(width: w, height: g.size.height)
-                        .background {
-                            if s == scale {
-                                Capsule().fill(.white.opacity(0.18)).padding(4)
-                                    .matchedGeometryEffect(id: "pill", in: pill)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(L(s.rawValue))
-                        .accessibilityAddTraits(s == scale ? [.isButton, .isSelected] : .isButton)
-                        .accessibilityAction { choose(s) }
+            let size = g.size
+            let held = finger != nil
+            let x = center(size.width)
+            ZStack {
+                Capsule().fill(Color.primary.opacity(0.14))
+                    .frame(width: segment(size.width) - 6, height: size.height - 6)
+                    .position(x: x, y: size.height / 2)
+                    .opacity(held ? 0 : 1)
+                labels(size, buttons: true)
+                    .mask { outside(size, x: x, held: held) }
+                if held {
+                    lens(size, x: x)
+                        .transition(.scale(scale: 0.85, anchor: UnitPoint(x: x / max(size.width, 1), y: 0.5)).combined(with: .opacity))
                 }
             }
-            .gesture(DragGesture(minimumDistance: 0).onChanged { v in
-                let i = min(max(Int(v.location.x / w), 0), cases.count - 1)
-                choose(cases[i])
-            })
+            .animation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.3), value: held)
+            .animation(reduceMotion ? nil : .spring(duration: held ? 0.18 : 0.35, bounce: 0.2), value: x)
+            .contentShape(Rectangle())
+            .gesture(drag(size.width))
         }
+        .onChange(of: under) { if finger != nil { Haptics.selection() } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("library.scale")
     }
 
+    // MARK: Geometry
+
+    private func segment(_ width: CGFloat) -> CGFloat { width / CGFloat(cases.count) }
+    /// The scale below the finger, else the selected one. (`finger`: 0 … 1 across the control)
+    private var under: LibraryScale { finger.map { at($0) } ?? scale }
+    private func at(_ f: CGFloat) -> LibraryScale {
+        cases[min(max(Int(f * CGFloat(cases.count)), 0), cases.count - 1)]
+    }
+    /// Middle of the pill: under the finger, but never past the ends
+    private func center(_ width: CGFloat) -> CGFloat {
+        let w = segment(width)
+        if let finger { return min(max(finger * width, w / 2), width - w / 2) }
+        return (CGFloat(cases.firstIndex(of: scale) ?? 0) + 0.5) * w
+    }
+    private func lensSize(_ size: CGSize) -> CGSize {
+        reduceMotion ? CGSize(width: segment(size.width) - 6, height: size.height - 6)
+            : CGSize(width: segment(size.width) + 16, height: size.height + 14)
+    }
+
+    // MARK: Parts
+
+    private func labels(_ size: CGSize, buttons: Bool) -> some View {
+        HStack(spacing: 0) {
+            ForEach(cases) { s in
+                Text(L(s.rawValue))
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .frame(width: segment(size.width), height: size.height)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(L(s.rawValue))
+                    .accessibilityAddTraits(s == scale ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityAction { choose(s) }
+                    .accessibilityHidden(!buttons)
+            }
+        }
+    }
+
+    /// Everything but the lens (it shows its own, larger words).
+    private func outside(_ size: CGSize, x: CGFloat, held: Bool) -> some View {
+        let l = lensSize(size)
+        return Rectangle()
+            .overlay {
+                Capsule().frame(width: l.width, height: l.height)
+                    .position(x: x, y: size.height / 2)
+                    .opacity(held ? 1 : 0)
+                    .blendMode(.destinationOut)
+            }
+            .compositingGroup()
+    }
+
+    private func lens(_ size: CGSize, x: CGFloat) -> some View {
+        let l = lensSize(size)
+        return ZStack {
+            Color.clear
+                .frame(width: l.width, height: l.height)
+                .glassEffect(.clear.interactive(), in: .capsule)
+                .overlay { Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 0.5) }
+                .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+                .position(x: x, y: size.height / 2)
+            labels(size, buttons: false)
+                .scaleEffect(reduceMotion ? 1 : 1.16, anchor: UnitPoint(x: x / max(size.width, 1), y: 0.5))
+                .mask { Capsule().frame(width: l.width, height: l.height).position(x: x, y: size.height / 2) }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    // MARK: Touch
+
+    private func drag(_ width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .updating($finger) { v, f, _ in f = v.location.x / max(width, 1) }
+            .onEnded { v in
+                let s = at(v.location.x / max(width, 1))
+                // back where it started after a detour is no tap on the selected one
+                if s != scale || abs(v.translation.width) < 12 { choose(s) }
+            }
+    }
+
     private func choose(_ s: LibraryScale) {
-        guard s != scale else { return }
-        UISelectionFeedbackGenerator().selectionChanged()
-        withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { scale = s }
+        if s == scale { app.reselect(s) } else { scale = s }
     }
 }

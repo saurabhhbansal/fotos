@@ -19,7 +19,11 @@ enum PinItem: Hashable {
     case album(String)
 
     static let defaults = "favorites,recentlySaved,map,videos,screenshots,trash"
-    static let sectionSuggestions: [Sec] = [.people, .albums, .trips, .memories, .featured, .mediaTypes, .others]
+    static let sectionSuggestions: [Sec] = [.people, .albums, .sharedAlbums, .trips, .memories, .featured, .mediaTypes, .others]
+    /// what may be pinned as a whole; Drime's folders only where there are any
+    @MainActor static var suggestions: [PinItem] {
+        (sectionSuggestions + (FolderStore.shared.paths.isEmpty ? [] : [.folders])).map(PinItem.section)
+    }
 
     var key: String {
         switch self { case .category(let c): c.rawValue; case .section(let s): "s." + s.rawValue; case .album(let id): "a." + id }
@@ -39,7 +43,7 @@ enum PinItem: Hashable {
         case .album: "rectangle.stack"
         case .section(let s):
             switch s {
-            case .people: "person.2"; case .albums: "rectangle.stack"; case .sharedAlbums: "person.2.crop.square.stack"; case .trips: "airplane"; case .memories: "clock.arrow.circlepath"
+            case .people: "person.2"; case .albums: "rectangle.stack"; case .sharedAlbums: "person.2.crop.square.stack"; case .folders: "folder"; case .trips: "airplane"; case .memories: "clock.arrow.circlepath"
             case .featured: "sparkles"; case .mediaTypes: "photo.on.rectangle"; case .others: "ellipsis.circle"; default: "square"
             }
         }
@@ -63,14 +67,14 @@ extension EnvironmentValues {
 struct PinCard: View {
     let item: PinItem
     let model: CollectionsModel
+    var place = "pinned"
     @Environment(TimelineStore.self) private var timeline
     @Environment(\.cardSide) private var side
     @State private var cover: String?
 
     var body: some View {
-        NavigationLink(value: route) { card }
+        CollectionTile(route: route, place: place) { card.tilePicture() }
             .accessibilityIdentifier("pin.\(item.key)")
-            .buttonStyle(.plain)
             .task(id: item) { cover = await coverID() }
             .onChange(of: PhotoIndex.shared.version) {
                 if let id = cover, PhotoIndex.shared.item(id)?.asset.isHidden != false { cover = nil }
@@ -86,6 +90,7 @@ struct PinCard: View {
             case .people: return .allPeople
             case .albums: return .allAlbums
             case .sharedAlbums: return .allSharedAlbums
+            case .folders: return .folder(FolderStore.shared.root)
             case .trips: return .allTrips
             case .featured: return .assets(title: String(localized: "Empfohlene Fotos"), ids: model.featured.map(\.id))
             case .mediaTypes: return .allMediaTypes
@@ -101,6 +106,8 @@ struct PinCard: View {
             MosaicCard(ids: Array(timeline.allLoaded.suffix(4).reversed().map(\.id)), title: item.title)
         case .category(.map):
             MapCard(markers: model.markers)
+        case .section(.folders):
+            FolderCard(path: FolderStore.shared.root)
         case .category(let c) where c.locked:
             RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.appFill2)
                 .frame(width: side, height: side)
@@ -125,6 +132,7 @@ struct PinCard: View {
         switch item {
         case .album(let id): return model.albums.first { $0.id == id }?.albumThumbnailAssetId
         case .section(.albums): return model.albums.first?.albumThumbnailAssetId
+        case .section(.sharedAlbums): return AlbumSort.modified.apply(model.sharedAlbums).first?.albumThumbnailAssetId
         default: return cover
         }
     }
@@ -138,7 +146,7 @@ struct PinCard: View {
         case .category(let c):
             if c.locked || c == .map || c == .recentlySaved || c == .duplicates { return nil }
             return await CategoryLoader.load(c, timeline: timeline).last?.id
-        case .album, .section(.albums), .section(.people): return nil
+        case .album, .section(.albums), .section(.sharedAlbums), .section(.people), .section(.folders): return nil
         case .section(.featured): return model.featured.first?.id
         case .section(.memories): return MemoryCenter.shared.items.first?.key.id
         case .section: return all.last(where: \.isImage)?.id
@@ -154,19 +162,19 @@ struct PinnedEditor: View {
     var body: some View {
         let pinned = PinItem.parse(raw)
         let albums = AlbumNames.byID.sorted { $0.value.localizedStandardCompare($1.value) == .orderedAscending }.map { PinItem.album($0.key) }
-        let suggestions = PinItem.sectionSuggestions.map(PinItem.section) + albums + Category.allCases.map(PinItem.category)
+        let suggestions = PinItem.suggestions + albums + Category.allCases.map(PinItem.category)
         NavigationStack {
             List {
                 Section {
                     ForEach(pinned, id: \.self) { p in
                         Text(p.title).font(.system(size: 19, weight: .semibold))
                     }
-                    .onDelete { idx in var l = pinned; l.remove(atOffsets: idx); raw = PinItem.join(l) }
-                    .onMove { from, to in var l = pinned; l.move(fromOffsets: from, toOffset: to); raw = PinItem.join(l) }
+                    .onDelete { idx in Haptics.light(); var l = pinned; l.remove(atOffsets: idx); raw = PinItem.join(l) }
+                    .onMove { from, to in Haptics.light(); var l = pinned; l.move(fromOffsets: from, toOffset: to); raw = PinItem.join(l) }
                 }
                 Section(String(localized: "Vorschläge")) {
                     ForEach(suggestions.filter { !pinned.contains($0) }, id: \.self) { p in
-                        Button { raw = PinItem.join(pinned + [p]) } label: {
+                        Button { Haptics.light(); raw = PinItem.join(pinned + [p]) } label: {
                             HStack(spacing: 14) {
                                 Image(systemName: "plus.circle.fill").symbolRenderingMode(.palette)
                                     .foregroundStyle(.white, .green).font(.system(size: 22))
@@ -198,7 +206,7 @@ struct PinnedScreen: View {
         let n = max(2, Int((width - 40) / 200))
         ScrollView {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: n), spacing: 16) {
-                ForEach(items, id: \.self) { p in PinCard(item: p, model: model) }
+                ForEach(items, id: \.self) { p in PinCard(item: p, model: model, place: "allPinned") }
             }
             .padding(20)
         }

@@ -9,33 +9,39 @@ import AVFoundation
 @MainActor @Observable
 final class FreeUp {
     static let shared = FreeUp()
-    struct Plan { let assets: [PHAsset]; let bytes: Int64 }
+    struct Plan: @unchecked Sendable { let assets: [PHAsset]; let bytes: Int64 }
     enum Phase: Equatable { case idle, checking, done(Int, Int64), failed(String) }
     var phase: Phase = .idle
     var progress = ""
 
     /// Candidates: older than `days` days (0 = all), favorites optionally kept, current version backed up.
-    func plan(olderThan days: Int, keepFavorites: Bool) async -> Plan? {
-        phase = .checking
-        let records = Ledger.shared.records.values.filter { !$0.freed }
-        guard !records.isEmpty else { phase = .done(0, 0); return Plan(assets: [], bytes: 0) }
+    /// `quiet`: the background check, not shown as activity. The library is read off the main thread.
+    func plan(olderThan days: Int, keepFavorites: Bool, quiet: Bool = false) async -> Plan? {
+        if !quiet { phase = .checking }
+        let ledger = Ledger.shared
+        let records = ledger.records.filter { !$0.value.freed }
+        guard !records.isEmpty else { if !quiet { phase = .done(0, 0) }; return Plan(assets: [], bytes: 0) }
+        let hidden = Set(ledger.extras.filter { $0.value.hidden == true }.keys)
+        // compressed copies are what Free Up leaves behind: never removed for another one
+        let copies = ledger.markedCopies.union(ledger.standIns.keys)
         let limit = Calendar.current.date(byAdding: .day, value: -days, to: Date()) ?? Date()
-        let fetched = PHAsset.fetchAssets(withLocalIdentifiers: records.map(\.localID), options: PhotoIndex.fetchOptions(hidden: true))
-        var ok: [PHAsset] = []
-        fetched.enumerateObjects { a, _, _ in
-            if days > 0, (a.creationDate ?? Date()) > limit { return }
-            if keepFavorites, a.isFavorite { return }
-            // hidden in this app: Hide removes it without a compressed copy (a copy would show it in Photos)
-            if a.isHidden { return }
-            if let r = Ledger.shared.record(local: a.localIdentifier), Ledger.shared.extra(r.assetID).hidden == true { return }
-            // Drime holds another form of it only (edited/converted by Drime's app): the original can't be proven
-            if Ledger.shared.record(local: a.localIdentifier)?.alternateOnly == true { return }
-            if !BackupEngine.shared.currentVersionBackedUp(a) { return }
-            ok.append(a)
-        }
-        let bytes = await Task.detached(priority: .utility) { ok.reduce(Int64(0)) { $0 + Self.size(of: $1) } }.value
-        phase = .idle
-        return Plan(assets: ok, bytes: bytes)
+        let plan = await Task.detached(priority: .utility) { () -> Plan in
+            var ok: [PHAsset] = []
+            PHAsset.fetchAssets(withLocalIdentifiers: Array(records.keys), options: PhotoIndex.fetchOptions(hidden: true)).enumerateObjects { a, _, _ in
+                guard let r = records[a.localIdentifier], !copies.contains(a.localIdentifier) else { return }
+                if days > 0, (a.creationDate ?? Date()) > limit { return }
+                if keepFavorites, a.isFavorite { return }
+                // hidden in this app: Hide removes it without a compressed copy (a copy would show it in Photos)
+                if a.isHidden || hidden.contains(r.assetID) { return }
+                // Drime holds another form of it only (edited/converted by Drime's app): the original can't be proven
+                if r.alternateOnly == true { return }
+                if (a.modificationDate?.timeIntervalSince1970 ?? 0) > r.modified + 1 { return }   // current version not in Drime
+                ok.append(a)
+            }
+            return Plan(assets: ok, bytes: ok.reduce(Int64(0)) { $0 + Self.size(of: $1) })
+        }.value
+        if !quiet { phase = .idle }
+        return plan
     }
 
     func delete(_ plan: Plan) async {
@@ -44,61 +50,70 @@ final class FreeUp {
         for (i, a) in plan.assets.enumerated() {
             progress = String(localized: "Verifying in Drime … \(i + 1) of \(plan.assets.count)")
             guard !Task.isCancelled else { break }
-            if await prepare(a) { verified.append(a) }
+            if await prepare(a, storePreviews: false) { verified.append(a) }
         }
         progress = ""
         await remove(verified, estimate: plan.bytes * Int64(verified.count) / Int64(max(1, plan.assets.count)))
     }
 
-    /// Everything before the deletion: Drime proves it holds the same bytes, and the previews are stored.
+    /// Before the deletion: Drime proves it holds the same bytes and – where nothing else will show the item
+    /// afterwards (Hide) – its previews are stored. Free Up Space stores them itself, right before it removes.
     /// false: not provable now (offline, missing in Drime) → stays on the iPhone.
-    func prepare(_ a: PHAsset) async -> Bool {
-        guard var r = Ledger.shared.record(local: a.localIdentifier), !r.freed else { return false }
+    func prepare(_ a: PHAsset, storePreviews: Bool = true) async -> Bool {
+        guard var r = Ledger.shared.record(local: a.localIdentifier), !r.freed, !Ledger.shared.isStandIn(a.localIdentifier) else { return false }
         do {
             if !r.verified {
                 guard try await Self.verify(a, r) else { return false }
                 r.verified = true
                 Ledger.shared.save(r)
             }
-            // nothing is removed unless its previews are really stored – a fallback only: once the compressed copy is
-            // in Photos (see `remove`) these app copies are dropped, so nothing is kept twice
-            guard await keepPreviews(a, r) else { return false }
-            return true
+            return storePreviews ? await keepPreviews(a, r) : true
         } catch {
             return false
         }
     }
+
+    /// A batch is on its way out of Photos: its previews must not be tidied up now.
+    private(set) var removing = false
 
     /// iOS asks once for the whole batch ("Allow … to delete N photos?"); then the items are marked as freed.
     @discardableResult
     func remove(_ assets: [PHAsset], estimate: Int64 = 0) async -> Int {
         guard !assets.isEmpty else { phase = .done(0, 0); return 0 }
         phase = .checking
+        removing = true
+        defer { removing = false }
         var snapshots: [String: ItemSnapshot] = [:]
-        for a in assets { if let r = Ledger.shared.record(local: a.localIdentifier) { snapshots[a.localIdentifier] = Self.snapshot(a, r) } }
-        // The compressed copies that stay in Photos in the originals' place (made now, added after iOS' prompt)
+        // The compressed copies that stay in Photos in the originals' place (made now, added after iOS' prompt).
+        // Nothing is removed without one, nor without its previews in the app – a fallback for the moment between
+        // the deletion and the copy's arrival in Photos, dropped right after.
         var copies: [StandIn.Prepared] = []
         for (i, a) in assets.enumerated() {
             guard !Task.isCancelled else { break }
+            if Ledger.shared.isStandIn(a.localIdentifier) { continue }   // stays, like everything without a new copy
             progress = String(localized: "Making previews … \(i + 1) of \(assets.count)")
-            let s = snapshots[a.localIdentifier]
-            if let p = await StandIn.prepare(a, name: s?.filename ?? "", albums: s?.albums ?? []) { copies.append(p) }
+            guard let r = Ledger.shared.record(local: a.localIdentifier), await keepPreviews(a, r) else { continue }
+            let s = Self.snapshot(a, r)
+            snapshots[a.localIdentifier] = s
+            if let p = await StandIn.prepare(a, name: s.filename, albums: s.albums) { copies.append(p) }
         }
         progress = ""
-        // nothing is removed without its compressed copy: an item whose copy could not be made stays on the iPhone
         let made = Set(copies.map(\.localID))
-        let assets = assets.filter { made.contains($0.localIdentifier) }
-        guard !assets.isEmpty else { phase = .done(0, 0); return 0 }
+        let going = assets.filter { made.contains($0.localIdentifier) }
+        dropLeftovers(assets.filter { !made.contains($0.localIdentifier) })
+        guard !going.isEmpty else { phase = .done(0, 0); Haptics.warning(); return 0 }
         do {
-            try await Self.deleteFromLibrary(assets)
+            try await Self.deleteFromLibrary(going)
         } catch {
             for p in copies { try? FileManager.default.removeItem(at: p.file) }
+            dropLeftovers(going)
             phase = .idle   // "Don't Allow" in iOS' prompt ends here too
             return 0
         }
-        let added = await StandIn.add(copies)
+        // First of all: they are gone from Photos and shown from Drime now. (Ended by iOS while the copies are added,
+        // the app would otherwise know nothing of these items any more; the offline sync makes missing copies later.)
         var bytes: Int64 = 0
-        for a in assets {
+        for a in going {
             guard var r = Ledger.shared.record(local: a.localIdentifier) else { continue }
             // Once Photos no longer owns this item, its hidden flag must survive in our catalog.
             if a.isHidden || Ledger.shared.extra(r.assetID).hidden == true {
@@ -106,16 +121,31 @@ final class FreeUp {
             }
             r.freed = true
             r.snapshot = snapshots[a.localIdentifier]
-            if let made = added[a.localIdentifier] {
-                r.standIn = made.lid; r.standInSize = made.size
-                OfflineStore.shared.remove(r.assetID)   // previews come from the copy in Photos: no second copy
-            }
             Ledger.shared.save(r)
-            bytes += r.size - (added[a.localIdentifier]?.size ?? 0)
+            bytes += r.size
+        }
+        // In small batches, each recorded at once: an unknown copy would show as a second photo.
+        for start in stride(from: 0, to: copies.count, by: 25) {
+            let added = await StandIn.add(Array(copies[start..<min(copies.count, start + 25)]))
+            for (lid, made) in added {
+                guard var r = Ledger.shared.record(local: lid) else { continue }
+                r.standIn = made.lid; r.standInSize = made.size
+                Ledger.shared.save(r)
+                OfflineStore.shared.remove(r.assetID)   // previews come from the copy in Photos: no second copy
+                bytes -= made.size
+            }
         }
         PhotoIndex.shared.rebuild()
-        phase = .done(assets.count, max(bytes, estimate))
-        return assets.count
+        phase = .done(going.count, max(bytes, estimate))
+        Haptics.success()
+        return going.count
+    }
+
+    /// Items that stay on the iPhone after all: iOS draws them from the original, a large preview would be a leftover.
+    private func dropLeftovers(_ assets: [PHAsset]) {
+        for a in assets {
+            if let r = Ledger.shared.record(local: a.localIdentifier) { OfflineStore.shared.remove(.preview, r.assetID) }
+        }
     }
 
     /// Drime hashes its stored copy; it must equal the SHA-256 of the file on this iPhone (photo and Live Photo motion).
@@ -139,7 +169,7 @@ final class FreeUp {
         return try await Task.detached(priority: .utility) { try BackupEngine.sha256(of: f).0 }.value
     }
 
-    /// Thumbnail and screen-size preview stay on the iPhone (like iCloud's optimized versions).
+    /// Thumbnail and screen-size preview in the app's store.
     /// true when both are stored – without a thumbnail the item would show as an empty tile once the original is gone.
     private func keepPreviews(_ a: PHAsset, _ r: BackupRecord) async -> Bool {
         guard let id = PhotoIndex.shared.id(forLocal: a.localIdentifier), let it = PhotoIndex.shared.item(id) else { return false }
@@ -149,6 +179,7 @@ final class FreeUp {
                 OfflineStore.shared.store(kind, id, d)
             }
         }
+        OfflineStore.shared.touch(.preview, id)   // in use: not a leftover, however old
         return OfflineStore.shared.has(.thumbnail, id) && OfflineStore.shared.has(.preview, id)
     }
 
@@ -177,40 +208,62 @@ final class FreeUp {
     }
 }
 
-struct FreeUpSection: View {
+/// "Free Up Space" in Backup & Offline: which items may leave the iPhone, how Optimize asks, and a check by hand.
+/// Dialogs hang on the button that opens them: a presentation on a `Section` of a `List` is made once per row.
+struct FreeUpPage: View {
     @State private var free = FreeUp.shared
     @AppStorage("freeup.days") private var days = 30
     @AppStorage("freeup.keepFavorites") private var keepFavorites = true
     @State private var plan: FreeUp.Plan?
-    @State private var reviewPrepared = false
     @State private var optimize = OptimizeStorage.shared
 
     var body: some View {
-        @Bindable var optimize = optimize
+        List {
+            filters
+            if optimize.auto { reminders }
+            checkNow
+        }
+        .navigationTitle(String(localized: "Free Up Space"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var filters: some View {
         Section {
-            Toggle(String(localized: "Optimize Automatically"), isOn: $optimize.auto)
-            if optimize.auto {
-                Picker(String(localized: "Ask Me"), selection: $optimize.reminder) {
-                    ForEach(OptimizeStorage.Reminder.allCases) { Text($0.title).tag($0) }
-                }
-                Picker(String(localized: "When at Least"), selection: $optimize.minimumMB) {
-                    Text("100 MB").tag(100); Text("500 MB").tag(500); Text("2 GB").tag(2000); Text("10 GB").tag(10000)
-                }
-                if optimize.preparing {
-                    Label("Checking backups and preparing previews…", systemImage: "clock")
-                        .font(.footnote).foregroundStyle(.secondary)
-                } else if !optimize.ready.isEmpty {
-                    let bytes = ByteCountFormatter.string(fromByteCount: optimize.readyBytes, countStyle: .file)
-                    Button("Review \(optimize.ready.count) Verified Items · \(bytes)") { reviewPrepared = true }
-                }
-            }
             Picker(String(localized: "Fotos älter als"), selection: $days) {
                 Text(String(localized: "7 Tage")).tag(7); Text(String(localized: "30 Tage")).tag(30)
                 Text(String(localized: "1 Jahr")).tag(365); Text(String(localized: "Alle")).tag(0)
             }
             Toggle(String(localized: "Favoriten auf dem iPhone behalten"), isOn: $keepFavorites)
+        } header: {
+            HeaderWithInfo(title: String(localized: "iPhone-Speicher"), topic: .storage)
+        } footer: {
+            Text("Which originals may leave this iPhone once Drime has them.")
+        }
+    }
+
+    private var reminders: some View {
+        @Bindable var optimize = optimize
+        return Section {
+            Picker(String(localized: "Ask Me"), selection: $optimize.reminder) {
+                ForEach(OptimizeStorage.Reminder.allCases) { Text($0.title).tag($0) }
+            }
+            Picker(String(localized: "When at Least"), selection: $optimize.minimumMB) {
+                Text("100 MB").tag(100); Text("500 MB").tag(500); Text("2 GB").tag(2000); Text("10 GB").tag(10000)
+            }
+        } header: {
+            Text("Optimize Automatically")
+        } footer: {
+            Text("When Optimize offers the items it has checked in the background.")
+        }
+    }
+
+    private var checkNow: some View {
+        Section {
             Button {
-                Task { plan = await free.plan(olderThan: days, keepFavorites: keepFavorites) }
+                Task {
+                    let p = await free.plan(olderThan: days, keepFavorites: keepFavorites)
+                    if let p, !p.assets.isEmpty { plan = p } else { free.phase = .done(0, 0) }
+                }
             } label: {
                 HStack {
                     Label("Check All Eligible Items", systemImage: "externaldrive.badge.checkmark")
@@ -218,26 +271,22 @@ struct FreeUpSection: View {
                 }
             }
             .disabled(free.phase == .checking || optimize.preparing)
+            .confirmationDialog(confirmTitle, isPresented: Binding(get: { plan != nil }, set: { if !$0 { plan = nil } }),
+                                titleVisibility: .visible) {
+                Button(String(localized: "Vom iPhone löschen"), role: .destructive) {
+                    if let p = plan { Task { await free.delete(p) } }
+                    plan = nil
+                }
+            } message: { Text(String(localized: "Originals stay in Drime. A compressed copy stays in your Photos library, so every app still sees it.")) }
             if !free.progress.isEmpty { Text(free.progress).font(.footnote).foregroundStyle(.secondary) }
             if case .done(let n, let b) = free.phase {
                 Text(n == 0 ? String(localized: "Nothing to remove – no matching photos are in Drime yet.")
                             : String(localized: "\(n) Objekte vom iPhone gelöscht · \(ByteCountFormatter.string(fromByteCount: b, countStyle: .file)) frei"))
                     .font(.footnote).foregroundStyle(.secondary)
             }
-        } header: {
-            HeaderWithInfo(title: String(localized: "iPhone-Speicher"), topic: .storage)
         } footer: {
-            Text("Optimize Automatically prepares items for review in the background. Check All Eligible Items looks for space you could free now. You approve removal from Photos in either case.")
+            Text("Looks for space you could free now. iOS asks before anything is removed.")
         }
-        .sheet(isPresented: $reviewPrepared) { OptimizeReview() }
-        .confirmationDialog(confirmTitle, isPresented: Binding(get: { (plan?.assets.count ?? 0) > 0 }, set: { if !$0 { plan = nil } }),
-                            titleVisibility: .visible) {
-            Button(String(localized: "Vom iPhone löschen"), role: .destructive) {
-                if let p = plan { Task { await free.delete(p) } }
-                plan = nil
-            }
-        } message: { Text(String(localized: "Originals stay in Drime. A compressed copy stays in your Photos library, so every app still sees it.")) }
-        .onChange(of: plan?.assets.count) { _, n in if n == 0 { free.phase = .done(0, 0) } }
     }
 
     private var confirmTitle: String {
