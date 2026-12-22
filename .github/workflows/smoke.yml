@@ -32,6 +32,13 @@ jobs:
             App/Models/CLIPImage.mlpackage
             App/Models/CLIPText.mlpackage
           key: clip-model-${{ hashFiles('scripts/clip-model.py', 'scripts/clip-model.sh') }}
+      - name: Depth model cache
+        uses: actions/cache@v4
+        with:
+          path: App/Models/DepthAnything.mlpackage
+          key: depth-model-${{ hashFiles('scripts/depth-model.py', 'scripts/depth-model.sh') }}
+      - name: Depth Anything V2 Small (Apple's Core ML version)
+        run: scripts/depth-model.sh || echo "::warning::depth model not fetched – spatial scenes only know subject and ground in this build"
       - name: MobileCLIP (Apple, Core ML)
         run: scripts/clip-model.sh || echo "::warning::MobileCLIP not fetched – natural-language search stays off in this build"
       - name: Face model (SFace → Core ML)
@@ -51,6 +58,8 @@ jobs:
         run: |
           swiftc -D RENDER App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/DialScale.swift App/Editor/EditRenderer.swift scripts/check-editor.swift -o /tmp/check-editor-pictures
           /tmp/check-editor-pictures
+          swiftc -O App/Viewer/SpatialFill.swift scripts/check-spatial.swift -o /tmp/check-spatial
+          /tmp/check-spatial
       - name: Generate project
         run: |
           brew install xcodegen
