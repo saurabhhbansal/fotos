@@ -18,7 +18,8 @@ enum PersonThumbs {
             if let d = cache[key] { return d }
             if let d = await ContactSearch.photo(contact) { cache[key] = d; return d }
         }
-        guard let f = FaceStore.shared.coverFace(person, visible: visible) ?? FaceStore.shared.coverFace(person) else { return nil }
+        // never a face from a photo that is hidden or deleted, also when no other photo of the person is left
+        guard let f = FaceStore.shared.coverFace(person, visible: visible) else { return nil }
         let key = "\(person)|\(f.id)"
         if let d = cache[key] { return d }
         guard let img = await MediaSource.shared.image(f.asset, .preview), let cg = img.cgImage else { return nil }

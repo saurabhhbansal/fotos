@@ -8,6 +8,103 @@ import Foundation
         if !ok { failures += 1; print("FAILED line \(line): \(what)") }
     }
 
+    /// Hidden photos: which IDs count, and the list several iPhones share (`HiddenSync`)
+    static func hidden() {
+        typealias H = HiddenRules
+        expect(H.isHidden("A", entries: [], flagged: ["A"]), "own flag")
+        expect(!H.isHidden("A", entries: [7], flagged: []), "nothing flagged")
+        expect(!H.isHidden("A", entries: [7], flagged: ["drime-8", "B"]), "another photo")
+        expect(H.isHidden("A", entries: [7], flagged: ["drime-7"]), "known as a file in Drime before")
+        expect(H.isHidden("A", entries: [7, 11], flagged: ["drime-11"]), "another form of the photo")
+        expect(H.ids("A", entries: [7, 11]) == ["A", "drime-7", "drime-11"], "every ID")
+        expect(!H.isHidden("A", entries: [7, 11], flagged: Set(["A", "drime-7", "drime-11", "C"]).subtracting(H.ids("A", entries: [7, 11]))), "shown again")
+        expect(H.leftUnnoted(freed: false, present: false, snapshot: true, hidden: true, full: true), "removed, not noted")
+        expect(!H.leftUnnoted(freed: false, present: true, snapshot: true, hidden: true, full: true), "prompt declined: still in Photos")
+        expect(!H.leftUnnoted(freed: false, present: false, snapshot: true, hidden: true, full: false), "limited access: may still be there")
+        expect(!H.leftUnnoted(freed: false, present: false, snapshot: true, hidden: false, full: true), "deleted by the owner, not hidden")
+        expect(!H.leftUnnoted(freed: true, present: false, snapshot: true, hidden: true, full: true), "noted")
+        expect(H.time(after: nil, now: 5) == 5 && H.time(after: 9, now: 5) > 9, "always after the change it replaces")
+        expect(H.shows(file: "A-v1.jpg", ["A"]) && !H.shows(file: "AB-v1.jpg", ["A"]) && !H.shows(file: "A-v1.jpg", []), "stored picture")
+
+        typealias S = HiddenState
+        func state(_ f: [(Int64, Bool, Double)]) -> S { var s = S(); for x in f { s.add(x.0, sha: "h\(x.0)", .init(hidden: x.1, at: x.2)) }; return s }
+        func v1(_ e: [Int64], _ h: [String] = []) -> HiddenManifest {
+            HiddenManifest.read(try! JSONSerialization.data(withJSONObject: ["version": 1, "entries": e, "hashes": h] as [String: Any]))!
+        }
+        func stored(_ s: S, _ t: Double) -> (manifest: HiddenManifest, written: Double) {
+            (HiddenManifest.read(try! JSONEncoder().encode(s.manifest))!, t)   // as it comes back from Drime
+        }
+        func on(_ s: S, _ e: Int64) -> Bool? { s.entries[e]?.hidden }
+
+        // written and read again: the same, and nothing new
+        let one = state([(1, true, 10), (2, false, 20)])
+        expect(S([stored(one, 30)]) == one, "round trip")
+        expect(one.combined(with: S([stored(one, 30)])).changes.isEmpty, "own list is no news")
+        expect(one.manifest.entries == [1] && one.manifest.hashes == ["h1"], "older versions read what is hidden now")
+
+        // two iPhones
+        let a = state([(1, true, 10)]), b = state([(2, true, 11)])
+        let ab = a.combined(with: b)
+        expect(on(ab.merged, 1) == true && on(ab.merged, 2) == true, "both lists are kept")
+        expect(ab.changes.entries.keys.sorted() == [2], "only the other one's photo is news")
+        expect(ab.merged == b.combined(with: a).merged, "same result on both")
+        let later = state([(1, false, 50)])
+        expect(on(a.combined(with: later).merged, 1) == false && on(later.combined(with: a).merged, 1) == false, "shown again later: on both")
+        expect(on(state([(1, true, 60)]).combined(with: later).merged, 1) == true, "hidden again after that")
+        expect(on(state([(1, true, 50)]).combined(with: later).merged, 1) == true, "same moment: hidden")
+        // written at once: both copies count
+        let both = S([stored(a, 100), stored(b, 101)])
+        expect(on(both, 1) == true && on(both, 2) == true, "two copies in Drime")
+        // three, in any order
+        let c = state([(1, false, 5), (3, true, 1)])
+        expect(a.combined(with: later).merged.combined(with: c).merged == c.combined(with: a).merged.combined(with: later).merged, "order does not matter")
+
+        // the list of version 1
+        let fresh = S().combined(with: S([(v1([1], ["x"]), 100)]))
+        expect(on(fresh.changes, 1) == true && fresh.changes.flag([9], sha: ["x"])?.hidden == true, "after a reinstall: by file and by content")
+        expect(on(state([(1, false, 0)]).combined(with: S([(v1([1]), 100)])).merged, 1) == false, "shown again before the app kept the time")
+        expect(on(state([(1, false, 0)]).combined(with: state([(1, true, 100)])).merged, 1) == true, "but another iPhone's dated change counts")
+        expect(on(state([(1, false, 50)]).combined(with: S([(v1([1]), 100)])).merged, 1) == true, "list of an older app written after that: in doubt hidden")
+        expect(on(state([(1, false, 150)]).combined(with: S([(v1([1]), 100)])).merged, 1) == false, "shown again after that list")
+        let old = S([(v1([1]), 100), (v1([1, 2]), 90)])
+        expect(on(old, 1) == true && on(old, 2) == nil, "2.0.11 left all its copies behind: only the newest counts")
+        expect(on(S([(v1([4]), 90), stored(a, 100)]), 4) == nil, "older than a copy of version 2: already combined in it")
+        expect(on(S([(v1([4]), 110), stored(a, 100)]), 4) == true, "newer than it")
+        expect(HiddenManifest.read(Data("{\"ver".utf8)) == nil && HiddenManifest.read(Data("[]".utf8)) == nil, "cut off: not an empty list")
+
+        // content never shows a photo, and never speaks over what is known of its file
+        let shown = state([(1, false, 50)])
+        expect(shown.flag([9], sha: ["h1"]) == nil, "shown under another file: says nothing about this one")
+        expect(state([(1, false, 50), (2, true, 60)]).flag([1], sha: ["h2"])?.hidden == false, "the file's own mark")
+        expect(state([(1, true, 10), (2, false, 50)]).flag([1, 2])?.hidden == false, "one photo, several files: the later change")
+        // two photos of one iPhone share a file: one hidden, one shown again
+        let shared = state([(1, true, 10)]).keeping(state([(1, false, 50), (2, false, 5)]))
+        expect(on(shared, 1) == true && on(shared, 2) == false, "a file stays hidden while one of its photos is")
+    }
+
+    /// Files that only Hide uploads
+    static func parts() {
+        typealias F = PhotoFile
+        expect(F.nameInDrime("IMG_1.HEIC", "IMG_1.DNG", sha: "0123456789ab") == "IMG_1-01234567.DNG", "a name of its own")
+        expect(F.nameInDrime("", "Adjustments.plist", sha: "0123456789ab") == "IMG-01234567.plist", "nameless")
+        expect(F.nameInDrime("IMG_1.JPG", "IMG_1", sha: "0123456789ab") == "IMG_1-01234567", "no extension")
+        expect(F.isPart("IMG_1-01234567.DNG", sha: "0123456789ab") && !F.isPart("IMG_1.DNG", sha: "0123456789ab") && !F.isPart("a-.DNG", sha: ""), "recognised by it")
+        expect(F.attempts([1]) == [[1]], "plain photo: one way")
+        expect(F.attempts([1, 4]) == [[1, 4]], "RAW + JPEG: never without the RAW")
+        expect(F.attempts([1, 4, 7, 5, 8]) == [[1, 4, 7, 5, 8], [1, 4, 7, 5], [1, 4]], "edited: all, without the base, without the edit")
+        expect(F.attempts([1, 9, 7, 5, 10]) == [[1, 9, 7, 5, 10], [1, 9]], "edited Live Photo")
+        let sent = PhotoFile(type: 4, entry: 7, hash: "h", sha: "a", name: "A.DNG"), under = PhotoFile(frame: 2, type: 1, sha: "b", name: "B.JPG")
+        let found = F.found([sent, under], in: ["a": (9, "x"), "b": (8, "y")])
+        expect(found[0] == sent && found[1].entry == 8 && found[1].hash == "y" && found[1].frame == 2, "only a file on its way is looked for")
+        expect(F.found([under], in: [:]) == [under], "not there yet")
+        let a = UUID().uuidString, b = UUID().uuidString, c = UUID().uuidString
+        let file = Data([1, 2]) + Data(a.utf8) + Data([0, 3]) + Data(b.utf8) + Data([4]) + Data(a.utf8)
+        expect(BurstID.replaced(file, [a, b], with: c) == Data([1, 2]) + Data(c.utf8) + Data([0, 3]) + Data(c.utf8) + Data([4]) + Data(c.utf8), "every burst ID replaced, nothing else")
+        expect(BurstID.replaced(BurstID.replaced(file, [a], with: c), [c], with: a) == file, "and back")
+        expect(BurstID.replaced(file, ["short"], with: c) == file && BurstID.replaced(Data(), [a], with: c).isEmpty, "never another length")
+        expect((try? JSONDecoder().decode([PhotoFile].self, from: JSONEncoder().encode([sent, under]))) == [sent, under], "codable")
+    }
+
     static func main() {
         typealias R = BackupRules
         // what needs a backup
@@ -27,6 +124,22 @@ import Foundation
         expect(R.afterChange(hasOriginal: true, hasRendition: false) == .noteOnly, "favorite only")
         expect(R.afterChange(hasOriginal: true, hasRendition: true) == .upload, "edit")
         expect(R.afterChange(hasOriginal: false, hasRendition: false) == .upload, "unreadable: not settled")
+
+        // leaving Photos (Hide, Free Up Space)
+        expect(R.mayLeavePhotos(burst: false, hasAlternatePhoto: false), "plain photo may leave")
+        expect(!R.mayLeavePhotos(burst: true, hasAlternatePhoto: false), "Free Up Space leaves a burst: its other frames are nowhere else")
+        expect(!R.mayLeavePhotos(burst: false, hasAlternatePhoto: true), "and a RAW+JPEG: the RAW is nowhere else")
+        expect(R.stillInDrime([1, nil, 3], trashed: [2]), "all files there")
+        expect(!R.stillInDrime([1, 2, nil], trashed: [2]), "Live Photo motion in the trash")
+        expect(!R.stillInDrime([1, nil, 3], trashed: [3]), "edited version in the trash")
+
+        let proofs = [FileProof(entry: 1, sha: "a"), FileProof(entry: 2, sha: "b")]
+        expect(R.proven([1, 2, nil], by: proofs), "original and motion proven")
+        expect(!R.proven([1, 2, 3], by: proofs), "a new edit has to be proven, too")
+        expect(!R.proven([1, nil, nil], by: nil) && !R.proven([1, nil, nil], by: []), "never proven")
+
+        hidden()
+        parts()
 
         // retries
         expect(R.retryDelay(.network, attempts: 9) == 0, "network at once")

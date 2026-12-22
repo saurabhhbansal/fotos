@@ -257,6 +257,28 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         return o
     }
 
+    /// Those of these items that Photos shows (not the other frames of a burst)
+    nonisolated static func visible(_ lids: [String]) -> Set<String> {
+        var out = Set<String>()
+        PHAsset.fetchAssets(withLocalIdentifiers: lids, options: fetchOptions(hidden: true)).enumerateObjects { a, _, _ in
+            if a.burstIdentifier == nil || a.representsBurst || a.burstSelectionTypes.contains(.userPick) { out.insert(a.localIdentifier) }
+        }
+        return out
+    }
+
+    /// Photos chose another frame to stand for a burst: the record that belongs to it, by the burst (`PhotoParts.predecessor`).
+    nonisolated static func movedBursts(_ records: [String: BackupRecord], present: Set<String>) -> [String: BackupRecord] {
+        let lost = records.values.filter { !$0.freed && !present.contains($0.localID) }.map(\.localID)
+        guard !lost.isEmpty else { return [:] }
+        let o = fetchOptions(hidden: true)
+        o.includeAllBurstAssets = true
+        var out: [String: BackupRecord] = [:]
+        PHAsset.fetchAssets(withLocalIdentifiers: lost, options: o).enumerateObjects { a, _, _ in
+            if let b = a.burstIdentifier, out[b] == nil { out[b] = records[a.localIdentifier] }
+        }
+        return out
+    }
+
     /// Stable ID for an iPhone asset: the UUID part of its local identifier ("…UUID…/L0/001").
     nonisolated static func assetID(forLocal lid: String) -> String {
         let head = String(lid.split(separator: "/").first ?? Substring(lid))
@@ -414,6 +436,8 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         var copyNames: [(lid: String, name: String)] = []
         /// Names and times of the iPhone's originals
         var originals: [Thing] = []
+        /// IDs hidden in this app
+        var flagged: Set<String> = []
 
         private(set) var records: [String: BackupRecord]
         private let before: [String: BackupRecord]
@@ -443,7 +467,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
 
         private mutating func claim(_ r: BackupRecord) {
             func weight(_ k: String) -> Int { present.contains(k) ? 2 : records[k]?.freed == true ? 1 : 0 }
-            for e in [r.entryID] + [r.liveEntryID, r.editedEntryID].compactMap({ $0 }) + (r.alternates ?? []) {
+            for e in r.entries {
                 if let o = owner[e], o != r.localID, (weight(o), r.localID) >= (weight(r.localID), o) { continue }
                 owner[e] = r.localID
             }
@@ -456,6 +480,11 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             for r in records.values { claim(r) }
             // Originals back on the iPhone (Recently Deleted): no longer freed; the copy stays part of the item
             for (k, r) in records where r.freed && present.contains(k) { var x = r; x.freed = false; change(x) }
+            // Hide removed the original, but the app ended before it noted that
+            for (k, r) in records where HiddenRules.leftUnnoted(freed: r.freed, present: present.contains(k), snapshot: r.snapshot != nil,
+                                                                hidden: flagged.contains(r.assetID), full: full) {
+                var x = r; x.freed = true; change(x)
+            }
 
             // 1. everything that can be an original; records of copies (made by earlier versions) are matched themselves
             var things = originals
@@ -475,6 +504,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             for c in cloud.values {
                 let marked = StandIn.isMarked(c.name)
                 if let k = owner[c.entryID], let r = records[k] {
+                    if r.files != nil, r.partEntries.contains(c.entryID) { continue }   // a frame, the RAW …: no name of its own
                     // Drime's name and time of an original, as another way to recognise it
                     let live = r.liveEntryID == c.entryID || c.isVideo != (r.snapshot?.isVideo ?? cloud[r.entryID]?.isVideo ?? c.isVideo)
                     guard !marked, !live, copies[k] == nil, !StandIn.isMarked(r.snapshot?.filename ?? r.name) else { continue }
@@ -629,6 +659,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
                                   ratios: [String: Double], favorites: [String: Bool], hidden: Set<String>) -> Built {
         var b = Built()
         var links = CopyLinks(records)
+        links.flagged = hidden
         func add(_ item: CatalogItem, _ ref: CatalogRules.Ref) {
             var it = item
             it.copies = links.extra[ref] ?? []; it.twins = links.twins[ref] ?? []; it.copyEntries = links.copyEntries[ref] ?? []
@@ -636,8 +667,16 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             if !it.isLocal, it.standIn == nil { it.asset.isHidden = hidden.contains(it.asset.id) }
             // hidden in this app and waiting to leave Photos (see PrivateHide): hidden here already
             else if hidden.contains(it.asset.id) { it.asset.isHidden = true }
-            // hidden under the other record of the same photo
-            if it.twins.contains(where: { k in links.records[k].map { hidden.contains($0.assetID) } ?? false }) { it.asset.isHidden = true }
+            // hidden under another ID of the same photo: another record, or one of its files in Drime
+            if !it.asset.isHidden, !hidden.isEmpty {
+                var own: [String] = it.twins
+                switch ref { case .local(let k), .record(let k): own.append(k); case .cloud: break }
+                let known = own.compactMap { links.records[$0] }
+                let entries = known.flatMap(\.entries) + it.copyEntries + [it.entryID].compactMap { $0 }
+                if known.contains(where: { hidden.contains($0.assetID) }) || HiddenRules.isHidden(it.asset.id, entries: entries, flagged: hidden) {
+                    it.asset.isHidden = true
+                }
+            }
             b.items[it.asset.id] = it
             if it.asset.isHidden { b.hidden.append(it.asset.id); return }
             b.months[monthKey(it.asset.date), default: []].append(it.asset.id)
@@ -650,9 +689,10 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         let selfies = canRead ? smartAlbum(.smartAlbumSelfPortraits) : []
         let animated = canRead ? smartAlbum(.smartAlbumAnimated) : []
         let raw = canRead ? smartAlbum(.smartAlbumRAW) : []
+        var bursts: [PHAsset] = [], moved: [String: BackupRecord] = [:]
         func row(_ a: PHAsset) -> CatalogItem {
             let rec = records[a.localIdentifier]
-            return localItem(a, id: rec?.assetID ?? assetID(forLocal: a.localIdentifier), record: rec,
+            return localItem(a, id: rec?.assetID ?? a.burstIdentifier.flatMap { moved[$0]?.assetID } ?? assetID(forLocal: a.localIdentifier), record: rec,
                              tags: tags(a, selfies: selfies, animated: animated, raw: raw))
         }
         if canRead {
@@ -685,8 +725,17 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
                         links.originals.append(.init(ref: .local(lid), name: n, video: video, date: a.creationDate,
                                                      ratio: ratio(a.pixelWidth, a.pixelHeight), length: a.duration))
                     }
-                    rows.append(row(a))
+                    if rec == nil, a.burstIdentifier != nil { bursts.append(a) } else { rows.append(row(a)) }
                 }
+            }
+            // the photo of a burst keeps its place in the app, also hidden, whichever frame Photos shows for it
+            if !bursts.isEmpty, full {
+                moved = movedBursts(records, present: links.present)
+                for r in moved.values { links.present.insert(r.localID) }   // it is on the iPhone
+            }
+            for a in bursts {
+                rows.append(row(a))
+                if let b = a.burstIdentifier { moved[b] = nil }   // of several frames picked by hand, one
             }
         }
 

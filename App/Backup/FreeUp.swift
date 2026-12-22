@@ -21,24 +21,26 @@ final class FreeUp {
         let ledger = Ledger.shared
         let records = ledger.records.filter { !$0.value.freed }
         guard !records.isEmpty else { if !quiet { phase = .done(0, 0) }; return Plan(assets: [], bytes: 0) }
-        let hidden = Set(ledger.extras.filter { $0.value.hidden == true }.keys)
+        let hidden = Set(records.values.filter { ledger.isHidden($0) }.map(\.localID))
         // compressed copies are what Free Up leaves behind: never removed for another one
         let copies = ledger.markedCopies.union(ledger.standIns.keys)
         let limit = Calendar.current.date(byAdding: .day, value: -days, to: Date()) ?? Date()
         let plan = await Task.detached(priority: .utility) { () -> Plan in
-            var ok: [PHAsset] = []
+            var ok: [PHAsset] = [], bytes: Int64 = 0
             PHAsset.fetchAssets(withLocalIdentifiers: Array(records.keys), options: PhotoIndex.fetchOptions(hidden: true)).enumerateObjects { a, _, _ in
                 guard let r = records[a.localIdentifier], !copies.contains(a.localIdentifier) else { return }
                 if days > 0, (a.creationDate ?? Date()) > limit { return }
                 if keepFavorites, a.isFavorite { return }
                 // hidden in this app: Hide removes it without a compressed copy (a copy would show it in Photos)
-                if a.isHidden || hidden.contains(r.assetID) { return }
+                if a.isHidden || hidden.contains(r.localID) { return }
                 // Drime holds another form of it only (edited/converted by Drime's app): the original can't be proven
                 if r.alternateOnly == true { return }
                 if (a.modificationDate?.timeIntervalSince1970 ?? 0) > r.modified + 1 { return }   // current version not in Drime
-                ok.append(a)
+                let res = PHAssetResource.assetResources(for: a)
+                guard Self.complete(a, res) else { return }   // a burst or RAW + JPEG: not everything is in Drime
+                ok.append(a); bytes += Self.size(of: res)
             }
-            return Plan(assets: ok, bytes: ok.reduce(Int64(0)) { $0 + Self.size(of: $1) })
+            return Plan(assets: ok, bytes: bytes)
         }.value
         if !quiet { phase = .idle }
         return plan
@@ -59,16 +61,23 @@ final class FreeUp {
     /// Before the deletion: Drime proves it holds the same bytes and – where nothing else will show the item
     /// afterwards (Hide) – its previews are stored. Free Up Space stores them itself, right before it removes.
     /// false: not provable now (offline, missing in Drime) → stays on the iPhone.
-    func prepare(_ a: PHAsset, storePreviews: Bool = true) async -> Bool {
+    /// `trashed` (Hide): Drime is asked again even when this was proven before. An earlier proof says nothing about a
+    /// file that was deleted in Drime since (on the web, by another device), and Hide keeps no copy in Photos.
+    func prepare(_ a: PHAsset, storePreviews: Bool = true, trashed: Set<Int64>? = nil) async -> Bool {
         guard var r = Ledger.shared.record(local: a.localIdentifier), !r.freed, !Ledger.shared.isStandIn(a.localIdentifier) else { return false }
         do {
-            if !r.verified {
-                guard try await Self.verify(a, r) else { return false }
-                r.verified = true
+            let files = [r.entryID, r.liveEntryID, r.editedEntryID]
+            if trashed != nil || !r.verified || !BackupRules.proven(files, by: r.proven) {
+                guard BackupRules.stillInDrime(files, trashed: trashed ?? []), let proofs = try await Self.verify(a, r, hiding: trashed != nil) else {
+                    Self.unproven(r)
+                    return false
+                }
+                r.verified = true; r.proven = proofs
                 Ledger.shared.save(r)
             }
             return storePreviews ? await keepPreviews(a, r) : true
         } catch {
+            if case DrimeError.http(404, _) = error { Self.unproven(r) }   // Drime does not know the file any more
             return false
         }
     }
@@ -76,13 +85,47 @@ final class FreeUp {
     /// A batch is on its way out of Photos: its previews must not be tidied up now.
     private(set) var removing = false
 
+    /// Which of these Drime still holds. The proof can be days old (Optimize collects items in the background), so it is
+    /// asked again right before the removal. nil: Drime can't be reached.
+    private func stillInDrime(_ assets: [PHAsset]) async -> [PHAsset]? {
+        progress = String(localized: "Verifying in Drime …")
+        defer { progress = "" }
+        guard let trash = try? await DrimeAPI.shared.trashedMedia() else { return nil }
+        let trashed = Set(trash.map(\.id))
+        var records: [BackupRecord] = [], held = Set<String>()
+        for a in assets {
+            guard let r = Ledger.shared.record(local: a.localIdentifier) else { continue }
+            if BackupRules.proven([r.entryID, r.liveEntryID, r.editedEntryID], by: r.proven) { records.append(r) }
+            // checked by an earlier version, which kept no proof of each file: all of it now
+            else if await prepare(a, storePreviews: false, trashed: trashed) { held.insert(a.localIdentifier) }
+        }
+        await withTaskGroup(of: String?.self) { g in
+            var next = 0
+            func start() {
+                guard next < records.count, !Task.isCancelled else { return }
+                let r = records[next]; next += 1
+                g.addTask { await Self.stillProven(r, trashed: trashed) ? r.localID : nil }
+            }
+            for _ in 0..<4 { start() }
+            while let lid = await g.next() {
+                if let lid { held.insert(lid) }
+                start()
+            }
+        }
+        return assets.filter { held.contains($0.localIdentifier) }
+    }
+
     /// iOS asks once for the whole batch ("Allow … to delete N photos?"); then the items are marked as freed.
     @discardableResult
-    func remove(_ assets: [PHAsset], estimate: Int64 = 0) async -> Int {
-        guard !assets.isEmpty else { phase = .done(0, 0); return 0 }
+    func remove(_ chosen: [PHAsset], estimate: Int64 = 0) async -> Int {
+        guard !chosen.isEmpty else { phase = .done(0, 0); return 0 }
         phase = .checking
         removing = true
         defer { removing = false }
+        guard let assets = await stillInDrime(chosen) else {
+            phase = .failed(String(localized: "Drime can’t be reached. Nothing was removed.")); return 0
+        }
+        guard !assets.isEmpty else { phase = .done(0, 0); return 0 }
         var snapshots: [String: ItemSnapshot] = [:]
         // The compressed copies that stay in Photos in the originals' place (made now, added after iOS' prompt).
         // Nothing is removed without one, nor without its previews in the app – a fallback for the moment between
@@ -99,8 +142,17 @@ final class FreeUp {
         }
         progress = ""
         let made = Set(copies.map(\.localID))
-        let going = assets.filter { made.contains($0.localIdentifier) }
-        dropLeftovers(assets.filter { !made.contains($0.localIdentifier) })
+        // hidden, edited or deleted while the copies were made: stays as it is
+        var going: [PHAsset] = []
+        PHAsset.fetchAssets(withLocalIdentifiers: Array(made), options: PhotoIndex.fetchOptions(hidden: true)).enumerateObjects { a, _, _ in
+            guard let r = Ledger.shared.record(local: a.localIdentifier), !a.isHidden, !Ledger.shared.isHidden(r),
+                  BackupEngine.shared.currentVersionBackedUp(a) else { return }
+            going.append(a)
+        }
+        let leaving = Set(going.map(\.localIdentifier))
+        for p in copies where !leaving.contains(p.localID) { try? FileManager.default.removeItem(at: p.file) }
+        copies.removeAll { !leaving.contains($0.localID) }
+        dropLeftovers(assets.filter { !leaving.contains($0.localIdentifier) })
         guard !going.isEmpty else { phase = .done(0, 0); Haptics.warning(); return 0 }
         do {
             try await Self.deleteFromLibrary(going)
@@ -116,9 +168,7 @@ final class FreeUp {
         for a in going {
             guard var r = Ledger.shared.record(local: a.localIdentifier) else { continue }
             // Once Photos no longer owns this item, its hidden flag must survive in our catalog.
-            if a.isHidden || Ledger.shared.extra(r.assetID).hidden == true {
-                Ledger.shared.updateExtra(r.assetID) { $0.hidden = true }
-            }
+            if a.isHidden || Ledger.shared.isHidden(r) { Ledger.shared.setHidden(r.assetID, true) }
             r.freed = true
             r.snapshot = snapshots[a.localIdentifier]
             Ledger.shared.save(r)
@@ -148,25 +198,80 @@ final class FreeUp {
         }
     }
 
-    /// Drime hashes its stored copy; it must equal the SHA-256 of the file on this iPhone (photo and Live Photo motion).
-    private static func verify(_ a: PHAsset, _ r: BackupRecord) async throws -> Bool {
+    /// Drime hashes its stored copy; it must equal the SHA-256 of the file on this iPhone (photo, Live Photo motion and
+    /// the edited version).
+    /// nil: at least one of them is not there.
+    /// `hiding`: the other files are proven by Hide (`PhotoParts.proven`).
+    private static func verify(_ a: PHAsset, _ r: BackupRecord, hiding: Bool = false) async throws -> [FileProof]? {
         let res = PHAssetResource.assetResources(for: a)
-        let mainType: PHAssetResourceType = a.mediaType == .video ? .video : .photo
-        guard let main = res.first(where: { $0.type == mainType }) else { return false }
-        let sha = try await localHash(main)
-        guard try await DrimeAPI.shared.verify(r.entryID, sha256: sha) else { return false }
+        let video = a.mediaType == .video
+        guard hiding || complete(a, res), let main = res.first(where: { $0.type == (video ? .video : .photo) }) else { return nil }
+        var files: [(PHAssetResource, Int64?)] = [(main, r.entryID)]
         if a.mediaSubtypes.contains(.photoLive) {
-            guard let pv = res.first(where: { $0.type == .pairedVideo }), let live = r.liveEntryID else { return false }
-            guard try await DrimeAPI.shared.verify(live, sha256: try await localHash(pv)) else { return false }
+            guard let motion = res.first(where: { $0.type == .pairedVideo }) else { return nil }
+            files.append((motion, r.liveEntryID))
         }
-        return true
+        if let edited = res.first(where: { $0.type == (video ? .fullSizeVideo : .fullSizePhoto) }) { files.append((edited, r.editedEntryID)) }
+        var proofs: [FileProof] = []
+        for (file, entry) in files {
+            guard let entry else { return nil }
+            // a burst that was hidden before has another ID in Photos than in Drime
+            let sha = try await localHash(file, burst: a.burstIdentifier, as: r.burstIDs?.first)
+            guard try await DrimeAPI.shared.verify(entry, sha256: sha) else { return nil }
+            proofs.append(FileProof(entry: entry, sha: sha))
+        }
+        return proofs
     }
 
-    private static func localHash(_ res: PHAssetResource) async throws -> String {
+    /// Asks Drime once more for files proven before, without reading them on the iPhone again: they may have been
+    /// deleted in Drime since. Only the answer "no" takes the proof away, not a lost connection.
+    private static func stillProven(_ r: BackupRecord, trashed: Set<Int64>) async -> Bool {
+        let files = [r.entryID, r.liveEntryID, r.editedEntryID]
+        guard BackupRules.proven(files, by: r.proven), let proofs = r.proven else { return false }
+        do {
+            guard BackupRules.stillInDrime(files, trashed: trashed) else { unproven(r); return false }
+            for p in proofs where files.contains(p.entry) {
+                guard try await DrimeAPI.shared.verify(p.entry, sha256: p.sha) else { unproven(r); return false }
+            }
+            return true
+        } catch DrimeError.http(404, _) {
+            unproven(r); return false
+        } catch {
+            return false
+        }
+    }
+
+    /// The original of a freed item is still in Drime: its compressed copy may leave Photos. (Records of earlier
+    /// versions know the hash of the original only.)
+    static func originalHeld(_ r: BackupRecord, trashed: Set<Int64>) async -> Bool {
+        guard BackupRules.stillInDrime([r.entryID, r.liveEntryID, r.editedEntryID], trashed: trashed) else { return false }
+        if let sha = r.proven?.first(where: { $0.entry == r.entryID })?.sha ?? r.sha256 {
+            return (try? await DrimeAPI.shared.verify(r.entryID, sha256: sha)) == true
+        }
+        return (try? await DrimeAPI.shared.entry(r.entryID))?.hash == r.entryHash
+    }
+
+    private static func unproven(_ r: BackupRecord) {
+        guard var now = Ledger.shared.record(local: r.localID), now.verified || now.proven != nil else { return }
+        now.verified = false; now.proven = nil
+        Ledger.shared.save(now)
+    }
+
+    /// Every file of the item is one the backup uploads. The other frames of a burst and the RAW beside a JPEG are not:
+    /// removing the item would lose them.
+    nonisolated static func complete(_ a: PHAsset, _ res: [PHAssetResource]) -> Bool {
+        BackupRules.mayLeavePhotos(burst: a.representsBurst, hasAlternatePhoto: res.contains { $0.type == .alternatePhoto })
+    }
+
+    /// `as`: with this burst ID in place of its own (`BurstID`).
+    static func localHash(_ res: PHAssetResource, burst: String? = nil, as other: String? = nil) async throws -> String {
         let f = FileManager.default.temporaryDirectory.appendingPathComponent("backup-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: f) }
         try await MediaSource.write(res, to: f, network: true)
-        return try await Task.detached(priority: .utility) { try BackupEngine.sha256(of: f).0 }.value
+        return try await Task.detached(priority: .utility) {
+            if let burst, let other, burst != other { try BurstID.replaced(Data(contentsOf: f), [burst], with: other).write(to: f) }
+            return try BackupEngine.sha256(of: f).0
+        }.value
     }
 
     /// Thumbnail and screen-size preview in the app's store.
@@ -203,8 +308,9 @@ final class FreeUp {
     }
 
     /// Size of the files on the iPhone (photo, motion, edit)
-    nonisolated static func size(of a: PHAsset) -> Int64 {
-        PHAssetResource.assetResources(for: a).reduce(Int64(0)) { $0 + ((($1.value(forKey: "fileSize") as? NSNumber)?.int64Value) ?? 0) }
+    nonisolated static func size(of a: PHAsset) -> Int64 { size(of: PHAssetResource.assetResources(for: a)) }
+    nonisolated static func size(of res: [PHAssetResource]) -> Int64 {
+        res.reduce(Int64(0)) { $0 + ((($1.value(forKey: "fileSize") as? NSNumber)?.int64Value) ?? 0) }
     }
 }
 

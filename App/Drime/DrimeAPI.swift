@@ -162,7 +162,12 @@ enum DrimeOAuthStore {
 /// Drime Cloud REST API (https://docs.drime.cloud). Personal workspace 0 only.
 final class DrimeAPI: @unchecked Sendable {
     static let shared = DrimeAPI()
-    static let base = URL(string: "https://app.drime.cloud/api/v1/")!
+    static let base: URL = {
+        #if DEBUG && targetEnvironment(simulator)
+        if HiddenSelfTest.active { return FakeDrime.base }
+        #endif
+        return URL(string: "https://app.drime.cloud/api/v1/")!
+    }()
     /// Files from 5 MB use multipart uploads (uploads guide); smaller ones a single request.
     static let multipartCutoff: Int64 = 5 * 1024 * 1024
 
@@ -506,7 +511,8 @@ final class DrimeAPI: @unchecked Sendable {
     }
 
     /// The personal trash spans the entire workspace, including files outside Camera uploads.
-    func trashedMedia() async throws -> [DrimeEntry] {
+    /// `all`: every file, not only photos and videos.
+    func trashedMedia(all: Bool = false) async throws -> [DrimeEntry] {
         var result: [DrimeEntry] = []
         var seen = Set<Int64>()
         var page = 1
@@ -516,7 +522,7 @@ final class DrimeAPI: @unchecked Sendable {
                 "workspaceId": "0", "deletedOnly": "true", "perPage": "250", "page": String(page)
             ])
             for e in p.data where !e.isFolder && seen.insert(e.id).inserted {
-                if e.type == "image" || e.type == "video" || e.mime?.hasPrefix("image/") == true || e.mime?.hasPrefix("video/") == true {
+                if all || e.type == "image" || e.type == "video" || e.mime?.hasPrefix("image/") == true || e.mime?.hasPrefix("video/") == true {
                     result.append(e)
                 }
             }

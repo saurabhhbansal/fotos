@@ -27,6 +27,27 @@ struct LaunchSnapshot: Codable {
     }
     static func remove() { try? FileManager.default.removeItem(at: file) }
 
+    /// Hidden or deleted just now: out of the first frame at once – iOS may end the app before a new one is written.
+    @MainActor static func forget(_ ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        let time = UIApplication.shared.beginBackgroundTask(withName: "launch snapshot")
+        writer.async {
+            if let d = try? Data(contentsOf: file), var s = try? PropertyListDecoder().decode(LaunchSnapshot.self, from: d) {
+                let before = s.tiles.count
+                s.tiles.removeAll { ids.contains($0.asset.id) }
+                if s.tiles.count != before { s.write() }
+            }
+            Task { @MainActor in UIApplication.shared.endBackgroundTask(time) }
+        }
+    }
+
+    private func write() {
+        let e = PropertyListEncoder(); e.outputFormat = .binary
+        // never keep the old one when the new one can't be written: it may show what must not be seen
+        if let d = try? e.encode(self), (try? d.write(to: Self.file, options: .atomic)) != nil { return }
+        Self.remove()
+    }
+
     // MARK: Start
 
     /// Reads it and has the pictures decoded in the memory cache when it returns (a few dozen small JPEGs on all cores).
@@ -82,8 +103,7 @@ struct LaunchSnapshot: Codable {
                     s.tiles[i].picture = small.jpegData(compressionQuality: 0.8)
                 }
             }
-            let e = PropertyListEncoder(); e.outputFormat = .binary
-            if let d = try? e.encode(s) { try? d.write(to: Self.file, options: .atomic) }
+            s.write()
         }
     }
 }
