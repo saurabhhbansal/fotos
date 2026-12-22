@@ -116,7 +116,18 @@ final class VisionIndexer {
 
     /// Photos analysed on battery with the app open that only need their faces again (faces-only pass, about
     /// 0.1–0.3 s each on the Neural Engine). The full analysis on battery stays at the recent 200.
-    static let facesOnlyBudget = 600
+    static let facesOnlyBudget = 300
+    /// Counted per day: opening the app ten times must not analyse ten times as much on battery.
+    private static let budgetKey = "analysis.batteryFaces"
+    private var facesLeftToday: Int {
+        let d = UserDefaults.standard.dictionary(forKey: Self.budgetKey) as? [String: Int] ?? [:]
+        return max(0, Self.facesOnlyBudget - (d["day"] == Self.today ? d["count"] ?? 0 : 0))
+    }
+    private func spentOnBattery(_ n: Int) {
+        guard n > 0 else { return }
+        UserDefaults.standard.set(["day": Self.today, "count": Self.facesOnlyBudget - facesLeftToday + n], forKey: Self.budgetKey)
+    }
+    private static var today: Int { Int(Date().timeIntervalSinceReferenceDate / 86_400) }
 
     private func run(background: Bool) async {
         guard enabled, !running, !regrouping, conditionsOK else { return }
@@ -126,15 +137,26 @@ final class VisionIndexer {
         let due = candidates()
         // Photos analysed before that only need their face vectors again (new alignment, face model added later):
         // a quick faces-only pass, first and also on battery, so People fills again without waiting for a night.
-        var quick = due.filter { Self.facesOnly($0.asset.id) }
+        var quick = due.filter { Self.facesOnly($0) }
         let quickIDs = Set(quick.map(\.asset.id))
         var todo = due.filter { !quickIDs.contains($0.asset.id) }
+        // the people somebody named first (new faces are compared with theirs), then every photo with a face, then
+        // the ones where none was found in the smaller picture; newest first within each
+        if quick.count > 1 {
+            let known = FaceStore.shared.assetsOfKnownPeople()
+            var turns: [[CatalogItem]] = [[], [], []]
+            for it in quick {
+                turns[known.contains(it.asset.id) ? 0 : (FaceStore.shared.faces(of: it.asset.id).isEmpty ? 2 : 1)].append(it)
+            }
+            quick = turns[0] + turns[1] + turns[2]
+        }
         Log.note("analysis: \(due.count) due, \(quick.count) faces only, \(everything ? "all" : "recent only")")
         if !everything {
             // On battery with the app open: only what was taken lately (it is what people search for first).
             let recent = Date().addingTimeInterval(-30 * 86_400)
             todo = Array(todo.filter { $0.taken >= recent }.prefix(200))
-            quick = Array(quick.prefix(Self.facesOnlyBudget))
+            // looking again where no face was found waits for the charger
+            quick = Array(quick.filter { FaceStore.shared.needsEmbedding($0.asset.id) }.prefix(facesLeftToday))
         }
         var done = 0, newFaces = 0
 
@@ -147,13 +169,15 @@ final class VisionIndexer {
             let id = it.asset.id
             guard let picture = await Self.picture(it) else { failed.insert(id); continue }
             let (image, orientation) = picture
-            let found = await VisionWork.run { try? VisionAnalyzer.faces(image, orientation: orientation) }
+            let known = FaceStore.shared.placed(in: id)
+            let found = await VisionWork.run { try? VisionAnalyzer.faces(image, orientation: orientation, known: known) }
             guard let found else { failed.insert(id); continue }
-            if found.isEmpty {
-                // no face this time (a smaller picture than before?): keep the faces and who they are, not again
-                FaceStore.shared.update(FaceStore.shared.faces(of: id).map { r -> FaceRecord in var r = r; r.face.tried = true; return r })
-            } else {
-                FaceStore.shared.put(asset: id, found)
+            // no face this time (a smaller picture than before?): keep the faces and who they are, not again
+            if !found.isEmpty { FaceStore.shared.put(asset: id, found) }
+            if FaceEmbedder.shared?.works ?? false {
+                FaceStore.shared.markTried(id)
+                VisionStore.shared.noteFaces(id, faces: found.filter { $0.w >= 0.04 }.count, pass: VisionAnalyzer.facePass,
+                                             edge: Self.faceEdge(it, image))
             }
             // still without a vector (the model could not load): not again in this session
             if FaceStore.shared.needsEmbedding(id) { failed.insert(id) }
@@ -163,9 +187,17 @@ final class VisionIndexer {
             // group as it goes, so the first people show up within a minute or two
             if quickDone % 150 == 0, quickNew > 0 { await cluster(); quickNew = 0 }
         }
+        if !everything { spentOnBattery(quickDone) }
         if quickDone > 0 { Log.note("analysis: faces again for \(quickDone) of \(quick.count) photos") }
         faceProgress = nil
-        if !(background && Task.isCancelled), quickNew > 0 || (quickDone > 0 && !clusteredOnce) { await cluster() }
+        if !(background && Task.isCancelled) {
+            if newModelReady() {
+                // everyone's faces have their new vectors: form the unnamed groups anew once, and let go of faces that
+                // were put to a named person by mistake (names and choices made by hand stay)
+                await cluster(regroup: true)
+                UserDefaults.standard.set(FaceModel.current.id, forKey: "analysis.regrouped")
+            } else if quickNew > 0 || (quickDone > 0 && !clusteredOnce) { await cluster() }
+        }
 
         // 2. the full analysis
         var fullDone = 0
@@ -176,14 +208,19 @@ final class VisionIndexer {
             guard let picture = await Self.picture(it) else { failed.insert(id); continue }
             let (image, orientation) = picture
             let started = Date()
-            let result = await VisionWork.run(everything ? .utility : .background) { try? VisionAnalyzer.analyze(image, orientation: orientation) }
+            let known = FaceStore.shared.placed(in: id)
+            let result = await VisionWork.run(everything ? .utility : .background) { try? VisionAnalyzer.analyze(image, orientation: orientation, known: known) }
             guard let result else { failed.insert(id); continue }
             // the picture model gave no vector for this one: not again in this session (it would stay due)
             if result.clip == nil, CLIPEncoder.shared != nil { failed.insert(id) }
             let faces = result.faces
-            VisionStore.shared.put(id, sha: Self.sha(it), result.analysis)
+            var analysis = result.analysis
+            // without a face model the faces are due again when it comes
+            if FaceEmbedder.shared?.works ?? false { analysis.faceEdge = Self.faceEdge(it, image) } else { analysis.facePass = nil }
+            VisionStore.shared.put(id, sha: Self.sha(it), analysis)
             if let v = result.clip { VisionStore.shared.putCLIP(id, CLIPEncoder.pack(v)) }
             FaceStore.shared.put(asset: id, faces)
+            if FaceEmbedder.shared?.works ?? false { FaceStore.shared.markTried(id) }
             if faces.contains(where: \.usable) { newFaces += 1 }
             done += 1; fullDone += 1; sinceExport += 1
             if fullDone <= 3 || !faces.isEmpty {
@@ -211,7 +248,7 @@ final class VisionIndexer {
         }
         #endif
         return PhotoIndex.shared.items.values
-            .filter { !hidden.contains($0.asset.id) && !failed.contains($0.asset.id) && Self.due($0.asset.id) }
+            .filter { !hidden.contains($0.asset.id) && !failed.contains($0.asset.id) && Self.due($0) }
             .sorted { $0.taken > $1.taken }
     }
 
@@ -292,6 +329,17 @@ final class VisionIndexer {
         refreshPeople()
         writeStatus()
         NotificationCenter.default.post(name: .peopleChanged, object: nil)
+        ContactNaming.shared.refresh()
+    }
+
+    /// The faces of this library have the current model's vectors (all but a few that cannot be read) and the
+    /// groups were not formed with them yet.
+    private func newModelReady() -> Bool {
+        guard FaceEmbedder.shared?.works ?? false, FaceStore.shared.faceCount > 0,
+              UserDefaults.standard.string(forKey: "analysis.regrouped") != FaceModel.current.id else { return false }
+        let library = Self.library()
+        let waiting = FaceStore.shared.assetsNeedingEmbedding().intersection(library).subtracting(failed).count
+        return waiting * 50 <= FaceStore.shared.faceCount
     }
 
     /// The photos People counts: in the library and not hidden.
@@ -301,15 +349,37 @@ final class VisionIndexer {
 
     /// Analysed already (labels, text, picture vector): only the faces need their identity vectors again, which the
     /// faces-only pass does in a fraction of the time.
-    static func facesOnly(_ id: String) -> Bool {
-        guard FaceEmbedder.shared?.works ?? false, VisionStore.shared.isDone(id), FaceStore.shared.needsEmbedding(id) else { return false }
+    static func facesOnly(_ it: CatalogItem) -> Bool {
+        let id = it.asset.id
+        guard VisionStore.shared.isDone(id), facesWaiting(it) else { return false }
         return VisionStore.shared.hasCLIP(id) || !(CLIPEncoder.shared?.imageWorks ?? false)
+    }
+
+    /// Long edge noted with the faces. A preview counts as big enough whatever its size: there is nothing bigger to
+    /// wait for (a small picture would be looked at again and again).
+    static func faceEdge(_ it: CatalogItem, _ image: CGImage) -> Int {
+        let edge = max(image.width, image.height)
+        return it.isLocal || OfflineStore.shared.has(.preview, it.asset.id) ? max(edge, bigEnough) : edge
+    }
+    private static let bigEnough = 900
+
+    /// The faces need another look: a better face model, or a bigger picture than the one they were looked for in.
+    /// A bigger picture is never downloaded for that: photos only in Drime wait until their preview is on the iPhone.
+    static func facesWaiting(_ it: CatalogItem) -> Bool {
+        guard FaceEmbedder.shared?.works ?? false else { return false }
+        let id = it.asset.id
+        if FaceStore.shared.needsEmbedding(id) { return true }
+        guard let a = VisionStore.shared.analysis(id) else { return false }
+        let outdated = (a.facePass ?? 0) < VisionAnalyzer.facePass
+        if it.isLocal { return outdated }
+        return (outdated || (a.faceEdge ?? 0) < bigEnough) && OfflineStore.shared.has(.preview, id)
     }
 
     /// Not analyzed with the current analyzer, or analyzed before the face model (or the picture model) was there.
     /// Only the model files are checked here: the models load on the first picture, off the main thread.
-    static func due(_ id: String) -> Bool {
-        !VisionStore.shared.isDone(id) || ((FaceEmbedder.shared?.works ?? false) && FaceStore.shared.needsEmbedding(id))
+    static func due(_ it: CatalogItem) -> Bool {
+        let id = it.asset.id
+        return !VisionStore.shared.isDone(id) || facesWaiting(it)
             || ((CLIPEncoder.shared?.imageWorks ?? false) && !VisionStore.shared.hasCLIP(id))
     }
 
@@ -347,6 +417,7 @@ final class VisionIndexer {
                                 "facesUsable": all.filter { $0.face.usable }.count,
                                 "faceQualities": all.map { "\($0.face.quality)/\($0.face.w)" }.joined(separator: " "),
                                 "faceModel": FaceEmbedder.shared == nil ? "missing" : (FaceEmbedder.shared!.works ? "ok" : "failed"),
+                                "faceModelID": FaceModel.current.id,
                                 "faceSims": Self.pairwise(all.compactMap(\.face.embedding)),
                                 "facesInLibrary": all.filter { Self.library().contains($0.asset) }.count,
                                 "lastCluster": PeopleClusterer.lastNote]
@@ -399,7 +470,7 @@ final class VisionIndexer {
         o.resizeMode = .fast
         o.isNetworkAccessAllowed = false
         o.isSynchronous = false
-        let size = CGSize(width: VisionAnalyzer.edge, height: VisionAnalyzer.edge)
+        let size = CGSize(width: VisionAnalyzer.faceEdge, height: VisionAnalyzer.faceEdge)
         return await withCheckedContinuation { c in
             let once = Once()
             // synchronous = false with these modes calls back once; `once` guards against a second call anyway
@@ -413,7 +484,7 @@ final class VisionIndexer {
         guard let src = CGImageSourceCreateWithData(d as CFData, nil) else { return nil }
         return CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                                             kCGImageSourceCreateThumbnailWithTransform: true,
-                                                            kCGImageSourceThumbnailMaxPixelSize: VisionAnalyzer.edge] as CFDictionary)
+                                                            kCGImageSourceThumbnailMaxPixelSize: VisionAnalyzer.faceEdge] as CFDictionary)
     }
 
     nonisolated static func orientation(_ o: UIImage.Orientation) -> CGImagePropertyOrientation {
@@ -497,7 +568,9 @@ enum VisionSync {
         let remoteUsed = Set(remoteFaces.values.flatMap { $0.compactMap(\.p) })
         for p in file.people ?? [] {
             if let mine = faces.person(p.id) {
-                if mine.name.isEmpty, !p.name.isEmpty { faces.updatePerson(p.id) { $0.name = p.name; $0.birthDate = $0.birthDate ?? p.birthDate } }
+                var named = mine
+                named.adoptName(of: p)
+                if named != mine { faces.save(named) }
             } else if !p.name.isEmpty || remoteUsed.contains(p.id) {
                 faces.save(p)
             }
@@ -506,9 +579,7 @@ enum VisionSync {
         for (sha, list) in remoteFaces {
             for id in bySHA[sha] ?? [] {
                 let records = list.enumerated().map { i, f in
-                    FaceRecord(id: "\(id)#\(i)", asset: id,
-                               face: DetectedFace(x: f.x, y: f.y, w: f.w, h: f.h, quality: f.q, embedding: f.e.flatMap(unpack)),
-                               person: f.p, manual: f.m ?? false, rejected: f.r ?? [])
+                    FaceRecord(id: "\(id)#\(i)", asset: id, face: f.face, person: f.p, manual: f.m ?? false, rejected: f.r ?? [])
                 }
                 if faces.adopt(asset: id, records) { adopted += 1 }
             }
@@ -555,18 +626,15 @@ enum VisionSync {
                 for (id, s) in ids {
                     let list = store.faces(of: id)
                     guard !list.isEmpty else { continue }
-                    faces[s] = list.sorted { $0.id < $1.id }.map {
-                        SyncFace(x: $0.face.x, y: $0.face.y, w: $0.face.w, h: $0.face.h, q: $0.face.quality,
-                                 e: $0.face.embedding.map(pack), p: $0.person, m: $0.manual ? true : nil,
-                                 r: $0.rejected.isEmpty ? nil : $0.rejected)
-                    }
+                    faces[s] = list.sorted { $0.id < $1.id }.map { SyncFace($0) }
                 }
                 out.faces = faces
                 var clip = out.clip ?? [:]
                 for (id, s) in ids { if let d = VisionStore.shared.clipData(id) { clip[s] = d.base64EncodedString() } }
                 out.clip = clip
                 // this iPhone's people, plus those only other devices know (still used by faces kept above)
-                var people = Dictionary(store.allPeople().map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                let there = Dictionary((fromDrime.people ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                var people = Dictionary(store.allPeople().map { ($0.id, $0.forCopy(remote: there[$0.id])) }, uniquingKeysWith: { a, _ in a })
                 let used = Set(faces.values.flatMap { $0.compactMap(\.p) })
                 for p in fromDrime.people ?? [] where people[p.id] == nil && used.contains(p.id) { people[p.id] = p }
                 out.people = Array(people.values)

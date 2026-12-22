@@ -1,17 +1,72 @@
-# Improving People
+# How People works, and how good it is
 
-**Start with missing faces and wrong assignments separately.** A better grouping rule cannot recover a face that never reached the model. A more permissive similarity cutoff can spread a wrong assignment across many photos.
+## Apple's People cannot be read by other apps
 
-## What we know
+There is no public API for the people Photos has found, on iOS 26 or in the iOS 27 documentation:
 
-[Simulator run 48973635253](https://github.com/saurabhhbansal/homeroll-drime/actions/runs/48973635253) at `1790960` supersedes the older zero-person result in HANDOVER. All five seeded faces had usable vectors. Four versions of one portrait formed one group (cosine 0.92–0.99), with the other portrait separate (0.16–0.20). This proves the model ran on that simulator. It tells us little about different days, expressions, ages, lighting or group photos. No personal library was inspected.
+- [`PHAssetCollectionSubtype`](https://developer.apple.com/documentation/photos/phassetcollectionsubtype) has no People album. `albumSyncedFaces` is only for Faces albums synced from an old Mac.
+- `PHAsset` has no person, face or name property.
+- The iPhone owner's own contact card (`unifiedMeContactWithKeys`) can only be read on macOS.
 
-| Symptom | What the current code does | What to check |
+So the app follows the design Apple published ([Recognizing People in Photos](https://machinelearning.apple.com/research/recognizing-people-photos)) with its own code and an openly licensed face model.
+
+| Apple's published method | Here |
+| --- | --- |
+| Faces and upper bodies found, unclear faces filtered | Faces in the whole picture (2560 px), then in four overlapping parts for groups, small faces or more bodies than faces. Blurred, tiny and covered faces are left out by the length of the model's vector. Bodies are only counted, **not used to recognise somebody from behind**. |
+| Own face model | GhostFaceNetV1, SFace as fallback |
+| Cautious first groups, then agglomerative clustering (median linkage) | Agglomerative clustering with average linkage (`FaceGrouping`), strongest pairs first, two faces of one photo never together |
+| Several examples per person | Several "looks" per person (`PeopleClusterer.Look`) |
+| Overnight on the charger | Same. On battery at most 300 photos a day get new face vectors |
+| Names suggested from contacts | `ContactNaming`: contact photos are compared on the iPhone |
+
+## The model
+
+[GhostFaceNetV1 1.3-1](https://github.com/HamadYA/GhostFaceNets) (ArcFace), weights from the project's own release under the MIT licence, 4.1 million parameters, 8.5 MB as Core ML. The vector is the sum of the face's and its mirror image's (512 numbers). `scripts/face-model.py` downloads it with a fixed checksum and converts it.
+
+It was trained on MS1MV3, photos of celebrities from the web, as other open models are. The MIT licence covers the weights; the photos behind them were never licensed one by one.
+
+Looked at and not used: AuraFace (Apache-2.0, 261 MB, no better than SFace here), ArcFace R100 from the ONNX Zoo (as good, 30 times the size), AdaFace, EdgeFace and InsightFace's own weights (not for commercial use).
+
+## Measured
+
+3,571 faces from three public sets: LFW (everyday press photos), AgeDB (the same people decades apart) and CPLFW (turned heads). All pictures are of celebrities, some of whom are probably in the training data of **both** models. Read the numbers as a comparison between old and new, not as a promise for a family library. Relatives and small children are harder, and no such set was tested.
+
+**Is it the same person?** Share of same-person pairs recognised when 1 in 1,000 pairs of strangers is mistaken:
+
+| | SFace (before) | GhostFaceNet (now) |
 | --- | --- | --- |
-| A person is missing from a group photo | `VisionIndexer.picture` requests a 1280 px image locally or decodes an existing preview. Without a preview it asks `MediaSource` for a thumbnail (400 px target). A face 5% of a 400 px image width has only 20 px across it, versus 64 at 1280 px. | Compare the same photo at both resolutions. Measure actual decoded size. A completed analysis with zero faces has no face record to trigger a retry when a better preview arrives. |
-| Faces are found but no person appears | `FaceEmbedder.faces` keeps Vision results with confidence ≥0.5 and width ≥2%. Grouping requires a vector, confidence adjusted for yaw ≥0.45 and width ≥3.5%. Strong profiles fail. `VisionAnalyzer` separately counts faces ≥4% in the analysis record. `FaceStore.shown` requires three distinct visible assets for an unnamed person. | Count each stage on the same visible library. Settings now restricts the face counts to the visible library. Check whether the model loaded and whether predictions succeeded. |
-| One person is split | `FaceEmbedder.points` substitutes estimated points from the face box when landmarks fail consistency checks. Those points cannot compensate for head tilt. New groups need graph edges ≥0.50. Joining an existing group needs ≥0.45 and a 0.03 lead. | Measure landmark fallback frequency and same-person scores by pose. Replay the same data in different import orders. Chinese Whispers uses randomized updates. |
-| Other people appear in an album | `PeopleClusterer` takes the best match among up to 40 examples per person. A new automatic assignment can become a future example. Centroid similarity ≥0.62 can absorb a whole unnamed group. | In synthetic tests a vector matching one example and orthogonal to the other 39 joined. Two non-overlapping faces with identical vectors in one photo both joined the same ID. Three such photos also produced a six-face group from scratch. These tests establish possible behavior. Its prevalence is unknown. |
+| LFW | 97.7 % | **98.7 %** |
+| AgeDB | 75.2 % | **88.2 %** |
+| CPLFW | 65.6 % | **75.9 %** |
+
+**Grouping**, with the app's own `FaceStore` and `PeopleClusterer`. Precision: of all pairs put together, how many belong together. Recall: of all pairs that belong together, how many are. Largest album: share of a person's photos in their biggest album. The thresholds were chosen on other people than the first three rows; the last row contains those too.
+
+| Set | | Precision | Recall | Largest album |
+| --- | --- | --- | --- | --- |
+| LFW | before | 99.3 % | 94.0 % | 95.2 % |
+| | now | 99.3 % | **97.3 %** | **98.4 %** |
+| AgeDB | before | 100 % | 62.1 % | 73.4 % |
+| | now | 100 % | **86.9 %** | **92.2 %** |
+| All three, photos arriving in batches | before | 99.7 % | 74.3 % | 77.6 % |
+| | now | 99.7 % | **89.4 %** | **89.8 %** |
+| All 3,571 faces, in batches | before | 99.6 % | 76.7 % | 76.1 % |
+| | now | 99.5 % | **90.2 %** | **89.1 %** |
+
+The gain is in completeness: fewer people split over several albums. Mistakes stayed as rare as before, not rarer: in the last row 9 of 1,984 grouped faces are with the wrong person, before it was 5 of 1,792. Most of the gain comes from the model. The new grouping with the old model reaches 75.7 % recall in the third row instead of 74.3 %.
+
+**Small and bad pictures** (300 LFW faces, compared with the good picture of the same person): recognised 97 % at full size, 97 % at 40 px, 96 % at 28 px, 90 % at 20 px, 65 % at 14 px. Faces below 20 px are therefore not grouped. Strongly blurred: 46 %.
+
+**Names from contacts** (109 people, one contact photo each, compared with their groups): 88 % got the right name, none a wrong one. When the right contact was taken away nobody was named after somebody else at the threshold used (0.42 and 0.08 ahead of the next contact); at 0.30 it would have been 0.7 %. Weaker matches are only asked: "Is this …?".
+
+Not measured: how many faces Vision finds, and speed and battery on an iPhone. Both need a device.
+
+### Measuring again
+
+`VisionCheck/bench/bench.swift` describes its input and builds with `DetectedFace`, `FaceStore`, `FaceGrouping` and `PeopleClusterer`. `VisionCheck/clustering.swift` holds the pass/fail checks; both also run on Linux with stand-ins for Accelerate and SQLite's module map. `vision-check.yml` runs the checks and both face models on macOS.
+
+## Contacts stay on the iPhone
+
+Contact photos are read only after access to Contacts was allowed, compared on the iPhone and never uploaded. Their vectors are in `Application Support/Drime/contact-faces.json`, left out of iCloud backups. The analysis copy in Drime contains no contact identifiers and no automatic name nobody confirmed. A name that was typed or confirmed is in that copy, as before.
 
 ## Correction safety
 
@@ -20,13 +75,6 @@ Previously, automatic merging could move a manually confirmed face or skip a fac
 The new guard checks **all** stored faces before absorbing a group, including those outside the current library. It keeps the group intact if a member was manually assigned, a member rejected the destination, or deleting the source ID would invalidate a rejection elsewhere. This conservative rule can leave more duplicates for manual review. It does not repair old records, reset people, change thresholds or trigger reanalysis.
 
 `VisionCheck/people.swift` exercises these conflicts and an ordinary successful merge with identical vectors. The old implementation failed the three correction checks. The updated code passed all 15 synthetic clustering and import checks in a temporary Linux Swift harness using in-memory SQLite and scalar substitutes for Accelerate. The [native macOS check](https://github.com/saurabhhbansal/homeroll-drime/actions/runs/48988103684) also passed using Accelerate, Vision and Core ML.
-
-## Priorities for the next experiments
-
-1. **Make corrections survive refresh and restore.** Test a two-face asset where only one face is found on the next pass. `FaceStore.put` replaces the asset and loses unmatched records. Preserve manual choices and rejections when the new detection is incomplete. The import now preserves local confirmations and rejections even when a vector is missing, and clusters against the same visible library as foreground analysis. Three tests cover this import path. Include edits made while clustering in the regression tests.
-2. **Improve coverage without redownloading the library.** Record aggregate counts by actual image size, source, detection, embedding success, usable face, assignment and visibility. Try a bounded faces-only pass when an already cached, higher-resolution preview replaces a thumbnail. Distinguish temporary inference failures from permanently unusable faces. Compare real landmark alignment with box fallback. Test [Vision capture quality](https://developer.apple.com/documentation/vision/vndetectfacecapturequalityrequest) as an example-ranking signal for sharpness and lighting before using it to exclude faces.
-3. **Prevent one bad example from recruiting more faces.** Compare the best single match with agreement across distinct photos, favoring manual confirmations. Send ambiguous matches to review. Test a same-photo conflict rule for joins, graph groups and merges, including mirrors and collages as exceptions. Compare centroid-only merges with median cross-group similarity. [Apple's published Photos design](https://machinelearning.apple.com/research/recognizing-people-photos) describes conservative first-pass groups followed by median-linkage clustering and multiple representative examples.
-4. **Calibrate only after measuring.** [OpenCV reports](https://github.com/opencv/opencv/blob/4.x/doc/tutorials/dnn/dnn_face/dnn_face.markdown) pair-verification thresholds from 0.212 to 0.363 across datasets. The LFW value of 0.363 describes a specific pairwise test. The app already uses the [reference 112×112 five-point template](https://github.com/opencv/opencv/blob/4.x/modules/objdetect/src/face_recognize.cpp). Evaluate better input and grouping first, then compare alternative models under the same memory, energy and accuracy budget.
 
 ## How to decide
 
