@@ -120,13 +120,14 @@ final class BackupEngine {
 
     /// Short wake-up (~30 s): hand new small photos to the background session; they finish without the app.
     private func handleRefresh(_ t: BGTask) {
+        if connected, !paused { Task { await ShareInboxSender.shared.send() } }
         t.expirationHandler = { Task { @MainActor in if UIApplication.shared.applicationState != .active { BackupEngine.shared.cancel() } } }
         Task {
             if !paused, !running, !ProcessInfo.processInfo.isLowPowerModeEnabled {
                 start()
                 let deadline = Date().addingTimeInterval(22)
                 // `task`, not `running`: the run begins a moment after `start` (this cancelled it before it did anything)
-                while task != nil, Date() < deadline { try? await Task.sleep(for: .milliseconds(500)) }
+                while task != nil || ShareInboxSender.shared.sending, Date() < deadline { try? await Task.sleep(for: .milliseconds(500)) }
                 if UIApplication.shared.applicationState != .active { cancel() }
             }
             t.setTaskCompleted(success: true)
@@ -602,7 +603,8 @@ final class BackupEngine {
         } else {
             let body = BackgroundUploader.bodies.appendingPathComponent(UUID().uuidString)
             let meta = BackgroundUploader.Meta(localID: lid, assetID: assetID, kind: kind, body: body.path, sha256: sha, size: size,
-                                               folder: folder.path, modified: (a.modificationDate ?? taken).timeIntervalSince1970)
+                                               folder: folder.path, modified: (a.modificationDate ?? taken).timeIntervalSince1970,
+                                               account: DrimeAccountStore.account?.id)
             entry = try await BackgroundUploader.shared.upload(up, meta: meta, handOff: handOff)
         }
         Ledger.shared.addCloud(CloudItem(entryID: entry.id, hash: entry.hash, name: entry.name, size: size, fileHash: sha,
