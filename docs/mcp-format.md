@@ -138,12 +138,12 @@ Only for B and C. The app writes them into the **agent folder**, the server read
   agent-pictures-v1-<shard>-<sum>.json.deflate      where the small pictures are
   agent-duplicates-v1-<sum>.json.deflate
   agent-results-v1.json                             what became of changes (plain JSON)
-  agent-pictures/  <item id>.<sum>.bin              small JPEGs, one file each
+  agent-pictures/  <item id>.<version>.bin          small JPEGs, one file each
   agent-changes/   chg_….json                       written by the server, section 5
 ```
 
 - `*.deflate` = raw deflate (RFC 1951, no zlib header; `DecompressionStream("deflate-raw")`) of UTF-8 JSON.
-- `<sum>` = first 12 hex digits of the SHA-256 of the file's bytes. Shard files never change: new content is a new name.
+- `<sum>` = first 12 hex digits of the SHA-256 of the JSON before packing. Shard files never change: new content is a new name.
   The index names the exact files, so index + shards are one consistent snapshot. If a shard is gone (404), load the index again.
 - Drime may rename a file on a name clash and does not replace files: the current index (and results) file is the one with the **highest entry ID** whose
   name starts with `agent-index-v1` (`agent-results-v1`).
@@ -226,7 +226,8 @@ accept bare IDs too.
 ### 4.4 Pictures
 
 Optional (switch "Small Pictures", with a limit on how many of the newest items). 512 px long edge, JPEG, no metadata, stored as `application/octet-stream` named `.bin`, so
-neither Drime's gallery nor the app takes them for photos. When an item is hidden or deleted, its picture goes with the next export.
+neither Drime's gallery nor the app takes them for photos. `<version>` changes only when the photo itself was changed;
+servers find pictures by the hash in `agent-pictures-v1-…`, not by name. Only backed-up items have one. When an item is hidden or deleted, its picture goes with the next export.
 
 ## 5 Changes
 

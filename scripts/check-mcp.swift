@@ -279,6 +279,18 @@ func checkExport() {
     let files: [(id: Int64, name: String)] = [(1, "agent-index-v1.json.deflate"), (2, "agent-index-v1 (1).json.deflate"), (3, "IMG_1.HEIC"), (4, "agent-changes"), (5, "agent-pictures"), (6, "agent-items-v1-2024-abc.json.deflate"), (7, "notes.txt")]
     check(AgentExport.stale(files, used: [2]) == [1, 6], "only replaced files of this export are cleared away")
 
+    // pictures: only for new or changed photos, away when hidden
+    let v = ["a": "1-0", "b": "2-0", "c": "3-0"], have: [(id: Int64, name: String)] = [(10, "a.1-0.bin"), (11, "b.2-0.bin"), (12, "secret.9-0.bin"), (13, "c.2-0.bin")]
+    let plan = AgentExport.pictures(["a", "b", "c", "d"], versions: v, limit: 3, there: have)
+    check(plan.keep == ["a": 10, "b": 11] && plan.missing.map(\.name) == ["c.3-0.bin"] && plan.stale == [12, 13], "pictures: hidden and outdated go, only the changed one is made anew")
+    check(AgentExport.pictures(["a", "b", "c"], versions: v, limit: 0, there: have).stale == [10, 11, 12, 13], "pictures switched off: all go")
+    check(AgentExport.pictures(["a", "b"], versions: v, limit: 4, there: []).missing.map(\.id) == ["b", "a"], "pictures: newest first")
+
+    var x = index, y = index
+    x.generation = 99; x.written = "later"; x.storage = AgentStorage(phoneFree: 1); y.totals.items += 1
+    let print = try? AgentExport.fingerprint(index)
+    check(print != nil && print == (try? AgentExport.fingerprint(x)) && print != (try? AgentExport.fingerprint(y)), "nothing is written when only time or free space changed")
+
     check(AgentTime.iso(Date(timeIntervalSince1970: 0)) == "1970-01-01T00:00:00Z" && AgentTime.iso(Date(timeIntervalSince1970: 1_784_122_200), offset: 7_200) == "2026-07-15T15:30:00+02:00"
           && AgentTime.iso(Date(timeIntervalSince1970: 951_782_400), offset: -12_600) == "2000-02-28T20:30:00-03:30" && AgentTime.iso(Date(timeIntervalSince1970: -1)) == "1969-12-31T23:59:59Z", "dates")
 }

@@ -72,6 +72,7 @@ struct AccountSheet: View {
                 Section("Drime") {
                     row(String(localized: "Backup")) { showBackup = true }
                     row(String(localized: "Geteilte Mediathek")) { showShared = true }
+                    AgentRow()
                     if index.counts.drimeFiles > 0 {
                         // only this library's files, not everything stored in Drime
                         LabeledContent(String(localized: "Photos in Drime"), value: PhotoStorage.text(index.counts))
