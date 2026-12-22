@@ -106,6 +106,7 @@ struct CollectionsView: View {
     @State private var model = CollectionsModel()
     @State private var memories = MemoryCenter.shared
     @State private var path = NavigationPath()
+    @State private var position = ScrollPosition(edge: .top)
     @Namespace private var space
     @Environment(\.zoomNamespace) private var memorySpace
     @State private var tiles = PhotoTiles()
@@ -188,7 +189,9 @@ struct CollectionsView: View {
             path = NavigationPath(); path.append(r)
         }
         .onReceive(NotificationCenter.default.publisher(for: .collectionsReselected)) { _ in
+            // the tab tapped again: back to the page, there to its top
             if !path.isEmpty { path = NavigationPath() }
+            else if !reordering { withAnimation(.smooth(duration: 0.45)) { position.scrollTo(edge: .top) } }
         }
         .onChange(of: PhotoIndex.shared.version) {
             model.featured.removeAll { PhotoIndex.shared.item($0.id)?.asset.isHidden != false }
@@ -232,6 +235,7 @@ struct CollectionsView: View {
             }
             .padding(.bottom, 120)
         }
+        .scrollPosition($position)
         .scrollIndicators(.hidden)
         .photoTilePage(tiles)
     }
