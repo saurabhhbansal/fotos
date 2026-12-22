@@ -16,6 +16,8 @@ final class MicroThumbs: @unchecked Sendable {
     private let lock = NSLock()
     private var fillRun = 0
     private var held = false
+    /// Nothing on the iPhone to draw them from: not tried again until the app was in the background (`learn` still works)
+    private var nothing = Set<String>()
 
     init() {
         var folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -27,6 +29,7 @@ final class MicroThumbs: @unchecked Sendable {
         memory.totalCostLimit = 32 << 20
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in
             self?.stopFilling()
+            self?.lock.withLock { self?.nothing.removeAll(); self?.held = false }
         }
     }
 
@@ -68,14 +71,19 @@ final class MicroThumbs: @unchecked Sendable {
     func hold(_ on: Bool) { lock.withLock { held = on } }
     private func stopFilling() { lock.withLock { fillRun += 1 } }
 
-    /// Draws what is missing, `ids` in this order (newest first). Cheap when nothing is.
-    /// `library`: everything there is, slots of other items are freed.
-    func fill(_ ids: [String], library: Set<String>) {
-        guard !library.isEmpty else { return }
+    /// Draws what is missing, `ids` in the order given (newest first). Cheap when nothing is. `library`: everything there
+    /// is, slots of other items are freed. Both are worked out on the background queue (tens of thousands of IDs).
+    /// Waits a second first: while a backup runs, the library changes every few moments.
+    func fill(_ list: @escaping @Sendable () -> (ids: [String], library: Set<String>)) {
         let run = lock.withLock { () -> Int in fillRun += 1; return fillRun }
-        DispatchQueue.global(qos: .utility).async { [self] in
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) { [self] in
+            guard lock.withLock({ fillRun == run }) else { return }
+            let (ids, library) = list()
+            guard !library.isEmpty else { return }
             file.prune(keep: library)
-            let missing = ids.filter { file.version($0) != version($0) }
+            let failed = lock.withLock { nothing }
+            // no more than fit: older ones would push the newest out again
+            let missing = ids.prefix(TileFile.capacity).filter { !failed.contains($0) && file.version($0) != version($0) }
             var i = 0
             while i < missing.count {
                 let (stop, wait) = lock.withLock { (fillRun != run, held) }
@@ -107,7 +115,7 @@ final class MicroThumbs: @unchecked Sendable {
                 } else if let d = OfflineStore.shared.data(.thumbnail, id) {
                     box.image = MediaSource.downscale(d, edge: CGFloat(TileFile.side * 2))
                 }
-                guard let img = box.image, let d = Self.pixels(img) else { return }
+                guard let img = box.image, let d = Self.pixels(img) else { lock.withLock { _ = nothing.insert(id) }; return }
                 file.write(id, version: version(id), d)
             }
         }

@@ -157,7 +157,16 @@ final class TimelineStore {
         var pictures: [String: UIImage] = [:]
         await withTaskGroup(of: (String, UIImage?).self) { g in
             for id in first { g.addTask { (id, await ImageCache.shared.load(id, .thumbnail)) } }
-            for await (id, img) in g { pictures[id] = img }
+            // a slow connection must not use up the time iOS gives in the background: what is there by then has to do
+            g.addTask { try? await Task.sleep(for: .seconds(8)); return ("", nil) }
+            var left = first.count
+            for await (id, img) in g {
+                if id.isEmpty { break }
+                pictures[id] = img
+                left -= 1
+                if left == 0 { break }
+            }
+            g.cancelAll()
         }
         snapshot.save(pictures: pictures, edge: edge)
         savedLook = look

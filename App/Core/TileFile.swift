@@ -13,6 +13,7 @@ final class TileFile: @unchecked Sendable {
     static let bytes = side * side * 2
     static let recordBytes = 64
     static let maxID = 47
+    static let capacity = 30_000
 
     private struct Slot { var index: Int; var version: UInt64 }
     private let lock = NSLock()
@@ -27,7 +28,7 @@ final class TileFile: @unchecked Sendable {
     /// full: the next slot to give to a new picture (from the end – the oldest pictures are filled in last)
     private var victim = 0
 
-    init(folder: URL, capacity: Int = 30_000) {
+    init(folder: URL, capacity: Int = TileFile.capacity) {
         self.folder = folder
         self.capacity = max(1, capacity)
         openFiles()

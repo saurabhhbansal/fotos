@@ -227,8 +227,12 @@ struct RootView: View {
     /// The tiny pictures the grid shows in the first frame of a tile: draw those still missing, newest first.
     private func fillSmallPictures() {
         guard index.ready else { return }
-        let ids = index.months.keys.sorted(by: >).flatMap { index.months[$0]?.reversed() ?? [] }
-        MicroThumbs.shared.fill(ids, library: Set(index.items.keys).union(index.sharedItems.keys))
+        let months = index.months, items = index.items, shared = index.sharedItems
+        MicroThumbs.shared.fill {
+            var ids: [String] = []
+            for m in months.keys.sorted(by: >) { ids += (months[m] ?? []).reversed() }
+            return (ids, Set(items.keys).union(shared.keys))
+        }
     }
 
     private func open(_ url: URL) {
@@ -471,7 +475,7 @@ private struct ScaleSegments: View {
             let held = finger != nil
             let x = center(size.width)
             ZStack {
-                Capsule().fill(.primary.opacity(0.14))
+                Capsule().fill(Color.primary.opacity(0.14))
                     .frame(width: segment(size.width) - 6, height: size.height - 6)
                     .position(x: x, y: size.height / 2)
                     .opacity(held ? 0 : 1)
@@ -496,7 +500,7 @@ private struct ScaleSegments: View {
 
     private func segment(_ width: CGFloat) -> CGFloat { width / CGFloat(cases.count) }
     /// The scale below the finger, else the selected one. (`finger`: 0 … 1 across the control)
-    private var under: LibraryScale { finger.map(at) ?? scale }
+    private var under: LibraryScale { finger.map { at($0) } ?? scale }
     private func at(_ f: CGFloat) -> LibraryScale {
         cases[min(max(Int(f * CGFloat(cases.count)), 0), cases.count - 1)]
     }
