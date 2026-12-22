@@ -6,9 +6,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<title>Privacy policy – HomeRoll for Drime</title>
+<title>Privacy policy – Fotos</title>
 <meta name="description" content="The developer runs no server and receives no data. What the app stores in your Drime, and what goes to Apple and AI assistants.">
-<link rel="canonical" href="https://saurabhhbansal.github.io/homeroll-drime/privacy/">
+<link rel="canonical" href="https://saurabhhbansal.github.io/fotos/privacy/">
 <link rel="icon" href="../img/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../style.css">
 <script src="../site.js" defer></script>
@@ -16,12 +16,12 @@
 <body>
 <a class="skip" href="#main">Skip to the content</a>
 <header class="top"><div class="wrap">
-<a class="brand" href="../"><img src="../img/icon.svg" alt="" width="30" height="30">HomeRoll for Drime</a>
+<a class="brand" href="../"><img src="../img/icon.svg" alt="" width="30" height="30">Fotos</a>
 <nav aria-label="Pages">
 <a href="../setup/">Set-up guide</a>
 <a href="../privacy/" aria-current="page">Privacy</a>
 <a href="../terms/">Terms</a>
-<a href="https://github.com/saurabhhbansal/homeroll-drime">Source</a>
+<a href="https://github.com/saurabhhbansal/fotos">Source</a>
 </nav>
 </div></header>
 <div class="wrap doc">
@@ -40,7 +40,7 @@
 </ul></nav>
 <main id="main"><article>
 <h1>Privacy policy</h1>
-<p class="fine">For the app HomeRoll for Drime, shown by Drime as “Photo Library Backup”, and for this website. As of 22 December 2026.</p>
+<p class="fine">For the app Fotos, shown by Drime as “Photo Library Backup”, and for this website. As of 22 December 2026.</p>
 
 <h2 id="short">In short</h2>
 <ul>
@@ -51,7 +51,7 @@
 </ul>
 
 <h2 id="who">Who is responsible</h2>
-<p>The app is an open-source project of an independent developer. The developer decides what the app does but does not hold or process your data. Your data is with the services you use the app with, above all Drime, under their own privacy policies. The source code is <a href="https://github.com/saurabhhbansal/homeroll-drime">public</a>, so what is written here can be checked.</p>
+<p>The app is an open-source project of an independent developer. The developer decides what the app does but does not hold or process your data. Your data is with the services you use the app with, above all Drime, under their own privacy policies. The source code is <a href="https://github.com/saurabhhbansal/fotos">public</a>, so what is written here can be checked.</p>
 
 <h2 id="iphone">On your iPhone</h2>
 <p>These things stay on the device, unless a section below says otherwise:</p>
@@ -95,7 +95,7 @@
 <ul>
 <li><strong>The assistant’s provider,</strong> for example Anthropic for Claude, receives what the assistant reads: file names, dates, labels, captions, text found in pictures, album names, and pictures if it looks at them. If you allow it, also people, places and original files. Their privacy policy applies. You choose the provider; the app contacts none by itself.</li>
 <li><strong>On this iPhone:</strong> the assistant connects directly over your Wi-Fi. This connection is protected by a key but not encrypted.</li>
-<li><strong>Your own Cloudflare:</strong> a server in your own Cloudflare account answers the assistant. The app sends it a Drime token that you made for this purpose. The server keeps the token encrypted with your access key, reads the list of your photos from your Drime, and holds what it has read only in memory. It writes no logs of requests. Cloudflare processes the traffic for you under <a href="https://www.cloudflare.com/privacypolicy/">its own policy</a>. The developer has no access to your server.</li>
+<li><strong>Your own Cloudflare:</strong> a server in your own Cloudflare account answers the assistant. If you let the app make, update or remove this server, it talks to Cloudflare directly with the access you give it. It uses that access only for this, keeps it only in memory, and ends it afterwards; a token you pasted you can delete in Cloudflare. The app sends it a Drime token that you made for this purpose. The server keeps the token encrypted with your access key, reads the list of your photos from your Drime, and holds what it has read only in memory. It writes no logs of requests. Cloudflare processes the traffic for you under <a href="https://www.cloudflare.com/privacypolicy/">its own policy</a>. The developer has no access to your server.</li>
 <li><strong>Download links</strong> to originals work for 15 minutes, for anyone who has the link. Files that come through the Cloudflare server contain the place they were taken, if the camera saved it.</li>
 </ul>
 
@@ -111,12 +111,12 @@
 <li><strong>End the access:</strong> sign out in the app. You can also remove the app’s access, or a token you made, in your Drime account.</li>
 <li><strong>Delete in Drime:</strong> your files stay until you delete them there. Backups are in <code>Camera uploads</code>, the app’s own files in <code>HomeRoll Drime</code>. Deleted files stay in Drime’s trash until it is emptied.</li>
 <li><strong>Delete on the iPhone:</strong> deleting the app removes its previews, lists and results. iOS can keep a Keychain entry of a deleted app, so sign out first.</li>
-<li><strong>Your Cloudflare server:</strong> <em>Disconnect</em> in the app wipes the token, the keys and all links on the server. Cloudflare’s own recovery copies can last up to 30 days; they contain the token only in encrypted form. Then delete the token in Drime and the Worker in Cloudflare.</li>
+<li><strong>Your Cloudflare server:</strong> <em>Disconnect</em> in the app wipes the token, the keys and all links on the server. Cloudflare’s own recovery copies can last up to 30 days; they contain the token only in encrypted form. <em>Remove Server</em> also deletes the server from your Cloudflare account, if the app made it; otherwise delete the Worker in Cloudflare. Then delete the token in Drime.</li>
 </ul>
 <p>Rights to information, correction or deletion have to be used with the service that holds the data. The developer has nothing to hand over or delete.</p>
 
 <h2 id="contact">Questions and changes</h2>
-<p>Ask through <a href="https://github.com/saurabhhbansal/homeroll-drime/issues">GitHub issues</a>. They are public, so do not post anything private there. If you have found a security problem, write only that you have, without details, and ask how to report it. If this policy changes, the date above changes, and every earlier version stays visible in the <a href="https://github.com/saurabhhbansal/homeroll-drime/commits/main/site/privacy/index.html">history on GitHub</a>.</p>
+<p>Ask through <a href="https://github.com/saurabhhbansal/fotos/issues">GitHub issues</a>. They are public, so do not post anything private there. If you have found a security problem, write only that you have, without details, and ask how to report it. If this policy changes, the date above changes, and every earlier version stays visible in the <a href="https://github.com/saurabhhbansal/fotos/commits/main/site/privacy/index.html">history on GitHub</a>.</p>
 </article></main>
 </div>
 <footer><div class="wrap">
@@ -124,8 +124,8 @@
 <li><a href="../setup/">Set-up guide</a></li>
 <li><a href="../privacy/">Privacy policy</a></li>
 <li><a href="../terms/">Terms</a></li>
-<li><a href="https://github.com/saurabhhbansal/homeroll-drime">Source code</a></li>
-<li><a href="https://github.com/saurabhhbansal/homeroll-drime/issues">Contact: GitHub issues</a></li>
+<li><a href="https://github.com/saurabhhbansal/fotos">Source code</a></li>
+<li><a href="https://github.com/saurabhhbansal/fotos/issues">Contact: GitHub issues</a></li>
 <li data-support hidden><a data-donate href="#" rel="noopener">Support the developer</a></li>
 </ul>
 <p>An independent open-source project, a fork of <a href="https://github.com/silentprovider423/HomeRoll">HomeRoll</a>, under the GPL-3.0 licence. Not affiliated with, endorsed by or sponsored by Apple, Immich, Drime, Cloudflare or Anthropic. Their names are used only to say what the app works with.</p>
