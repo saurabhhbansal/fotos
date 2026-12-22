@@ -173,7 +173,7 @@ class Tools {
       if (kind !== undefined && !i.tags?.some((t) => t.includes(kind) || t.includes(single!))) return false;
       if (album && !i.albums?.includes(album.id)) return false;
       if (person && !i.people?.includes(person.id)) return false;
-      if (near && (i.lat === undefined || i.lon === undefined || km(near, [i.lat, i.lon]) > (a.near.km ?? 1))) return false;
+      if (near && (i.lat === undefined || i.lon === undefined || km(near, [i.lat, i.lon]) > a.near.km)) return false;
       if (!words.length) return true;
       const hay = fold([i.cap, i.name, text, ...(i.labels ?? []), ...(i.tags ?? []), ...(i.albums ?? []).map((x) => v.albums.get(x)?.name),
         ...(i.people ?? []).map((x) => v.people.get(x)?.name)].filter(Boolean).join('\n'));
