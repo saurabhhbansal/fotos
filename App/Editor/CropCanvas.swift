@@ -43,7 +43,9 @@ final class CropView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    private let picture = UIImageView()
+    /// A plain layer: an image view that starts empty and only has its layer resized never shows its image.
+    private let picture = CALayer()
+    private var image: UIImage?
     private let shade = CAShapeLayer(), grid = CAShapeLayer(), border = CAShapeLayer(), corners = CAShapeLayer()
     private var state = EditState()
     private var photo = CGSize.zero
@@ -54,9 +56,9 @@ final class CropView: UIView, UIGestureRecognizerDelegate {
     override init(frame: CGRect) {
         super.init(frame: frame)
         clipsToBounds = true; backgroundColor = .clear
-        picture.contentMode = .scaleToFill
-        picture.layer.allowsEdgeAntialiasing = true; picture.layer.minificationFilter = .trilinear
-        addSubview(picture)
+        picture.contentsGravity = .resize
+        picture.allowsEdgeAntialiasing = true; picture.minificationFilter = .trilinear
+        layer.addSublayer(picture)
         for l in [shade, grid, border, corners] { l.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull()]; layer.addSublayer(l) }
         shade.fillRule = .evenOdd; shade.fillColor = UIColor(red: 28 / 255, green: 28 / 255, blue: 30 / 255, alpha: 1).cgColor; shade.opacity = 0.78
         for l in [grid, border, corners] { l.fillColor = nil; l.strokeColor = UIColor.white.cgColor }
@@ -82,7 +84,12 @@ final class CropView: UIView, UIGestureRecognizerDelegate {
     }
 
     func show(_ image: UIImage, _ s: EditState, _ size: CGSize) {
-        if picture.image !== image { picture.image = image }
+        if self.image !== image {
+            self.image = image
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            picture.contents = image.cgImage
+            CATransaction.commit()
+        }
         let old = state, resized = size != photo
         guard resized || old.crop != s.crop || old.angle != s.angle || old.mirrored != s.mirrored || old.straighten != s.straighten
                 || old.perspV != s.perspV || old.perspH != s.perspH else { return }
@@ -121,7 +128,7 @@ final class CropView: UIView, UIGestureRecognizerDelegate {
     private func set(_ p: Pose) {
         pose = p
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        let l = picture.layer
+        let l = picture
         l.transform = CATransform3DIdentity
         l.bounds = CGRect(origin: .zero, size: photo)
         l.position = p.center
