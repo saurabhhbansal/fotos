@@ -426,7 +426,7 @@ final class MediaSource: @unchecked Sendable {
             let offline = await MainActor.run { Connectivity.shared.serverOffline }
             if offline, let a = standInAsset(id), let av = await localVideo(a) { return av }
             if offline, FileManager.default.fileExists(atPath: small.path) { return AVURLAsset(url: small) }
-            return stream(hash, filename: it.filename) ?? (FileManager.default.fileExists(atPath: small.path) ? AVURLAsset(url: small) : nil)
+            return await stream(hash, filename: it.filename) ?? (FileManager.default.fileExists(atPath: small.path) ? AVURLAsset(url: small) : nil)
         }
     }
 
@@ -440,8 +440,8 @@ final class MediaSource: @unchecked Sendable {
         return await avAsset(id)
     }
 
-    func stream(_ hash: String, filename: String?) -> AVURLAsset? {
-        DrimeAPI.shared.streamAsset(hash, filename: filename)
+    func stream(_ hash: String, filename: String?) async -> AVURLAsset? {
+        await DrimeAPI.shared.lastingStream(hash, filename: filename)
     }
 
     /// Video or Live Photo motion ("live-<id>"), ready for AVPlayer.

@@ -28,25 +28,51 @@ final class ShareModel {
     var done = 0
     var duplicates = 0
     var failed = 0
+    /// Left for the app to send (`ShareInbox`)
+    var left = 0
     var running = false
     var finished = false
     var error: String?
     let access = AppGroup.loadAccess()
 
     func upload() async {
-        guard let access, let base = URL(string: access.server) else { error = String(localized: "Open Photos once and connect Drime first."); return }
+        guard let access, URL(string: access.server) != nil else { error = String(localized: "Open Photos once and connect Drime first."); return }
         running = true
-        let up = Uploader(base: base, token: access.token, folder: access.folder ?? "Camera uploads/iPhone/Shared")
         for p in providers {
             guard let (file, name) = await Self.file(from: p) else { failed += 1; continue }
             defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-            switch await up.upload(file, name: name) {
+            switch await send(file, name, access) {
             case .created: done += 1
             case .duplicate: duplicates += 1
+            case .refused: if leave(file, name, access) { left += 1 } else { failed += 1 }
             case .failed: failed += 1
             }
         }
         running = false; finished = true
+    }
+
+    /// With "Sign in with Drime" the app's token lasts an hour, and only the app may renew it (two at once would end the
+    /// sign-in). So it is used while it is good; if it is not, the file is left for the app.
+    private func send(_ file: URL, _ name: String, _ first: AppGroup.Access) async -> Uploader.Result {
+        var a = AppGroup.loadAccess() ?? first   // the app may have renewed it meanwhile
+        for _ in 0..<2 {
+            guard let base = URL(string: a.server) else { return .failed }
+            if ShareInbox.waits(expires: a.expires, now: Date()) { return .refused }
+            let r = await Uploader(base: base, token: a.token, folder: a.folder ?? "Camera uploads/iPhone/Shared").upload(file, name: name)
+            guard r == .refused else { return r }
+            guard a.expires != nil else { return .failed }
+            guard let new = AppGroup.loadAccess(), new.token != a.token else { return .refused }
+            a = new
+        }
+        return .refused
+    }
+
+    private func leave(_ file: URL, _ name: String, _ first: AppGroup.Access) -> Bool {
+        guard let dir = AppGroup.shareInbox else { return false }
+        let a = AppGroup.loadAccess() ?? first
+        let created = ((try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date())
+        return ShareInbox.put(file, name: safeFilename(name), created: Int64(created.timeIntervalSince1970 * 1000), account: a.account,
+                              folder: a.folder ?? "Camera uploads/iPhone/Shared", in: dir)
     }
 
     /// Datei aus der fremden App holen (Video vor Bild, damit Live-/Bewegtbilder als Video ankommen).
@@ -80,7 +106,8 @@ final class ShareModel {
 /// Saves into Drime like the app's backup: skipped if Drime already has these bytes (SHA-256), otherwise uploaded to
 /// "Camera uploads/<iPhone>/Shared" (Drime creates the folders from `relativePath`).
 struct Uploader {
-    enum Result { case created, duplicate, failed }
+    /// `refused`: Drime does not take the token (any more)
+    enum Result { case created, duplicate, refused, failed }
     let base: URL, token: String, folder: String
 
     func upload(_ file: URL, name: String) async -> Result {
@@ -91,8 +118,10 @@ struct Uploader {
         check.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         check.setValue("application/json", forHTTPHeaderField: "Content-Type")
         check.httpBody = try? JSONSerialization.data(withJSONObject: ["fileHash": sum, "workspaceId": 0])
-        if let (d, _) = try? await session.data(for: check),
-           (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["exists"] as? Bool == true { return .duplicate }
+        if let (d, r) = try? await session.data(for: check) {
+            if (r as? HTTPURLResponse)?.statusCode == 401 { return .refused }
+            if (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["exists"] as? Bool == true { return .duplicate }
+        }
         let created = ((try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date())
         let fields = ["workspaceId": "0", "relativePath": "/\(folder)/\(safeFilename(name))", "fileHash": sum,
                       "lastModified": String(Int64(created.timeIntervalSince1970 * 1000))]
@@ -114,7 +143,7 @@ struct Uploader {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         guard let (_, resp) = try? await session.upload(for: req, fromFile: body), let h = resp as? HTTPURLResponse else { return .failed }
-        return (200..<300).contains(h.statusCode) ? .created : .failed
+        return (200..<300).contains(h.statusCode) ? .created : h.statusCode == 401 ? .refused : .failed
     }
 
     private func sha256(_ url: URL) throws -> String {
@@ -153,8 +182,11 @@ struct ShareView: View {
                     .font(.system(size: 54)).foregroundStyle(model.finished ? .green : .blue).padding(.top, 30)
                 Text(title).font(.title3.bold()).multilineTextAlignment(.center)
                 if model.running {
-                    ProgressView(value: Double(model.done + model.duplicates + model.failed), total: Double(max(1, model.providers.count)))
+                    ProgressView(value: Double(model.done + model.duplicates + model.failed + model.left), total: Double(max(1, model.providers.count)))
                         .padding(.horizontal, 40)
+                }
+                if model.finished, model.left > 0 {
+                    Text("Open Photos to finish saving to Drime.").foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
                 if let e = model.error { Text(e).foregroundStyle(.orange).multilineTextAlignment(.center) }
                 Spacer()
@@ -177,7 +209,8 @@ struct ShareView: View {
     private var title: String {
         let n = model.providers.count
         if model.finished {
-            var parts = [String(localized: "\(model.done) gesichert")]
+            var parts = model.done > 0 || model.left == 0 ? [String(localized: "\(model.done) gesichert")] : []
+            if model.left > 0 { parts.append(String(localized: "\(model.left) waiting for Photos")) }
             if model.duplicates > 0 { parts.append(String(localized: "\(model.duplicates) waren schon da")) }
             if model.failed > 0 { parts.append(String(localized: "\(model.failed) fehlgeschlagen")) }
             return parts.joined(separator: " · ")

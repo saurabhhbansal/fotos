@@ -347,3 +347,33 @@ Numbers, licences and limits: `docs/people-quality.md`. Photos' own People canno
 - To supply: `AgentConfig.deploy` (Cloudflare deploy link) and `AgentConfig.donate` (row "Support the Developer", hidden while empty).
 - Simulator: `HR_AGENTS_DEMO=1` puts a proposal and two entries into the history.
 - Not tried on a device: local-network prompt, Wi-Fi server, `CGImageDestinationCopyImageSource` without GPS for HEIC, video export for sharing, anything with Drime.
+
+## Sign in with Drime (OAuth)
+
+Drime's rules: https://docs.drime.cloud/oauth. **Switched off until `DrimeOAuth.registeredClientID` (`App/Drime/OAuthCore.swift`)
+is filled in**: empty = access token only, the page looks as before and no request is made. Debug builds take
+`DRIME_OAUTH_CLIENT_ID` from the environment (the smoke test uses it to see the button).
+
+- **Registering**: a desktop or mobile app (no secret), redirect `http://127.0.0.1/oauth/callback`, reach "The whole Drive", scopes
+  `files.write folders.write sharing.write`. `analytics.read` is not needed: only LiveCheck asks for the space used. Drime
+  refuses names containing "Drime".
+- **Sign-in** (`DrimeSignIn`, `OAuthLoopback`): Drime's page in the system's sheet, the answer on 127.0.0.1, PKCE. One valid callback;
+  the listener is open only during a sign-in, and is opened again on the same port when the user comes back from another app.
+- **Tokens** (`OAuthKeeper`): one Keychain item `oauth-tokens` next to `personal-access-token`. One renewal at a time in the whole
+  app, 5 minutes ahead or after a 401, stored before it is used. Killed between Drime's answer and storing: the next renewal uses
+  the old refresh token, Drime answers `invalid_grant`, the app says "Reconnect Drime". Never touch the ledger for that.
+- **Never put a bearer token into anything that is sent later.** Requests go through `DrimeAPI.send`, `fetch` or `upload(_:body:on:)`;
+  they renew. `accountSession` means the account and connection and does not change with a renewal.
+- **Background uploads** with a sign-in carry no token: file to Drime's storage (`presignedUpload`, an hour), then `register` when the
+  app hears of it. Only then does the ledger know the item. Too late: new address, up to three times, else the item stays
+  due without a failure noted. With an access token everything is sent as before.
+- **Video streams** get the storage address (`lastingStream`); `VideoState.renewStream` fetches a new one if it ran out.
+- **Share extension** never renews. It uses the app's token while that is good, else the file goes to `share-inbox` in the app group
+  (`ShareInbox`), and `ShareInboxSender` sends it when the app opens or iOS wakes it. Files for another account stay there.
+- **Accounts** (`DrimeConnection.signIn`): same `users/me` id → everything is kept, the access token leaves the Keychain last. Another
+  account → refused, "Disconnect first". That path never calls `logout` or `Ledger.reset`.
+- **Disconnect** revokes the refresh token (kept as `oauth-revocation` until Drime heard it). Drime then ends the sign-in on all
+  devices of that account that use this app. After a refused sign-in only the new access token is revoked, for that reason.
+- Check: `scripts/check-oauth.swift` (fake server; on a Mac also the real listener).
+- Check on a device: the whole sign-in, also with a password manager and with Safari's "Not Secure Connection Warning" on; a night
+  of background uploads; sharing from another app after an hour; a video paused for over an hour; Disconnect.

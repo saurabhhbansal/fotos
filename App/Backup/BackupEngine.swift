@@ -120,6 +120,7 @@ final class BackupEngine {
 
     /// Short wake-up (~30 s): hand new small photos to the background session; they finish without the app.
     private func handleRefresh(_ t: BGTask) {
+        if connected, !paused { Task { await ShareInboxSender.shared.send() } }
         t.expirationHandler = { Task { @MainActor in if UIApplication.shared.applicationState != .active { BackupEngine.shared.cancel() } } }
         Task {
             let agents = Task { await AgentCenter.refresh(seconds: 22) }   // changes AI assistants left in Drime
@@ -127,7 +128,7 @@ final class BackupEngine {
                 start()
                 let deadline = Date().addingTimeInterval(22)
                 // `task`, not `running`: the run begins a moment after `start` (this cancelled it before it did anything)
-                while task != nil, Date() < deadline { try? await Task.sleep(for: .milliseconds(500)) }
+                while task != nil || ShareInboxSender.shared.sending, Date() < deadline { try? await Task.sleep(for: .milliseconds(500)) }
                 if UIApplication.shared.applicationState != .active { cancel() }
             }
             await agents.value
@@ -458,6 +459,8 @@ final class BackupEngine {
             settled(p.lid)
         } catch is BackgroundUploader.HandedOff {
             handedOff += 1; background += 1   // iOS sends it; `adopt` records it when done
+        } catch is BackgroundUploader.TakenBack {
+            // nothing wrong with the item: the next run sends it
         } catch where Task.isCancelled {
             return true   // paused or out of time: the item simply stays due
         } catch {
@@ -479,6 +482,14 @@ final class BackupEngine {
         background = max(0, background - 1)
         guard Ledger.shared.record(local: meta.localID) == nil else { return }
         note(e, meta.localID, name: "")
+    }
+
+    /// An upload iOS held until its token or address had run out: no failure of the item, which stays due. The next run
+    /// sends it (at once if the app is open).
+    func takenBack() {
+        background = max(0, background - 1)
+        Log.note("backup: an upload iOS held for too long is due again")
+        if UIApplication.shared.applicationState == .active { libraryChanged() }
     }
 
     /// New item: original (+ Live Photo motion, + rendition if edited). true = something was uploaded.
@@ -593,11 +604,10 @@ final class BackupEngine {
             entry = try await api.multipartUpload(up) { p in Task { @MainActor in BackupEngine.shared.setProgress(lid, p) } }
         } else {
             let body = BackgroundUploader.bodies.appendingPathComponent(UUID().uuidString)
-            let req: URLRequest
-            do { req = try api.directUploadRequest(up, body: body) } catch { try? FileManager.default.removeItem(at: body); throw error }
             let meta = BackgroundUploader.Meta(localID: lid, assetID: assetID, kind: kind, body: body.path, sha256: sha, size: size,
-                                               folder: folder.path, modified: (a.modificationDate ?? taken).timeIntervalSince1970)
-            entry = try await BackgroundUploader.shared.upload(req, body: body, meta: meta, handOff: handOff)
+                                               folder: folder.path, modified: (a.modificationDate ?? taken).timeIntervalSince1970,
+                                               account: DrimeAccountStore.account?.id)
+            entry = try await BackgroundUploader.shared.upload(up, meta: meta, handOff: handOff)
         }
         Ledger.shared.addCloud(CloudItem(entryID: entry.id, hash: entry.hash, name: entry.name, size: size, fileHash: sha,
                                          parentID: folder.entry.id, folder: folder.path, mime: mime, captured: taken,
