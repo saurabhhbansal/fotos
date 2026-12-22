@@ -70,7 +70,8 @@ Without the models the app still builds; People / sentence search stay off.
   repo secret `TEST_TOKEN_DRIME`; reads `Camera uploads`, writes only in a temp folder that is trashed.
   The repo is **public**: these checks print counts/booleans only – never names, emails, file names, hashes, tokens.
 
-Gotchas: string catalogs' source language is German – new strings are English literals (missing keys show as-is).
+Gotchas: the app is **English only** (the owner's wish, 22 Dec 2026): the string catalogs hold `en` and nothing else; many keys are still German, they are only IDs. New strings are English literals
+  (missing keys show as-is). `Kategorie/…` tags and enum raw values such as "Alle" are stored names, never shown without `L()`/`displayName`. `scripts/check-english.py` (smoke workflow) guards this.
 Swift 5 language mode. `simctl privacy grant` doesn't give full photo access on iOS 26 (the UI test taps
 "Allow Full Access"). The simulator has no Neural Engine (≈ 27 s model load, 3–10 s per photo).
 

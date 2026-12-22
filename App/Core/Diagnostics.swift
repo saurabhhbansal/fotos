@@ -29,12 +29,12 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber, @unchecked Sendabl
             var parts: [String] = []
             if let h = p.hangDiagnostics, !h.isEmpty {
                 let longest = h.map { $0.hangDuration.converted(to: .seconds).value }.max() ?? 0
-                parts.append("\(h.count) Hänger (längster \(String(format: "%.1f", longest)) s)")
+                parts.append("\(h.count) hangs (longest \(String(format: "%.1f", longest)) s)")
             }
-            if let c = p.crashDiagnostics, !c.isEmpty { parts.append("\(c.count) Absturz") }
-            if let c = p.cpuExceptionDiagnostics, !c.isEmpty { parts.append("\(c.count) CPU-Überlast") }
-            if let d = p.diskWriteExceptionDiagnostics, !d.isEmpty { parts.append("\(d.count) Schreib-Überlast") }
-            if !parts.isEmpty { PerfLog.mark("Diagnose von iOS: \(parts.joined(separator: ", ")) → diagnose/\(name)") }
+            if let c = p.crashDiagnostics, !c.isEmpty { parts.append("\(c.count) crashes") }
+            if let c = p.cpuExceptionDiagnostics, !c.isEmpty { parts.append("\(c.count) CPU overloads") }
+            if let d = p.diskWriteExceptionDiagnostics, !d.isEmpty { parts.append("\(d.count) disk write overloads") }
+            if !parts.isEmpty { PerfLog.mark("Report from iOS: \(parts.joined(separator: ", ")) → diagnose/\(name)") }
         }
         // nur die letzten 30 Berichte behalten
         let files = ((try? fm.contentsOfDirectory(at: Self.folder, includingPropertiesForKeys: nil)) ?? []).sorted { $0.lastPathComponent < $1.lastPathComponent }

@@ -18,7 +18,7 @@ struct LibraryFooter: View {
         return false
     }
     /// Zeitangaben in der Sprache der App, nicht des Systems (sonst „15 hours ago“ in deutscher Oberfläche)
-    private let appLocale = Locale(identifier: Bundle.main.preferredLocalizations.first ?? "en")
+    private let appLocale = Locale(identifier: "en")
 
     var body: some View {
         VStack(spacing: 7) {

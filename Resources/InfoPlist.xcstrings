@@ -1,23 +1,11 @@
 {
-  "sourceLanguage": "de",
+  "sourceLanguage": "en",
   "strings": {
     "CFBundleDisplayName": {
       "comment": "Bundle display name",
       "extractionState": "extracted_with_value",
       "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Photos"
-          }
-        },
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Photos"
-          }
-        },
-        "ru": {
           "stringUnit": {
             "state": "translated",
             "value": "Photos"
@@ -29,19 +17,7 @@
       "comment": "Bundle name",
       "extractionState": "extracted_with_value",
       "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Photos"
-          }
-        },
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Photos"
-          }
-        },
-        "ru": {
           "stringUnit": {
             "state": "translated",
             "value": "Photos"
@@ -53,22 +29,10 @@
       "comment": "Privacy - Contacts Usage Description",
       "extractionState": "extracted_with_value",
       "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Damit du Personen in deinen Fotos aus deinen Kontakten benennen kannst, auch anhand der Kontaktfotos. Das geschieht nur auf deinem iPhone."
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "So you can name people in your photos from your contacts, also by their contact photos. This happens only on your iPhone."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Чтобы вы могли называть людей на фото именами из контактов, в том числе по фото контактов. Это происходит только на вашем iPhone."
           }
         }
       }
@@ -77,22 +41,10 @@
       "comment": "Privacy - Face ID Usage Description",
       "extractionState": "extracted_with_value",
       "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Damit „Ausgeblendet“ und „Zuletzt gelöscht“ nur du öffnen kannst."
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "So only you can open “Hidden” and “Recently Deleted”."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Чтобы только вы могли открывать альбомы «Скрытые» и «Недавно удалённые»."
           }
         }
       }
@@ -101,22 +53,10 @@
       "comment": "Privacy - Photo Library Additions Usage Description",
       "extractionState": "extracted_with_value",
       "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Damit bearbeitete Fotos und Fotos aus Drime auf dem iPhone gespeichert werden können."
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "So edited photos and photos from Drime can be saved to this iPhone."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Чтобы сохранять отредактированные фото и фото из Drime на iPhone."
           }
         }
       }
@@ -125,22 +65,10 @@
       "comment": "Privacy - Photo Library Usage Description",
       "extractionState": "extracted_with_value",
       "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Damit deine Fotos angezeigt und in deinem Drime gesichert werden."
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Photos shows your library and backs it up to your Drime."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Чтобы показывать вашу медиатеку и сохранять её копию в Drime."
           }
         }
       }

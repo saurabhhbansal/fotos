@@ -289,11 +289,11 @@ struct RootView: View {
 extension RootView {
     /// Für das Leistungsprotokoll: wo man gerade ist.
     private var perfScreen: String {
-        if app.viewer != nil { return "Einzelansicht" }
-        if app.showSearch { return "Suche" }
-        if app.memory != nil { return "Rückblick" }
-        if app.tab == .collections { return "Sammlungen" }
-        return app.scale == .all ? "Mediathek \(app.columns) Spalten" : "Mediathek \(app.scale.rawValue)"
+        if app.viewer != nil { return "Viewer" }
+        if app.showSearch { return "Search" }
+        if app.memory != nil { return "Memory" }
+        if app.tab == .collections { return "Collections" }
+        return app.scale == .all ? "Library, \(app.columns) columns" : "Library \(L(app.scale.rawValue))"
     }
 }
 

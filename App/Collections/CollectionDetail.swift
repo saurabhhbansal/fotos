@@ -61,7 +61,7 @@ struct CollectionDetail: View {
             } label: {
                 Image(systemName: "ellipsis")
             }
-            .accessibilityLabel(String(localized: "Mehr")))
+            .accessibilityLabel(String(localized: "More")))
         }
         guard case .person(let p) = route else { return nil }
         return AnyView(PersonMenu(person: p) { renamed = $0.isEmpty ? String(localized: "Unbenannt") : $0 })
@@ -267,7 +267,7 @@ struct PersonMenu: View {
         } label: {
             Image(systemName: "ellipsis")   // in the system bar, which draws the glass
         }
-        .accessibilityLabel(String(localized: "Mehr"))
+        .accessibilityLabel(String(localized: "More"))
         .onAppear { notFeatured = NotFeatured.contains(person.id) }
         .sheet(isPresented: $askName) {
             // typing offers matching contacts; choosing one names the person and links the contact

@@ -22,9 +22,9 @@ enum PerfLog {
         let version = "\(info?["CFBundleShortVersionString"] ?? "?") (\(info?["CFBundleVersion"] ?? "?"))"
         var sys = utsname(); uname(&sys)
         let model = withUnsafeBytes(of: &sys.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-        write("=== Start \(Date().formatted(.dateTime.day().month().hour().minute().locale(Locale(identifier: "de_DE")))) · \(model) · iOS \(UIDevice.current.systemVersion) · App \(version) ===")
+        write("=== Start \(Date().formatted(.dateTime.day().month().hour().minute().locale(Locale(identifier: "en_GB")))) · \(model) · iOS \(UIDevice.current.systemVersion) · App \(version) ===")
         Thread.detachNewThread {
-            Thread.current.name = "Hänger-Wächter"
+            Thread.current.name = "Hang watcher"
             while true {
                 let sem = DispatchSemaphore(value: 0)
                 let start = Date()
@@ -33,7 +33,7 @@ enum PerfLog {
                     sem.wait()
                     let ms = Date().timeIntervalSince(start) * 1000
                     // nicht im Hintergrund zählen (iOS friert die App dort ein)
-                    if ms < 30_000 { line(String(format: "HÄNGER %.0f ms", ms)) }
+                    if ms < 30_000 { line(String(format: "HANG %.0f ms", ms)) }
                 }
                 Thread.sleep(forTimeInterval: 0.05)
             }
@@ -118,7 +118,7 @@ private final class HitchMeter: NSObject {
         guard dur > 0.3, frames > 10 else { return nil }
         let rate = hitch * 1000 / dur
         // unter 5 ms/s merkt man nichts (Apple: „gut“) – dann nur kurz
-        return String(format: "%@ %.1f s · Ruckler %.0f ms/s · längstes Bild %.0f ms%@", what, dur, rate, longest * 1000,
-                      rate >= 10 ? " · RUCKELT" : "")
+        return String(format: "%@ %.1f s · hitches %.0f ms/s · longest frame %.0f ms%@", what, dur, rate, longest * 1000,
+                      rate >= 10 ? " · JERKY" : "")
     }
 }
