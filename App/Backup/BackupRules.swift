@@ -88,3 +88,17 @@ struct BackupIssue: Codable, Equatable, Identifiable, Sendable {
 
     func due(_ now: Date) -> Bool { now.timeIntervalSince(last) >= BackupRules.retryDelay(kind, attempts: attempts) }
 }
+
+/// The file in "Camera uploads" that keeps the hidden list (`HiddenSync`).
+enum HiddenListFile {
+    /// The upload strips a leading dot (`safeFilename`), so this is the name Drime really stores.
+    static let name = "drime-photos-hidden.json"
+
+    /// Exactly this file, with or without the dot – never another file whose name merely starts like it.
+    static func matches(_ n: String) -> Bool { n == name || n == "." + name }
+
+    /// The copy written last: by its own date, then by entry ID.
+    static func newest(_ files: [(id: Int64, modified: Int64?)]) -> Int64? {
+        files.max { ($0.modified ?? 0, $0.id) < ($1.modified ?? 0, $1.id) }?.id
+    }
+}

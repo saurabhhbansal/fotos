@@ -1052,7 +1052,7 @@ final class DrimeLayout {
                 let sub = path.isEmpty ? e.name : "\(path)/\(e.name)"
                 if e.isFolder { queue.append((e, sub)); folders[sub] = e; continue }
                 let media = e.type == "image" || e.type == "video" || (e.mime?.hasPrefix("image/") ?? false) || (e.mime?.hasPrefix("video/") ?? false)
-                guard media else { continue }
+                guard media, !HiddenListFile.matches(e.name) else { continue }
                 let modified = e.clientLastModified.map { Date(timeIntervalSince1970: Double($0) / 1000) }
                 out.append(CloudItem(entryID: e.id, hash: e.hash, name: e.name, size: e.fileSize ?? 0, fileHash: e.fileHash,
                                      parentID: e.parentId, folder: path, mime: e.mime,

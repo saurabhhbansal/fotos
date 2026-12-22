@@ -157,9 +157,10 @@ simulator/device directly instead of waiting for CI.
   album opens. Free Up and `StandIn.migrate` skip hidden items. Unhide = flag off, `PHAsset.isHidden` cleared; a freed
   item then follows Optimize (`OptimizeStorage.wouldFree`): freed → compressed copy now (`StandIn.migrate(only:)`), else
   the original is put back with its edit as a `PHContentEditingOutput` (record re-keyed to the new localID, same assetID).
-  Edited videos/Live Photos keep the copy. `HiddenSync` keeps the hidden list in `Camera uploads/.drime-photos-hidden.json`
-  (entry IDs + SHA-256); read once per install after the first listing (`hidden.manifestRestored`, cleared by
-  `Ledger.reset`), rewritten after each change, never before it was read.
+  Edited videos/Live Photos keep the copy. `HiddenSync` keeps the hidden list in `Camera uploads/drime-photos-hidden.json`
+  (entry IDs + SHA-256; the upload strips a leading dot, `HiddenListFile` accepts both names); read once per install after
+  the first listing (`hidden.listRead`, cleared by `Ledger.reset`), rewritten after each change, never before it was read;
+  older copies are trashed only after Drime verified the new one.
 - **Offline**: OfflineSync now also stores large previews of Drime-only items (it skipped them before).
 - **Info panel** (`App/Viewer/StorageCard.swift`): backup state and the sizes of original / large preview / small preview.
 - **Background backup**: background runs hand plain photos/videos to the background URLSession without waiting
