@@ -1,0 +1,40 @@
+# Tests of the server for AI assistants (worker/). It never deploys anything and needs no secrets:
+# everyone deploys the server into their own Cloudflare account.
+name: Worker
+
+on:
+  push:
+    branches: [main]
+    paths: ["worker/**", "Resources/agent-tools.json", ".github/workflows/worker.yml"]
+  pull_request:
+    paths: ["worker/**", "Resources/agent-tools.json", ".github/workflows/worker.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: worker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+      - run: npm ci
+      - run: npm run check-tools
+      - run: npm run types
+      - run: npm test
+      - name: Builds as it would be deployed
+        run: npx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/worker"
+        env:
+          WRANGLER_SEND_METRICS: "false"

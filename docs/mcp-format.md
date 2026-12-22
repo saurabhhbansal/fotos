@@ -2,7 +2,7 @@
 
 Version 1. The app and the Cloudflare Worker are built against this document. Change it here first, then the code.
 Tool names, descriptions, input schemas and annotations are data: [`Resources/agent-tools.json`](../Resources/agent-tools.json).
-The app bundles that file and the Worker imports the same file, so there is one tool set.
+The app bundles that file; the Worker, whose folder is copied alone into the user's account, has a copy of it, and CI fails when they differ (`npm run check-tools`).
 
 - [1 Two ways to connect](#1-two-ways-to-connect)
 - [2 MCP](#2-mcp)
@@ -51,7 +51,7 @@ Checks, in this order:
 1. `Origin` present and not allowed → 403. A allows none. The Worker allows none unless configured.
 2. A only: `Host` must be an IP address of the iPhone or a name ending in `.local`, with the right port → else 403.
 3. `Authorization: Bearer <access key>`, compared in constant time → else 401 with `WWW-Authenticate: Bearer`.
-   More than 10 failures a minute from one address → 429.
+   More than 10 failures a minute from one address → 429. The Worker refuses what does not even have the form of a key (or of a link's token) at once and does not count it.
 4. More than 120 requests a minute per key → 429 with `Retry-After`.
 5. `Content-Type: application/json` → else 415. Not JSON → 400, JSON-RPC error -32700. Batch arrays, a missing or null `id`
    on a request → 400, -32600.
@@ -122,7 +122,8 @@ Where a schema says "ID or exact name", the ID is tried first, then the name (up
 Semantics of `search_photos`: every condition must hold; `text` is split at white space and each word must occur (case ignored, `_` = space) in the
 caption, recognised text, labels, kinds, file name, or the name of an album or (if shared) person the item belongs to. `from`/`to` compare the
 local capture time as text prefix, `to` included. `kind` matches a kind that contains it, a plural "s" ignored. `near` is a great-circle distance.
-Default order newest first. A Worker may stop early when it runs out of time and return `next_cursor` with a note; `total` is then left out.
+Default order newest first. A Worker may stop early when it runs out of time or of requests to Drime and return `next_cursor` with a note, even with fewer items than asked for (or none); `total` is then left out,
+and also on later pages. In its cursor for `search_photos`, `<offset>` counts the items passed, not the hits, so it need not read the same shards again. Clients treat cursors as opaque.
 
 **Pictures** (`get_photo_image`) are for looking at in the chat: JPEG, no EXIF or other metadata, together at most 700 KB per answer. Long edge: `size` (256–2048, default 1024),
 at most 1024 while originals are not shared. A Worker gives what the app left (512 px) and says so in `note` when more was asked for.
@@ -268,8 +269,8 @@ Items are sorted by capture time and ID and cut per year of `taken`, at most 150
 STORED = `{ "hash": "<for GET file-entries/download/{hash}>", "name": "IMG_0001.HEIC", "bytes": 1, "mime": "image/heic" }`.
 `bytes` is left out when unknown. `current`: only if it is another file than `original` (edited). `live`: video of a Live Photo. `stale`: edited since the last backup, so `current` cannot be given. Items without a backup are not in it.
 
-`agent-duplicates`: `{ "format": "homeroll-agent-duplicates", "version": 1, "groups": [ { "kind": "identical|similar", "keep": "<id>", "reason": "is a favourite", "items": ["<id>"], "bytes": 0 } ] }`
-(`bytes`: size of all but the kept one)
+`agent-duplicates`: `{ "format": "homeroll-agent-duplicates", "version": 1, "groups": [ { "kind": "identical|similar", "keep": "<id>", "reason": "is a favourite", "items": ["<id>"], "bytes": 0, "in": ["2024"] } ] }`
+(`bytes`: size of all but the kept one; `in`: shards that hold the items, may be missing)
 
 ### 5.3 Size targets
 
@@ -387,17 +388,17 @@ Two keys: the **access key** for MCP clients and the **manage key** only the app
 | Call | Auth | |
 |---|---|---|
 | `GET /api/info` | – | `{service: "homeroll-agents", api: 1}` |
-| `POST /api/setup` `{secret}` | – | `secret` is the setup secret chosen at deployment, compared in constant time. → `{access_key, manage_key, mcp_url}`. Doing it again ends the earlier connection (token and links wiped) and gives new keys, so it also helps after a reinstall. 5 attempts per address and 10 minutes. |
+| `POST /api/setup` `{secret}` | – | `secret` is the setup secret chosen at deployment (Worker secret `SETUP_SECRET`, at least 16 characters, else 503 `no_setup_secret`), compared in constant time. → `{access_key, manage_key, mcp_url}`. Doing it again ends the earlier connection (token and links wiped) and gives new keys, so it also helps after a reinstall. 5 attempts per address and 10 minutes. |
 | `POST /api/connect` | both keys | `{token, folder_id}` → `{connected: true}`. Checks that Drime accepts the token and that it can read the folder, so it is the same Drime account. |
-| `GET /api/status` | access key | `{connected, catalog_written?, last_used?}` |
+| `GET /api/status` | access key | `{connected, catalog_written?, last_used?}` (`catalog_written` only while the catalog is in memory; `last_used` to the minute) |
 | `POST /api/rotate` | both keys | new access key, same Drime token → `{access_key, mcp_url}`; the old key and all links stop at once |
 | `DELETE /api/links` | both keys | ends all download links at once → `{ended: 3}` |
 | `DELETE /api/connection` | both keys | wipes everything about the connection → `{deleted: true}` |
 | `GET`, `HEAD /f/<token>/<name>` | the token | a file, section 4 |
 | `POST /mcp` | access key | section 2 |
-| `POST /mcp/<access key>` | in the path | the same, for clients that only take an address. On claude.ai and in Claude for iPhone a normal user cannot add a header to a custom connector (only organisation admins can), so this is the way for them. |
+| `POST /mcp/<access key>` | in the path | the same, only for clients that take nothing but an address. claude.ai does take a key: custom connector → sign-in *API key*, sent as `Authorization: Bearer`. |
 
-The app shows both, address with key and address + key, labelled "Treat this address like a password", with "New Key" (`rotate`) next to them. The Worker never logs the path of
+The app shows both, first address + key, then the address with the key in it, labelled "Treat this address like a password", with "New Key" (`rotate`) next to them. The Worker never logs the path of
 `/mcp/…` and `/f/…` and answers with `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
 
 The app talks to the Worker only over HTTPS, follows no redirect to another host, and before it sends the setup secret and the token it shows the host name and asks.
@@ -426,4 +427,5 @@ A donation to the developer is separate from all this: it unlocks nothing.
 4. (Settled) Cloudflare's free plan allows a Worker 10 ms of CPU per request, too little to unpack shards. Reading, unpacking and searching happen in a SQLite-backed Durable Object
    (free plan, 30 s of CPU by default); the Worker itself only checks keys and routes. It keeps catalog data in memory only.
 5. Does the storage address accept `Range`? The app's video player relies on it; not tried from a Worker.
-6. The link of the Deploy button and the address for donations: to be supplied.
+6. The address for donations: to be supplied. The link of the Deploy button is `https://deploy.workers.cloudflare.com/?url=https://github.com/saurabhhbansal/homeroll-drime/tree/main/worker`;
+   it needs this repository to be public and `worker/` to be on `main`.

@@ -2,8 +2,8 @@ import Foundation
 
 /// Addresses around AI Assistants and donations. Empty: what would need it is not shown. HTTPS only.
 enum AgentConfig {
-    /// "Deploy to Cloudflare" link: puts the Worker into the user's own account
-    static let deploy = ""
+    /// "Deploy to Cloudflare" link: puts the Worker (folder `worker/` on main) into the user's own account
+    static let deploy = "https://deploy.workers.cloudflare.com/?url=https://github.com/saurabhhbansal/homeroll-drime/tree/main/worker"
     /// "Support the Developer" at the end of the settings
     static let donate = ""
 
