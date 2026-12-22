@@ -33,6 +33,19 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(full ? lo < 8 && hi > 191 : lo > 14 && hi < 185, "Unexpected media bounds in \(name)")
     }
 
+    /// The photo itself is in the middle of the screen, not only the controls around an empty, dark area.
+    private func checkPicture(_ name: String) throws {
+        let img = try XCTUnwrap(UIImage(contentsOfFile: "\(dir)/\(name).png")?.cgImage)
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 100, height: 200, bitsPerComponent: 8, bytesPerRow: 400,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: 100, height: 200))
+        let pixels = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+        var seen = 0
+        for y in 60..<100 { for x in 20..<80 where max(pixels[4 * (100 * y + x)], pixels[4 * (100 * y + x) + 1]) > 110 { seen += 1 } }
+        note("\(name): photo on \(seen * 100 / 2400) % of the middle")
+        XCTAssertTrue(seen > 1200, "The photo is missing in \(name)")
+    }
+
     /// One line for the workflow log (written to /tmp/hr-shots/summary.txt, printed with the screenshots).
     private func note(_ line: String) {
         summary.append(line)
@@ -148,10 +161,10 @@ final class SmokeTests: XCTestCase {
         sleep(3)
         // the workflow watches how long this takes and records what the app does if it is stuck
         FileManager.default.createFile(atPath: "\(dir)/returning", contents: nil)
-        let back = Date()
+        let left = Date()
         app.activate()
         try? FileManager.default.removeItem(atPath: "\(dir)/returning")
-        note(String(format: "back from the Home Screen after %.1f s", Date().timeIntervalSince(back)))
+        note(String(format: "back from the Home Screen after %.1f s", Date().timeIntervalSince(left)))
         XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(waitingTile.waitForNonExistence(timeout: 10), "A visible tile has no picture after returning")
         shot("2c-returned")
@@ -188,6 +201,21 @@ final class SmokeTests: XCTestCase {
                 shot("5-editor")
                 applyAuto()
                 shot("5a-auto")
+                XCTAssertTrue(app.buttons["editor.undo"].isEnabled, "One finished change is one undo step")
+                app.buttons["editor.mode.filter"].tap()
+                sleep(1)
+                shot("5b-filters")
+                try checkPicture("5b-filters")
+                app.buttons["editor.mode.crop"].tap()
+                XCTAssertTrue(app.images["editor.crop"].waitForExistence(timeout: 5), "Crop must show the whole photo in its frame")
+                app.buttons["editor.rotate"].tap()
+                XCTAssertTrue(app.buttons["editor.reset"].waitForExistence(timeout: 3), "A turned photo can be reset")
+                sleep(1)
+                shot("5b-crop")
+                try checkPicture("5b-crop")
+                app.buttons["editor.reset"].tap()
+                app.buttons["editor.mode.adjust"].tap()
+                XCTAssertTrue(app.images["editor.ready"].waitForExistence(timeout: 5), "Back from Crop the edited photo is shown")
                 saveEdit()
                 shot("5c-saved")
             }
