@@ -45,7 +45,7 @@ struct AgentWorkerPage: View {
             if let u = AgentConfig.url(AgentConfig.deploy) { Link("Deploy to Cloudflare", destination: u) }
             else { Text("Not available yet").foregroundStyle(.secondary) }
         } header: { Text("1. Make the Server") } footer: {
-            Text("The app keeps a list of your photos, without hidden ones, in your Drime. A server in your own Cloudflare account reads it for your assistant, also while your iPhone is off. Choose a long setup secret there.")
+            Text("The app keeps a list of your photos, without hidden ones, in your Drime. A server in your own Cloudflare account reads it for your assistant, also while your iPhone is off. Replace the SETUP_SECRET there with a long password of your own, at least 16 characters.")
         }
     }
 
@@ -82,15 +82,15 @@ struct AgentWorkerPage: View {
                 if let e = agents.syncError { Text(verbatim: e).foregroundStyle(.red) }
             }
             Section {
-                AgentCopyRow(title: "Address with Key", value: k.addressWithKey, secret: true)
-            } header: { Text("For claude.ai and the Claude App") } footer: {
-                Text("Add it as a custom connector. Treat this address like a password: whoever has it can read your library.")
-            }
-            Section {
                 AgentCopyRow(title: "Address", value: k.url)
                 AgentCopyRow(title: "Access Key", value: k.access, secret: true)
-            } header: { Text("For Claude Code and Other Apps") } footer: {
-                Text("For apps that can send a key (as “Authorization: Bearer”).")
+            } header: { Text("For Your Assistant") } footer: {
+                Text("On claude.ai, add a custom connector with this address, choose API key as the sign-in and enter the key. It is then in the Claude app too. Other apps send the key as “Authorization: Bearer”.")
+            }
+            Section {
+                AgentCopyRow(title: "Address with Key", value: k.addressWithKey, secret: true)
+            } header: { Text("If an App Only Takes an Address") } footer: {
+                Text("Treat this address like a password: whoever has it can read your library.")
             }
             Section {
                 Button("New Key") { question = .rotate }
