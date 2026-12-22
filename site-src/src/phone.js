@@ -5,7 +5,8 @@ import * as T from 'three';
 export { SCREEN } from './screen.js';
 import { SCREEN } from './screen.js';
 
-const RATIO = SCREEN.width / SCREEN.height, SH = .965, SW = SH * RATIO, RIM = .019, RADIUS = .075;
+// the proportions of a current iPhone: 71.5 mm wide with a screen of 65 mm, a thin black border, a rounded metal frame
+const RATIO = SCREEN.width / SCREEN.height, SH = .965, SW = SH * RATIO, BORDER = .0105, FRAME = .0125, RADIUS = .0695, D = .054;
 
 function rounded(w, h, r) {
   const s = new T.Shape(), x = w / 2, y = h / 2, k = r * .36; // a little squarer than a circle
@@ -17,14 +18,22 @@ const shared = 'varying vec3 vN, vP; varying vec2 vU; void main() { vec4 p = mod
 export class Phone {
   constructor(shots) {
     this.group = new T.Group();
-    const w = SW + RIM * 2, h = SH + RIM * 2, r = RADIUS + RIM, D = .036;
-    const body = new T.Mesh(new T.ExtrudeGeometry(rounded(w, h, r), { depth: D, bevelEnabled: true, bevelThickness: .008, bevelSize: .007, bevelSegments: 5, curveSegments: 20 }),
-      new T.ShaderMaterial({ vertexShader: shared, fragmentShader: /* glsl */`varying vec3 vN, vP; varying vec2 vU;
-        void main() { vec3 n = normalize(vN), r = reflect(normalize(vP), n); float l = .5 + .5 * r.y;
-          vec3 c = mix(vec3(.50, .58, .52), vec3(.97, 1., .975), smoothstep(.15, .85, l)); c = mix(c, vec3(1.), smoothstep(.55, .95, abs(r.x)) * .55); c *= .80 + .2 * smoothstep(-.2, .8, n.z + n.y);
-          gl_FragColor = vec4(c, 1.); }` }));
-    body.position.z = -D - .008; this.group.add(body);
-    const face = new T.Mesh(new T.ShapeGeometry(rounded(w - .006, h - .006, r - .003), 20), new T.MeshBasicMaterial({ color: 0x050706 })); face.position.z = .0006; this.group.add(face);
+    const w = SW + (BORDER + FRAME) * 2, h = SH + (BORDER + FRAME) * 2, r = RADIUS + BORDER + FRAME, B = .0105;
+    // brushed metal under a bright room: light bands that wander over the curve of the edge as the phone turns
+    const metal = new T.ShaderMaterial({ vertexShader: shared.replace('vU = uv;', 'vU = position.xy;'), fragmentShader: /* glsl */`varying vec3 vN, vP; varying vec2 vU;
+      void main() { vec3 n = normalize(vN), v = normalize(vP), q = reflect(v, n);
+        vec3 c = mix(vec3(.43, .49, .43), vec3(.78, .84, .775), smoothstep(-.9, .7, q.y + q.z * .35));
+        c += vec3(.95, 1., .95) * (smoothstep(.22, .0, abs(q.x * .8 + q.y * .35 - .52)) * .34 + smoothstep(.16, .0, abs(q.x + .62)) * .22);
+        c = mix(c, vec3(.97, 1., .975), pow(1. - max(0., dot(-v, n)), 4.) * .55);
+        // the thin lines of the antennas
+        float a = min(abs(abs(vU.y) - .407), abs(abs(vU.x) - .150)); a = step(${(SW / 2).toFixed(4)}, max(abs(vU.x), abs(vU.y) - ${((SH - SW) / 2).toFixed(4)})) * (1. - smoothstep(.0012, .0020, a));
+        gl_FragColor = vec4(mix(c, vec3(.60, .66, .60), a * .7), 1.); }` });
+    const body = new T.Mesh(new T.ExtrudeGeometry(rounded(w - B * 2, h - B * 2, r - B), { depth: D - B * 2, bevelEnabled: true, bevelThickness: B, bevelSize: B, bevelSegments: 8, curveSegments: 28 }), metal);
+    body.position.z = B - D; this.group.add(body);
+    // buttons: action and volume on the left, side button and camera control on the right
+    const key = (x, y, len, out) => { const s = new T.Mesh(new T.CapsuleGeometry(.0085, len - .017, 6, 14), metal); s.scale.x = .42; s.position.set(Math.sign(x) * (w / 2 - .0016 + out), y, -D / 2); this.group.add(s); };
+    key(-1, .292, .036, .0012); key(-1, .214, .068, .0012); key(-1, .132, .068, .0012); key(1, .188, .106, .0012); key(1, -.118, .078, -.0018);
+    const face = new T.Mesh(new T.ShapeGeometry(rounded(SW + BORDER * 2, SH + BORDER * 2, RADIUS + BORDER), 28), new T.MeshBasicMaterial({ color: 0x030403 })); face.position.z = .0008; this.group.add(face);
     this.u = { a: { value: shots[0] }, b: { value: shots[1] ?? shots[0] }, k: { value: 0 }, on: { value: 0 }, slide: { value: 0 }, empty: { value: 0 }, size: { value: new T.Vector2(SW, SH) } };
     this.shots = shots;
     this.screen = new T.Mesh(new T.PlaneGeometry(SW, SH), new T.ShaderMaterial({ uniforms: this.u, vertexShader: shared, fragmentShader: /* glsl */`
