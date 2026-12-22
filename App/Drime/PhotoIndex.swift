@@ -34,6 +34,12 @@ struct CatalogItem: Sendable {
     let tags: [String]
     /// Freed items: localIdentifier of their compressed copy in the Photos library (previews come from there)
     var standIn: String? = nil
+    /// Further compressed copies of this photo in the Photos library (localIdentifiers): not items of their own
+    var copies: [String] = []
+    /// Ledger keys of records that are this photo once more (its original came back to the iPhone under a new identifier)
+    var twins: [String] = []
+    /// Files in Drime that are compressed copies of this photo (another app uploaded them)
+    var copyEntries: [Int64] = []
     var isLocal: Bool { if case .local = source { return true }; return false }
     var localID: String? { if case .local(let l) = source { return l }; return nil }
 }
@@ -72,6 +78,10 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
     @ObservationIgnored private(set) var byLocal: [String: String] = [:]
     @ObservationIgnored private(set) var hiddenIDs: [String] = []
     @ObservationIgnored private(set) var tagged: [String: [String]] = [:]
+    /// Compressed copies in Photos that are part of another item (localIdentifiers)
+    @ObservationIgnored private(set) var foldedCopies: Set<String> = []
+    /// The numbers every screen shows, counted with the build
+    private(set) var counts = LibraryCounts()
     /// Items of iCloud Shared Albums – looked up by ID only (viewer, album grid), never listed with the library.
     @ObservationIgnored private(set) var sharedItems: [String: CatalogItem] = [:]
     @ObservationIgnored private(set) var sharedAlbums: [SharedAlbum] = []
@@ -125,18 +135,20 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
     func rebuild() {
         register()
         let ledger = Ledger.shared
-        let records = ledger.records, cloud = ledger.cloud, claimed = ledger.claimedEntries
+        let records = ledger.records, cloud = ledger.cloud, names = ledger.names
         let ratios = ledger.extras.compactMapValues(\.ratio)
         let favorites = ledger.extras.compactMapValues(\.favorite)
         let hidden = Set(ledger.extras.compactMap { $0.value.hidden == true ? $0.key : nil })
         let revision = ledger.revision
         let canRead = authorized
+        // "Limited Access" shows some photos only: an original that is not visible may still be on the iPhone
+        let full = PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized
         builtAccess = canRead
         let previous = job
         job = Task {
             await previous?.value
             let built = await Task.detached(priority: .userInitiated) {
-                Self.build(canRead: canRead, records: records, cloud: cloud, claimed: claimed,
+                Self.build(canRead: canRead, full: full, records: records, cloud: cloud, names: names,
                            ratios: ratios, favorites: favorites, hidden: hidden)
             }.value
             // albums shared through Drime: apart from the library like the iCloud ones
@@ -153,11 +165,47 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             self.tagged = built.tags
             self.sharedItems = shared
             self.sharedAlbums = built.sharedAlbums + drime.albums
-            self.builtLedger = revision
+            self.foldedCopies = built.folded
+            if self.counts != built.counts { self.counts = built.counts }
+            ledger.saveNames(built.names)
+            let current = ledger.revision == revision
+            // what the build found out about the copies goes into the ledger, unless a record changed meanwhile
+            var linked = 0
+            for x in built.repairs where ledger.record(local: x.after.localID) == x.before { ledger.save(x.after); linked += 1 }
+            if linked > 0 { Log.note("compressed copies: \(linked) records linked") }
+            self.builtLedger = current ? ledger.revision : revision
             self.ready = true
             Log.note("index built: auth=\(PHPhotoLibrary.authorizationStatus(for: .readWrite).rawValue) canRead=\(canRead) items=\(built.items.count) months=\(built.months.count) hidden=\(built.hidden.count) sharedAlbums=\(built.sharedAlbums.count) sharedItems=\(built.shared.count)")
             self.version += 1
+            self.readNames(built.unread)
         }
+    }
+
+    @ObservationIgnored private var naming: Task<Void, Never>?
+
+    /// Reads the names a build left out (the first run after an update or a restore), a few at a time and only once
+    /// per item. Rebuilds when compressed copies turned up.
+    private func readNames(_ lids: [String]) {
+        guard naming == nil, !lids.isEmpty else { return }
+        naming = Task {
+            var found = false
+            for start in stride(from: 0, to: lids.count, by: 200) {
+                let part = Array(lids[start..<min(lids.count, start + 200)])
+                let names = await Task.detached(priority: .utility) { Self.originalNames(part) }.value
+                Ledger.shared.saveNames(names)
+                if !found { found = names.values.contains(where: StandIn.isMarked) }
+            }
+            naming = nil
+            if found { rebuild() }
+        }
+    }
+
+    /// Every compressed copy in Photos is known and linked to its original afterwards, as far as there is one.
+    func linkCopies() async {
+        rebuild()
+        await job?.value
+        await naming?.value
+        await job?.value
     }
 
     /// Waits for a build in progress (callers that need fresh data).
@@ -191,7 +239,16 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         var shared: [String: CatalogItem] = [:]
         var sharedAlbums: [SharedAlbum] = []
         var sharedAssets = SharedAssets()
+        var folded: Set<String> = []
+        var counts = LibraryCounts()
+        /// Original names read in this build, and the items whose name is still to be read
+        var names: [String: String] = [:]
+        var unread: [String] = []
+        var repairs: [Repair] = []
     }
+
+    /// A ledger record the build corrected (`before` nil: a new one).
+    struct Repair: Sendable { let before: BackupRecord?; let after: BackupRecord }
 
     nonisolated static func fetchOptions(hidden: Bool) -> PHFetchOptions {
         let o = PHFetchOptions()
@@ -301,62 +358,357 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         return (items, albums, SharedAssets(assets))
     }
 
-    nonisolated static func build(canRead: Bool, records: [String: BackupRecord], cloud: [Int64: CloudItem],
-                                  claimed: Set<Int64>, ratios: [String: Double], favorites: [String: Bool], hidden: Set<String>) -> Built {
+    // MARK: Compressed copies
+
+    /// Compressed copies exist since this day (with a margin); Photos stamps an item it adds as modified now.
+    nonisolated static let copiesSince = Date(timeIntervalSince1970: 1_797_465_600)   // 17 Dec 2026
+
+    /// Reading the original file name takes about a millisecond: only for items that could be a compressed copy
+    /// (added since there are any, and small) or the returned original of a freed one (new and not backed up).
+    nonisolated static func needsName(_ a: PHAsset, backedUp: Bool) -> Bool {
+        if let m = a.modificationDate, m < copiesSince { return false }
+        guard backedUp else { return true }
+        if a.mediaSubtypes.contains(.photoLive) { return false }
+        let short = min(a.pixelWidth, a.pixelHeight), long = max(a.pixelWidth, a.pixelHeight)
+        return a.mediaType == .video ? long <= 1300 : long <= 2050 || short <= 1610
+    }
+
+    nonisolated static func originalName(_ a: PHAsset) -> String {
+        let res = PHAssetResource.assetResources(for: a)
+        return (res.first { $0.type == .photo || $0.type == .video } ?? res.first)?.originalFilename ?? ""
+    }
+
+    nonisolated static func originalNames(_ lids: [String]) -> [String: String] {
+        var out: [String: String] = [:]
+        PHAsset.fetchAssets(withLocalIdentifiers: lids, options: fetchOptions(hidden: true)).enumerateObjects { a, _, _ in
+            autoreleasepool { out[a.localIdentifier] = originalName(a) }
+        }
+        return out
+    }
+
+    /// What a freed item looks like, taken from its compressed copy.
+    nonisolated static func snapshot(ofCopy a: PHAsset, filename: String, live: Bool) -> ItemSnapshot {
+        let taken = a.creationDate ?? a.modificationDate ?? Date()
+        let video = a.mediaType == .video
+        var albums: [String] = []
+        PHAssetCollection.fetchAssetCollectionsContaining(a, with: .album, options: nil).enumerateObjects { c, _, _ in albums.append(c.localIdentifier) }
+        let loc = a.location?.coordinate
+        return ItemSnapshot(date: taken, offset: TimeZone.current.secondsFromGMT(for: taken), isVideo: video,
+                            width: a.pixelWidth, height: a.pixelHeight, durationMs: video ? Int(a.duration * 1000) : nil,
+                            favorite: a.isFavorite, latitude: loc?.latitude, longitude: loc?.longitude, filename: filename,
+                            live: live, screenshot: false, albums: albums)
+    }
+
+    nonisolated private static func ratio(_ w: Int, _ h: Int) -> Double? { w > 0 && h > 0 ? Double(w) / Double(h) : nil }
+
+    /// Backup records and compressed copies while a build sorts out what belongs together. An original and its copies
+    /// are one item: a copy is linked to its record (after a crash, a reinstall or a second copy the ledger may not
+    /// know it), and shows on its own only when there is no original anywhere. Nothing is deleted.
+    struct CopyLinks {
+        typealias Ref = CatalogRules.Ref
+        typealias Thing = CatalogRules.Thing
+
+        /// The iPhone's originals and its compressed copies (localIdentifier → item)
+        var present: Set<String> = []
+        var copies: [String: PHAsset] = [:]
+        var copyNames: [(lid: String, name: String)] = []
+        /// Names and times of the iPhone's originals
+        var originals: [Thing] = []
+
+        private(set) var records: [String: BackupRecord]
+        private let before: [String: BackupRecord]
+        private var changed: Set<String> = []
+        /// Freed items: favorite and hidden come from their copy in Photos
+        private(set) var flags: [String: (favorite: Bool, hidden: Bool)] = [:]
+        /// Item → its further copies in Photos / records that are the same photo / copies in Drime
+        private(set) var extra: [Ref: [String]] = [:]
+        private(set) var twins: [Ref: [String]] = [:]
+        private(set) var copyEntries: [Ref: [Int64]] = [:]
+        /// Records and Drime files that are part of another item
+        private(set) var hiddenRecords: Set<String> = []
+        private(set) var hiddenEntries: Set<Int64> = []
+        /// Copies without an original: items of their own
+        private(set) var alone: [String] = []
+        /// Drime file → record that claims it
+        private(set) var owner: [Int64: String] = [:]
+        /// Drime files without a record, by name stem
+        private var unclaimed: [String: [CloudItem]] = [:]
+
+        init(_ r: [String: BackupRecord]) { records = r; before = r }
+
+        var folded: Set<String> { Set(copies.keys).subtracting(alone) }
+        var repairs: [Repair] { changed.compactMap { k in records[k].map { Repair(before: before[k], after: $0) } }.filter { $0.before != $0.after } }
+
+        mutating func change(_ r: BackupRecord) { records[r.localID] = r; changed.insert(r.localID); claim(r) }
+
+        private mutating func claim(_ r: BackupRecord) {
+            func weight(_ k: String) -> Int { present.contains(k) ? 2 : records[k]?.freed == true ? 1 : 0 }
+            for e in [r.entryID] + [r.liveEntryID, r.editedEntryID].compactMap({ $0 }) + (r.alternates ?? []) {
+                if let o = owner[e], o != r.localID, (weight(o), r.localID) >= (weight(r.localID), o) { continue }
+                owner[e] = r.localID
+            }
+        }
+
+        private func hasCopy(_ r: BackupRecord) -> Bool { r.standIn.map { copies[$0] != nil } ?? false }
+
+        /// `full`: every photo on the iPhone is visible – only then a missing original means it was removed.
+        mutating func resolve(cloud: [Int64: CloudItem], full: Bool) {
+            for r in records.values { claim(r) }
+            // Originals back on the iPhone (Recently Deleted): no longer freed; the copy stays part of the item
+            for (k, r) in records where r.freed && present.contains(k) { var x = r; x.freed = false; change(x) }
+
+            // 1. everything that can be an original; records of copies (made by earlier versions) are matched themselves
+            var things = originals
+            var copiedRecords: [Thing] = []
+            for (k, r) in records where !present.contains(k) && copies[k] == nil {
+                guard r.freed || full else { continue }
+                let c = cloud[r.entryID]
+                let name = r.snapshot?.filename ?? r.name
+                let video = r.snapshot?.isVideo ?? c?.isVideo ?? false
+                let t = Thing(ref: .record(k), name: name, video: video, date: r.snapshot?.date ?? c?.captured,
+                              ratio: r.snapshot.flatMap { ratio($0.width, $0.height) },
+                              rank: r.freed ? (hasCopy(r) ? 2 : 1) : 3, exactOnly: !r.freed,
+                              length: r.snapshot?.durationMs.map { Double($0) / 1000 })
+                if StandIn.isMarked(name) { if r.freed { copiedRecords.append(t) } } else { things.append(t) }
+            }
+            var cloudCopies: [Thing] = []
+            for c in cloud.values {
+                let marked = StandIn.isMarked(c.name)
+                if let k = owner[c.entryID], let r = records[k] {
+                    // Drime's name and time of an original, as another way to recognise it
+                    let live = r.liveEntryID == c.entryID || c.isVideo != (r.snapshot?.isVideo ?? cloud[r.entryID]?.isVideo ?? c.isVideo)
+                    guard !marked, !live, copies[k] == nil, !StandIn.isMarked(r.snapshot?.filename ?? r.name) else { continue }
+                    let here = present.contains(k)
+                    guard here || r.freed || full else { continue }
+                    things.append(Thing(ref: here ? .local(k) : .record(k), name: c.name, video: c.isVideo, date: c.captured, dated: c.hasCaptureTime,
+                                        rank: here ? 0 : r.freed ? (hasCopy(r) ? 2 : 1) : 3, exactOnly: !here && !r.freed))
+                } else {
+                    let t = Thing(ref: .cloud(c.entryID), name: c.name, video: c.isVideo, date: c.captured, dated: c.hasCaptureTime, rank: 4)
+                    if marked { cloudCopies.append(t) } else {
+                        things.append(t)
+                        unclaimed[CatalogRules.stem(c.name), default: []].append(c)
+                    }
+                }
+            }
+            // 2. match the copies nobody owns (sorted: the same result on every build)
+            var linked: [(lid: String, owner: String)] = []
+            var loose: [Thing] = []
+            var ownerOfCopy: [String: String] = [:]
+            for r in records.values.sorted(by: { $0.localID < $1.localID }) { if let s = r.standIn { ownerOfCopy[s] = r.localID } }
+            for (lid, name) in copyNames.sorted(by: { $0.lid < $1.lid }) {
+                if let o = ownerOfCopy[lid], o != lid { linked.append((lid, o)); continue }
+                guard let a = copies[lid] else { continue }
+                loose.append(Thing(ref: .local(lid), name: name, video: a.mediaType == .video, date: a.creationDate,
+                                   ratio: ratio(a.pixelWidth, a.pixelHeight), length: a.duration))
+            }
+            copiedRecords.sort { a, b in "\(a.ref)" < "\(b.ref)" }
+            cloudCopies.sort { a, b in "\(a.ref)" < "\(b.ref)" }
+            let found = CatalogRules.fold(copiedRecords + loose + cloudCopies, into: things)
+
+            // 3. records of copies first: their own copies move on to the original
+            for t in copiedRecords {
+                guard case .record(let k) = t.ref, let m = found[t.ref] else { continue }
+                hiddenRecords.insert(k)
+                twins[place(m.ref), default: []].append(k)
+                // the original's record was never marked as freed: it is the item now
+                if case .record(let o) = m.ref, var r = records[o], !r.freed, var s = records[k]?.snapshot {
+                    s.filename = r.name
+                    r.freed = true; r.snapshot = r.snapshot ?? s
+                    change(r)
+                }
+            }
+            for (lid, o) in linked {
+                if let m = found[.record(o)], hiddenRecords.contains(o) { attach(lid, to: m, cloud: cloud, full: full) }
+                else { attach(lid, to: .init(ref: present.contains(o) ? .local(o) : .record(o), exact: true), cloud: cloud, full: full) }
+            }
+            for t in loose {
+                guard case .local(let lid) = t.ref else { continue }
+                if let m = found[t.ref] { attach(lid, to: m, cloud: cloud, full: full) } else { alone.append(lid) }
+            }
+            for t in cloudCopies {
+                guard case .cloud(let e) = t.ref, let m = found[t.ref] else { continue }
+                // the original is in Drime, but its item was removed on the iPhone: nothing to show the copy with
+                if case .record(let k) = place(m.ref), records[k]?.freed != true { continue }
+                hiddenEntries.insert(e)
+                if m.exact { copyEntries[place(m.ref), default: []].append(e) }
+            }
+            foldReturned()
+        }
+
+        /// The item that shows a match: a file that has a record by now is shown by the record.
+        private func place(_ ref: Ref) -> Ref {
+            guard case .cloud(let e) = ref, let k = owner[e] else { return ref }
+            return .record(k)
+        }
+
+        private mutating func attach(_ lid: String, to m: CatalogRules.Match, cloud: [Int64: CloudItem], full: Bool) {
+            // by name only: shown as one item, but neither linked in the ledger nor deleted with it
+            guard m.exact, let a = copies[lid] else { return }
+            let ref = place(m.ref)
+            switch ref {
+            case .local:
+                extra[ref, default: []].append(lid)
+            case .record(let k):
+                guard var r = records[k] else { return }
+                if let s = r.standIn, s != lid, copies[s] != nil { extra[ref, default: []].append(lid); break }
+                flags[k] = (a.isFavorite, a.isHidden)
+                if r.freed, r.standIn == lid, r.snapshot != nil { break }
+                // Free Up removed the original and the app ended before it noted that, or the noted copy is gone
+                r.freed = true
+                if r.snapshot == nil { r.snapshot = PhotoIndex.snapshot(ofCopy: a, filename: r.name, live: r.liveEntryID != nil) }
+                r.standIn = lid; r.standInSize = FreeUp.size(of: a)
+                change(r)
+            case .cloud(let e):
+                guard full, let c = cloud[e], let taken = a.creationDate else { extra[ref, default: []].append(lid); break }
+                adopt(lid, a, c, taken: taken)
+            }
+        }
+
+        /// After a reinstall: the copy and its original in Drime become a freed item again. It keeps the ID the file had
+        /// in the library, so people, search, favorite and hidden stay.
+        private mutating func adopt(_ lid: String, _ a: PHAsset, _ found: CloudItem, taken: Date) {
+            let video = found.isVideo
+            let same = (unclaimed[CatalogRules.stem(found.name)] ?? []).filter { c in
+                owner[c.entryID] == nil && (c.captured.map { CatalogRules.sameMoment($0, taken, slack: c.isVideo && !video ? CatalogRules.motionSlack : 2) } ?? false)
+            }.sorted { $0.entryID < $1.entryID }
+            let main = same.first { $0.isVideo == video && !CatalogRules.isEdited($0.name) } ?? found
+            let edited = CatalogRules.isEdited(main.name) ? nil : same.first { $0.isVideo == video && CatalogRules.isEdited($0.name) }
+            let live = video ? nil : same.first { $0.isVideo && $0.size <= CatalogRules.motionLimit && !CatalogRules.isEdited($0.name) }
+            let key = "freed/" + lid   // the original's localIdentifier is gone with it
+            var r = BackupRecord(localID: key, assetID: PhotoIndex.cloudID(main.entryID), modified: taken.timeIntervalSince1970,
+                                 entryID: main.entryID, entryHash: main.hash, sha256: main.fileHash, size: main.size, name: main.name)
+            r.liveEntryID = live?.entryID; r.liveEntryHash = live?.hash
+            r.editedEntryID = edited?.entryID; r.editedEntryHash = edited?.hash
+            r.editedModified = edited != nil ? r.modified : nil
+            r.verified = true; r.freed = true
+            r.snapshot = PhotoIndex.snapshot(ofCopy: a, filename: main.name, live: live != nil)
+            r.standIn = lid; r.standInSize = FreeUp.size(of: a)
+            flags[key] = (a.isFavorite, a.isHidden)
+            change(r)
+        }
+
+        /// The original is on the iPhone again under a new identifier (imported again, put back by hand), or two records
+        /// have the same files in Drime: one item. (A duplicate with an edit of its own has another edited file.)
+        private mutating func foldReturned() {
+            struct Files: Hashable { let original: Int64; let edited: Int64? }
+            var shown: [Files: Ref] = [:]
+            for k in present.sorted() {
+                guard let r = records[k] else { continue }
+                let files = Files(original: r.entryID, edited: r.editedEntryID)
+                if shown[files] == nil { shown[files] = .local(k) }
+            }
+            let new = CatalogRules.Moments(originals.filter { t in
+                if case .local(let k) = t.ref { return records[k] == nil }
+                return false
+            })
+            let freed = records.values.filter { $0.freed && !present.contains($0.localID) && !hiddenRecords.contains($0.localID) }
+                .sorted { (hasCopy($0) ? 0 : 1, $0.localID) < (hasCopy($1) ? 0 : 1, $1.localID) }
+            for r in freed {
+                let returned = r.snapshot.flatMap { s -> Ref? in
+                    new.at(s.date, CatalogRules.stem(s.filename), video: s.isVideo)
+                        .first { t in ratio(s.width, s.height).map { a in t.ratio.map { abs($0 / a - 1) < 0.03 } ?? false } ?? false
+                            && !CatalogRules.trimmed(t.length, of: s.durationMs.map { Double($0) / 1000 }) }?.ref
+                }
+                let files = Files(original: r.entryID, edited: r.editedEntryID)
+                guard let same = shown[files] ?? returned else { shown[files] = .record(r.localID); continue }
+                let old = Ref.record(r.localID)
+                let itsTwins = twins.removeValue(forKey: old) ?? [], itsCopies = extra.removeValue(forKey: old) ?? []
+                let itsEntries = copyEntries.removeValue(forKey: old) ?? []
+                hiddenRecords.insert(r.localID)
+                twins[same, default: []] += [r.localID] + itsTwins
+                extra[same, default: []] += itsCopies
+                if let copy = r.standIn, copies[copy] != nil { extra[same, default: []].append(copy) }
+                copyEntries[same, default: []] += itsEntries
+            }
+        }
+    }
+
+    // MARK: Build
+
+    nonisolated static func build(canRead: Bool, full: Bool, records: [String: BackupRecord], cloud: [Int64: CloudItem], names: [String: String],
+                                  ratios: [String: Double], favorites: [String: Bool], hidden: Set<String>) -> Built {
         var b = Built()
-        func add(_ item: CatalogItem) {
+        var links = CopyLinks(records)
+        func add(_ item: CatalogItem, _ ref: CatalogRules.Ref) {
             var it = item
+            it.copies = links.extra[ref] ?? []; it.twins = links.twins[ref] ?? []; it.copyEntries = links.copyEntries[ref] ?? []
             // freed items with a copy in Photos take its hidden flag (set below); other Drime items the app's own
             if !it.isLocal, it.standIn == nil { it.asset.isHidden = hidden.contains(it.asset.id) }
             // hidden in this app and waiting to leave Photos (see PrivateHide): hidden here already
             else if hidden.contains(it.asset.id) { it.asset.isHidden = true }
+            // hidden under the other record of the same photo
+            if it.twins.contains(where: { k in links.records[k].map { hidden.contains($0.assetID) } ?? false }) { it.asset.isHidden = true }
             b.items[it.asset.id] = it
             if it.asset.isHidden { b.hidden.append(it.asset.id); return }
             b.months[monthKey(it.asset.date), default: []].append(it.asset.id)
             for t in it.tags { b.tags[t, default: []].append(it.asset.id) }
         }
-        var present = Set<String>()
-        // compressed copies of freed items: not items of their own; their favorite/hidden flags are the item's
-        // (so hiding or favoriting it in Apple's Photos shows here too)
-        var standInOf: [String: String] = [:]
-        for r in records.values { if let s = r.standIn { standInOf[s] = r.localID } }
-        var standInFlags: [String: (favorite: Bool, hidden: Bool)] = [:]
-        // name stem + capture time of everything on the iPhone or freed: a second copy of one of them in Drime is
-        // the same photo, not an item of its own
-        var moments: [String: [Date]] = [:]
+
+        // 1. The iPhone's library. Compressed copies of freed items are not items of their own.
+        let known = Set(records.values.compactMap(\.standIn))
+        var rows: [CatalogItem] = []
+        let selfies = canRead ? smartAlbum(.smartAlbumSelfPortraits) : []
+        let animated = canRead ? smartAlbum(.smartAlbumAnimated) : []
+        let raw = canRead ? smartAlbum(.smartAlbumRAW) : []
+        func row(_ a: PHAsset) -> CatalogItem {
+            let rec = records[a.localIdentifier]
+            return localItem(a, id: rec?.assetID ?? assetID(forLocal: a.localIdentifier), record: rec,
+                             tags: tags(a, selfies: selfies, animated: animated, raw: raw))
+        }
         if canRead {
-            let selfies = smartAlbum(.smartAlbumSelfPortraits)
-            let animated = smartAlbum(.smartAlbumAnimated)
-            let raw = smartAlbum(.smartAlbumRAW)
-            let result = PHAsset.fetchAssets(with: fetchOptions(hidden: true))
-            result.enumerateObjects { a, _, _ in
+            var budget = 150   // names read right away (new copies never flash up); more are read after the build
+            PHAsset.fetchAssets(with: fetchOptions(hidden: true)).enumerateObjects { a, _, _ in
                 autoreleasepool {
                     // never part of the library (the shared albums below list them)
                     if a.sourceType.contains(.typeCloudShared) { return }
                     let lid = a.localIdentifier
-                    if let owner = standInOf[lid] { standInFlags[owner] = (a.isFavorite, a.isHidden); return }
-                    present.insert(lid)
-                    let id = records[lid]?.assetID ?? assetID(forLocal: lid)
                     let rec = records[lid]
-                    if let name = rec?.name ?? (a.value(forKey: "filename") as? String), let taken = a.creationDate {
-                        let stem = BackupEngine.stem(name)
-                        moments[stem + (a.mediaType == .video ? "|v" : "|p"), default: []].append(taken)
-                        if a.mediaSubtypes.contains(.photoLive) { moments[stem + "|v", default: []].append(taken) }   // its motion
+                    var original = names[lid]
+                    if !known.contains(lid), original == nil, needsName(a, backedUp: rec != nil) {
+                        if budget > 0 {
+                            budget -= 1
+                            original = originalName(a)
+                            b.names[lid] = original
+                        } else { b.unread.append(lid) }
                     }
-                    add(localItem(a, id: id, record: rec, tags: tags(a, selfies: selfies, animated: animated, raw: raw)))
-                    b.byLocal[lid] = id
+                    if known.contains(lid) || (original.map(StandIn.isMarked) ?? false) {
+                        links.copies[lid] = a
+                        links.copyNames.append((lid, original ?? ""))
+                        return
+                    }
+                    links.present.insert(lid)
+                    let video = a.mediaType == .video
+                    // every name it goes by: in Drime, in Photos, and the one it was imported with
+                    var stems = Set<String>()
+                    for n in [rec?.name, rec == nil ? a.value(forKey: "filename") as? String : nil, original] {
+                        guard let n, !n.isEmpty, stems.insert(CatalogRules.stem(n)).inserted else { continue }
+                        links.originals.append(.init(ref: .local(lid), name: n, video: video, date: a.creationDate,
+                                                     ratio: ratio(a.pixelWidth, a.pixelHeight), length: a.duration))
+                    }
+                    rows.append(row(a))
                 }
             }
         }
-        // Freed: no longer on the iPhone, shown from the snapshot taken before removal.
-        for r in records.values where r.freed && !present.contains(r.localID) {
+
+        // 2. Copies and originals: one item each
+        links.resolve(cloud: cloud, full: full)
+        for lid in links.alone { if let a = links.copies[lid] { rows.append(row(a)) } }
+        b.folded = links.folded
+
+        // Motion of Live Photos and second copies of photos already shown are not items of their own either
+        var shown = CatalogRules.Moments(links.originals)
+        for it in rows {
+            if case .local(let lid) = it.source { b.byLocal[lid] = it.asset.id; add(it, .local(lid)) }
+        }
+
+        // 3. Freed: no longer on the iPhone, shown from the snapshot taken before removal.
+        for r in links.records.values where r.freed && !links.present.contains(r.localID) {
             guard let s = r.snapshot else { continue }
-            moments[BackupEngine.stem(s.filename) + (s.isVideo ? "|v" : "|p"), default: []].append(s.date)
-            if s.live { moments[BackupEngine.stem(s.filename) + "|v", default: []].append(s.date) }
-            let ratio = s.width > 0 && s.height > 0 ? Double(s.width) / Double(s.height) : 1
-            let flags = standInFlags[r.localID]
+            shown.add(.init(ref: .record(r.localID), name: s.filename, video: s.isVideo, date: s.date))
+            if links.hiddenRecords.contains(r.localID) { continue }
+            let flags = links.flags[r.localID]
             let asset = Asset(id: r.assetID, isImage: !s.isVideo, isFavorite: flags?.favorite ?? favorites[r.assetID] ?? s.favorite,
-                              date: s.date.addingTimeInterval(TimeInterval(s.offset)), ratio: ratio,
+                              date: s.date.addingTimeInterval(TimeInterval(s.offset)), ratio: ratio(s.width, s.height) ?? 1,
                               durationMs: s.durationMs, livePhotoVideoId: s.live && r.liveEntryHash != nil ? "live-\(r.assetID)" : nil,
                               city: nil, country: nil, isHidden: (flags?.hidden ?? false) || hidden.contains(r.assetID))
             var t: [String] = s.screenshot ? [tagPrefix + "Bildschirmfotos"] : []
@@ -364,22 +716,19 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             add(CatalogItem(asset: asset, source: .freed(r.localID), token: token(modified: r.modified), taken: s.date,
                             offset: s.offset, width: s.width, height: s.height, latitude: s.latitude, longitude: s.longitude,
                             filename: s.filename, size: r.size, mime: nil, entryID: r.entryID, entryHash: r.editedEntryHash ?? r.entryHash,
-                            liveHash: r.liveEntryHash, tags: t, standIn: flags != nil ? r.standIn : nil))
+                            liveHash: r.liveEntryHash, tags: t, standIn: flags != nil ? r.standIn : nil), .record(r.localID))
         }
-        // Drime-only files: pair Live Photo stills with their video (same folder and name, like Drime's own gallery).
-        var loose = cloud.values.filter { !claimed.contains($0.entryID) }
-        // Drime copies of photos already shown (on the iPhone or freed): the same bytes as a backed-up item or another
-        // Drime file, or the same name and capture moment as an item whose backup has not linked them yet. Shown once.
+
+        // 4. Drime-only files. Left out: the same bytes as a backed-up item or another Drime file, and the same name and
+        // capture moment as an item whose backup has not linked them yet.
         var seenHashes = Set(records.values.compactMap(\.sha256))
-        loose = loose.sorted { $0.entryID < $1.entryID }.filter { c in
-            if let h = c.fileHash {
-                guard !seenHashes.contains(h) else { return false }
-                seenHashes.insert(h)
+        for c in cloud.values where links.owner[c.entryID] != nil { if let h = c.fileHash { seenHashes.insert(h) } }
+        var loose = cloud.values.filter { links.owner[$0.entryID] == nil && !links.hiddenEntries.contains($0.entryID) }
+            .sorted { $0.entryID < $1.entryID }.filter { c in
+                if let h = c.fileHash, !seenHashes.insert(h).inserted { return false }
+                if let taken = c.captured, !shown.at(taken, CatalogRules.stem(c.name), video: c.isVideo).isEmpty { return false }
+                return true
             }
-            if let taken = c.captured, let dates = moments[BackupEngine.stem(c.name) + (c.isVideo ? "|v" : "|p")],
-               dates.contains(where: { BackupEngine.sameMoment($0, taken) }) { return false }
-            return true
-        }
         #if DEBUG && targetEnvironment(simulator)
         // Exercise real cloud preview, editing and sharing without a token or a persistent ledger row.
         if ProcessInfo.processInfo.environment["HR_VIEWER_SAMPLE"] == "cloud",
@@ -391,17 +740,23 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             }
         }
         #endif
-        var videosByStem: [String: CloudItem] = [:]
-        for c in loose where c.isVideo { videosByStem["\(c.folder)/\(c.stem.lowercased())"] = c }
-        var pairedVideos = Set<Int64>()
-        for c in loose where !c.isVideo {
-            if let v = videosByStem["\(c.folder)/\(c.stem.lowercased())"] { pairedVideos.insert(v.entryID) }
+        // Live Photos: the motion belongs to its still – one in Drime only, or one that is on the iPhone or freed
+        func file(_ c: CloudItem) -> CatalogRules.CloudFile {
+            .init(id: c.entryID, folder: c.folder, name: c.name, size: c.size, date: c.captured, dated: c.hasCaptureTime)
         }
-        for c in loose where !pairedVideos.contains(c.entryID) {
+        let claimedStills = cloud.values.filter { !$0.isVideo && links.owner[$0.entryID] != nil }
+        let motions = CatalogRules.pairMotions(videos: loose.filter(\.isVideo).map(file),
+                                               stills: (loose.filter { !$0.isVideo } + claimedStills).map(file))
+        for c in loose {
+            if c.isVideo {
+                if motions.stillOf[c.entryID] != nil { continue }
+                if c.size <= CatalogRules.motionLimit, let taken = c.captured,
+                   !shown.at(taken, CatalogRules.stem(c.name), video: false, slack: CatalogRules.motionSlack).isEmpty { continue }
+            }
             let id = cloudID(c.entryID)
             let taken = c.captured ?? c.modified ?? Date(timeIntervalSince1970: 0)
             let offset = TimeZone.current.secondsFromGMT(for: taken)
-            let liveVideo = c.isVideo ? nil : videosByStem["\(c.folder)/\(c.stem.lowercased())"]
+            let liveVideo = motions.motionOf[c.entryID].flatMap { cloud[$0] }
             let asset = Asset(id: id, isImage: !c.isVideo, isFavorite: favorites[id] ?? false,
                               date: taken.addingTimeInterval(TimeInterval(offset)), ratio: ratios[id] ?? 1,
                               durationMs: nil, livePhotoVideoId: liveVideo.map { _ in "live-\(id)" }, city: nil, country: nil)
@@ -410,8 +765,9 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             if c.name.lowercased().hasPrefix("screenshot") || c.name.hasPrefix("Bildschirmfoto") { t.append(tagPrefix + "Bildschirmfotos") }
             add(CatalogItem(asset: asset, source: .cloud(c.entryID), token: "~c\(c.entryID)", taken: taken, offset: offset,
                             width: 0, height: 0, latitude: nil, longitude: nil, filename: c.name, size: c.size, mime: c.mime,
-                            entryID: c.entryID, entryHash: c.hash, liveHash: liveVideo?.hash, tags: t))
+                            entryID: c.entryID, entryHash: c.hash, liveHash: liveVideo?.hash, tags: t), .cloud(c.entryID))
         }
+        b.repairs = links.repairs
         if canRead {
             let shared = buildShared(library: b.items, byLocal: b.byLocal)
             b.shared = shared.items; b.sharedAlbums = shared.albums; b.sharedAssets = shared.assets
@@ -427,6 +783,8 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             }
             b.signatures[k] = h.finalize()
         }
+        b.counts = CatalogRules.count(b.months.values.flatMap { $0 }.map { (id: $0, video: b.items[$0]!.asset.isVideo) },
+                                      files: cloud.mapValues(\.size))
         return b
     }
 }
