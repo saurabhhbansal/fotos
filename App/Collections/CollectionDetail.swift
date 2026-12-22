@@ -21,7 +21,7 @@ struct CollectionDetail: View {
         case .category(.duplicates): DuplicatesScreen()
         case .category(.largeVideos): LargeVideosScreen()
         case .category(.hidden): LockGate(title: Category.hidden.title) { HiddenAlbum() }
-        case .category(.trash): LockGate(title: Category.trash.title, mode: .large) { RecentlyDeletedAlbum() }
+        case .category(.trash): LockGate(title: Category.trash.title, mode: .large) { RecentlyDeletedAlbum() }.task { TrashStore.shared.prefetch() }
         case .allMemories: MemoriesScreen()
         case .allMediaTypes: CategoryListScreen(title: String(localized: "Medienarten"), items: Category.mediaTypes)
         case .allOthers: CategoryListScreen(title: String(localized: "Sonstige"), items: Category.others)
