@@ -1,6 +1,6 @@
 // Checks the AI assistants' rules without a simulator (docs/mcp-format.md): change files, applying, conflicts, replays,
 // export, HTTP and MCP handling, tools. Linux or macOS, from the repository's root:
-//   swiftc App/MCP/{AgentModels,AgentApply,AgentDuplicates,AgentExport,AgentTools,MCPJSON,MCPCore}.swift scripts/check-mcp.swift -o /tmp/check-mcp && /tmp/check-mcp
+//   swiftc App/MCP/{AgentModels,AgentApply,AgentDuplicates,AgentCatalog,AgentExport,AgentTools,MCPJSON,MCPCore}.swift scripts/check-mcp.swift -o /tmp/check-mcp && /tmp/check-mcp
 import Foundation
 
 nonisolated(unsafe) var failed = 0, checks = 0
@@ -216,6 +216,32 @@ func sample() -> AgentSnapshot {
     return s
 }
 
+/// From what the app knows to what an agent may see
+func checkCatalog() {
+    typealias Row = AgentCatalog.Row
+    let day = { (n: Double) in Date(timeIntervalSince1970: 1_700_000_000 + n * 86_400) }
+    let rows = [
+        Row(id: "new", taken: day(9), sha: "x", caption: "Hi", latitude: 1, longitude: 2, kinds: ["Bildschirmfotos", "Belege", "Belege"],
+            labels: ["sky": 0.4, "sea": 0.9, "a": 0.1, "b": 0.1, "c": 0.1, "d": 0.1, "e": 0.1, "f": 0.1, "g": 0.1], text: String(repeating: "t", count: 5_000)),
+        Row(id: "secret", hidden: true, taken: day(8), sha: "x", caption: "secret", text: "secret"),
+        Row(id: "old", video: true, taken: day(1), durationMs: 1_500, place: "drime", backedUp: true, caption: ""),
+        Row(id: "bad id/..", taken: day(2)),
+    ]
+    let albums = [AgentCatalog.Album(id: "album-1", name: "One\nTwo", members: ["new", "secret", "shared-item"])]
+    let people = [AgentCatalog.Person(id: "person-1", name: "Ada", items: ["new", "secret"]), AgentCatalog.Person(id: "person-2", name: "Only hidden", items: ["secret"])]
+    func build(_ s: AgentSharing) -> AgentSnapshot { AgentCatalog.build(rows, albums: albums, people: people, sharing: s) { _, _ in 1 } }
+    let all = build(AgentSharing(changes: true, people: true, locations: true))
+    check(all.items.map(\.id) == ["old", "new"], "oldest first, without hidden items and odd IDs")
+    check(all.albums == [AgentAlbum(id: "album-1", name: "One Two", count: 1)] && all.items[1].albums == ["album-1"], "albums count what is shown")
+    check(all.people == [AgentPerson(id: "person-1", name: "Ada", photos: 1)] && all.items[1].people == ["person-1"], "someone only in hidden photos is not listed")
+    check(all.duplicates.isEmpty, "a hidden copy makes no duplicate")
+    check(all.items[1].tags == ["screenshot", "receipt"] && all.items[1].labels?.first == "sea" && all.items[1].labels?.count == 8 && all.items[1].text?.count == AgentFormat.maxText, "kinds in English, best labels, capped text")
+    check(all.items[0].dur == 1.5 && all.items[0].cap == nil && all.items[1].lat == 1, "values")
+    let less = build(AgentSharing())
+    check(less.people.isEmpty && less.items.allSatisfy { $0.people == nil && $0.lat == nil && $0.lon == nil }, "people and places only when shared")
+    check(!((try? AgentCoding.encode(less.items)).flatMap { String(data: $0, encoding: .utf8) } ?? "x").contains("secret"), "nothing of the hidden item")
+}
+
 func checkExport() {
     let all = sample()
     let s = all.without(["secret"])
@@ -414,7 +440,7 @@ func checkMCP(_ set: AgentToolSet) async {
         guard let d = FileManager.default.contents(atPath: "Resources/agent-tools.json"), let set = AgentToolSet(d) else {
             print("Resources/agent-tools.json could not be read (run this from the repository's root)"); exit(1)
         }
-        checkFiles(); await checkApply(); checkExport(); checkDuplicates(); checkHTTP(); await checkMCP(set)
+        checkFiles(); await checkApply(); checkCatalog(); checkExport(); checkDuplicates(); checkHTTP(); await checkMCP(set)
         print(failed == 0 ? "MCP: \(checks) checks passed" : "MCP: \(failed) of \(checks) checks failed")
         exit(failed == 0 ? 0 : 1)
     }
