@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>HomeRoll for Drime – photo library and backup for iPhone</title>
+<meta name="description" content="A free, open-source photo library for iPhone and iPad that backs up your originals to your own Drime cloud storage.">
+<link rel="canonical" href="https://saurabhhbansal.github.io/homeroll-drime/">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top"><div class="wrap">
+<a class="brand" href="./"><img src="img/icon.svg" alt="" width="30" height="30">HomeRoll for Drime</a>
+<nav aria-label="Pages">
+<a href="setup/">Set-up guide</a>
+<a href="privacy/">Privacy</a>
+<a href="terms/">Terms</a>
+<a href="https://github.com/saurabhhbansal/homeroll-drime">Source</a>
+</nav>
+</div></header>
+<main id="main">
+<div class="wrap hero">
+<div>
+<h1>Your iPhone photos, backed up to your own Drime.</h1>
+<p class="lead">HomeRoll for Drime is a free photo library app for iPhone and iPad. It shows everything in one timeline and keeps the originals in your Drime cloud storage.</p>
+<div class="actions">
+<a class="button" href="setup/">Set it up</a>
+<a class="button plain" href="https://github.com/saurabhhbansal/homeroll-drime/releases">Download the app</a>
+</div>
+<p class="fine">Needs iOS 26 and a Drime account. Not in the App Store: you install it with SideStore or AltStore.</p>
+</div>
+<figure class="phones">
+<img src="img/library.webp" width="552" height="1200" alt="The app’s library: a grid of photos with the choices Years, Months and All below it.">
+<img src="img/viewer.webp" width="552" height="1200" alt="One photo opened in the app, with a strip of small pictures and buttons for sharing, favourite, information, editing and deleting.">
+<figcaption class="fine">The app with sample pictures</figcaption>
+</figure>
+</div>
+
+<section aria-labelledby="does"><div class="wrap">
+<h2 id="does">What it does</h2>
+<div class="features">
+<div><h3>One library</h3><p>Photos on the iPhone and photos that are only in Drime appear together, once each, by date.</p></div>
+<div><h3>Backup of the originals</h3><p>Full-size files with their data, Live Photos with their motion, and edits next to the original. What Drime already has is recognised and not sent again.</p></div>
+<div><h3>Space on the iPhone</h3><p>Free Up Space first checks that Drime holds exactly the same file. Then iOS asks you, the original leaves the iPhone, and a small copy stays that opens offline.</p></div>
+<div><h3>Search and people</h3><p>Scenes, text in pictures and faces are recognised on the iPhone itself. No recognition service is asked.</p></div>
+<div><h3>Editing</h3><p>Crop, light, filters and markup. In Photos you can always go back to the original.</p></div>
+<div><h3>Shared albums</h3><p>Share an album with other Drime users, to look at or to add photos to.</p></div>
+<div><h3>Hidden photos</h3><p>Photos you hide in the app show up only in its Hidden album, behind Face ID.</p></div>
+<div><h3>AI assistants, if you want</h3><p>An assistant such as Claude can search your library, make albums or find duplicates. Off until you switch it on, and it cannot delete anything.</p></div>
+</div>
+</div></section>
+
+<section aria-labelledby="drime"><div class="wrap">
+<h2 id="drime">How it works with Drime</h2>
+<div class="measure">
+<p><a href="https://drime.cloud">Drime</a> is the cloud storage behind the app. You connect your own Drime account, and the app stores, lists, downloads and shares your photos there through <a href="https://docs.drime.cloud">Drime’s API</a>. There is no server in between and no account with the developer.</p>
+<p class="note"><strong>“Photo Library Backup” is this app.</strong> That is the name Drime shows on its permission screen when you choose <em>Sign in with Drime</em> in HomeRoll for Drime.</p>
+</div>
+<h3 id="permissions">Why it asks for each permission</h3>
+<div class="table"><table class="stack">
+<thead><tr><th scope="col">Permission</th><th scope="col">What the app does with it</th></tr></thead>
+<tbody>
+<tr><th scope="row">Files<br><span class="fine">see, create and edit</span></th><td>Uploads your photos and videos, lists and downloads them to show them, checks that a stored file is identical to the one on the iPhone, and moves files to Drime’s trash or back when you delete or restore something in the app. It deletes for good only what you delete for good under Recently Deleted. It also keeps its own small files there: search results, the list of hidden items and, if you use it, the list for AI assistants.</td></tr>
+<tr><th scope="row">Folders<br><span class="fine">see, create and organise</span></th><td>Makes the folders for the backup, <code>Camera uploads</code> with one folder per device and album, and <code>HomeRoll Drime</code> for shared albums and its own files.</td></tr>
+<tr><th scope="row">Sharing<br><span class="fine">share on your behalf</span></th><td>Only for shared albums: invites the people you name, changes what they may do and ends the sharing. Nothing is shared unless you do it. Without this permission the rest of the app works.</td></tr>
+<tr><th scope="row">Usage statistics<br><span class="fine">read only</span></th><td>Reads how much of your Drime storage is used and free, for the storage report. Without this permission the report leaves the number out.</td></tr>
+</tbody></table></div>
+<div class="measure">
+<p>The permission covers your whole Drime and not one folder, because existing backups lie in <code>Camera uploads</code>, where Drime’s own app puts them too. The app writes only into the two folders named above, and into albums other people share with you. Recently Deleted shows photos and videos from all of Drime’s trash.</p>
+<p>You can take the access away at any time: sign out in the app, or remove it in your Drime account. More in the <a href="privacy/">privacy policy</a>.</p>
+</div>
+</div></section>
+
+<section aria-labelledby="honest"><div class="wrap">
+<h2 id="honest">Good to know before you start</h2>
+<div class="measure">
+<ul>
+<li>This is a hobby project by an independent developer, not a product with support. Things can break.</li>
+<li>Drime stores your files as ordinary files. The app does not encrypt them itself.</li>
+<li>Deleting a photo in the app also moves its copy in Drime to the trash. A backup you can delete from is not a second backup, so keep another copy of what you cannot lose.</li>
+<li>The app cannot reach photos you have hidden in Apple’s Photos app, and iCloud Shared Albums can only be viewed.</li>
+<li>Each version is listed with its changes under <a href="https://github.com/saurabhhbansal/homeroll-drime/releases">Releases</a>. The complete source code is public.</li>
+</ul>
+</div>
+</div></section>
+
+<section aria-labelledby="support" data-support hidden><div class="wrap">
+<h2 id="support">Support the developer</h2>
+<div class="measure">
+<p>The app is free, with everything in it. If you like it, you can leave a donation. It is voluntary and unlocks nothing.</p>
+<p><a class="button" data-donate href="#" rel="noopener">Support the developer</a></p>
+</div>
+</div></section>
+</main>
+<footer><div class="wrap">
+<ul>
+<li><a href="setup/">Set-up guide</a></li>
+<li><a href="privacy/">Privacy policy</a></li>
+<li><a href="terms/">Terms</a></li>
+<li><a href="https://github.com/saurabhhbansal/homeroll-drime">Source code</a></li>
+<li><a href="https://github.com/saurabhhbansal/homeroll-drime/issues">Contact: GitHub issues</a></li>
+<li data-support hidden><a data-donate href="#" rel="noopener">Support the developer</a></li>
+</ul>
+<p>An independent open-source project, a fork of <a href="https://github.com/silentprovider423/HomeRoll">HomeRoll</a>, under the GPL-3.0 licence. Not affiliated with, endorsed by or sponsored by Apple, Immich, Drime, Cloudflare or Anthropic. Their names are used only to say what the app works with.</p>
+</div></footer>
+</body>
+</html>
