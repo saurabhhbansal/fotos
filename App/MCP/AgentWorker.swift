@@ -42,6 +42,7 @@ struct AgentWorker: Sendable {
         return URLSession(configuration: c, delegate: SameHost(), delegateQueue: nil)
     }()
 
+    private struct Refusal: Decodable { struct Reason: Decodable { let message: String? }; let error: Reason? }
     private func call<T: Decodable>(_ path: String, _ method: String = "GET", body: [String: Any]? = nil, access: String? = nil, manage: String? = nil) async throws -> T {
         guard base.scheme == "https" else { throw Failure(text: String(localized: "Only HTTPS addresses are allowed.")) }
         var r = URLRequest(url: base.appendingPathComponent(path))
@@ -57,8 +58,7 @@ struct AgentWorker: Sendable {
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard d.count < 1_000_000 else { throw Failure(text: String(localized: "The server sent an unexpected reply.")) }
         guard (200..<300).contains(status) else {
-            struct E: Decodable { struct X: Decodable { let message: String? }; let error: X? }
-            let said = (try? JSONDecoder().decode(E.self, from: d))?.error?.message.map { AgentText.line($0, 200) }
+            let said = (try? JSONDecoder().decode(Refusal.self, from: d))?.error?.message.map { AgentText.line($0, 200) }
             throw Failure(text: said ?? String(localized: "The server answered with error \(status)."))
         }
         guard let v = try? JSONDecoder().decode(T.self, from: d) else { throw Failure(text: String(localized: "The server sent an unexpected reply.")) }
