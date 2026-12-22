@@ -1,0 +1,52 @@
+# HomeRoll agents
+
+A small server for [HomeRoll for Drime](https://github.com/saurabhhbansal/homeroll-drime). It lets an AI assistant, such as Claude, work with
+your photo library, also while the iPhone is off. It runs in **your own** Cloudflare account; nobody else runs anything for you.
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/saurabhhbansal/homeroll-drime/tree/main/worker)
+
+## Set up
+
+1. Press the button. Cloudflare asks you to sign in and to connect a GitHub or GitLab account, because it puts a copy of this folder there.
+2. **SETUP_SECRET:** replace what is there with a long random password of your own, at least 16 characters. Keep it for step 4.
+3. *Create and deploy*. When it is done, Cloudflare shows the address of your server: `https://….workers.dev`.
+4. In the app: **AI Assistants → Your Own Cloudflare**. Enter the address, the setup secret and a Drime token made only for this
+   (Drime → Settings → Developers: *Restricted*, *Files: Write*, everything else *No Access*).
+5. Give your assistant the address and the key that the app shows.
+
+By hand instead: `npm ci`, `npx wrangler deploy`, `npx wrangler secret put SETUP_SECRET`.
+
+## What it does
+
+- It reads the list of photos that the app leaves in your Drime, and answers questions about it.
+- Changes are written into a folder in your Drime. The app makes them the next time it is open. Deleting is only ever proposed; you decide in the app.
+- The files themselves can only be fetched if you allow it in the app, through links that end after 15 minutes. A link works for anyone who has it.
+- The Drime token is stored encrypted, with the access key that only your assistant and your app have. The list of photos is held in memory only.
+  Requests are not logged. The token can technically reach all files in your Drime.
+- If you disconnect in the app, the token, the keys and the links are deleted. Cloudflare can restore a Durable Object's data for up to 30 days;
+  what could be restored is encrypted. The token stays valid until you delete it in Drime.
+
+## Limits of Cloudflare's free plan
+
+100,000 requests a day are far more than an assistant makes. One call may fetch about 20 files from Drime, so searching a very large library
+right after a pause can take several calls; the answer then says so, and the assistant goes on by itself.
+
+## Update or remove
+
+Your copy does not update itself. For a new version, delete the Worker in Cloudflare and the copy in GitHub, press the button again, and connect again in
+the app. Nothing is lost: only the connection lives here. To stop using it, disconnect in the app first, then delete the Worker.
+
+## Development
+
+```
+npm ci
+npm test              # runs in workerd, Cloudflare's runtime, against a Drime that lives in memory; no account needed
+npm run types
+npm run check-tools   # src/agent-tools.json is a copy of Resources/agent-tools.json
+npm run measure -- <folder>
+```
+
+The contract with the app is [docs/mcp-format.md](https://github.com/saurabhhbansal/homeroll-drime/blob/main/docs/mcp-format.md).
+`test/fixture` is written by the app's own exporter: `check-mcp export worker/test/fixture` (see `scripts/check-mcp.swift`).
+
+Licence: GPL-3.0, like the app.

@@ -37,13 +37,14 @@ export class FakeDrime {
   get changes() { return this.entries.filter((e) => e.type === 'file' && e.parent_id === this.entries.find((f) => f.name === 'agent-changes')?.id); }
   lastChange() { return JSON.parse(new TextDecoder().decode(this.changes.at(-1)!.data)); }
 
-  /** What the app's exporter wrote (scripts/check-mcp.swift export) */
-  load(folder: URL | string, edit?: (name: string, v: any) => void) {
+  /** What the app's exporter wrote (scripts/check-mcp.swift export). `suffix`: all files are new ones. */
+  load(folder: URL | string, edit?: (name: string, v: any) => void, suffix = '') {
     const read = (n: string) => JSON.parse(readFileSync(typeof folder === 'string' ? `${folder}/${n}.json` : new URL(`${n}.json`, folder), 'utf8'));
     for (const name of read('manifest') as string[]) {
       const v = read(name); edit?.(name, v);
-      if (!name.startsWith('agent-index')) this.json(`${name}.json.deflate`, v, `hash-of-${name}`);
-      else this.json('agent-index-v1.json.deflate', v);
+      if (!name.startsWith('agent-index')) { this.json(`${name}.json.deflate${suffix}`, v, `hash-of-${name}${suffix}`); continue; }
+      for (const f of [v.duplicates, ...v.shards.flatMap((s: any) => [s.items, s.text, s.pictures, s.files])]) if (f) { f.name += suffix; f.hash += suffix; }
+      this.json('agent-index-v1.json.deflate', v);
     }
     return this;
   }

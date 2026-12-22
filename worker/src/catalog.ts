@@ -106,6 +106,7 @@ export class Catalog {
   constructor(folder: { id: number; hash: string }) { this.folder = folder; }
 
   get entry() { return this.index?.entry; }
+  get written() { return this.index?.data.written || undefined; }
 
   /** The next look goes to Drime. */
   stale() { this.looked = 0; }
