@@ -76,6 +76,8 @@ struct AlbumScreen: View {
     /// erstes Laden eines großen Albums läuft noch (Überschrift zeigt dann die Gesamtzahl)
     @State private var loadingRest = false
     @State private var picker = false
+    /// sheets and questions of an album shared through Drime
+    @State private var sharing: SharedAlbumStep?
     @State private var renaming = false
     @State private var newName = ""
     @State private var confirmDelete = false
@@ -92,8 +94,18 @@ struct AlbumScreen: View {
     private var countText: String { CollectionText.count((loadingRest ? info?.assetCount : nil) ?? assets?.count ?? 0) }
 
     private var actions: AlbumGridActions {
-        AlbumGridActions(newestFirst: newestFirst, setCover: { setCover($0) },
-                         remove: readOnly ? nil : { remove($0) }, add: readOnly ? nil : { picker = true })
+        var a = AlbumGridActions(newestFirst: newestFirst, setCover: { setCover($0) })
+        if !readOnly {
+            a.remove = { remove($0) }
+            a.add = { picker = true }
+        } else {
+            // shared through Drime: what this person may take out or add (an iCloud Shared Album allows neither)
+            let id = ref.id
+            a.remove = { sharing = .remove($0) }
+            a.canRemove = { ids in !ids.isEmpty && SharedAlbums.shared.removable(ids, from: id).count == ids.count }
+            if SharedAlbums.shared.canAdd(id) { a.add = { sharing = .add } }
+        }
+        return a
     }
 
     /// Each album keeps its own order.
@@ -132,6 +144,7 @@ struct AlbumScreen: View {
             }
         } message: { Text(String(localized: "Die Fotos und Videos bleiben in deiner Mediathek.")) }
         .navigationDestination(isPresented: $showMap) { MapScreen(markers: markers) }
+        .sharedAlbumSteps(ref.id, step: $sharing) { dismiss() }
     }
 
     /// Seitenweise wie bei Personen (GitHub #70): große Alben zeigen die ersten Fotos sofort.
@@ -171,6 +184,7 @@ struct AlbumScreen: View {
         Section(name + " · " + countText) {
             if !readOnly { Button(String(localized: "Titel bearbeiten"), systemImage: "pencil") { newName = name; renaming = true } }
         }
+        SharedAlbumMenu(id: ref.id, step: $sharing)
         Button(String(localized: "Teilen"), systemImage: "square.and.arrow.up") { Task { await ShareService.share(sorted.map(\.id), app: app) } }
             .disabled(sorted.isEmpty)
         if readOnly {
@@ -343,9 +357,10 @@ final class AlbumFolders {
     }
 }
 
-/// All iCloud Shared Albums (Collections → Shared Albums): view-only, so no folders, no new album.
+/// All shared albums (Collections → Shared Albums): the view-only ones from iCloud and those shared through Drime.
 struct SharedAlbumsListScreen: View {
     let model: CollectionsModel
+    @State private var newShared = false
     @AppStorage("albumSort") private var sortRaw = AlbumSort.modified.rawValue
 
     var body: some View {
@@ -373,12 +388,15 @@ struct SharedAlbumsListScreen: View {
         .overlay {
             if list.isEmpty {
                 ContentUnavailableView(String(localized: "No Shared Albums"), systemImage: "person.2.crop.square.stack",
-                                       description: Text(String(localized: "Shared albums from iCloud appear here.")))
+                                       description: Text(String(localized: "Albums shared with you through Drime or iCloud appear here.")))
             }
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    if DrimeAPI.shared.isConnected {
+                        Button(String(localized: "New Shared Album"), systemImage: "person.2.badge.plus") { newShared = true }
+                    }
                     Picker(String(localized: "Sortieren"), selection: $sortRaw) {
                         ForEach(AlbumSort.allCases) { Text($0.title).tag($0.rawValue) }
                     }
@@ -386,7 +404,10 @@ struct SharedAlbumsListScreen: View {
                 } label: { Image(systemName: "ellipsis") }
             }
         }
-        .task { await model.reloadAlbums() }
+        .task { await model.reloadAlbums(); await SharedAlbums.shared.refresh() }
+        .refreshable { await SharedAlbums.shared.refresh(force: true); await model.reloadAlbums() }
+        .onReceive(NotificationCenter.default.publisher(for: .albumsChanged)) { _ in Task { await model.reloadAlbums() } }
+        .sheet(isPresented: $newShared) { NewSharedAlbumSheet() }
     }
 }
 
