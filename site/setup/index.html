@@ -1,11 +1,12 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="moved">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<title>Set-up guide – Fotos</title>
+<meta name="theme-color" content="#ffffff">
+<title>Set-up Guide · Fotos</title>
 <meta name="description" content="Install Fotos, sign in with Drime, start the backup and connect AI assistants.">
 <link rel="canonical" href="https://saurabhhbansal.github.io/fotos/setup/">
 <link rel="icon" href="../img/icon.png" type="image/png">
@@ -15,16 +16,13 @@
 </head>
 <body>
 <a class="skip" href="#main">Skip to the content</a>
-<header class="top"><div class="wrap">
-<a class="brand" href="../"><img src="../img/icon.png" alt="" width="30" height="30">Fotos</a>
-<nav aria-label="Pages">
-<a href="../setup/" aria-current="page">Set-up guide</a>
-<a href="../privacy/">Privacy</a>
-<a href="../terms/">Terms</a>
-<a href="https://github.com/saurabhhbansal/fotos">Source</a>
-</nav>
+<header class="bar"><div>
+<a class="name" href="../"><img src="../img/icon.png" alt="" width="26" height="26">Fotos</a>
+<nav aria-label="Pages"><a href="../setup/" aria-current="page">Guide</a><a class="wide" href="https://github.com/saurabhhbansal/fotos">Source</a><a class="pill" data-download href="https://github.com/saurabhhbansal/fotos/releases">Download</a></nav>
 </div></header>
-<div class="wrap doc">
+<main id="main">
+<div class="title"><h1>Set-up Guide</h1><p>Steps 1 to 3 give you the library and the backup. Step 4 is optional.</p></div>
+<div class="doc">
 <nav class="toc" aria-label="On this page"><ul>
 <li><a href="#install">1. Install the app</a></li>
 <li><a href="#connect">2. Sign in with Drime</a></li>
@@ -38,14 +36,11 @@
 <li><a href="#stop">Stop or remove</a></li>
 <li><a href="#help">If something goes wrong</a></li>
 </ul></nav>
-<main id="main"><article>
-<h1>Set-up guide</h1>
-<p>Steps 1 to 3 give you the library and the backup. Step 4 is optional.</p>
-
+<article>
 <h2 id="install">1. Install the app</h2>
 <ol>
 <li>Install <a href="https://sidestore.io">SideStore</a> or <a href="https://altstore.io">AltStore</a> on your iPhone and follow their instructions. You need iOS 26.</li>
-<li>Download the <code>.ipa</code> file from the latest <a href="https://github.com/saurabhhbansal/fotos/releases">release</a>.</li>
+<li>Download the <code>.ipa</code> file from the <a data-download href="https://github.com/saurabhhbansal/fotos/releases">latest release</a>.</li>
 <li>Open the file in SideStore or AltStore and install it. On the home screen the app is called <strong>Photos</strong>.</li>
 <li>Open it and allow access to your photos. With “Limited Access” it sees, and backs up, only the photos you pick.</li>
 </ol>
@@ -55,7 +50,7 @@
 <ol>
 <li>You need a <a href="https://drime.cloud">Drime</a> account.</li>
 <li>When the app asks to back up your photos, tap <strong>Sign in with Drime</strong>. Drime’s own page opens. The app never sees your password.</li>
-<li>Drime shows the name <strong>Photo Library Backup</strong>. That is this app. It lists the permissions; <a href="../#permissions">here is what each one is for</a>. Files and folders are required.</li>
+<li>Drime shows the name <strong>Photo Library Backup</strong>. That is this app. It lists the permissions; <a href="../drime/#permissions">here is what each one is for</a>. Files and folders are required.</li>
 <li>Allow it. The page closes and the app is connected.</li>
 </ol>
 <p class="note"><strong>No such button?</strong> Then your version connects with an access token. In Drime, open <a href="https://app.drime.cloud/account-settings#developers">Settings → Developers</a>, create a token with <em>Restricted</em> permissions, <em>Files</em>, <em>Folders</em> and <em>Sharing</em> on <em>Write</em>, and paste it into the app. Drime shows a token only once.</p>
@@ -67,6 +62,13 @@
 <li>Do not swipe the app away. iOS then stops its uploads until you open it again.</li>
 </ol>
 <p>Photos that Drime’s own app has already uploaded are recognised and not sent again. If you use iCloud Photos, choose <em>Download and Keep Originals</em> in the iPhone’s settings before you use Free Up Space.</p>
+
+<h3 id="know">Good to know</h3>
+<ul>
+<li>Deleting a photo in the app also moves its copy in Drime to the trash. Keep another copy of what you cannot lose.</li>
+<li>Photos you have hidden in Apple’s Photos app are out of reach, and iCloud Shared Albums can only be viewed.</li>
+<li>Fotos is made by one independent developer, without a support desk. Things can break.</li>
+</ul>
 
 <h2 id="ai">4. AI assistants (optional)</h2>
 <p>An assistant that speaks MCP, such as Claude, can search your library, look at pictures, make and fill albums, write captions and find duplicates. Everything is off until you switch it on under Collections → your picture → <strong>AI Assistants</strong>.</p>
@@ -84,7 +86,7 @@
 <tbody>
 <tr><th scope="row">Works</th><td data-for="On this iPhone">While the app is open and on screen, in the same Wi-Fi</td><td data-for="Your own Cloudflare">Always, also while the iPhone is off</td></tr>
 <tr><th scope="row">For</th><td data-for="On this iPhone">Claude Code and other programs that connect from your own computer</td><td data-for="Your own Cloudflare">Claude Code, claude.ai, Claude Desktop, Claude on the iPhone</td></tr>
-<tr><th scope="row">You need</th><td data-for="On this iPhone">Nothing more</td><td data-for="Your own Cloudflare">A free Cloudflare account and a second Drime token</td></tr>
+<tr><th scope="row">You need</th><td data-for="On this iPhone">Nothing more</td><td data-for="Your own Cloudflare">A free Cloudflare account</td></tr>
 <tr><th scope="row">Changes</th><td data-for="On this iPhone">Made at once</td><td data-for="Your own Cloudflare">Wait until the app opens</td></tr>
 </tbody></table></div>
 </div>
@@ -103,12 +105,12 @@
 <h3 id="cloudflare">Your own Cloudflare</h3>
 <p>You put a small server into your own <a href="https://www.cloudflare.com">Cloudflare</a> account. The free plan is enough. Nobody else runs or sees it; the app’s developer has no access.</p>
 <ol>
-<li>In the app: AI Assistants → <strong>Your Own Cloudflare</strong> → <strong>Set Up with Cloudflare</strong>. Sign in to Cloudflare and allow it.<br>If your version shows only <strong>Use a Cloudflare Token</strong>: tap <strong>Open Cloudflare</strong>. The form is filled in already; create the token, copy it, go back to the app and paste it.</li>
+<li>In the app: AI Assistants → <strong>Your Own Cloudflare</strong> → <strong>Set Up with Cloudflare</strong>. Sign in to Cloudflare and allow it.<br>This sign-in is not open to every Cloudflare account yet. If Cloudflare shows an error, close its page and use a <strong>Cloudflare Token</strong> instead: tap <strong>Open Cloudflare</strong>. The form is filled in already; create the token, copy it, go back to the app and paste it.</li>
 <li>Wait. The app makes the server in your account and connects to it. A new address can take a few minutes to answer.</li>
-<li>In Drime, open Settings → Developers and create a token only for this server: <strong>Restricted</strong>, <strong>Files</strong> on <strong>Write</strong>, everything else <strong>No Access</strong>. Paste it into the app.</li>
+<li>Tap <strong>Allow Access to Drime</strong> and allow it, with the same Drime account as in the app.<br>If the app does not show this button, or Drime does not let you, use a token instead: in Drime, open Settings → Developers and create one only for this server: <strong>Restricted</strong>, <strong>Files</strong> on <strong>Write</strong>, everything else <strong>No Access</strong>. Paste it into the app.</li>
 </ol>
 <p>The app then shows the address and the key for your assistant. It keeps no access to your Cloudflare account. If you pasted a Cloudflare token, you can delete it in Cloudflare now.</p>
-<p class="note">The token can technically reach all files in your Drime. Your server keeps it encrypted, and it can only be decrypted with your access key. The app writes a list of your photos into your Drime for the server to read.</p>
+<p class="note">With this access, or with the token, the server can technically reach all files in your Drime. It keeps it encrypted, and it can only be decrypted with your access key. The app writes a list of your photos into your Drime for the server to read.</p>
 
 <details>
 <summary>Set up by hand instead</summary>
@@ -116,10 +118,9 @@
 <ol>
 <li>In the app: AI Assistants → Your Own Cloudflare → <strong>Set Up by Hand</strong> → <strong>Deploy to Cloudflare</strong>, or use <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/saurabhhbansal/fotos/tree/main/worker">this link</a>.</li>
 <li>Sign in to Cloudflare and connect your GitHub account. Cloudflare copies the server’s source code into a new repository of yours, so that you can see and change it.</li>
-<li>Cloudflare asks for a <strong>SETUP_SECRET</strong>. Replace what is there with a long random password of at least 16 characters, and keep it for step 6.</li>
+<li>Cloudflare asks for a <strong>SETUP_SECRET</strong>. Replace what is there with a long random password of at least 16 characters, and keep it for step 5.</li>
 <li>Press deploy and wait until it is done. Cloudflare then shows the address, <code>https://….workers.dev</code>.</li>
-<li>In Drime, open <a href="https://app.drime.cloud/account-settings#developers">Settings → Developers</a> and create a token only for this server: <em>Restricted</em>, <em>Files</em> on <em>Write</em>, everything else <em>No Access</em>.</li>
-<li>Back in the app, enter the address, the setup secret and the token, and tap <strong>Connect</strong>.</li>
+<li>Back in the app, enter the address and the setup secret, tap <strong>Connect and Allow Access to Drime</strong>, and allow it with the same Drime account as in the app.<br>If the app does not show this button, or Drime does not let you: in Drime, open <a href="https://app.drime.cloud/account-settings#developers">Settings → Developers</a>, create a token only for this server (<em>Restricted</em>, <em>Files</em> on <em>Write</em>, everything else <em>No Access</em>), enter it too and tap <strong>Connect</strong>.</li>
 </ol>
 </details>
 <h3 id="clients">Add it to your assistant</h3>
@@ -144,7 +145,7 @@
 <h2 id="stop">Stop or remove</h2>
 <ul>
 <li><strong>AI assistants on the iPhone:</strong> switch off <em>Allow Connections</em>. A new key locks out everyone with the old one.</li>
-<li data-cloudflare hidden><strong>Your Cloudflare server:</strong> tap <em>Remove Server</em> in the app, then delete its token in Drime. If you set it up by hand: tap <em>Disconnect</em>, then delete the token in Drime, the Worker in Cloudflare and the repository in GitHub.</li>
+<li data-cloudflare hidden><strong>Your Cloudflare server:</strong> tap <em>Remove Server</em> in the app. If you set it up by hand: tap <em>Disconnect</em>, then delete the Worker in Cloudflare and the repository in GitHub. If you made a Drime token for the server, delete it in Drime. If you allowed the access with a tap, the server ends it; you can check in Drime under Settings → Devices &amp; apps.</li>
 <li><strong>The app:</strong> sign out first, then delete it. Your photos stay in Drime and on the iPhone. The originals of photos you removed with Free Up Space are only in Drime.</li>
 </ul>
 
@@ -157,18 +158,23 @@
 <li data-cloudflare hidden><strong>“Exceeded a limit” from Cloudflare:</strong> the free plan has daily limits. They start again at midnight UTC.</li>
 <li>Anything else: <a href="https://github.com/saurabhhbansal/fotos/issues">open an issue on GitHub</a>. Issues are public, so leave out keys, addresses with keys and private photos.</li>
 </ul>
-</article></main>
+</article>
 </div>
-<footer><div class="wrap">
+</main>
+<footer><div>
 <ul>
-<li><a href="../setup/">Set-up guide</a></li>
-<li><a href="../privacy/">Privacy policy</a></li>
-<li><a href="../terms/">Terms</a></li>
-<li><a href="https://github.com/saurabhhbansal/fotos">Source code</a></li>
-<li><a href="https://github.com/saurabhhbansal/fotos/issues">Contact: GitHub issues</a></li>
-<li data-support hidden><a data-donate href="#" rel="noopener">Support the developer</a></li>
+<li><a href="../privacy/">Privacy Policy</a></li>
+<li><a href="../terms/">Terms of Use</a></li>
+<li><a href="../drime/">Fotos and Drime</a></li>
+<li><a href="../setup/" aria-current="page">Set-up Guide</a></li>
+<li><a href="https://github.com/saurabhhbansal/fotos/releases">All Versions</a></li>
+<li><a href="https://github.com/saurabhhbansal/fotos">Source Code</a></li>
+<li><a href="https://github.com/saurabhhbansal/fotos/issues">Contact</a></li>
+<li data-support hidden><a data-donate href="#" rel="noopener">Support the Developer</a></li>
 </ul>
-<p>An independent open-source project, a fork of <a href="https://github.com/silentprovider423/HomeRoll">HomeRoll</a>, under the GPL-3.0 licence. Not affiliated with, endorsed by or sponsored by Apple, Immich, Drime, Cloudflare or Anthropic. Their names are used only to say what the app works with.</p>
+<p>Fotos is an independent project. It is not affiliated with, endorsed by or sponsored by Apple, Drime, Anthropic, Cloudflare, SideStore or AltStore. Apple, iPhone, iPad, iCloud, Face ID and Live Photos are trademarks of Apple Inc. All other names belong to their owners and are used only to say what the app works with.</p>
+<p>In Drime’s list of connected apps, Fotos appears as “Photo Library Backup”.</p>
+<p class="credit">Fotos grew out of <a href="https://github.com/silentprovider423/HomeRoll">HomeRoll</a> and is licensed like it, under the GPL-3.0. <a href="https://github.com/saurabhhbansal/fotos/blob/main/site/img/PHOTOS.md">Photo credits</a></p>
 </div></footer>
 </body>
 </html>
