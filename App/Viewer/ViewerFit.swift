@@ -248,6 +248,47 @@ struct TiltCamera {
     }
 }
 
+/// Where the eye of a spatial scene is (−1 … 1 each way): the way the iPhone is tilted, the held finger, a little
+/// look around right after the scene woke up, and a slow drift so it never looks frozen.
+struct SpatialCamera {
+    private(set) var x = 0.0
+    private(set) var y = 0.0
+    /// How far the light has come that wakes the scene, 0 … 1
+    private(set) var sweep = 0.0
+    private(set) var time = 0.0
+    private var tilt = TiltCamera()
+    private var fingerX = 0.0
+    private var fingerY = 0.0
+    /// Reduce Motion: nothing moves by itself or with the iPhone, only with the finger
+    let still: Bool
+    static let sweepTime = 1.5
+
+    init(still: Bool) { self.still = still; if still { sweep = 1 } }
+
+    /// - Parameters:
+    ///   - rate: turn of the iPhone about the screen's x and y axis (radians per second)
+    ///   - finger: way of the held finger, share of the photo's width (nil: not held)
+    mutating func step(dt: Double, rate: (x: Double, y: Double) = (0, 0), finger: (x: Double, y: Double)?) {
+        let dt = min(0.1, max(0, dt))
+        time += dt
+        // the near side of the photo follows the finger; let go, it swings back
+        let k = 1 - exp(-dt * (finger == nil ? 5 : 16))
+        fingerX += (max(-1, min(1, (finger?.x ?? 0) * 2.4)) - fingerX) * k
+        fingerY += (max(-1, min(1, (finger?.y ?? 0) * 2.4)) - fingerY) * k
+        var cx = fingerX, cy = fingerY
+        if !still {
+            let s = min(1, time / Self.sweepTime)
+            sweep = s * s * (3 - 2 * s)
+            tilt.turn(rateX: rate.x, rateY: rate.y, dt: dt)
+            let since = max(0, time - 0.4), look = 0.7 * exp(-since / 1.5) * min(1, since / 0.5)
+            let drift = 1 - exp(-since / 2.5), turn = 2 * Double.pi
+            cx += tilt.x + look * sin(since * turn / 2.6) + drift * 0.16 * sin(since * turn / 7.5)
+            cy += tilt.y + look * 0.35 * sin(since * turn / 2.1) + drift * 0.09 * sin(since * turn / 9.7)
+        }
+        x = max(-1, min(1, cx)); y = max(-1, min(1, cy))
+    }
+}
+
 /// Use the same resting frame for the loaded media, the flight to/from the grid and the info transition.
 struct ViewerFit {
     let screen: CGSize

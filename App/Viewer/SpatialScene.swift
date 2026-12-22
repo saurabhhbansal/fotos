@@ -1,232 +1,459 @@
 import SwiftUI
+import MetalKit
 import CoreImage
+import CoreML
 import CoreMotion
 import Vision
 
-/// „Räumliche Szene“ wie Apple (PhotosSpatialMedia: GyroCameraAnimator): Vordergrund (Person laut Tiefenkarte/Matte)
-/// und Hintergrund bewegen sich beim Neigen des iPhones unterschiedlich weit – das Foto wirkt räumlich.
-/// Ohne Lagesensor (Simulator) neigt man mit dem Finger.
-struct SpatialSceneView: View {
-    let layers: SpatialLayers
-    let close: () -> Void
-    @State private var tilt: CGSize = .zero          // −1 … 1
-    @State private var motion = CMMotionManager()
-    @State private var reference: CMAttitude?
-    /// sauberer Hintergrund vom Server (LaMa, wie Apples generatives Füllen) – kommt nach ein paar Sekunden
-    @State private var cleanBackground: UIImage?
+// Spatial scenes as in Photos on iOS 26: a flat photo gains depth and moves with the iPhone. Apple's own maker is not
+// public on iOS (RealityKit's `Spatial3DImage` exists on visionOS only), so this builds one:
+//   depth      – from the photo itself (portraits), else estimated on the iPhone (Depth Anything V2, if in the app),
+//                else the subject in front of a ground that rises to the horizon
+//   two layers – `SpatialLayers`: the subject cut out by Vision, and the background continued behind it
+//   drawing    – `SpatialShader`: both layers displaced by their depth for the eye's position, 60 times a second
+
+/// On/off for the whole viewer: like in Photos the scene stays on while one swipes to the next photo.
+@MainActor @Observable
+final class SpatialState {
+    var on = false
+    /// The photo at rest, if a scene can be made of it: shows the button
+    private(set) var offeredID: String?
+    /// Its scene is being made
+    var working = false
+
+    /// Not for videos and screenshots, like Photos
+    func offer(_ a: Asset?) {
+        let id = a.flatMap { Self.suits($0) ? $0.id : nil }
+        if offeredID != id { offeredID = id }
+    }
+    private static func suits(_ a: Asset) -> Bool {
+        guard a.isImage, MTLCreateSystemDefaultDevice() != nil else { return false }
+        return MediaSource.shared.phAsset(a.id)?.mediaSubtypes.contains(.photoScreenshot) != true
+    }
+}
+
+// MARK: Button
+
+/// Apple's sign for spatial scenes (no public SF Symbol): a hexagon standing on its tip with a landscape cut out
+struct SpatialGlyph: Shape {
+    func path(in r: CGRect) -> Path {
+        let c = CGPoint(x: r.midX, y: r.midY), s = min(r.height / 2, r.width / 1.732)
+        func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: c.x + x * s, y: c.y + y * s) }
+        let corners = (0..<6).map { i -> CGPoint in
+            let a = (Double(i) * 60 - 90) * .pi / 180
+            return at(CGFloat(cos(a)), CGFloat(sin(a)))
+        }
+        var p = Path()
+        p.move(to: CGPoint(x: (corners[5].x + corners[0].x) / 2, y: (corners[5].y + corners[0].y) / 2))
+        for i in 0..<6 { p.addArc(tangent1End: corners[i], tangent2End: corners[(i + 1) % 6], radius: s * 0.24) }
+        p.closeSubpath()
+        // two mountains and the sun
+        p.move(to: at(-0.62, 0.42))
+        p.addLine(to: at(-0.20, -0.16))
+        p.addLine(to: at(0.10, 0.20))
+        p.addLine(to: at(0.28, 0.00))
+        p.addLine(to: at(0.62, 0.42))
+        p.closeSubpath()
+        let sun = at(0.26, -0.36)
+        p.addEllipse(in: CGRect(x: sun.x - s * 0.15, y: sun.y - s * 0.15, width: s * 0.3, height: s * 0.3))
+        return p
+    }
+}
+
+/// Top right under the bar: a small dark pill, blue with its name while the scene is on
+struct SpatialPill: View {
+    let state: SpatialState
+    let action: () -> Void
 
     var body: some View {
-        GeometryReader { geo in
-            let shift = min(geo.size.width, geo.size.height) * 0.045
-            ZStack {
-                Color.black.ignoresSafeArea()
-                // wie Apple: das Motiv bleibt fast stehen, der Hintergrund wandert dahinter – man schaut „um“ die Person herum
-                // (vorher bewegten sich beide gegeneinander, dadurch rutschte die Person sichtbar hin und her)
-                // Tiefenstufen: je weiter weg, desto weiter wandert es – Nahes (z. B. der Stein, auf dem jemand sitzt)
-                // bleibt beim Motiv, statt mit dem fernen Hintergrund unter ihm wegzurutschen
-                ZStack {
-                    Image(uiImage: cleanBackground ?? layers.background).resizable().aspectRatio(contentMode: .fit)
-                        .scaleEffect(1.12)
-                        .offset(x: -tilt.width * shift, y: -tilt.height * shift)
-                    ForEach(Array(layers.bands.enumerated()), id: \.offset) { _, b in
-                        if b.far >= 0 { band(b, shift) }
-                    }
-                    Image(uiImage: layers.foreground).resizable().aspectRatio(contentMode: .fit)
-                        .scaleEffect(1.12)
-                        .shadow(color: .black.opacity(0.25), radius: 8)
-                    // was näher ist als das Motiv, liegt davor und wandert in die Gegenrichtung (Drehpunkt = Motiv, wie Apple)
-                    ForEach(Array(layers.bands.enumerated()), id: \.offset) { _, b in
-                        if b.far < 0 { band(b, shift) }
-                    }
-                }
-                .rotation3DEffect(.degrees(Double(tilt.width) * 4), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
-                .rotation3DEffect(.degrees(Double(-tilt.height) * 4), axis: (x: 1, y: 0, z: 0), perspective: 0.5)
+        Button(action: action) {
+            HStack(spacing: 4) {
+                SpatialGlyph().fill(style: FillStyle(eoFill: true)).frame(width: 14, height: 15)
+                if state.on { Text("SPATIAL SCENE").font(.system(size: 11, weight: .semibold)) }
+                else { Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)) }
             }
-            .frame(width: geo.size.width, height: geo.size.height)
-            .clipped()
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { v in
-                    tilt = CGSize(width: max(-1, min(1, v.translation.width / 150)), height: max(-1, min(1, v.translation.height / 150)))
-                }
-                .onEnded { _ in withAnimation(.spring(duration: 0.6)) { tilt = .zero } })
+            .foregroundStyle(.white.opacity(state.on ? 1 : 0.85))
+            .padding(.horizontal, 7)
+            .frame(height: 22)
+            .background(state.on ? AnyShapeStyle(Color.blue) : AnyShapeStyle(.ultraThinMaterial), in: .capsule)
+            .opacity(state.on && state.working ? 0.7 : 1)
+            .padding(.vertical, 10).padding(.leading, 12)   // easier to hit than it looks
+            .contentShape(.rect)
         }
-        .overlay(alignment: .topLeading) {
-            Button(action: close) {
-                Image(systemName: "xmark").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white).frame(width: 34, height: 34)
-            }
-            .buttonStyle(.glass).buttonBorderShape(.circle)
-            .padding(.leading, 16).padding(.top, 8)
-            .accessibilityLabel(String(localized: "Schließen"))
-        }
-        .overlay(alignment: .bottom) {
-            Text(motion.isDeviceMotionAvailable ? String(localized: "iPhone neigen") : String(localized: "Zum Neigen ziehen"))
-                .font(.footnote).foregroundStyle(.secondary).padding(.bottom, 30)
-        }
-        .onAppear(perform: startMotion)
-        .task {
-            guard let png = layers.maskPNG, let jpg = layers.sourceJPEG,
-                  let d = await ImmichClient.shared.cleanup(image: jpg, mask: png), let img = UIImage(data: d) else { return }
-            withAnimation(.easeInOut(duration: 0.4)) { cleanBackground = img }
-        }
-        .onDisappear { motion.stopDeviceMotionUpdates() }
-        .statusBarHidden()
+        .buttonStyle(.plain)
+        .animation(.snappy(duration: 0.28), value: state.on)
+        .accessibilityLabel(String(localized: "Räumliche Szene"))
+        .accessibilityAddTraits(state.on ? .isSelected : [])
+        .accessibilityIdentifier("viewer.spatial")
     }
+}
 
-    private func band(_ b: (image: UIImage, far: CGFloat), _ shift: CGFloat) -> some View {
-        Image(uiImage: b.image).resizable().aspectRatio(contentMode: .fit)
-            .scaleEffect(1.12)
-            .offset(x: -tilt.width * shift * b.far, y: -tilt.height * shift * b.far)
-    }
+/// Light that runs over the photo while its scene is being made
+struct SpatialShimmer: View {
+    @State private var way: CGFloat = -0.6
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private func startMotion() {
-        guard motion.isDeviceMotionAvailable else { return }
-        motion.deviceMotionUpdateInterval = 1 / 60
-        motion.startDeviceMotionUpdates(to: .main) { m, _ in
-            guard let m else { return }
-            if reference == nil { reference = m.attitude.copy() as? CMAttitude }
-            let a = m.attitude.copy() as! CMAttitude
-            if let r = reference { a.multiply(byInverseOf: r) }
-            // ±20° Neigung = voller Ausschlag; geglättet, sonst zittert das Bild mit der Hand
-            let t = CGSize(width: max(-1, min(1, a.roll / 0.35)), height: max(-1, min(1, a.pitch / 0.35)))
-            tilt = CGSize(width: tilt.width * 0.8 + t.width * 0.2, height: tilt.height * 0.8 + t.height * 0.2)
+    var body: some View {
+        if reduceMotion {
+            ProgressView().tint(.white)
+        } else {
+            LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .white.opacity(0.26), location: 0.5),
+                                   .init(color: .clear, location: 1)],
+                           startPoint: UnitPoint(x: way, y: way), endPoint: UnitPoint(x: way + 0.6, y: way + 0.6))
+                .blendMode(.plusLighter)
+                .allowsHitTesting(false)
+                .onAppear { withAnimation(.easeInOut(duration: 1.3).repeatForever(autoreverses: false)) { way = 1 } }
         }
     }
 }
 
-/// Vorder- und Hintergrund aus Foto + Tiefenkarte (nah = Vordergrund, weicher Übergang an den Kanten).
-struct SpatialLayers {
-    /// Motiv-Maske aus Vision (weiß = Motiv), als Graubild. nil, wenn Vision nichts findet.
-    static func subjectMask(_ image: CIImage) -> CIImage? {
-        let h = VNImageRequestHandler(ciImage: image)
-        var raw: CIImage?
-        let fg = VNGenerateForegroundInstanceMaskRequest()
-        if (try? h.perform([fg])) != nil, let o = fg.results?.first, !o.allInstances.isEmpty,
-           let pb = try? o.generateScaledMaskForImage(forInstances: o.allInstances, from: h) {
-            raw = CIImage(cvPixelBuffer: pb)
-        } else {
-            let p = VNGeneratePersonSegmentationRequest(); p.qualityLevel = .accurate
-            if (try? h.perform([p])) != nil, let pb = p.results?.first?.pixelBuffer { raw = CIImage(cvPixelBuffer: pb) }
+// MARK: Scenes
+
+/// A finished scene: everything the shader needs
+final class SpatialScene: @unchecked Sendable {
+    let textures: [MTLTexture]   // photo, back, back depth, front depth, alpha
+    let pivot: Float
+    let aspect: Float
+    init(textures: [MTLTexture], pivot: Float, aspect: Float) { self.textures = textures; self.pivot = pivot; self.aspect = aspect }
+}
+
+/// Makes scenes and keeps the last ones, so turning one on again or swiping back is immediate
+@MainActor
+final class SpatialScenes {
+    static let shared = SpatialScenes()
+    private var kept: [(String, SpatialScene)] = []
+    private var running: [String: Task<SpatialScene?, Never>] = [:]
+
+    func scene(_ id: String) async -> SpatialScene? {
+        if let hit = kept.first(where: { $0.0 == id })?.1 { return hit }
+        let t = running[id] ?? Task { await Self.make(id) }
+        running[id] = t
+        let s = await t.value
+        // edited meanwhile (`forget`): made of the old pixels
+        guard running[id] == t || kept.contains(where: { $0.0 == id }) else { return nil }
+        running[id] = nil
+        if let s, !kept.contains(where: { $0.0 == id }) {
+            kept.append((id, s))
+            if kept.count > 3 { kept.removeFirst() }
         }
-        guard let raw else { return nil }
-        // einkanalig → grau (Rot in alle Kanäle), damit Weichzeichnen, Umkehren und Mischen wie bei der Matte arbeiten
-        let one = CIVector(x: 1, y: 0, z: 0, w: 0)
-        return raw.applyingFilter("CIColorMatrix", parameters: ["inputRVector": one, "inputGVector": one, "inputBVector": one,
-                                                                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-                                                                "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 1)])
-            .cropped(to: raw.extent)
+        return s
+    }
+    func forget(_ id: String) { kept.removeAll { $0.0 == id }; running[id] = nil }
+    /// The viewer closes: textures and the model are tens of MB
+    func clear() { kept = []; running = [:]; DepthModel.shared?.unload() }
+
+    private static func make(_ id: String) async -> SpatialScene? {
+        // the preview is as sharp as the screen, and there is one for items only in Drime too (nothing is downloaded)
+        var image = ImageCache.shared.get("\(id)-preview") ?? OriginalImages.shared.cached(id)
+        if image == nil { image = await ImageCache.shared.load(id, .preview) }
+        guard let image else { return nil }
+        let original = OriginalImages.shared.portraitData(id)
+        return await SpatialMaker.make(image, original: original)
+    }
+}
+
+enum SpatialMaker {
+    /// Longest side of the depth and the background (the photo itself stays as sharp as it is)
+    private static let work: CGFloat = 1024
+
+    private struct Input: @unchecked Sendable {
+        let gpu: SpatialPipeline
+        let photo: CGContext
+        let small: CGContext
+        let image: CGImage
+        let depth: SpatialPlane?
+    }
+    private struct Found: Sendable {
+        let subject: SpatialPlane?
+        let depth: SpatialPlane?
     }
 
-    let foreground: UIImage
-    let background: UIImage
-    /// Tiefenstufen (von fern nach nah), `far` = Anteil der Hintergrund-Bewegung; negativ = vor dem Motiv, Gegenrichtung
-    var bands: [(image: UIImage, far: CGFloat)] = []
-    /// für das Füllen auf dem Server: Foto (JPEG) und Motiv-Maske (weiß = entfernen)
-    var sourceJPEG: Data? = nil
-    var maskPNG: Data? = nil
+    static func make(_ image: UIImage, original: Data?) async -> SpatialScene? {
+        let input = await Task.detached(priority: .userInitiated) { () -> Input? in
+            guard let gpu = SpatialPipeline.shared, let photo = bitmap(image, side: 2048), let small = bitmap(image, side: work),
+                  let cg = small.makeImage() else { return nil }
+            let own = original.flatMap { depth(of: $0, aspect: CGFloat(photo.width) / CGFloat(photo.height)) }
+            return Input(gpu: gpu, photo: photo, small: small, image: cg, depth: own)
+        }.value
+        guard let input else { return nil }
+        // Vision and Core ML block their thread: only on their own queue
+        let found = await VisionWork.run {
+            Found(subject: subject(input.image), depth: input.depth ?? DepthModel.shared?.depth(input.image))
+        }
+        return await Task.detached(priority: .userInitiated) { () -> SpatialScene? in
+            scene(input, found)
+        }.value
+    }
 
-    static func make(image: CIImage, depth: DepthMaps) -> SpatialLayers? {
-        let e = image.extent
-        let ctx = CIContext()
-        // Spanne der Disparität (groß = nah)
-        let d = depth.disparity
-        var mm = [Float](repeating: 0, count: 4)
-        let minMax = d.applyingFilter("CIAreaMinMaxRed", parameters: [kCIInputExtentKey: CIVector(cgRect: d.extent)])
-        ctx.render(minMax, toBitmap: &mm, rowBytes: 16, bounds: CGRect(x: minMax.extent.minX, y: minMax.extent.minY, width: 1, height: 1),
-                   format: .RGBAf, colorSpace: nil)
-        let lo = Double(min(mm[0], mm[1])), hi = Double(max(mm[0], mm[1]))
-        var mask: CIImage
-        // 1. wie Apple („Motiv freistellen“): ganze Person samt Kleidung, auch dunkle Stellen.
-        //    Die Porträt-Maske des iPhones erfasst bei manchen Fotos nur Haut (Gesicht, Hände) – dann rutschte der Körper
-        //    mit dem Hintergrund mit, statt davor zu stehen.
-        if let subject = subjectMask(image) {
-            mask = EditRenderer.fit(subject, to: e)
-        } else if let matte = depth.matte {
-            mask = EditRenderer.fit(matte, to: e)
+    private static func scene(_ input: Input, _ found: Found) -> SpatialScene? {
+        let w = input.small.width, h = input.small.height
+        let subject = found.subject?.resized(w, h)
+        var depth: SpatialPlane
+        if var d = found.depth, d.normalize() {
+            depth = d.resized(w, h)
+        } else if let subject {
+            depth = subject   // no estimate: the subject in front of a ground that comes closer towards the bottom
+            for y in 0..<h {
+                let ground = 0.6 * Float(y) / Float(h)
+                for x in 0..<w { depth.v[y * w + x] = max(ground, subject.v[y * w + x] * 0.9) }
+            }
+        } else { return nil }
+        guard let data = input.small.data else { return nil }
+        let rgba = [UInt8](UnsafeRawBufferPointer(start: data, count: w * h * 4))
+        let l = SpatialLayers.make(rgba: rgba, depth: depth, subject: subject)
+
+        guard let bytes = input.photo.data,
+              let photo = input.gpu.texture(bytes, input.photo.width, input.photo.height, .rgba8Unorm, input.photo.bytesPerRow),
+              let back = l.back.withUnsafeBytes({ input.gpu.texture($0.baseAddress, w, h, .rgba8Unorm, w * 4) }),
+              let backDepth = plane(l.backDepth, input.gpu), let frontDepth = plane(l.frontDepth, input.gpu),
+              let alpha = plane(l.alpha, input.gpu) else { return nil }
+        return SpatialScene(textures: [photo, back, backDepth, frontDepth, alpha], pivot: l.pivot,
+                            aspect: Float(input.photo.width) / Float(input.photo.height))
+    }
+
+    private static func plane(_ p: SpatialPlane, _ gpu: SpatialPipeline) -> MTLTexture? {
+        // 16 bit: with 256 steps of depth a smooth ground would move in terraces
+        let v = p.v.map { UInt16(max(0, min(1, $0)) * 65535) }
+        return v.withUnsafeBytes { gpu.texture($0.baseAddress, p.w, p.h, .r16Unorm, p.w * 2) }
+    }
+
+    /// The photo upright as RGBA in Display P3, rows from the top, `side` pixels at most
+    private static func bitmap(_ image: UIImage, side: CGFloat) -> CGContext? {
+        let px = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
+        guard px.width >= 2, px.height >= 2, let space = CGColorSpace(name: CGColorSpace.displayP3) else { return nil }
+        let k = min(1, side / max(px.width, px.height))
+        let w = max(2, Int((px.width * k).rounded())), h = max(2, Int((px.height * k).rounded()))
+        guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
+                                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        c.interpolationQuality = .high
+        c.translateBy(x: 0, y: CGFloat(h))
+        c.scaleBy(x: 1, y: -1)
+        UIGraphicsPushContext(c)
+        image.draw(in: CGRect(x: 0, y: 0, width: w, height: h))
+        UIGraphicsPopContext()
+        return c
+    }
+
+    /// Depth map saved in the photo (portraits). nil when it no longer fits the picture (cropped by an edit).
+    private static func depth(of data: Data, aspect: CGFloat) -> SpatialPlane? {
+        guard let d = DepthMaps(data: data)?.disparity else { return nil }
+        let e = d.extent, w = Int(e.width), h = Int(e.height)
+        guard w > 1, h > 1, abs(e.width / e.height / aspect - 1) < 0.02 else { return nil }
+        var v = [Float](repeating: 0, count: w * h)
+        let c = CIContext(options: [.workingColorSpace: NSNull(), .cacheIntermediates: false])
+        v.withUnsafeMutableBytes { b in
+            guard let to = b.baseAddress else { return }
+            c.render(d, toBitmap: to, rowBytes: w * 4, bounds: CGRect(x: e.minX, y: e.minY, width: CGFloat(w), height: CGFloat(h)),
+                     format: .Rf, colorSpace: nil)
+        }
+        return SpatialPlane(w: w, h: h, v: v)
+    }
+
+    /// The subject cut out by Vision (1 = subject). Only on `VisionWork`'s queue.
+    private static func subject(_ image: CGImage) -> SpatialPlane? {
+        let h = VNImageRequestHandler(cgImage: image)
+        let cut = VNGenerateForegroundInstanceMaskRequest()
+        if (try? h.perform([cut])) != nil, let o = cut.results?.first, !o.allInstances.isEmpty,
+           let mask = try? o.generateScaledMaskForImage(forInstances: o.allInstances, from: h) {
+            return SpatialPlane(buffer: mask)
+        }
+        let person = VNGeneratePersonSegmentationRequest()
+        person.qualityLevel = .accurate
+        guard (try? h.perform([person])) != nil, let mask = person.results?.first?.pixelBuffer,
+              let p = SpatialPlane(buffer: mask), p.v.contains(where: { $0 > 0.5 }) else { return nil }
+        return p
+    }
+}
+
+extension SpatialPlane {
+    /// One-channel picture from Vision or Core ML; nil for any other format
+    init?(buffer b: CVPixelBuffer) {
+        guard CVPixelBufferLockBaseAddress(b, .readOnly) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(b) else { return nil }
+        let w = CVPixelBufferGetWidth(b), h = CVPixelBufferGetHeight(b), row = CVPixelBufferGetBytesPerRow(b)
+        guard w > 1, h > 1 else { return nil }
+        var v = [Float](repeating: 0, count: w * h)
+        switch CVPixelBufferGetPixelFormatType(b) {
+        case kCVPixelFormatType_OneComponent8:
+            for y in 0..<h {
+                let r = (base + y * row).assumingMemoryBound(to: UInt8.self)
+                for x in 0..<w { v[y * w + x] = Float(r[x]) / 255 }
+            }
+        case kCVPixelFormatType_OneComponent16Half:
+            for y in 0..<h {
+                let r = (base + y * row).assumingMemoryBound(to: UInt16.self)
+                for x in 0..<w { v[y * w + x] = SpatialPlane.half(r[x]) }
+            }
+        case kCVPixelFormatType_OneComponent32Float:
+            for y in 0..<h {
+                let r = (base + y * row).assumingMemoryBound(to: Float.self)
+                for x in 0..<w { v[y * w + x] = r[x] }
+            }
+        default: return nil
+        }
+        self.init(w: w, h: h, v: v)
+    }
+}
+
+/// Depth Anything V2 Small (Apache 2.0, Apple's Core ML version; `scripts/depth-model.sh`). nil if the build has none.
+final class DepthModel: @unchecked Sendable {
+    static let shared: DepthModel? = Bundle.main.url(forResource: "DepthAnything", withExtension: "mlmodelc").map { DepthModel(url: $0) }
+    private let url: URL
+    private let lock = NSLock()
+    private var model: MLModel?
+    private init(url: URL) { self.url = url }
+
+    func unload() { DispatchQueue.global(qos: .utility).async { self.lock.withLock { self.model = nil } } }
+
+    /// Larger = nearer. Only on `VisionWork`'s queue.
+    func depth(_ image: CGImage) -> SpatialPlane? {
+        lock.withLock {
+            if model == nil {
+                let c = MLModelConfiguration()
+                c.computeUnits = .all
+                model = try? MLModel(contentsOf: url, configuration: c)
+            }
+            // the photo is stretched to the model's shape: portraits gave the same depth that way as in their own shape
+            guard let model,
+                  let input = model.modelDescription.inputDescriptionsByName.first(where: { $0.value.imageConstraint != nil }),
+                  let constraint = input.value.imageConstraint,
+                  let value = try? MLFeatureValue(cgImage: image, constraint: constraint,
+                                                  options: [.cropAndScale: NSNumber(value: VNImageCropAndScaleOption.scaleFill.rawValue)]),
+                  let provider = try? MLDictionaryFeatureProvider(dictionary: [input.key: value]),
+                  let out = try? model.prediction(from: provider) else { return nil }
+            for name in out.featureNames {
+                if let b = out.featureValue(for: name)?.imageBufferValue { return SpatialPlane(buffer: b) }
+            }
+            return nil
+        }
+    }
+}
+
+// MARK: Drawing
+
+/// Device, queue and compiled shader; made once, off the main thread
+final class SpatialPipeline: @unchecked Sendable {
+    static let shared = SpatialPipeline()
+    let device: MTLDevice
+    let queue: MTLCommandQueue
+    let state: MTLRenderPipelineState
+
+    private init?() {
+        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return nil }
+        do {
+            let library = try device.makeLibrary(source: SpatialShader.source, options: nil)
+            let d = MTLRenderPipelineDescriptor()
+            d.vertexFunction = library.makeFunction(name: "spatial_vertex")
+            d.fragmentFunction = library.makeFunction(name: "spatial_fragment")
+            d.colorAttachments[0].pixelFormat = .bgra8Unorm
+            state = try device.makeRenderPipelineState(descriptor: d)
+        } catch {
+            print("[Fotos] spatial scene shader:", error)
+            return nil
+        }
+        self.device = device
+        self.queue = queue
+    }
+
+    func texture(_ bytes: UnsafeRawPointer?, _ w: Int, _ h: Int, _ format: MTLPixelFormat, _ row: Int) -> MTLTexture? {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: w, height: h, mipmapped: false)
+        d.usage = .shaderRead
+        guard let bytes, let t = device.makeTexture(descriptor: d) else { return nil }
+        t.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: bytes, bytesPerRow: row)
+        return t
+    }
+}
+
+/// Way of the finger that holds the photo (no observed state: the drawing reads it every frame)
+@MainActor final class SpatialFinger { var way: CGSize? }
+
+/// The scene in place of the photo
+struct SpatialPhotoView: UIViewRepresentable {
+    let scene: SpatialScene
+    let finger: SpatialFinger
+    let paused: Bool
+
+    func makeUIView(context: Context) -> SpatialMetalView { SpatialMetalView(scene: scene, finger: finger) }
+    func updateUIView(_ v: SpatialMetalView, context: Context) { v.isPaused = paused }
+    static func dismantleUIView(_ v: SpatialMetalView, coordinator: ()) { v.isPaused = true }
+}
+
+final class SpatialMetalView: MTKView {
+    /// Same layout as `Scene` in the shader
+    private struct Uniforms {
+        var camera: SIMD2<Float>
+        var strength: Float
+        var pivot: Float
+        var aspect: Float
+        var zoom: Float
+        var sweep: Float
+        var glow: Float
+    }
+    private static let motion = CMMotionManager()
+    private let scene: SpatialScene
+    private let finger: SpatialFinger
+    private var camera = SpatialCamera(still: UIAccessibility.isReduceMotionEnabled)
+    private var last: CFTimeInterval = 0
+
+    init(scene: SpatialScene, finger: SpatialFinger) {
+        self.scene = scene
+        self.finger = finger
+        super.init(frame: .zero, device: SpatialPipeline.shared?.device)
+        colorPixelFormat = .bgra8Unorm
+        (layer as? CAMetalLayer)?.colorspace = CGColorSpace(name: CGColorSpace.displayP3)
+        preferredFramesPerSecond = 60
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+    }
+    required init(coder: NSCoder) { fatalError() }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard !camera.still, Self.motion.isDeviceMotionAvailable else { return }
+        if window != nil {
+            Self.shown.add(self)
+            Self.motion.deviceMotionUpdateInterval = 1 / 60
+            Self.motion.startDeviceMotionUpdates()
         } else {
-            // Disparität: die nächsten 40 % der Spanne gelten als Vordergrund
-            guard hi - lo > 0.001 else { return nil }
-            let cut = hi - (hi - lo) * 0.4, k = 1 / max(0.001, (hi - lo) * 0.1)
-            mask = EditRenderer.fit(d.applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": CIVector(x: k, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: k, y: 0, z: 0, w: 0),
-                "inputBVector": CIVector(x: k, y: 0, z: 0, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-                "inputBiasVector": CIVector(x: -cut * k, y: -cut * k, z: -cut * k, w: 1)]).applyingFilter("CIColorClamp")
-                .cropped(to: d.extent), to: e)
-        }
-        mask = mask.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: e.width / 300]).cropped(to: e)
-        let fg = image.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: CIImage.empty().cropped(to: e),
-                                                                      kCIInputMaskImageKey: mask])
-        // Hintergrund: Lücke hinter dem Motiv mit weichgezeichnetem Umfeld füllen, damit beim Verschieben nichts doppelt wirkt
-        // nur aus dem Umfeld OHNE Motiv mitteln (normierte Unschärfe: blur(Bild·Rest) / blur(Rest)), sonst bleibt ein Geist
-        let grow = mask.applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: e.width / 50]).cropped(to: e)
-        let rest = grow.applyingFilter("CIColorInvert")
-        let r = e.width / 18
-        let num = image.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: rest])
-            .clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: r]).cropped(to: e)
-        let den = rest.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: r]).cropped(to: e)
-            .applyingFilter("CIColorClamp", parameters: ["inputMinComponents": CIVector(x: 0.02, y: 0.02, z: 0.02, w: 1)])
-        let fill = den.applyingFilter("CIDivideBlendMode", parameters: [kCIInputBackgroundImageKey: num])
-        let bg = fill.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: image, kCIInputMaskImageKey: grow])
-        guard let f = ctx.createCGImage(fg, from: e, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)),
-              let b = ctx.createCGImage(bg, from: e) else { return nil }
-        // Tiefenstufen wie Apple (PhotosSpatialMediaCore: pivotPointDepth = Tiefe des Motivs): Das Motiv ist der Drehpunkt.
-        // Alles auf seiner Tiefe (z. B. der Stein, auf dem jemand sitzt) bleibt mit ihm stehen, Fernes wandert mit dem
-        // Hintergrund, Näheres davor in die Gegenrichtung.
-        var bands: [(image: UIImage, far: CGFloat)] = []
-        if hi - lo > 0.001 {
-            let span = hi - lo, k = 1 / 0.08
-            // „fern“ 0 (nah) … 1 (fern), auf Bildgröße
-            let farImg = EditRenderer.fit(d.applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": CIVector(x: -1 / span, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: -1 / span, y: 0, z: 0, w: 0),
-                "inputBVector": CIVector(x: -1 / span, y: 0, z: 0, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-                "inputBiasVector": CIVector(x: 1 + lo / span, y: 1 + lo / span, z: 1 + lo / span, w: 1)])
-                .applyingFilter("CIColorClamp").cropped(to: d.extent), to: e)
-            // Tiefe des Motivs = mittleres „fern“ unter der Maske
-            func avg(_ i: CIImage) -> Double {
-                var px = [Float](repeating: 0, count: 4)
-                let a = i.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: e)])
-                ctx.render(a, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBAf, colorSpace: nil)
-                return Double(px[0])
-            }
-            let mAvg = avg(mask)
-            let fs = mAvg > 0.005 ? min(0.9, avg(farImg.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: mask])) / mAvg) : 0.2
-            let motion = { (f: Double) -> CGFloat in CGFloat((f - fs) / max(0.1, 1 - fs)) }
-            let notSubject = mask.applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: e.width / 200])
-                .cropped(to: e).applyingFilter("CIColorInvert")
-            // „näher als edge“-Masken; die Bewegung einer Stufe = Bewegung an ihrer fernen Kante
-            let edges = [fs + 0.6 * (1 - fs), fs + 0.3 * (1 - fs), fs + 0.1 * (1 - fs), fs - 0.12].filter { $0 > 0.02 && $0 < 0.98 }
-            for edge in edges {
-                let near = farImg.applyingFilter("CIColorMatrix", parameters: [
-                    "inputRVector": CIVector(x: -k, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: -k, y: 0, z: 0, w: 0),
-                    "inputBVector": CIVector(x: -k, y: 0, z: 0, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-                    "inputBiasVector": CIVector(x: k * edge + 0.5, y: k * edge + 0.5, z: k * edge + 0.5, w: 1)])
-                    .applyingFilter("CIColorClamp")
-                    .clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: e.width / 250]).cropped(to: e)
-                let m = near.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: notSubject])
-                let layer = image.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: CIImage.empty().cropped(to: e),
-                                                                                 kCIInputMaskImageKey: m])
-                if let cg = ctx.createCGImage(layer, from: e, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)) {
-                    // auf Motiv-Tiefe (±10 %) genau stillstehen
-                    let f = edge < fs ? motion(edge) : (edge - fs < 0.11 * (1 - fs) ? 0 : motion(edge))
-                    bands.append((UIImage(cgImage: cg), f))
-                }
+            // the next photo's scene may be there already and need the sensor
+            DispatchQueue.main.async {
+                if Self.shown.allObjects.allSatisfy({ $0.window == nil }) { Self.motion.stopDeviceMotionUpdates() }
             }
         }
-        // für den Server auf 1280 px verkleinern (LaMa: 2048 px ≈ 32 s, 1280 px ≈ ein Drittel davon)
-        let ss = min(1, 1280 / max(e.width, e.height)), t = CGAffineTransform(scaleX: ss, y: ss), se = e.applying(t).integral
-        let src = ctx.createCGImage(image.transformed(by: t), from: se).flatMap { UIImage(cgImage: $0).jpegData(compressionQuality: 0.92) }
-        let m = ctx.createCGImage(grow.transformed(by: t), from: se).flatMap { UIImage(cgImage: $0).pngData() }
-        #if DEBUG
-        // Test: FOTOS_DUMP_SPATIAL=1 legt Maske, Vorder- und Hintergrund in tmp/ ab
-        if ProcessInfo.processInfo.environment["FOTOS_DUMP_SPATIAL"] == "1" {
-            let t = FileManager.default.temporaryDirectory
-            try? UIImage(cgImage: f).pngData()?.write(to: t.appendingPathComponent("raum-vorne.png"))
-            try? UIImage(cgImage: b).pngData()?.write(to: t.appendingPathComponent("raum-hinten.png"))
-            for (i, band) in bands.enumerated() { try? band.image.pngData()?.write(to: t.appendingPathComponent("raum-stufe\(i).png")) }
-            if let mc = ctx.createCGImage(mask, from: e) { try? UIImage(cgImage: mc).pngData()?.write(to: t.appendingPathComponent("raum-maske.png")) }
-            try? "matte=\(depth.matte != nil) bild=\(e) maske=\(mask.extent) tiefe=\(depth.disparity.extent)".write(to: t.appendingPathComponent("raum-info.txt"), atomically: true, encoding: .utf8)
+    }
+    private static let shown = NSHashTable<SpatialMetalView>.weakObjects()
+
+    /// Turn of the iPhone about the screen's axes, however it is held
+    private var rate: (x: Double, y: Double) {
+        guard !camera.still, let r = Self.motion.deviceMotion?.rotationRate else { return (0, 0) }
+        switch window?.windowScene?.interfaceOrientation {
+        case .landscapeRight: return (-r.y, r.x)
+        case .landscapeLeft: return (r.y, -r.x)
+        case .portraitUpsideDown: return (-r.x, -r.y)
+        default: return (r.x, r.y)
         }
-        #endif
-        return SpatialLayers(foreground: UIImage(cgImage: f), background: UIImage(cgImage: b), bands: bands, sourceJPEG: src, maskPNG: m)
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard bounds.width > 1, let gpu = SpatialPipeline.shared, let pass = currentRenderPassDescriptor, let drawable = currentDrawable,
+              let buffer = gpu.queue.makeCommandBuffer(), let e = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+        let now = CACurrentMediaTime()
+        let way = finger.way.map { (x: Double($0.width / bounds.width), y: Double($0.height / bounds.width)) }
+        camera.step(dt: last == 0 ? 0 : now - last, rate: rate, finger: way)
+        last = now
+
+        let strength: Float = 0.04
+        // as much as the edges can move in, not more
+        let reach = strength * max(1, scene.aspect) * max(scene.pivot, 1 - scene.pivot)
+        var u = Uniforms(camera: SIMD2(Float(camera.x), Float(camera.y)), strength: strength, pivot: scene.pivot, aspect: scene.aspect,
+                         zoom: 1 / (1 - 2 * reach), sweep: Float(camera.sweep), glow: camera.still ? 0 : 1)
+        e.setRenderPipelineState(gpu.state)
+        e.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
+        for (i, t) in scene.textures.enumerated() { e.setFragmentTexture(t, index: i) }
+        e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        e.endEncoding()
+        buffer.present(drawable)
+        buffer.commit()
     }
 }

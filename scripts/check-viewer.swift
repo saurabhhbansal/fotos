@@ -225,6 +225,25 @@ enum CheckViewer {
         precondition(c.x <= 1)
         for _ in 0..<900 { c.turn(rateX: 0, rateY: 0, dt: 1.0 / 60) }
         precondition(abs(c.x) < 0.02)
-        print("Passed tilt checks")
+
+        // a scene wakes up once, looks around, then only drifts; the held finger moves it and lets it swing back
+        var s = SpatialCamera(still: false), before = 0.0, most = 0.0
+        for i in 0..<600 {
+            s.step(dt: 1.0 / 60, finger: nil)
+            precondition(s.sweep >= before && abs(s.x) <= 1 && abs(s.y) <= 1)
+            before = s.sweep
+            if i > 24 && i < 180 { most = max(most, abs(s.x)) }
+        }
+        precondition(s.sweep == 1 && most > 0.3 && abs(s.x) < 0.25)
+        for _ in 0..<60 { s.step(dt: 1.0 / 60, finger: (0.5, 0)) }
+        precondition(s.x > 0.8)
+        for _ in 0..<180 { s.step(dt: 1.0 / 60, finger: nil) }
+        precondition(abs(s.x) < 0.25)
+        // Reduce Motion: there at once, and only the finger moves it
+        var r = SpatialCamera(still: true)
+        for _ in 0..<120 { r.step(dt: 1.0 / 60, rate: (3, 3), finger: nil); precondition(r.sweep == 1 && r.x == 0 && r.y == 0) }
+        for _ in 0..<60 { r.step(dt: 1.0 / 60, finger: (-0.5, 0.2)) }
+        precondition(r.x < -0.9 && r.y > 0.3)
+        print("Passed tilt and spatial camera checks")
     }
 }
