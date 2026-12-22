@@ -37,6 +37,7 @@ final class MediaSource: @unchecked Sendable {
     /// copies of iPhone originals an earlier run wrote for the editor or an export.
     func cleanUp(launch: Bool) {
         trimOriginals()
+        RemoteFile.trim()
         ShareService.removeStaleFiles(olderThan: launch ? 600 : 3600)
         guard launch else { return }
         let fm = FileManager.default, now = Date()
@@ -342,6 +343,8 @@ final class MediaSource: @unchecked Sendable {
             return file
         }
         // Publish only a complete file. Concurrent preview, share and edit requests can use the same entry.
+        // a big one in pieces: what arrived stays when the connection or the app goes away, and the next try goes on there
+        if (size ?? 0) >= 16 << 20, let whole = try await inPieces(hash, to: file, size: size, progress: progress) { return whole }
         let tmp = fm.temporaryDirectory.appendingPathComponent("original-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: tmp) }
         try await DrimeAPI.shared.download(hash, to: tmp, progress: progress)
@@ -350,6 +353,16 @@ final class MediaSource: @unchecked Sendable {
         if rename(tmp.path, file.path) != 0 { throw CocoaError(.fileWriteUnknown) }
         trimOriginals()
         return file
+    }
+
+    /// nil: not possible in pieces.
+    private func inPieces(_ hash: String, to file: URL, size: Int64?, progress: (@Sendable (Double) -> Void)?) async throws -> URL? {
+        guard let f = remoteFile(hash, to: file) else { return nil }
+        let u: URL
+        do { u = try await f.complete(progress: progress) } catch DrimeError.http(200, _) { return nil }
+        guard Self.complete(u, size: size) else { try? FileManager.default.removeItem(at: u); throw DrimeError.integrity }
+        trimOriginals()
+        return u
     }
 
     func originalData(_ id: String, edited: Bool = true) async throws -> Data {
@@ -438,6 +451,38 @@ final class MediaSource: @unchecked Sendable {
             return AVURLAsset(url: VideoCopies.url(id))
         }
         return await avAsset(id)
+    }
+
+    /// `playbackAsset` for the viewer: a video that is only in Drime is loaded in pieces into the originals cache while
+    /// it plays, well ahead of the picture. Not for stills: they need only a few bytes.
+    func viewingAsset(_ id: String) async -> AVURLAsset? {
+        guard standInAsset(id) == nil, !FileManager.default.fileExists(atPath: VideoCopies.url(id).path),
+              let it = item(id), !it.isLocal, let hash = it.entryHash, !hash.isEmpty, !hash.contains("/") else { return await playbackAsset(id) }
+        let file = originalPath(hash, name: it.filename, else: "mov")
+        if FileManager.default.fileExists(atPath: file.path) || !Self.room(for: it.size) { return await playbackAsset(id) }
+        if await MainActor.run(body: { Connectivity.shared.serverOffline }) { return await playbackAsset(id) }
+        if let f = remoteFile(hash, to: file) { return f.asset(filename: it.filename) }
+        return await stream(hash, filename: it.filename)
+    }
+
+    /// The same video straight from the storage, for a screen that plays it itself (AirPlay).
+    func directAsset(_ id: String) async -> AVURLAsset? {
+        guard let it = item(id), !it.isLocal, let hash = it.entryHash else { return nil }
+        return await stream(hash, filename: it.filename)
+    }
+
+    private func originalPath(_ hash: String, name: String?, else ext: String) -> URL {
+        let e = ((name ?? "") as NSString).pathExtension
+        return originals.appendingPathComponent("\(hash).\(e.isEmpty ? ext : e)")
+    }
+    private func remoteFile(_ hash: String, to file: URL) -> RemoteFile? {
+        RemoteFile.file(hash, target: file) { try await DrimeAPI.shared.pieceRequest(hash) }
+    }
+    /// Is there space to keep the file while it plays?
+    private static func room(for size: Int64?) -> Bool {
+        let u = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        guard let free = try? u.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage else { return true }
+        return free > (size ?? 0) + 1_000_000_000
     }
 
     func stream(_ hash: String, filename: String?) async -> AVURLAsset? {
