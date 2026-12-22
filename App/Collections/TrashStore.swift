@@ -61,6 +61,11 @@ final class TrashStore {
     /// The private albums locked again.
     func forgetPictures() { images.removeAllObjects() }
 
+    private func shown(_ pages: TrashPages) -> [DrimeEntry] {
+        let away = gone.union(PhotoParts.left)
+        return pages.media.filter { !away.contains($0.id) }
+    }
+
     private func clear() {
         entries = nil; account = nil; failed = false; incomplete = false
         images.removeAllObjects(); durations = [:]; gone = []
@@ -80,7 +85,7 @@ final class TrashStore {
             let first = try await Self.page(1)
             guard session == api.accountSession else { clear(); return }
             pages.add(1, first.data)
-            if !known { entries = pages.media.filter { !gone.contains($0.id) } }
+            if !known { entries = shown(pages) }
             let last = first.data.isEmpty ? 1 : first.lastPage ?? 1
             if last > 1 {
                 try await withThrowingTaskGroup(of: (Int, [DrimeEntry]).self) { group in
@@ -94,13 +99,13 @@ final class TrashStore {
                     for _ in 0..<4 { more() }
                     while let (n, data) = try await group.next() {
                         pages.add(n, data)
-                        if !known, session == api.accountSession { entries = pages.media.filter { !gone.contains($0.id) } }
+                        if !known, session == api.accountSession { entries = shown(pages) }
                         more()
                     }
                 }
             }
             guard session == api.accountSession else { clear(); return }
-            entries = pages.media.filter { !gone.contains($0.id) }
+            entries = shown(pages)
             incomplete = false
             listedAt = Date()
         } catch {

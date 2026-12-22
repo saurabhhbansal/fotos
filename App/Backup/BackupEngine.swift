@@ -408,6 +408,61 @@ final class BackupEngine {
         return Set(lids.filter { lid in fetch(lid).map { self.currentVersionBackedUp($0) } ?? false })
     }
 
+    /// The record says "backed up", but Drime could not prove its file: sent again unless Drime still has these bytes.
+    func backUpAgain(_ a: PHAsset) async -> Bool {
+        let old = Ledger.shared.record(local: a.localIdentifier)
+        do {
+            _ = try await backup(a, PHAssetResource.assetResources(for: a), handOffAllowed: false)
+            if let old, var r = Ledger.shared.record(local: a.localIdentifier) {
+                // the photo's other forms in Drime stay part of it (they would show as items of their own)
+                r.files = old.files; r.frames = old.frames
+                let others = Set(old.entries).subtracting(r.entries)
+                if !others.isEmpty { r.alternates = others.sorted() }
+                Ledger.shared.save(r)
+            }
+            return true
+        } catch {
+            Log.note("backup again: not backed up – \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    /// Hide: uploads the files of a photo that the backup leaves out, and all files of the other frames of its burst.
+    /// What Drime has already is not sent again (what lies in its trash is: `trashed`). The record knows each file before it
+    /// is sent, so none ever shows as a photo of its own.
+    func backUpParts(_ a: PHAsset, others: [PHAsset], trashed: Set<Int64>) async throws {
+        let lid = a.localIdentifier
+        guard let first = Ledger.shared.record(local: lid) else { throw BackupError.noOriginal }
+        let old = first.files ?? []
+        var files: [PhotoFile] = []
+        func save(_ list: [PhotoFile], _ frames: [PhotoFrame]?) throws {
+            guard var r = Ledger.shared.record(local: lid) else { throw BackupError.noOriginal }
+            r.files = list.isEmpty ? nil : list; r.frames = frames
+            if r != Ledger.shared.record(local: lid) { Ledger.shared.save(r) }
+        }
+        var folder: DrimeLayout.Folder?
+        for (n, asset) in ([a] + others).enumerated() {
+            let res = PHAssetResource.assetResources(for: asset)
+            // iOS is still making the final picture (right after it was taken)
+            guard !res.isEmpty, !res.contains(where: { $0.type.rawValue == PhotoFile.Kind.proxy }) else { throw BackupError.noOriginal }
+            let name = res.first { $0.type == .photo || $0.type == .video }?.originalFilename ?? first.name
+            for x in res where n > 0 || !PhotoParts.inBackup(x.type.rawValue, first, video: a.mediaType == .video) {
+                if folder == nil { folder = try await DrimeLayout.shared.folder(for: lid) }
+                guard let folder else { throw BackupError.noOriginal }
+                let sent = try await send(x, of: asset, folder: folder, network: true, kind: "part", assetID: first.assetID, name: name, not: trashed) { sha in
+                    try save(files + [PhotoFile(frame: n, type: x.type.rawValue, sha: sha, name: x.originalFilename)] + old, first.frames)
+                }
+                files.append(PhotoFile(frame: n, type: x.type.rawValue, entry: sent.entry.id, hash: sent.entry.hash, sha: sent.sha256, name: x.originalFilename,
+                                       mine: sent.isNew || PhotoFile.isPart(sent.entry.name, sha: sent.sha256)))
+                try save(files + old, first.frames)
+            }
+        }
+        try save(files, others.isEmpty ? nil : others.map(PhotoParts.frame))
+        // left by an earlier try, before the photo was edited: nobody needs them
+        let now = Set(files.map(\.entry))
+        await PhotoParts.trash(first.hideEntries.subtracting(now))
+    }
+
     /// Not about this item: every other one would fail too
     nonisolated static func stops(_ e: Error) -> Bool {
         guard let d = e as? DrimeError else { return false }
@@ -500,7 +555,8 @@ final class BackupEngine {
         else { throw BackupError.noOriginal }
         let network = importCutoff.map { (a.creationDate ?? .distantPast) >= $0 } ?? true
         let lid = a.localIdentifier
-        let assetID = Ledger.shared.record(local: lid)?.assetID ?? PhotoIndex.assetID(forLocal: lid)
+        let before = PhotoParts.predecessor(of: a)
+        let assetID = Ledger.shared.record(local: lid)?.assetID ?? before?.assetID ?? PhotoIndex.assetID(forLocal: lid)
         let taken = a.creationDate ?? a.modificationDate ?? Date()
         let folder = try await DrimeLayout.shared.folder(for: lid)
 
@@ -527,6 +583,7 @@ final class BackupEngine {
         r.editedEntryID = edited?.entry.id; r.editedEntryHash = edited?.entry.hash
         r.editedModified = edited != nil ? r.modified : nil
         r.verified = photo.verified
+        PhotoParts.take(over: before, &r)
         Ledger.shared.save(r)
         if photo.isNew { uploadedOriginals += 1 } else if live?.isNew == true || edited?.isNew == true { uploadedCompanions += 1 }
         if photo.isNew || live?.isNew == true || edited?.isNew == true {
@@ -572,7 +629,8 @@ final class BackupEngine {
 
     /// Copy out of Photos, hash, ask Drime whether it has these bytes, upload if not.
     private func send(_ res: PHAssetResource, of a: PHAsset, folder: DrimeLayout.Folder, network: Bool, kind: String,
-                      assetID: String, name: String? = nil, handOff: Bool = false) async throws -> Sent {
+                      assetID: String, name: String? = nil, handOff: Bool = false, not trashed: Set<Int64> = [],
+                      sending: ((String) throws -> Void)? = nil) async throws -> Sent {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("backup-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: file) }
         do { try await Self.export(res, to: file, network: network) }
@@ -587,13 +645,16 @@ final class BackupEngine {
             return (h, s, BackupEngine.contentIdentifier(file))
         }.value
         let api = DrimeAPI.shared
-        if let e = try await api.existing(sha256: sha) {
+        if let e = try await api.existing(sha256: sha), !trashed.contains(e.id) {
             return Sent(entry: e, sha256: sha, size: size, isNew: false, verified: e.fileHash == sha, contentID: cid)
         }
         let type = UTType(res.uniformTypeIdentifier)
         let wanted = BackupRules.uploadName(name ?? res.originalFilename, ext: type?.preferredFilenameExtension,
                                             fallback: "IMG_\(assetID.prefix(8))")
-        let filename = DrimeLayout.shared.available(wanted, size: size, in: folder)
+        try sending?(sha)
+        let part = kind == "part"
+        let filename = part ? PhotoFile.nameInDrime(name ?? "", res.originalFilename, sha: sha)
+            : DrimeLayout.shared.available(wanted, size: size, in: folder)
         let mime = type?.preferredMIMEType ?? "application/octet-stream"
         let taken = a.creationDate ?? Date()
         let up = DrimeAPI.Upload(file: file, name: filename, size: size, mime: mime, parentID: folder.entry.id, sha256: sha,
@@ -609,9 +670,15 @@ final class BackupEngine {
                                                account: DrimeAccountStore.account?.id)
             entry = try await BackgroundUploader.shared.upload(up, meta: meta, handOff: handOff)
         }
-        Ledger.shared.addCloud(CloudItem(entryID: entry.id, hash: entry.hash, name: entry.name, size: size, fileHash: sha,
-                                         parentID: folder.entry.id, folder: folder.path, mime: mime, captured: taken,
-                                         modified: taken, thumbnail: nil))
+        // (a part of a hidden photo is never listed)
+        if !part {
+            Ledger.shared.addCloud(CloudItem(entryID: entry.id, hash: entry.hash, name: entry.name, size: size, fileHash: sha,
+                                             parentID: folder.entry.id, folder: folder.path, mime: mime, captured: taken,
+                                             modified: taken, thumbnail: nil))
+        }
+        if part, type?.conforms(to: .image) != true, type?.conforms(to: .movie) != true {
+            return Sent(entry: entry, sha256: sha, size: size, isNew: true, verified: false, contentID: cid)
+        }
         // Capture date and place for Drime's photo timeline and map (Drime reads EXIF in the browser, not from API uploads).
         var exif: [String: Any] = ["DateTimeOriginal": ISO8601DateFormatter().string(from: taken)]
         if let l = a.location?.coordinate { exif["latitude"] = l.latitude; exif["longitude"] = l.longitude }
@@ -688,6 +755,7 @@ final class BackupEngine {
     /// the rest is matched by hash on the next run, nothing is uploaded twice).
     func adopt(_ e: DrimeEntry, meta: BackgroundUploader.Meta) {
         background = max(0, background - 1)
+        if meta.kind == "part" { PhotoParts.arrived([meta.sha256: (e.id, e.hash)]); return }   // of a photo being hidden: never listed
         Ledger.shared.addCloud(CloudItem(entryID: e.id, hash: e.hash, name: e.name, size: meta.size, fileHash: meta.sha256,
                                          parentID: e.parentId, folder: meta.folder, mime: e.mime, captured: nil, modified: nil, thumbnail: nil))
         guard meta.kind == "main", Ledger.shared.record(local: meta.localID) == nil,
@@ -695,8 +763,10 @@ final class BackupEngine {
         else { return }
         let res = PHAssetResource.assetResources(for: a)
         guard !a.mediaSubtypes.contains(.photoLive), !res.contains(where: { $0.type == .fullSizePhoto || $0.type == .fullSizeVideo }) else { return }
-        Ledger.shared.save(BackupRecord(localID: meta.localID, assetID: meta.assetID, modified: meta.modified, entryID: e.id,
-                                        entryHash: e.hash, sha256: meta.sha256, size: meta.size, name: e.name))
+        var r = BackupRecord(localID: meta.localID, assetID: meta.assetID, modified: meta.modified, entryID: e.id,
+                             entryHash: e.hash, sha256: meta.sha256, size: meta.size, name: e.name)
+        PhotoParts.take(over: PhotoParts.predecessor(of: a), &r)
+        Ledger.shared.save(r)
         // what `send` does after an upload it waited for: capture date and place for Drime's timeline and map
         let taken = a.creationDate ?? Date()
         var exif: [String: Any] = ["DateTimeOriginal": ISO8601DateFormatter().string(from: taken)]
@@ -722,15 +792,19 @@ final class BackupEngine {
 
     /// List "Camera uploads" (every phone's folder) at most every 6 hours and link iPhone items to the files there.
     func reconcileIfDue(force: Bool = false) async throws {
-        if !force, let l = lastListing, Date().timeIntervalSince(l) < 6 * 3600 { return }
+        if !force, !HiddenSync.due, let l = lastListing, Date().timeIntervalSince(l) < 6 * 3600 { return }
         current = String(localized: "Checking what is already in Drime …")
         let items = try await DrimeLayout.shared.listLibrary()
+        try await HiddenSync.beforeListing(items)   // hidden photos are known before anything of it is shown
+        var listed: [String: (entry: Int64, hash: String)] = [:]
+        for i in items { if let h = i.fileHash { listed[h] = (i.entryID, i.hash) } }
+        PhotoParts.arrived(listed)
         Ledger.shared.replaceCloud(items)
         lastListing = Date(); UserDefaults.standard.set(lastListing, forKey: "backup.lastListing")
         await adoptStandIns()
         await matchByNameAndSize(items)
         await matchAlternates(items)
-        await HiddenSync.afterListing(items)   // a fresh install finds its hidden photos hidden again
+        await HiddenSync.sync()   // with the records matched above
         PhotoIndex.shared.ledgerChanged()
         current = ""
     }
@@ -739,11 +813,11 @@ final class BackupEngine {
     /// The hash is still checked against Drime before "Free Up Space" removes anything.
     private func matchByNameAndSize(_ items: [CloudItem]) async {
         let known = Set(Ledger.shared.records.keys).union(Ledger.shared.standIns.keys).union(Ledger.shared.markedCopies)
-        let found = await Task.detached(priority: .utility) { () -> [BackupRecord] in
+        let found = await Task.detached(priority: .utility) { () -> [(record: BackupRecord, burst: Bool)] in
             var byKey: [String: CloudItem] = [:]
             // Drime's own app may have uploaded compressed copies: never a photo's original
             for c in items where !StandIn.isMarked(c.name) { byKey["\(c.name.lowercased())|\(c.size)"] = c }
-            var out: [BackupRecord] = []
+            var out: [(record: BackupRecord, burst: Bool)] = []
             PHAsset.fetchAssets(with: PhotoIndex.fetchOptions(hidden: true)).enumerateObjects { a, _, _ in
                 guard !known.contains(a.localIdentifier) else { return }
                 autoreleasepool {
@@ -765,12 +839,12 @@ final class BackupEngine {
                     if res.contains(where: { $0.type == .fullSizePhoto || $0.type == .fullSizeVideo }) {
                         r.modified = 0   // edited: the rendition is uploaded by the next run
                     }
-                    out.append(r)
+                    out.append((r, a.burstIdentifier != nil))
                 }
             }
             return out
         }.value
-        for r in found { Ledger.shared.save(r) }
+        for f in found { if f.burst { PhotoParts.save(new: f.record) } else { Ledger.shared.save(f.record) } }
     }
 
     /// The compressed copies Free Up Space left in Photos ("… (Drime preview)") that no record knows – after a
@@ -820,7 +894,7 @@ final class BackupEngine {
                                      modified: (a.modificationDate ?? a.creationDate ?? Date()).timeIntervalSince1970,
                                      entryID: c.entryID, entryHash: c.hash, sha256: nil, size: c.size, name: c.name)
                 r.alternates = Array(ids.dropFirst()); r.alternateOnly = true
-                Ledger.shared.save(r); claimedNow += ids.count; alternateOnly += 1
+                PhotoParts.save(new: r); claimedNow += ids.count; alternateOnly += 1
             }
         }
         Log.note("reconcile: \(claimedNow) Drime files matched as another form of an iPhone photo (\(alternateOnly) without the original)")

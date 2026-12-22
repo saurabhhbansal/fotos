@@ -182,7 +182,7 @@ enum StandIn {
     /// after batch; never items hidden in this app: a copy in Photos would show them there.
     @MainActor private static func waiting(_ only: Set<String>?) -> [BackupRecord] {
         Ledger.shared.records.values.filter { $0.freed && $0.standIn == nil && $0.snapshot != nil && !failed.contains($0.localID)
-            && Ledger.shared.extra($0.assetID).hidden != true && (only?.contains($0.localID) ?? true) }
+            && !Ledger.shared.isHidden($0) && (only?.contains($0.localID) ?? true) }
     }
 
     @MainActor private static func makeCopies(limit: Int, videos: Bool, only: Set<String>?) async -> Bool {
@@ -195,7 +195,7 @@ enum StandIn {
         for r in todo.prefix(limit) {
             guard !Task.isCancelled, let s = r.snapshot else { break }
             var p: Prepared?
-            let hidden = Ledger.shared.extra(r.assetID).hidden ?? false
+            let hidden = Ledger.shared.isHidden(r)
             if s.isVideo {
                 // the small video copy an earlier version kept in the app, else the original from Drime (Wi-Fi)
                 let small = VideoCopies.url(r.assetID)
@@ -215,7 +215,7 @@ enum StandIn {
         // linked, unhidden or removed while the files were made
         let due = prepared.filter { p in
             guard let r = Ledger.shared.record(local: p.localID) else { return false }
-            return r.freed && r.standIn == nil && Ledger.shared.extra(r.assetID).hidden != true
+            return r.freed && r.standIn == nil && !Ledger.shared.isHidden(r)
         }
         let dueIDs = Set(due.map(\.localID))
         for p in prepared where !dueIDs.contains(p.localID) { try? FileManager.default.removeItem(at: p.file) }

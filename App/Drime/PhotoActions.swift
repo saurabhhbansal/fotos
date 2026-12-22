@@ -226,7 +226,7 @@ enum Actions {
         }
         var touched = false
         for it in items where !it.isLocal {
-            if let visibility { Ledger.shared.updateExtra(it.asset.id) { $0.hidden = visibility == "archive" } }
+            if let visibility { Ledger.shared.setHidden(it.asset.id, visibility == "archive") }
             if let favorite { Ledger.shared.updateExtra(it.asset.id) { $0.favorite = favorite }; touched = true }
         }
         // freed items: their compressed copy in Photos follows, so Apple's Photos shows the same
@@ -266,7 +266,7 @@ enum Actions {
         var entries: [Int64] = []
         var records: [BackupRecord] = []
         func take(_ r: BackupRecord) {
-            entries += [r.entryID] + [r.liveEntryID, r.editedEntryID].compactMap { $0 }
+            entries += [r.entryID] + [r.liveEntryID, r.editedEntryID].compactMap { $0 } + r.hideEntries
             records.append(r)
         }
         for it in items {
@@ -288,7 +288,7 @@ enum Actions {
         let going = Set(records.map(\.localID))
         var needed = Set<Int64>()
         for r in Ledger.shared.records.values where !going.contains(r.localID) && (r.freed || PhotoIndex.shared.id(forLocal: r.localID) != nil) {
-            needed.formUnion([r.entryID] + [r.liveEntryID, r.editedEntryID].compactMap { $0 } + (r.alternates ?? []))
+            needed.formUnion(r.entries)
         }
         entries = Array(Set(entries).subtracting(needed)).sorted()
         guard entries.isEmpty || DrimeAPI.shared.isConnected else { throw DeleteFailure.disconnected }
@@ -305,6 +305,16 @@ enum Actions {
             }
         }
         guard !entries.isEmpty || !records.isEmpty else { return }
+        // Recovered in Drime, a hidden photo comes back as a file of its own there, and its other forms stay behind as
+        // such: still hidden. (Not the files a duplicate in the library needs: that one is not hidden.)
+        let hidden = items.filter { $0.asset.isHidden }
+        if !hidden.isEmpty {
+            let kept = Set(needed.map(HiddenRules.cloudID))
+            for id in Set(hidden.flatMap { PrivateHide.knownIDs(of: $0) }).subtracting(kept) where id.hasPrefix("drime-") {
+                Ledger.shared.setHidden(id, true)
+            }
+            HiddenSync.changed()
+        }
         do {
             if !entries.isEmpty { try await DrimeAPI.shared.trash(entries) }
         } catch {
