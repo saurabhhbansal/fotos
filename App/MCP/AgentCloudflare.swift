@@ -216,10 +216,11 @@ final class AgentCloudflare {
             setup?.step = .cloudflare
             throw CloudflareFailure(text: String(localized: "The setup has to start again; nothing is lost."))
         }
-        doing = String(localized: "Waiting for the server… A new address can take a few minutes.")
+        doing = String(localized: "Waiting for the server… A new address can take a few minutes. You can keep using the app.")
         let w = wait(), server = AgentWorker(base: s.base)
         try await w.ready(s.base, s.setupID)
-        let k = try await w.keys({ try await server.setUp(secret) }, refused: { ["wrong_secret", "no_setup_secret"].contains(($0 as? AgentWorker.Failure)?.code ?? "") })
+        let k = try await w.keys({ try await server.setUp(secret) }, refused: { ["wrong_secret", "no_setup_secret"].contains(($0 as? AgentWorker.Failure)?.code ?? "") },
+                                 unheard: AgentWorker.unheard)
         guard AgentWorker.address(k.mcp_url)?.host == s.base.host else { throw CloudflareFailure(text: String(localized: "The server sent an unexpected reply.")) }
         let keys = AgentKeys(access: k.access_key, manage: k.manage_key, url: k.mcp_url)
         Keychain.set(String(data: try JSONEncoder().encode(keys), encoding: .utf8), for: Self.keysKey)

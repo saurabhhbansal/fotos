@@ -4,7 +4,19 @@ import Foundation
 struct AgentWorker: Sendable {
     let base: URL
 
-    struct Failure: LocalizedError { let text: String; var code: String? = nil; var errorDescription: String? { text } }
+    struct Failure: LocalizedError {
+        let text: String
+        var code: String? = nil
+        var status: Int? = nil
+        var errorDescription: String? { text }
+    }
+    /// The answer (or none) came from Cloudflare or the network, not from the server: its own refusals carry a code.
+    static func unheard(_ e: Error) -> Bool {
+        if let f = e as? Failure { return f.code == nil && (f.status == 404 || (f.status ?? 0) >= 500) }
+        if let u = e as? URLError { return ![.cancelled, .userAuthenticationRequired].contains(u.code) }
+        return false
+    }
+
 
     struct Info: Decodable, Sendable {
         let service: String
@@ -76,7 +88,7 @@ struct AgentWorker: Sendable {
         guard d.count < 1_000_000 else { throw Failure(text: String(localized: "The server sent an unexpected reply.")) }
         guard (200..<300).contains(status) else {
             let e = (try? JSONDecoder().decode(Refusal.self, from: d))?.error
-            throw Failure(text: e?.message.map { AgentText.line($0, 200) } ?? String(localized: "The server answered with error \(status)."), code: e?.code)
+            throw Failure(text: e?.message.map { AgentText.line($0, 200) } ?? String(localized: "The server answered with error \(status)."), code: e?.code, status: status)
         }
         guard let v = try? JSONDecoder().decode(T.self, from: d) else { throw Failure(text: String(localized: "The server sent an unexpected reply.")) }
         return v
@@ -91,9 +103,19 @@ struct AgentWorker: Sendable {
     /// `secret`: chosen when the Worker was deployed. An earlier connection ends.
     func setUp(_ secret: String) async throws -> Keys { try await call("api/setup", "POST", body: ["secret": secret]) }
     func connect(token: String, folder: Int64, _ k: AgentKeys) async throws -> Connected {
-        try await call("api/connect", "POST", body: ["token": token, "folder_id": folder], access: k.access, manage: k.manage, seconds: 60)
+        try await reached()
+        return try await call("api/connect", "POST", body: ["token": token, "folder_id": folder], access: k.access, manage: k.manage, seconds: 60)
+    }
+    /// A server that is only minutes old may be missing for a moment where this question lands. What follows works once, so
+    /// it is asked first.
+    private func reached() async throws {
+        for p in [2.0, 3, 5, 8, 12] {
+            do { _ = try await info(); return } catch where Self.unheard(error) { try await Task.sleep(for: .seconds(p)) }
+        }
+        _ = try await info()
     }
     func connect(consent: AgentConsent, folder: Int64, _ k: AgentKeys) async throws -> Connected {
+        try await reached()
         do { return try await call("api/connect", "POST", body: ["consent": consent.body, "folder_id": folder], access: k.access, manage: k.manage, seconds: 60) } catch let e as URLError {
             // only the answer was lost? The permission works once, so asking the server saves the user another round
             guard let s = try? await status(k), s.connected, s.sign_in == true else { throw e }
