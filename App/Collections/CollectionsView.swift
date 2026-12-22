@@ -254,6 +254,7 @@ struct CollectionsView: View {
             .onMove { from, to in
                 var l = order; l.move(fromOffsets: from, toOffset: to)
                 let all = SectionOrder.all(orderRaw, known: Sec.allCases.map(\.rawValue))
+                Haptics.light()
                 orderRaw = SectionOrder.merge(all, shown: l.map(\.rawValue)).joined(separator: ",")
             }
             if !FolderStore.shared.paths.isEmpty {
@@ -274,6 +275,7 @@ struct CollectionsView: View {
     }
 
     private func startReorder() {
+        Haptics.medium()
         app.hideTabBar = true
         withAnimation(.snappy(duration: 0.3)) { reordering = true }
     }
@@ -378,6 +380,7 @@ struct CollectionsView: View {
                         .buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.small)
                 }
                 Button {
+                    Haptics.selection()
                     withAnimation(.snappy) { toggle(title) }
                 } label: {
                     Image(systemName: "chevron.down")

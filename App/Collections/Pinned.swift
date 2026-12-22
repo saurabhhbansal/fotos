@@ -169,12 +169,12 @@ struct PinnedEditor: View {
                     ForEach(pinned, id: \.self) { p in
                         Text(p.title).font(.system(size: 19, weight: .semibold))
                     }
-                    .onDelete { idx in var l = pinned; l.remove(atOffsets: idx); raw = PinItem.join(l) }
-                    .onMove { from, to in var l = pinned; l.move(fromOffsets: from, toOffset: to); raw = PinItem.join(l) }
+                    .onDelete { idx in Haptics.light(); var l = pinned; l.remove(atOffsets: idx); raw = PinItem.join(l) }
+                    .onMove { from, to in Haptics.light(); var l = pinned; l.move(fromOffsets: from, toOffset: to); raw = PinItem.join(l) }
                 }
                 Section(String(localized: "Vorschläge")) {
                     ForEach(suggestions.filter { !pinned.contains($0) }, id: \.self) { p in
-                        Button { raw = PinItem.join(pinned + [p]) } label: {
+                        Button { Haptics.light(); raw = PinItem.join(pinned + [p]) } label: {
                             HStack(spacing: 14) {
                                 Image(systemName: "plus.circle.fill").symbolRenderingMode(.palette)
                                     .foregroundStyle(.white, .green).font(.system(size: 22))

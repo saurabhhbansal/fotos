@@ -47,7 +47,8 @@ enum AlbumActions {
         try? await ImmichClient.shared.updateAlbum(id, ["albumName": name]); changed()
     }
     static func delete(_ id: String) async {
-        try? await ImmichClient.shared.deleteAlbum(id); changed()
+        guard (try? await ImmichClient.shared.deleteAlbum(id)) != nil else { Haptics.error(); changed(); return }
+        Haptics.success(); changed()
     }
     static func setCover(_ id: String, _ asset: String) async {
         try? await ImmichClient.shared.updateAlbum(id, ["albumThumbnailAssetId": asset]); changed()
@@ -167,6 +168,7 @@ struct AlbumScreen: View {
     }
 
     private func setCover(_ a: Asset) {
+        Haptics.light()
         Task { await AlbumActions.setCover(ref.id, a.id) }
         app.toast(String(localized: "Schlüsselfoto festgelegt"))
     }
@@ -295,7 +297,8 @@ private struct AlbumContextMenu: ViewModifier {
                 Button(pinned ? String(localized: "Nicht mehr anpinnen") : String(localized: "Anpinnen"), systemImage: pinned ? "pin.slash" : "pin") {
                     var l = PinItem.parse(pinnedRaw)
                     if pinned { l.removeAll { $0 == .album(album.id) } } else { l.append(.album(album.id)) }
-                    pinnedRaw = PinItem.join(l)
+                    Haptics.light()
+                    withAnimation(.snappy) { pinnedRaw = PinItem.join(l) }
                 }
             }
             .sheet(isPresented: $picker) {
