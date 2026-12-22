@@ -190,7 +190,7 @@ enum Actions {
     static func update(_ ids: [String], _ f: [String: Any]) async throws {
         // items of iCloud Shared Albums: PhotoKit can't change them, and nothing is kept for them here
         if ids.contains(where: { PhotoIndex.shared.isShared($0) }) { throw LocalServer.Failure.readOnly }
-        let items = ids.compactMap { PhotoIndex.shared.item($0) }
+        let items = ids.compactMap { PhotoIndex.shared.ownItem($0) }
         let local = items.compactMap(\.localID)
         let assets = PHAsset.fetchAssets(withLocalIdentifiers: local, options: PhotoIndex.fetchOptions(hidden: true))
         var date: Date?
@@ -260,7 +260,7 @@ enum Actions {
 
     static func delete(_ ids: [String]) async throws {
         if ids.contains(where: { PhotoIndex.shared.isShared($0) }) { throw LocalServer.Failure.readOnly }
-        let items = ids.compactMap { PhotoIndex.shared.item($0) }
+        let items = ids.compactMap { PhotoIndex.shared.ownItem($0) }
         guard items.count == ids.count else { throw LocalServer.Failure.notFound }
         let local = items.compactMap(\.localID)
         var entries: [Int64] = []

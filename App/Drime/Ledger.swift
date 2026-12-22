@@ -121,6 +121,8 @@ struct ItemExtra: Codable, Sendable, Hashable {
     var hidden: Bool?   // hidden in this app (`PrivateHide`); set only by `Ledger.setHidden`
     var hiddenAt: Double? = nil   // when that was changed last (seconds since 1970; nil: by an earlier version)
     var metadata: [String: String] = [:]
+    /// Drime-only video: it is the clip of a Live Photo, says Apple's marker in the file (`ClipCheck`); nil: not looked at
+    var motion: Bool? = nil
 }
 
 /// Backup memory on the iPhone (SQLite, excluded from iCloud backup). Everything is loaded into memory at launch

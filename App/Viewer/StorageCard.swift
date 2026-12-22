@@ -59,7 +59,7 @@ struct StorageCard: View {
         if PhotoIndex.shared.isShared(id) {   // not part of the library, so there is no backup state to show
             return Info(backup: ("person.2.fill", String(localized: "In a shared album, not in your library"), .secondary), rows: [])
         }
-        guard let it = PhotoIndex.shared.item(id), var info = await details(id, it) else { return nil }
+        guard let it = PhotoIndex.shared.ownItem(id), var info = await details(id, it) else { return nil }
         // compressed copies in Photos that belong to this photo but are not needed any more (left by an earlier Free Up)
         if !it.copies.isEmpty {
             let lids = it.copies
