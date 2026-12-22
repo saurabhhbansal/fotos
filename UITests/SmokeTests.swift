@@ -318,6 +318,7 @@ final class SmokeTests: XCTestCase {
         app.launchArguments = ["-pinned", "hidden,trash,favorites"]
         app.launchEnvironment["HR_TEST_ALBUM_AUTH"] = "manual"
         app.launchEnvironment["HR_TEST_TRASH"] = "sample"
+        app.launchEnvironment["HR_AGENTS_DEMO"] = "1"
         app.launch()
         shot("9c-relaunched")   // the newest photos are there from the first frame (LaunchSnapshot)
         _ = tapFirst([app.buttons["Not now"], app.buttons["Not Now"]], timeout: 4)
@@ -333,6 +334,13 @@ final class SmokeTests: XCTestCase {
             note("account counts: \(counts.label)")
             XCTAssertTrue(counts.label.hasSuffix(" 1 Videos"), counts.label)
             shot("10-account")
+            if tapFirst([app.buttons["account.agents"]], timeout: 3) {
+                sleep(1)
+                note("AI Assistants: \(app.buttons["agents.local"].exists ? "opened" : "not found")")
+                shot("10-agents")
+                _ = tapFirst([app.navigationBars.buttons["BackButton"], app.navigationBars.buttons.element(boundBy: 0)], timeout: 3)
+                sleep(1)
+            }
             if !tapFirst([app.buttons["Close"]], timeout: 3) { app.swipeDown(velocity: .fast) }
             sleep(1)
         }

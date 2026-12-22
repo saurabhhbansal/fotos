@@ -33,6 +33,7 @@ final class ImmichClient: @unchecked Sendable {
         DrimeAPI.shared.setToken(nil)
         DrimeAccountStore.account = nil
         Task { @MainActor in
+            AgentCenter.signedOut()
             Ledger.shared.reset(); BackupIssues.shared.reset(); SharedAlbums.shared.forget(); PhotoIndex.shared.rebuild()
         }
     }
