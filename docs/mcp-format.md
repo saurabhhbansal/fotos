@@ -387,7 +387,7 @@ Two keys: the **access key** for MCP clients and the **manage key** only the app
 
 | Call | Auth | |
 |---|---|---|
-| `GET /api/info` | – | `{service: "homeroll-agents", api: 1}` |
+| `GET /api/info` | – | `{service: "homeroll-agents", api: 1, setup_id?, build?}` (the last two only from a server the app uploaded, section 8a) |
 | `POST /api/setup` `{secret}` | – | `secret` is the setup secret chosen at deployment (Worker secret `SETUP_SECRET`, at least 16 characters, else 503 `no_setup_secret`), compared in constant time. → `{access_key, manage_key, mcp_url}`. Doing it again ends the earlier connection (token and links wiped) and gives new keys, so it also helps after a reinstall. 5 attempts per address and 10 minutes. |
 | `POST /api/connect` | both keys | `{token, folder_id}` → `{connected: true}`. Checks that Drime accepts the token and that it can read the folder, so it is the same Drime account. |
 | `GET /api/status` | access key | `{connected, catalog_written?, last_used?}` (`catalog_written` only while the catalog is in memory; `last_used` to the minute) |
@@ -402,6 +402,30 @@ The app shows both, first address + key, then the address with the key in it, la
 `/mcp/…` and `/f/…` and answers with `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
 
 The app talks to the Worker only over HTTPS, follows no redirect to another host, and before it sends the setup secret and the token it shows the host name and asks.
+
+## 8a The app makes the Worker itself
+
+Code: `App/MCP/Cloudflare.swift` (rules, Foundation only), `AgentCloudflare.swift` (steps), `CloudflareSignIn.swift`. Checked against a fake Cloudflare in `scripts/check-mcp.swift`.
+
+**Access.** Either Cloudflare's OAuth (authorization code, PKCE S256, no client secret, scope `workers-scripts.write`) or a token the user makes on a filled-in form (*Workers Scripts: Edit*).
+In memory only, at most 10 minutes while a question waits; sent only to `api.cloudflare.com` and `dash.cloudflare.com`, no redirects; revoked afterwards when it came from the sign-in.
+
+**What is uploaded.** `Resources/agent-server.js`, made by `npm run app-bundle` in `worker/`. Its `// about:` line has the build, the compatibility date, the migrations and a sum of the sources.
+`PUT …/workers/scripts/{name}` with `CONNECTION`, `SETUP_SECRET` (32 random bytes by the app), `SETUP_ID` (random per upload), `BUILD`, the tag `homeroll-agents` and logs off.
+`migrations` go along only from the tag Cloudflare reports (`migration_tag`) onwards. Then `POST …/subdomain` opens the workers.dev address without previews. An account without
+a workers.dev subdomain gets a random one; an existing one is never changed.
+
+**Whose Worker is it?** Ours: it has the tag, or it has our name and `/api/info` at its address answers as our service. Anything else of that name is left alone and ours gets a suffix.
+Only a Worker with the tag, in the account and at the address the app remembers, is updated or removed.
+
+**Steps**, kept in `agents.setup` (UserDefaults, nothing secret): `cloudflare` (noted before the upload; going on needs a new access, finds the Worker and uploads again) → `address`
+(uploaded; polls `/api/info` for about four minutes until `setup_id` is this upload's, then swaps the setup secret for the keys; needs no access to Cloudflare) → `drime` (needs the Drime token).
+The setup secret and the keys are in the Keychain meanwhile. The connection (`agents.link`) exists only after `/api/connect` worked.
+
+**Update** keeps `SETUP_SECRET` (`{type: "inherit"}`, `bindings_inherit=strict`) and the Durable Object, so keys and connection stay.
+
+**Why the Drime token is still made by hand.** A second sign-in with the app's own Drime client is not safe: Drime treats a refresh token that is presented twice as stolen and then
+"revokes every token your application holds for that user", which would end the app's own sign-in. The documentation does not say that two grants of one client are independent.
 
 ## 9 Privacy: what may be said
 
