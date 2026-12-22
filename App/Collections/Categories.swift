@@ -8,13 +8,13 @@ enum Category: String, CaseIterable, Hashable, Identifiable {
     case videos, selfies, livePhotos, portrait, panoramas, timelapse, slomo, cinematic, bursts,
          screenshots, screenRecordings, animated, raw, prores
     case favorites, hidden, trash, duplicates, receipts, handwriting, illustrations, qrCodes,
-         recentlySaved, recentlyViewed, recentlyEdited, recentlyShared, documents, imports, map, pets, largeVideos, lockedFolder
+         recentlySaved, recentlyViewed, recentlyEdited, recentlyShared, documents, imports, map, pets, largeVideos
 
     var id: String { rawValue }
 
     static let mediaTypes: [Category] = [.videos, .selfies, .livePhotos, .portrait, .panoramas, .timelapse,
                                          .slomo, .cinematic, .bursts, .screenshots, .screenRecordings, .animated, .raw, .prores]
-    static let others: [Category] = [.favorites, .pets, .hidden, .lockedFolder, .trash, .duplicates, .largeVideos, .receipts, .handwriting,
+    static let others: [Category] = [.favorites, .hidden, .trash, .duplicates, .largeVideos, .pets, .receipts, .handwriting,
                                      .illustrations, .qrCodes, .recentlySaved, .recentlyViewed, .recentlyEdited,
                                      .recentlyShared, .documents, .imports, .map]
 
@@ -29,7 +29,7 @@ enum Category: String, CaseIterable, Hashable, Identifiable {
         case .illustrations: String(localized: "Illustrationen"); case .qrCodes: String(localized: "QR-Codes"); case .recentlySaved: String(localized: "Zuletzt gesichert")
         case .recentlyViewed: String(localized: "Zuletzt angesehen"); case .recentlyEdited: String(localized: "Zuletzt bearbeitet")
         case .recentlyShared: String(localized: "Zuletzt geteilt"); case .documents: String(localized: "Dokumente"); case .imports: String(localized: "Importe"); case .map: String(localized: "Karte")
-        case .pets: String(localized: "Haustiere"); case .lockedFolder: String(localized: "Gesperrter Ordner")
+        case .pets: String(localized: "Haustiere")
         }
     }
 
@@ -45,7 +45,7 @@ enum Category: String, CaseIterable, Hashable, Identifiable {
         case .qrCodes: "qrcode"; case .recentlySaved: "square.and.arrow.down"; case .recentlyViewed: "eye"
         case .recentlyEdited: "slider.horizontal.3"; case .recentlyShared: "square.and.arrow.up"
         case .documents: "doc"; case .imports: "square.and.arrow.down.on.square"; case .map: "map"
-        case .pets: "pawprint"; case .largeVideos: "externaldrive"; case .lockedFolder: "lock.rectangle.stack"
+        case .pets: "pawprint"; case .largeVideos: "externaldrive"
         }
     }
 
@@ -64,7 +64,7 @@ enum Category: String, CaseIterable, Hashable, Identifiable {
         }
     }
 
-    var locked: Bool { self == .hidden || self == .trash || self == .lockedFolder }
+    var locked: Bool { self == .hidden || self == .trash }
 
     /// Anhang an den Dateinamen bearbeiteter Fassungen (in der Sprache des iPhones; liest niemand zurück).
     static var editedSuffix: String { String(localized: "_bearbeitet", comment: "Anhang an Dateinamen bearbeiteter Fotos") }
@@ -144,8 +144,6 @@ enum CategoryLoader {
         case .recentlyViewed, .recentlyShared:
             return RecentStore.ids(c).compactMap { timeline.asset($0) }
         case .duplicates, .map, .largeVideos: return []
-        case .lockedFolder:   // braucht die entsperrte Sitzung (LockedFolderScreen)
-            return await s(["visibility": ["eq": "locked"], "trashedAt": ["eq": NSNull()]], 50_000)
         default:
             guard let tag = c.tag, let id = await tagID(tag) else { return [] }
             var out = await s(["tagIds": ["any": [id]]])
@@ -166,32 +164,39 @@ enum CategoryLoader {
 }
 
 /// Kachel wie in Fotos: Symbol + Name, Schloss bei geschützten Alben.
+/// Measured (docs/apple-photos-ios26.md): 38 pt high, the icons centred 18 pt from the left, the names 38 pt from it.
 struct CategoryTile: View {
+    static let height: CGFloat = 38
     let category: Category
+    let width: CGFloat
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: category.icon).font(.system(size: 18)).frame(width: 24).foregroundStyle(.primary.opacity(0.85))
-            Text(category.title).font(.system(size: 19)).lineLimit(1).minimumScaleFactor(0.85)
+        HStack(spacing: 6) {
+            Image(systemName: category.icon).font(.system(size: 16)).foregroundStyle(.secondary).frame(width: 28)
+            Text(category.title).font(.system(size: 17)).lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength: 0)
             if category.locked {
-                Image(systemName: "lock.fill").font(.system(size: 13)).foregroundStyle(.secondary)
+                Image(systemName: "lock.fill").font(.system(size: 12)).foregroundStyle(.secondary)
             }
         }
         .foregroundStyle(.primary)
-        .padding(.horizontal, 12)
-        .frame(width: 256, height: 42)
-        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.appFill))
+        .padding(.leading, 4).padding(.trailing, 12)
+        .frame(width: width, height: Self.height)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.appFill))
+        .contentShape(.rect)
     }
 }
 
 /// Seitlich blätterndes Raster mit drei Reihen (Medienarten / Sonstige).
 struct CategoryRows: View {
     let items: [Category]
+    @Environment(\.cardSide) private var side
+    /// The columns line up with the cards of the other rows: two small cards wide, or one large
+    private var width: CGFloat { side < 160 ? side * 2 + 8 : side }
     var body: some View {
         ScrollView(.horizontal) {
-            LazyHGrid(rows: Array(repeating: GridItem(.fixed(38), spacing: 5), count: 3), spacing: 9) {
+            LazyHGrid(rows: Array(repeating: GridItem(.fixed(CategoryTile.height), spacing: 6), count: 3), spacing: 8) {
                 ForEach(items) { c in
-                    NavigationLink(value: CollectionRoute.category(c)) { CategoryTile(category: c) }
+                    NavigationLink(value: CollectionRoute.category(c)) { CategoryTile(category: c, width: width) }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("collection.\(c.rawValue)")
                 }
@@ -222,24 +227,18 @@ struct CategoryListScreen: View {
     }
 }
 
+/// Title of a private album in the system bar. The system's back button stays (it carries the swipe back); it only
+/// goes while an action runs.
 struct PrivateAlbumHeader: ViewModifier {
     let title: String
+    var mode: NavigationBarItem.TitleDisplayMode = .inline
     var busy = false
-    @Environment(\.dismiss) private var dismiss
 
     func body(content: Content) -> some View {
         content
             .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.large)
-            .navigationBarBackButtonHidden()
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(String(localized: "Zurück"), systemImage: "chevron.left") { dismiss() }
-                        .labelStyle(.iconOnly)
-                        .disabled(busy)
-                        .accessibilityIdentifier("collection.close")
-                }
-            }
+            .navigationBarTitleDisplayMode(mode)
+            .navigationBarBackButtonHidden(busy)
     }
 }
 
@@ -248,6 +247,7 @@ struct PrivateAlbumHeader: ViewModifier {
 /// Einmal entsperrt bleiben beide Alben offen, bis die App in den Hintergrund geht.
 struct LockGate<Content: View>: View {
     let title: String
+    var mode: NavigationBarItem.TitleDisplayMode = .inline
     @ViewBuilder let content: () -> Content
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var phase
@@ -280,7 +280,7 @@ struct LockGate<Content: View>: View {
             .padding(.horizontal, 44)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.appBackground)
-            .modifier(PrivateAlbumHeader(title: title))
+            .modifier(PrivateAlbumHeader(title: title, mode: mode))
             .task {
                 #if DEBUG && targetEnvironment(simulator)
                 // The UI test taps View Album to simulate a successful authentication.
@@ -352,6 +352,7 @@ struct LockGate<Content: View>: View {
 struct LargeVideosScreen: View {
     @Environment(AppModel.self) private var app
     @State private var videos: [(Asset, Int)]?
+    @State private var tiles = PhotoTiles()
     @State private var loaded = 0
 
     var body: some View {
@@ -364,13 +365,14 @@ struct LargeVideosScreen: View {
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
                 ForEach(Array(list.enumerated()), id: \.element.0.id) { i, e in
-                    Button { app.open(list.map(\.0), at: i) } label: {
+                    Button { tiles.open(list.map(\.0), at: i, app: app) } label: {
                         GridCell(asset: e.0).overlay(alignment: .topLeading) {
                             Text(ByteCountFormatter.string(fromByteCount: Int64(e.1), countStyle: .file))
                                 .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
                                 .padding(.horizontal, 6).padding(.vertical, 3)
                                 .background(Capsule().fill(.black.opacity(0.55))).padding(5)
                         }
+                        .photoTile(e.0.id, tiles)
                     }
                     .buttonStyle(.plain)
                     .assetContextMenu(e.0) { videos?.removeAll { $0.0.id == e.0.id } }
@@ -378,6 +380,7 @@ struct LargeVideosScreen: View {
             }
             .padding(.top, 8)
         }
+        .photoTilePage(tiles)
         .overlay {
             if videos == nil { LoadingIndicator(label: loaded > 0 ? String(localized: "\(loaded) Videos geprüft …") : String(localized: "Videos werden geprüft …")) }
             else if list.isEmpty { ContentUnavailableView(String(localized: "Keine Videos"), systemImage: "video") }
@@ -397,13 +400,18 @@ struct LargeVideosScreen: View {
 /// Duplikate: Gruppen mit „Zusammenführen“ (behält das beste Foto, Rest in „Zuletzt gelöscht“).
 struct DuplicatesScreen: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.dismiss) private var dismiss
     @State private var groups: [DuplicateGroupDTO]?
     @State private var confirm: DuplicateGroupDTO?
+    @State private var tiles = PhotoTiles()
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 26) {
+                if let groups, !groups.isEmpty {
+                    Text(groups.count == 1 ? String(localized: "1 group") : String(localized: "\(groups.count) Gruppen"))
+                        .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 20).padding(.bottom, -14)
+                }
                 ForEach(groups ?? []) { g in
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
@@ -419,7 +427,7 @@ struct DuplicatesScreen: View {
                             HStack(spacing: 8) {
                                 let list = g.assets.map(\.asset)
                                 ForEach(Array(list.enumerated()), id: \.element.id) { i, a in
-                                    Button { app.open(list, at: i) } label: {
+                                    Button { tiles.open(list, at: i, app: app) } label: {
                                         AssetThumb(id: a.id).frame(width: 110, height: 110)
                                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                                             .overlay(alignment: .bottomTrailing) {
@@ -428,6 +436,7 @@ struct DuplicatesScreen: View {
                                                         .font(.system(size: 20)).padding(6)
                                                 }
                                             }
+                                            .photoTile(a.id, tiles)
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -438,13 +447,14 @@ struct DuplicatesScreen: View {
                     .padding(.horizontal, 20)
                 }
             }
-            .padding(.top, 130).padding(.bottom, 110)
+            .padding(.top, 4).padding(.bottom, 110)
         }
-        .ignoresSafeArea(edges: .top)
+        .photoTilePage(tiles)
         .background(Color.appBackground)
-        .overlay(alignment: .top) { ScreenHeader(title: String(localized: "Duplikate"), subtitle: groups.map { String(localized: "\($0.count) Gruppen") } ?? "") }
+        .navigationTitle(String(localized: "Duplikate"))
+        .navigationBarTitleDisplayMode(.large)
+        .overlay { if groups == nil { LoadingIndicator() } }
         .overlay { if groups?.isEmpty == true { ContentUnavailableView(String(localized: "Keine Duplikate"), systemImage: "square.on.square") } }
-        .toolbar(.hidden, for: .navigationBar)
         .task { if groups == nil { groups = (try? await ImmichClient.shared.duplicates()) ?? [] } }
         .confirmationDialog(String(localized: "Duplikate zusammenführen?"), isPresented: .init(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
                             titleVisibility: .visible) {
@@ -459,44 +469,5 @@ struct DuplicatesScreen: View {
         } message: {
             Text(String(localized: "Das beste Foto bleibt, die anderen kommen in „Zuletzt gelöscht“ (30 Tage wiederherstellbar)."))
         }
-    }
-}
-
-/// Kopfzeile der Unterseiten: großer Titel + Glas-Schließen-Knopf.
-struct ScreenHeader: View {
-    let title: String
-    var subtitle: String = ""
-    /// zusätzlicher Knopf links vom Schließen (z. B. „…“ einer Person)
-    var menu: AnyView? = nil
-    /// tiefer in einem Stapel (z. B. Ordner in Ordnern): Zurück-Pfeil links statt Schließen-Kreuz (GitHub #46)
-    var back = false
-    @Environment(\.dismiss) private var dismiss
-    var body: some View {
-        HStack(alignment: .top) {
-            if back {
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44).contentShape(.rect)
-                }
-                .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel(String(localized: "Zurück"))
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 30, weight: .bold)).lineLimit(1)
-                if !subtitle.isEmpty { Text(subtitle).font(.system(size: 16, weight: .semibold)).opacity(0.8) }
-            }
-            Spacer()
-            if let menu { menu }
-            if !back {
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44).contentShape(.rect)
-                }
-                .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel(String(localized: "Close"))
-                .accessibilityIdentifier("collection.close")
-            }
-        }
-        .foregroundStyle(.primary)
-        .padding(.horizontal, 20).padding(.bottom, 28)
-        .background(alignment: .top) { TopBlur() }
     }
 }
