@@ -176,7 +176,7 @@ final class VisionIndexer {
             guard let picture = await Self.picture(it) else { failed.insert(id); continue }
             let (image, orientation) = picture
             let started = Date()
-            let result = await VisionWork.run { try? VisionAnalyzer.analyze(image, orientation: orientation) }
+            let result = await VisionWork.run(everything ? .utility : .background) { try? VisionAnalyzer.analyze(image, orientation: orientation) }
             guard let result else { failed.insert(id); continue }
             // the picture model gave no vector for this one: not again in this session (it would stay due)
             if result.clip == nil, CLIPEncoder.shared != nil { failed.insert(id) }

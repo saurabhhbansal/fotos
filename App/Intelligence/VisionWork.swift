@@ -7,11 +7,13 @@ import Foundation
 /// for good. That happened when Collections checked its covers for text while new photos were being analysed.
 /// Never call Vision from `Task`/`Task.detached`; use `VisionWork.run`.
 enum VisionWork {
-    private static let queue = DispatchQueue(label: "org.homeroll.drime.vision", qos: .utility)
+    /// The queue's own priority is the lowest one it runs at; each job brings its own.
+    private static let queue = DispatchQueue(label: "org.homeroll.drime.vision", qos: .background)
 
-    static func run<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+    /// `qos`: `.background` for the analysis on battery with the app open, `.userInitiated` when someone waits for it.
+    static func run<T: Sendable>(_ qos: DispatchQoS = .utility, _ work: @escaping @Sendable () -> T) async -> T {
         await withCheckedContinuation { c in
-            queue.async { autoreleasepool { c.resume(returning: work()) } }
+            queue.async(qos: qos, flags: .enforceQoS) { autoreleasepool { c.resume(returning: work()) } }
         }
     }
 }
