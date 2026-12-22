@@ -72,3 +72,8 @@ and suitable for upstream HomeRoll.
   then Show All, Collapse All, Reorder.
 - Reorder happens in place (tab bar hidden, "…" + avatar merge into a blue ✓).
 - Avatar opens an account sheet (photo + video counts, grouped settings, glass ✕), not a menu.
+- Media Types and Utilities (from a published screenshot at 440 pt, ± 1 pt): three rows of grey pills that scroll
+  sideways, no separators; pill ≈ 38 pt high, radius ≈ 8–9, **≈ 6.5 pt between rows**, columns 8 pt apart like the cards;
+  a column is two small cards + gap wide (244 pt at 402) or one large card. Icon thin and grey (≈ 17 pt), centred 18 pt
+  from the left; name 17 pt regular from 38 pt; lock ≈ 12 pt, centred 18 pt from the right.
+  Utilities start Favorites, Hidden, Recently Deleted | Duplicates …

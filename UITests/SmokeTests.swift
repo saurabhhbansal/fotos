@@ -313,10 +313,20 @@ final class SmokeTests: XCTestCase {
             if !tapFirst([app.buttons["Close"]], timeout: 3) { app.swipeDown(velocity: .fast) }
             sleep(1)
         }
+        // A pinned tile grows into its page; the tab tapped again brings the page back, with its tile in place
+        let saved = app.buttons["pin.recentlySaved"]
+        if tapFirst([saved], timeout: 3) {
+            XCTAssertTrue(app.staticTexts["collection.count"].waitForExistence(timeout: 8), "A collection shows its count")
+            shot("10b-collection")
+            XCTAssertTrue(tapFirst([collectionTab]))
+            XCTAssertTrue(saved.waitForExistence(timeout: 5) && saved.isHittable, "The tab tapped again must return to Collections")
+        }
+        // pushed pages keep the system's back button: without it there is no swipe back either
+        let back = [app.navigationBars.buttons["BackButton"], app.navigationBars.buttons.element(boundBy: 0)]
         for key in ["hidden", "trash"] {
             let pin = app.buttons["pin.\(key)"]
             guard tapFirst([pin]) else { XCTFail("Missing private album \(key)"); continue }
-            XCTAssertTrue(app.buttons["collection.close"].waitForExistence(timeout: 5))
+            XCTAssertTrue(back[1].waitForExistence(timeout: 5))
             if key == "hidden" {
                 let unlock = app.buttons["privateAlbum.unlock"]
                 XCTAssertTrue(unlock.waitForExistence(timeout: 5))
@@ -378,8 +388,14 @@ final class SmokeTests: XCTestCase {
             }
             sleep(1)
             shot("10a-\(key)")
-            XCTAssertTrue(tapFirst([app.buttons["collection.close"]]))
+            if key == "hidden" {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+                    .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+            } else {
+                XCTAssertTrue(tapFirst(back))
+            }
             sleep(1)
+            XCTAssertTrue(pin.waitForExistence(timeout: 5) && pin.isHittable, "\(key): back must return to Collections")
         }
         // scroll (in short, controlled steps) until a person's tile – or the empty People card – is on screen
         let people = (analysis?["people"] as? Int) ?? -1
@@ -404,6 +420,7 @@ final class SmokeTests: XCTestCase {
             tile.tap()
             sleep(4)   // the person's photos and their face picture
             shot("11-person")
+            note("person page header: \(app.staticTexts["collection.count"].exists ? "yes" : "no")")
         } else if tapFirst(labelled(app.buttons, ["People", "Personen"]), timeout: 2) {
             // the section header opens all People
             sleep(3)

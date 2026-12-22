@@ -290,3 +290,24 @@ Albums shared between people who use this app, with Drime's own accounts and per
   the device (Xcode 26 needs an extra toolchain download for `.metal` files). On/off is one state for the whole viewer.
 - Pure geometry for all of this is in `ViewerFit.swift`, checked by `scripts/check-viewer.swift`.
 - Vision and Core ML only through `VisionWork.run`, never from `Task`/`Task.detached`.
+
+## 22 Dec 2026: Collections (items 8, 9, 10, 12, 16, 23, 24, 25)
+
+- **One page for every collection**: `AssetGridScreen` (`App/Collections/CollectionGrid.swift`) – key photo with title, count
+  and dates (`PhotoGrid.header`), the Library's grid, order/filter menu, selection. Albums add `AlbumGridActions`; what a
+  person may do in a shared album comes from `SharedAlbums`.
+- **Back swipe**: never hide the navigation bar or the system's back button on a pushed page; that switches off the swipe.
+  The only exceptions are a running action and the selection.
+- **Zoom**: a tile is a `CollectionTile` whose picture carries `.tilePicture(radius:)` (`CollectionZoom.swift`); a stack
+  offers it by a destination for `CollectionLink` plus `.environment(\.collectionSpace, …)`, otherwise the tile pushes.
+  Headers, list rows and pills push. `ZoomReturns` builds a tile anew when its page is gone, because iOS 26 can leave it
+  invisible after an interactive swipe (Apple forums 796805, 807715) – remove it once Apple has fixed that.
+- **Photos from small rows and grids** (Featured, Duplicates, Large Videos, search) fly from their tile through
+  `PhotoTiles`; the big grids answer through `GridController`.
+- **Sections**: the page and "Reorder" read one list (`SectionOrder`, checked by `scripts/check-collections.swift`). Drime's
+  folders are a tile under Albums; the section is a switch in Reorder (`collections.showFolders`, off).
+- **Recently Deleted**: `TrashStore` lists Drime's trash ahead (first page at once, then four at a time), in memory only.
+- **The locked folder is gone.** It never could hold anything: it needed Immich's PIN session. A row that still said
+  "locked" would show in the Library, never nowhere. Hidden is something else and unchanged.
+- Check on a device: tile after a fast or cancelled back swipe, pinch in an album (tile size, not closing the page),
+  swipe down in a memory, look of the pills in Media Types.

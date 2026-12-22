@@ -11,6 +11,7 @@ enum CollectionRoute: Hashable {
     case folder(String), folderPhotos(String)
     /// intelligentes Album (ID)
     case smart(String)
+    case trip(Trip), day(DayGroup)
 }
 struct AlbumRef: Hashable { let id: String; let name: String }
 struct PersonRef: Hashable { let id: String; let name: String }
@@ -55,7 +56,7 @@ final class CollectionsModel {
     func reloadAlbums() async {
         guard let a = try? await ImmichClient.shared.albums() else { return }
         albums = a
-        AlbumNames.byID = Dictionary(a.map { ($0.id, $0.albumName) }, uniquingKeysWith: { x, _ in x })
+        AlbumNames.update(a)
         if let s = try? await ImmichClient.shared.sharedAlbums() { sharedAlbums = s }
     }
 
@@ -70,8 +71,8 @@ final class CollectionsModel {
         async let me = try? c.me()
         async let folders: Void = FolderStore.shared.load()
         memories = (await m ?? []).filter { !$0.assets.isEmpty }
-        if let a = await a { albums = a; AlbumNames.byID = Dictionary(a.map { ($0.id, $0.albumName) }, uniquingKeysWith: { x, _ in x }) }
-        if let s = await sa { sharedAlbums = s }
+        if let a = await a { albums = a; AlbumNames.update(a) }
+        if let s = await sa { sharedAlbums = s; AlbumNames.remember(s) }
         people = (await p ?? []).filter { !$0.name.isEmpty } + (await p ?? []).filter { $0.name.isEmpty }
         let account = (await me)?.id ?? ""
         let random = (await r ?? []).map(\.asset)
@@ -105,6 +106,10 @@ struct CollectionsView: View {
     @State private var model = CollectionsModel()
     @State private var memories = MemoryCenter.shared
     @State private var path = NavigationPath()
+    @State private var position = ScrollPosition(edge: .top)
+    @Namespace private var space
+    @Environment(\.zoomNamespace) private var memorySpace
+    @State private var tiles = PhotoTiles()
     /// Like Photos: tile width from the screen width so the next tile peeks in – 3 across (≈ 118 pt) or 2 across
     /// (≈ 181 pt); 16 pt margins and 8 pt gaps. cardSize: 2 = big Memories + 3 across, 1 = 3 across, 0 = 2 across.
     private var side: CGFloat { Self.side(cardSize) }
@@ -129,13 +134,23 @@ struct CollectionsView: View {
     @State private var trips: [Trip] = []
     @State private var albumName = ""
 
+    /// Drime's folders are no section of Photos: they are found under Albums, and here only for who switches them on
+    /// in "Reorder" (or pins them).
+    @AppStorage("collections.showFolders") private var showFolders = false
+
+    /// The sections of the page, in order – the page and "Reorder" show exactly these.
     private var order: [Sec] {
-        var out = orderRaw.split(separator: ",").compactMap { Sec(rawValue: String($0)) }
-        // a section added in an update goes after its neighbour in the default order, not to the end
-        for (i, sec) in Sec.allCases.enumerated() where !out.contains(sec) {
-            if i > 0, let j = out.firstIndex(of: Sec.allCases[i - 1]) { out.insert(sec, at: j + 1) } else { out.append(sec) }
+        SectionOrder.all(orderRaw, known: Sec.allCases.map(\.rawValue)).compactMap { Sec(rawValue: $0) }.filter { isShown($0) }
+    }
+
+    private func isShown(_ s: Sec) -> Bool {
+        switch s {
+        case .folders: showFolders && !FolderStore.shared.paths.isEmpty
+        case .sharedAlbums: !model.sharedAlbums.isEmpty || DrimeAPI.shared.isConnected
+        case .featured: !model.featured.isEmpty
+        case .trips: !trips.isEmpty
+        default: true
         }
-        return out
     }
 
     var body: some View {
@@ -149,13 +164,11 @@ struct CollectionsView: View {
             .navigationTitle(String(localized: "Sammlungen"))
             .navigationBarTitleDisplayMode(.large)
             .toolbar { headerItems }
-            .navigationDestination(for: CollectionRoute.self) { r in
-                if r == .allPinned { PinnedScreen(items: PinItem.parse(pinnedRaw), model: model) }
-                else { CollectionDetail(route: r, model: model) }
-            }
-            .navigationDestination(for: Trip.self) { t in AssetGridScreen(title: t.title, subtitle: tripRange(t), assets: t.assets) }
-            .navigationDestination(for: DayGroup.self) { d in AssetGridScreen(title: d.title, subtitle: Fmt.weekdayDay.string(from: d.day), assets: d.assets) }
+            .navigationDestination(for: CollectionRoute.self) { r in destination(r) }
+            // from a tile: the page grows out of it
+            .navigationDestination(for: CollectionLink.self) { l in destination(l.route).grown(from: l.source, in: space) }
         }
+        .environment(\.collectionSpace, space)
         .environment(\.cardSide, Self.side(cardSize))
         .task {
             await PhotoIndex.shared.settled()
@@ -176,7 +189,9 @@ struct CollectionsView: View {
             path = NavigationPath(); path.append(r)
         }
         .onReceive(NotificationCenter.default.publisher(for: .collectionsReselected)) { _ in
+            // the tab tapped again: back to the page, there to its top
             if !path.isEmpty { path = NavigationPath() }
+            else if !reordering { withAnimation(.smooth(duration: 0.45)) { position.scrollTo(edge: .top) } }
         }
         .onChange(of: PhotoIndex.shared.version) {
             model.featured.removeAll { PhotoIndex.shared.item($0.id)?.asset.isHidden != false }
@@ -192,12 +207,20 @@ struct CollectionsView: View {
             AccountSheet(name: model.userName) { await model.load(); await timeline.reload(); await timeline.loadAll() }
         }
         .onDisappear { if reordering { endReorder() } }
+        // Recently Deleted opens with its list ready (metadata only, shown after the unlock)
+        .onAppear { TrashStore.shared.prefetch() }
+        .onChange(of: app.privateUnlocked) { _, open in if !open { TrashStore.shared.forgetPictures() } }
         .onReceive(NotificationCenter.default.publisher(for: .albumsChanged)) { _ in Task { await model.reloadAlbums() } }
         // people found by the on-device analysis show up while the app is open
         .onReceive(NotificationCenter.default.publisher(for: .peopleChanged)) { _ in Task { await model.reloadPeople() } }
         .onReceive(NotificationCenter.default.publisher(for: .notFeaturedChanged)) { _ in
             Task { await model.load(); await memories.rebuild(timeline: timeline, server: model.memories, force: true) }
         }
+    }
+
+    @ViewBuilder private func destination(_ r: CollectionRoute) -> some View {
+        if r == .allPinned { PinnedScreen(items: PinItem.parse(pinnedRaw), model: model) }
+        else { CollectionDetail(route: r, model: model) }
     }
 
     private var sectionsScroll: some View {
@@ -212,7 +235,9 @@ struct CollectionsView: View {
             }
             .padding(.bottom, 120)
         }
+        .scrollPosition($position)
         .scrollIndicators(.hidden)
+        .photoTilePage(tiles)
     }
 
     // MARK: Neu anordnen (in place, like Photos)
@@ -228,7 +253,17 @@ struct CollectionsView: View {
             }
             .onMove { from, to in
                 var l = order; l.move(fromOffsets: from, toOffset: to)
-                orderRaw = l.map(\.rawValue).joined(separator: ",")
+                let all = SectionOrder.all(orderRaw, known: Sec.allCases.map(\.rawValue))
+                Haptics.light()
+                orderRaw = SectionOrder.merge(all, shown: l.map(\.rawValue)).joined(separator: ",")
+            }
+            if !FolderStore.shared.paths.isEmpty {
+                Toggle(String(localized: "Show Drime Folders"), isOn: $showFolders.animation(.snappy))
+                    .font(.system(size: 17))
+                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                    .listRowBackground(Color.appBackground)
+                    .listRowSeparator(.hidden, edges: .bottom)
+                    .accessibilityIdentifier("collections.folders")
             }
         }
         .listStyle(.plain)
@@ -240,6 +275,7 @@ struct CollectionsView: View {
     }
 
     private func startReorder() {
+        Haptics.medium()
         app.hideTabBar = true
         withAnimation(.snappy(duration: 0.3)) { reordering = true }
     }
@@ -253,20 +289,16 @@ struct CollectionsView: View {
         switch sec {
         case .memories: section(String(localized: "Rückblicke"), route: .allMemories) { memoriesRow }
         case .pinned: section(String(localized: "Angepinnt"), route: .allPinned, edit: true) { pinnedRow }
-        case .albums: section(String(localized: "Alben"), route: model.albums.isEmpty ? nil : .allAlbums) { albumsRow }
+        case .albums: section(String(localized: "Alben"), route: model.albums.isEmpty && FolderStore.shared.paths.isEmpty ? nil : .allAlbums) { albumsRow }
         case .sharedAlbums:
-            if !model.sharedAlbums.isEmpty || DrimeAPI.shared.isConnected {
-                section(String(localized: "Shared Albums"), route: .allSharedAlbums) { sharedAlbumsRow }
-                    .task { await SharedAlbums.shared.refresh() }
-            }
+            section(String(localized: "Shared Albums"), route: .allSharedAlbums) { sharedAlbumsRow }
+                .task { await SharedAlbums.shared.refresh() }
         case .folders:
-            if !FolderStore.shared.paths.isEmpty {
-                section(String(localized: "Ordner"), route: .folder(FolderStore.shared.root)) { foldersRow }
-            }
+            section(String(localized: "Ordner"), route: .folder(FolderStore.shared.root)) { foldersRow }
         case .people: section(String(localized: "Personen"), route: model.people.isEmpty ? nil : .allPeople) { peopleRow }
-        case .featured: if !model.featured.isEmpty { section(String(localized: "Empfohlene Fotos")) { featuredRow } }
+        case .featured: section(String(localized: "Empfohlene Fotos")) { featuredRow }
         case .recentDays: section(String(localized: "Letzte Tage")) { recentDaysRow }
-        case .trips: if !trips.isEmpty { section(String(localized: "Reisen"), route: .allTrips) { tripsRow } }
+        case .trips: section(String(localized: "Reisen"), route: .allTrips) { tripsRow }
         case .mediaTypes: section(String(localized: "Medienarten"), route: .allMediaTypes) { CategoryRows(items: Category.mediaTypes) }
         case .others: section(String(localized: "Sonstige"), route: .allOthers) { CategoryRows(items: Category.others) }
         }
@@ -348,6 +380,7 @@ struct CollectionsView: View {
                         .buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.small)
                 }
                 Button {
+                    Haptics.selection()
                     withAnimation(.snappy) { toggle(title) }
                 } label: {
                     Image(systemName: "chevron.down")
@@ -409,7 +442,9 @@ struct CollectionsView: View {
                     }
                 }
                 ForEach(memories.items.prefix(12)) { m in
-                    Button { app.memory = m } label: { memoryTile(m) }
+                    Button { MemoryZoom.open(m, from: "row", app: app) } label: {
+                        memoryTile(m).memoryCard(m, place: "row", radius: cardSize == 2 ? 16 : 14, in: memorySpace)
+                    }
                         .buttonStyle(.plain)
                         .contextMenu { MemoryMenuItems(memory: m) }
                 }
@@ -447,10 +482,9 @@ struct CollectionsView: View {
     private var albumsList: some View {
         row {
             ForEach((AlbumSort(rawValue: albumSortRaw) ?? .modified).apply(model.albums)) { a in
-                NavigationLink(value: CollectionRoute.album(AlbumRef(id: a.id, name: a.albumName))) {
-                    SmallCard(assetID: a.albumThumbnailAssetId, title: a.albumName)
+                CollectionTile(route: .album(AlbumRef(id: a.id, name: a.albumName)), place: "albums") {
+                    SmallCard(assetID: a.albumThumbnailAssetId, title: a.albumName).tilePicture()
                 }
-                .buttonStyle(.plain)
                 .albumContextMenu(a)
             }
             Button { albumName = ""; newAlbum = true } label: { NewAlbumCard() }.buttonStyle(.plain)
@@ -461,10 +495,9 @@ struct CollectionsView: View {
     private var sharedAlbumsRow: some View {
         row {
             ForEach(AlbumSort.modified.apply(model.sharedAlbums)) { a in
-                NavigationLink(value: CollectionRoute.album(AlbumRef(id: a.id, name: a.albumName))) {
-                    SmallCard(assetID: a.albumThumbnailAssetId, title: a.albumName, badge: "person.2.fill")
+                CollectionTile(route: .album(AlbumRef(id: a.id, name: a.albumName)), place: "shared") {
+                    SmallCard(assetID: a.albumThumbnailAssetId, title: a.albumName, badge: "person.2.fill").tilePicture()
                 }
-                .buttonStyle(.plain)
             }
             NewSharedAlbumCard()
         }
@@ -474,7 +507,7 @@ struct CollectionsView: View {
         let top = FolderStore.shared.children(of: FolderStore.shared.root)
         return row {
             ForEach((folderOrder.isEmpty ? top : folderOrder).prefix(30), id: \.self) { f in
-                NavigationLink(value: CollectionRoute.folder(f)) { FolderCard(path: f) }.buttonStyle(.plain)
+                CollectionTile(route: .folder(f), place: "folders") { FolderCard(path: f).tilePicture() }
             }
         }
         // gleiche Reihenfolge wie die in der Ordneransicht gewählte Sortierung (GitHub #57)
@@ -492,7 +525,7 @@ struct CollectionsView: View {
     private var peopleList: some View {
         row {
             ForEach(model.people.prefix(20)) { p in
-                NavigationLink(value: CollectionRoute.person(PersonRef(id: p.id, name: p.name))) {
+                CollectionTile(route: .person(PersonRef(id: p.id, name: p.name)), place: "people") {
                     PersonThumb(id: p.id)
                         .frame(width: side, height: side)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -500,8 +533,8 @@ struct CollectionsView: View {
                             Text(p.name.isEmpty ? String(localized: "Unbenannt") : p.name).font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(.white).shadow(radius: 6).padding(12)
                         }
+                        .tilePicture()
                 }
-                .buttonStyle(.plain)
             }
         }
     }
@@ -509,10 +542,11 @@ struct CollectionsView: View {
     private var featuredRow: some View {
         row {
             ForEach(Array(model.featured.enumerated()), id: \.element.id) { i, a in
-                Button { app.open(model.featured, at: i) } label: {
+                Button { tiles.open(model.featured, at: i, app: app) } label: {
                     AssetThumb(id: a.id, size: .preview)
                         .frame(width: side, height: side)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .photoTile(a.id, tiles)
                 }
                 .buttonStyle(.plain)
                 // wie Fotos: von überall ziehen – auf ein Album (AlbumDropTarget) oder in andere Apps
@@ -563,10 +597,9 @@ struct CollectionsView: View {
     private var recentDaysRow: some View {
         row {
             ForEach(recentDays) { d in
-                NavigationLink(value: d) {
-                    SmallCard(assetID: dayCovers[d.day] ?? d.keyAsset.id, title: dayLabel(d.day))
+                CollectionTile(route: .day(d), place: "days") {
+                    SmallCard(assetID: dayCovers[d.day] ?? d.keyAsset.id, title: dayLabel(d.day)).tilePicture()
                 }
-                .buttonStyle(.plain)
             }
         }
     }
@@ -598,17 +631,12 @@ struct CollectionsView: View {
         return out.reversed()
     }
 
-    private func tripRange(_ t: Trip) -> String {
-        Fmt.dayMonthYear.string(from: t.start) + (Calendar.wall.isDate(t.start, inSameDayAs: t.end) ? "" : " – " + Fmt.dayMonthYear.string(from: t.end))
-    }
-
     private var tripsRow: some View {
         row {
             ForEach(trips) { t in
-                NavigationLink(value: t) {
-                    SmallCard(assetID: t.assets.first(where: \.isImage)?.id, title: t.title)
+                CollectionTile(route: .trip(t), place: "trips") {
+                    SmallCard(assetID: t.assets.first(where: \.isImage)?.id, title: t.title).tilePicture()
                 }
-                .buttonStyle(.plain)
             }
         }
     }
@@ -741,19 +769,25 @@ struct MosaicCard: View {
 struct MapCard: View {
     let markers: [MapMarkerDTO]
     @State private var image: UIImage?
+    /// the last picture, there in the first frame when the tile is built again
+    @MainActor private static var last: (count: Int, image: UIImage)?
     @Environment(\.cardSide) private var side
 
     var body: some View {
         ZStack(alignment: .top) {
             // Bild ist höher als die Kachel: Karten-Logo unten links liegt außerhalb und wird abgeschnitten
-            if let image { Image(uiImage: image).resizable().frame(width: side, height: side * 1.375) } else { Color.appFill }
+            if let image = image ?? Self.last?.image { Image(uiImage: image).resizable().frame(width: side, height: side * 1.375) } else { Color.appFill }
         }
         .frame(width: side, height: side, alignment: .top)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(alignment: .bottomLeading) {
             Text(String(localized: "Karte")).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).shadow(radius: 4).padding(12)
         }
-        .task(id: markers.count) { image = await snapshot() }
+        .task(id: markers.count) {
+            if let last = Self.last, last.count == markers.count { image = last.image; return }
+            guard let i = await snapshot() else { return }
+            image = i; Self.last = (markers.count, i)
+        }
     }
 
     private func snapshot() async -> UIImage? {

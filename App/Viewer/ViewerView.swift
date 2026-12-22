@@ -1150,6 +1150,7 @@ private struct InfoPanel: View {
             if let route {
                 NavigationStack {
                     CollectionDetail(route: route, model: CollectionsModel())
+                        .toolbar { ToolbarItem(placement: .topBarLeading) { Button(role: .close) { self.route = nil } } }
                         .navigationDestination(for: CollectionRoute.self) { r in CollectionDetail(route: r, model: CollectionsModel()) }
                 }
                 .preferredColorScheme(.dark)
