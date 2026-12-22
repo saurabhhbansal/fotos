@@ -9,6 +9,7 @@ struct FotosApp: App {
     @State private var timeline = TimelineStore()
 
     init() {
+        DrimeConnection.install()   // before anything talks to Drime
         SharedAlbums.install()   // before any backup: copies in shared albums never count as a backup
         #if DEBUG && targetEnvironment(simulator)
         HiddenSelfTest.begin()

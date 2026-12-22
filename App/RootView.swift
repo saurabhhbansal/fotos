@@ -132,7 +132,6 @@ struct RootView: View {
             PhotoIndex.shared.start()
             await timeline.showCached()
             Task { await ImmichClient.shared.prepareVideo() }
-            Task { await LockedFolder.lock() }   // falls die App mit offenem gesperrten Ordner beendet wurde
             var reloaded = false
             if let me = try? await ImmichClient.shared.me() {
                 app.userID = me.id; app.userName = me.name; reloaded = await timeline.setUser(me.id)
@@ -154,7 +153,8 @@ struct RootView: View {
             LibraryWatcher.shared.start()
             LocalPending.shared.refresh()
             BackupEngine.shared.runIfDue()
-            WidgetFeeder.syncAccess()
+            DrimeConnection.shared.refresh()   // tells the share extension too
+            Task { await ShareInboxSender.shared.send() }
             OfflineSync.shared.timeline = timeline
             // Widgets füllen, wenn die Zeitleiste steht (leise im Hintergrund)
             Task {
@@ -165,6 +165,7 @@ struct RootView: View {
             OfflineSync.shared.kick()
             fillSmallPictures()
             VisionIndexer.shared.kick()
+            AgentCenter.appeared { app.toast($0) }
             #if DEBUG
             if ProcessInfo.processInfo.environment["FOTOS_BACKUP_NOW"] != nil { BackupEngine.shared.start() }
             if let d = ProcessInfo.processInfo.environment["FOTOS_BACKUP_DEMO"] { BackupEngine.shared.demo(d) }
@@ -172,6 +173,7 @@ struct RootView: View {
         }
         // Photos or Drime changed (new photo, edit, backup, freed items) → the timeline picks up what differs
         .onChange(of: index.version) {
+            AgentCenter.libraryChanged()
             VisionIndexer.shared.kick()   // also without a Drime account
             fillSmallPictures()
             guard !app.userID.isEmpty else { return }
@@ -193,7 +195,8 @@ struct RootView: View {
             // before iOS takes the picture for the app switcher; stays until the app is in front again
             if p == .active { PrivacyShield.hide() } else if app.privateUnlocked { PrivacyShield.show() }
             // erst nachladen, wenn das Konto feststeht (beim Start erledigt das .task)
-            if p == .active { PhotoIndex.shared.start(); VisionIndexer.shared.kick(); fillSmallPictures() }
+            if p == .active { PhotoIndex.shared.start(); VisionIndexer.shared.kick(); fillSmallPictures(); AgentCenter.appeared { app.toast($0) } }
+            if p == .active { DrimeConnection.shared.refresh(); Task { await ShareInboxSender.shared.send() } }
             if p == .active, !app.userID.isEmpty {
                 LibraryWatcher.shared.start(); LocalPending.shared.refresh()
                 HiddenSync.refresh(); Task { await PrivateHide.retryEdits() }
@@ -203,6 +206,7 @@ struct RootView: View {
             guard p == .background else { return }
             BackupEngine.shared.schedule()
             VisionIndexer.shared.schedule()
+            AgentCenter.left()
             CLIPEncoder.shared?.unloadText()
             OfflineSync.shared.stop()
             Task { await timeline.saveLaunchSnapshot(columns: app.columns) }
@@ -210,8 +214,7 @@ struct RootView: View {
             // Locked again: whatever was opened from a protected album goes too (slideshow, sheets, a memory made of it)
             if app.privateUnlocked { app.sheet = nil; app.memory = nil; app.endSelection() }
             app.privateUnlocked = false
-            Task { await LockedFolder.lock() }   // Immich-Sitzung wieder sperren (GitHub #68)
-            if app.viewer?.assets.contains(where: { $0.isHidden || $0.isLocked || $0.trashedAt != nil }) == true { app.viewer = nil }
+            if app.viewer?.assets.contains(where: { $0.isHidden || $0.trashedAt != nil }) == true { app.viewer = nil }
         }
         .fullScreenCover(item: $app.viewer) { req in
             // ohne Apples Zoom-Übergang: der verkleinerte das Raster dahinter (weiße Ränder, GitHub #63);
@@ -226,7 +229,10 @@ struct RootView: View {
         // Tippen aufs Widget: homeroll://memory/<id> bzw. homeroll://asset/<id>
         .onOpenURL { open($0) }
         .onReceive(NotificationCenter.default.publisher(for: .openFotosURL)) { n in if let u = n.object as? URL { open(u) } }
-        .fullScreenCover(item: $app.memory) { MemoryPlayer(memory: $0).preferredColorScheme(.dark) }
+        .fullScreenCover(item: $app.memory) { m in
+            // grows out of the card that was tapped
+            MemoryPlayer(memory: m).preferredColorScheme(.dark).grown(from: MemoryZoom.source(m), in: zoom)
+        }
     }
 
     /// The tiny pictures the grid shows in the first frame of a tile: draw those still missing, newest first.

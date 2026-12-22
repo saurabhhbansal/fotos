@@ -24,7 +24,9 @@ jobs:
       - name: Face model cache
         uses: actions/cache@v4
         with:
-          path: App/Models/FaceEmbedding.mlpackage
+          path: |
+            App/Models/FaceIdentity.mlpackage
+            App/Models/FaceEmbedding.mlpackage
           key: face-model-${{ hashFiles('scripts/face-model.py', 'scripts/face-model.sh') }}
       - name: MobileCLIP cache
         uses: actions/cache@v4
@@ -50,22 +52,22 @@ jobs:
         run: |
           xcodebuild -version
           ./build-ipa.sh
-          shasum -a 256 build-ipa/HomeRollDrime.ipa | tee build-ipa/HomeRollDrime.ipa.sha256
+          shasum -a 256 build-ipa/Fotos.ipa | tee build-ipa/Fotos.ipa.sha256
       - name: Warnings in the Drime layer
         if: always()
         run: |
           grep -E "warning:" build-ipa.log | grep -E "App/(Drime|Backup|API|Login|Intelligence)/|LocalCopy|RemoteImage|PhotoGrid|GridScrubber|EditModel|VideoTrim|TimelineStore|RootView" \
-            | sed -E "s#.*/homeroll-drime/##" | sort -u | head -150 || true
+            | sed -E "s|^.*/(App/)|\1|" | sort -u | head -150 || true
       - name: Show build errors
         if: failure()
         run: grep -E "error:" -A3 build-ipa.log | head -200 || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: HomeRollDrime-${{ github.run_number }}
+          name: Fotos-${{ github.run_number }}
           path: |
-            build-ipa/HomeRollDrime.ipa
-            build-ipa/HomeRollDrime.ipa.sha256
+            build-ipa/Fotos.ipa
+            build-ipa/Fotos.ipa.sha256
             build-ipa.log
           if-no-files-found: warn
       - name: Attach to release
@@ -73,5 +75,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --prerelease --title "Photos for Drime $GITHUB_REF_NAME" --notes "Unsigned IPA – install with SideStore or AltStore."
-          gh release upload "$GITHUB_REF_NAME" build-ipa/HomeRollDrime.ipa build-ipa/HomeRollDrime.ipa.sha256 --clobber
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --prerelease --title "Fotos $GITHUB_REF_NAME" --notes "Unsigned IPA – install with SideStore or AltStore."
+          gh release upload "$GITHUB_REF_NAME" build-ipa/Fotos.ipa build-ipa/Fotos.ipa.sha256 --clobber

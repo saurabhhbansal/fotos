@@ -65,7 +65,7 @@ Every result has `resultType: "complete"` and `_meta["io.modelcontextprotocol/se
 **Older clients.** No such `_meta`. `initialize` answers with the requested version if it is one of the older three, else `2025-11-25`; no session ID is issued.
 `ping` → `{}`. A notification → 202 without a body. Unknown method → 200 with -32601. The headers above are not required.
 
-Server name `homeroll-drime`, title `HomeRoll for Drime`.
+Server name `fotos`, title `Fotos`.
 
 **Errors of a tool.** Unknown tool → JSON-RPC -32602. Everything the agent can do something about (wrong arguments, unknown ID, changes
 switched off, no catalog yet, Drime not reachable) → a normal result with `isError: true` and one English sentence as text.
@@ -180,7 +180,7 @@ compressed again at high quality), videos re-wrapped without encoding again. Whe
 
 `agent-files` (5.2) says which stored files belong to an item. It exists only while the switch is on.
 
-A link works without the access key, but the Drime token is encrypted with that key (section 7). So the record of a link holds the Drime token encrypted with AES-256-GCM under a key derived from the
+A link works without the access key, but the Drime token is encrypted with that key (section 7). So the record of a link holds the Drime token (or, with the server's own sign-in, the link key that opens the access token of the moment, so that a link outlives a renewal) encrypted with AES-256-GCM under a key derived from the
 **link's** secret (HKDF, `info = "homeroll link v1"`). Token form for the Worker: `<connection id>.<secret>`; the record is stored under the secret's SHA-256 and deleted when it expires (alarm of the
 Durable Object). The store alone stays useless.
 
@@ -363,19 +363,37 @@ list it (and no later file cancels it), or list it as `applied`/`partial` with a
 A Drime personal access token opens all files (or, not restricted, the whole account) and cannot be limited to a folder. Drime's API documentation
 has no way to create or revoke one: that is only possible by hand in Drime → Settings → Developers. **The app's own access to Drime therefore never leaves the iPhone.**
 
-The user makes a token just for this: **Restricted, Files: Write, everything else No Access**. It reaches all files in the user's Drime, and the app says so. It goes from the
+There are two ways; the app offers the second one always, the first one if `AgentConfig.drimeServerClientID` is set and `/api/info` has `drime_sign_in`.
+
+**1. The server's own sign-in.** A second application at Drime (public client, PKCE, scope `files.write`, which brings `files.read`; that covers every call the Worker makes: `drive/file-entries`,
+`file-entries/{id}/model`, `file-entries/download/{hash}`, `uploads`). The user taps "Allow" in the app; the app hands code, verifier, redirect address and client ID to the Worker **without redeeming
+them**, so the Worker's tokens are never on the iPhone. It is another application than the app's, because Drime ends *every* token an application holds for a user when a refresh token comes twice: a fault
+here must not end the app's sign-in and stop the backup. The client ID comes from the app and is stored with the credential (it is public, and a changed registration then needs no new Worker);
+the addresses of Drime are fixed in the Worker.
+
+- An access token lasts an hour, a refresh token 90 days; it works once and is replaced by every renewal, which ends the access token before it at the same moment.
+- The Worker renews when an assistant calls and less than 5 minutes are left (16 minutes before it makes a link), or once after a 401 in the middle of a call. Without the access key it cannot renew.
+- One at a time (`guarded`), also against `rotate`, `connect` and `DELETE /api/connection`. The new refresh token is stored before the new access token is used. `setup` does not wait; a renewal that comes back to another connection is dropped.
+- `trying` is stored before Drime is asked. If no usable answer comes, everything stays. The next attempt (20 s later at the earliest) first asks Drime with the old access token while that has time left: accepted →
+  the renewal never happened, the refresh token may be sent; refused → it did happen and the answer is lost: signed out, without sending the token twice. Only when the access token has run out as well,
+  the refresh token is sent again: there is no other way to find out, and if it had been used, nothing would work any more anyway.
+- `invalid_grant` → credential and links are wiped, `signed_out` in `/api/status`; keys stay, so the user only has to allow it again. 429, 5xx, no answer, other errors → nothing is changed.
+- The app calls `/api/renew` once a day when it is open; the Worker renews then if the last time is over 7 days ago.
+- If `connect` fails after redeeming, the new authorization is revoked. While an earlier sign-in is still stored, only the new access token is: revoking a refresh token would end the earlier one of the same user as well.
+
+**2. A token by hand.** The user makes a token just for this: **Restricted, Files: Write, everything else No Access**. It reaches all files in the user's Drime, and the app says so. It goes from the
 app to the user's Worker once (`/api/connect`) and is not kept on the iPhone.
 
 Agent folder: `HomeRoll Drime/AI Assistants/`, made by the app. It lies outside "Camera uploads" (backup, storage totals and the hidden list never see it) and beside `HomeRoll Drime/Shared/`.
 The Worker writes only into `agent-changes/` in that folder.
 
 **Storage in the Worker.** The access key is `hrk_<id>_<secret>` (id 16, secret 43 characters base64url, both random).
-Stored under `id`: SHA-256 of the secret (to check it), and the Drime token encrypted with AES-256-GCM under a key derived by HKDF-SHA-256 from the
-**secret** (`info = "homeroll drime credential v1"`, random salt and nonce). The secret itself is never stored, so the store alone, or a leaked backup of it, is useless.
+Stored under `id`: SHA-256 of the secret (to check it), and the credential (the token made by hand, or client ID, refresh token and link key of the sign-in) encrypted with AES-256-GCM under a key derived by HKDF-SHA-256 from the
+**secret** (`info = "homeroll drime credential v1"`, random salt and nonce). The access token of the moment is stored on its own, encrypted under the random **link key** (`info = "homeroll drime access v1"`), which is only inside the credential and inside the records of links. The secret itself is never stored, so the store alone, or a leaked backup of it, is useless.
 The running Worker sees the secret and the data while a request passes; it runs in the user's own account. Catalog data is held in memory only. Request bodies, answers, keys and URLs are not logged.
 
-**Rotate** encrypts the token under the new key and drops the old one. **Disconnect** wipes the token, the keys, all links and everything else about the connection from the Worker.
-The token itself stays valid until the user deletes it in Drime; the app says so and where.
+**Rotate** encrypts the credential under the new key and drops the old one. **Disconnect** wipes the credential, the keys, all links and everything else about the connection from the Worker,
+then revokes the server's sign-in at Drime (best effort; `revoked` says whether Drime confirmed it). A token made by hand stays valid until the user deletes it in Drime; the app says so and where.
 
 **Object downloads** (`file-entries/download/{hash}`) redirect to another host: the Drime token must not be sent there.
 
@@ -387,13 +405,14 @@ Two keys: the **access key** for MCP clients and the **manage key** only the app
 
 | Call | Auth | |
 |---|---|---|
-| `GET /api/info` | – | `{service: "homeroll-agents", api: 1}` |
+| `GET /api/info` | – | `{service: "homeroll-agents", api: 1, drime_sign_in: true, setup_id?, build?}` (`drime_sign_in`: `consent` works in `/api/connect`; the last two only from a server the app uploaded, section 8a) |
 | `POST /api/setup` `{secret}` | – | `secret` is the setup secret chosen at deployment (Worker secret `SETUP_SECRET`, at least 16 characters, else 503 `no_setup_secret`), compared in constant time. → `{access_key, manage_key, mcp_url}`. Doing it again ends the earlier connection (token and links wiped) and gives new keys, so it also helps after a reinstall. 5 attempts per address and 10 minutes. |
-| `POST /api/connect` | both keys | `{token, folder_id}` → `{connected: true}`. Checks that Drime accepts the token and that it can read the folder, so it is the same Drime account. |
-| `GET /api/status` | access key | `{connected, catalog_written?, last_used?}` (`catalog_written` only while the catalog is in memory; `last_used` to the minute) |
-| `POST /api/rotate` | both keys | new access key, same Drime token → `{access_key, mcp_url}`; the old key and all links stop at once |
+| `POST /api/connect` | both keys | `{token, folder_id}` → `{connected: true}`. Checks that Drime accepts the token and that it can read the folder, so it is the same Drime account. Or `{consent: {code, code_verifier, redirect_uri, client_id}, folder_id}` for the server's own sign-in; errors `code_refused`, `missing_scope`, `folder_not_found`. |
+| `GET /api/status` | access key | `{connected, sign_in?, signed_out?, catalog_written?, last_used?}` (`sign_in`: it has its own sign-in; `signed_out`: Drime ended that; `catalog_written` only while the catalog is in memory; `last_used` to the minute) |
+| `POST /api/renew` | access key | renews a sign-in that is over 7 days old, then answers like `/api/status` |
+| `POST /api/rotate` | both keys | new access key, same way into Drime → `{access_key, mcp_url}`; the old key and all links stop at once |
 | `DELETE /api/links` | both keys | ends all download links at once → `{ended: 3}` |
-| `DELETE /api/connection` | both keys | wipes everything about the connection → `{deleted: true}` |
+| `DELETE /api/connection` | both keys | wipes everything about the connection → `{deleted: true, revoked?}` (`revoked`: only if it had a sign-in) |
 | `GET`, `HEAD /f/<token>/<name>` | the token | a file, section 4 |
 | `POST /mcp` | access key | section 2 |
 | `POST /mcp/<access key>` | in the path | the same, only for clients that take nothing but an address. claude.ai does take a key: custom connector → sign-in *API key*, sent as `Authorization: Bearer`. |
@@ -403,12 +422,35 @@ The app shows both, first address + key, then the address with the key in it, la
 
 The app talks to the Worker only over HTTPS, follows no redirect to another host, and before it sends the setup secret and the token it shows the host name and asks.
 
+## 8a The app makes the Worker itself
+
+Code: `App/MCP/Cloudflare.swift` (rules, Foundation only), `AgentCloudflare.swift` (steps), `CloudflareSignIn.swift`. Checked against a fake Cloudflare in `scripts/check-mcp.swift`.
+
+**Access.** Either Cloudflare's OAuth (authorization code, PKCE S256, no client secret, scope `workers-scripts.admin`) or a token the user makes on a filled-in form (*Workers Scripts: Edit*).
+In memory only, at most 10 minutes while a question waits; sent only to `api.cloudflare.com` and `dash.cloudflare.com`, no redirects; revoked afterwards when it came from the sign-in.
+
+**What is uploaded.** `Resources/agent-server.js`, made by `npm run app-bundle` in `worker/`. Its `// about:` line has the build, the compatibility date, the migrations and a sum of the sources.
+`PUT …/workers/scripts/{name}` with `CONNECTION`, `SETUP_SECRET` (32 random bytes by the app), `SETUP_ID` (random per upload), `BUILD`, the tag `homeroll-agents` and logs off.
+`migrations` go along only from the tag Cloudflare reports (`migration_tag`) onwards. Then `POST …/subdomain` opens the workers.dev address without previews. An account without
+a workers.dev subdomain gets a random one; an existing one is never changed.
+
+**Whose Worker is it?** Ours: it has the tag, or it has our name and `/api/info` at its address answers as our service. Anything else of that name is left alone and ours gets a suffix.
+Only a Worker with the tag, in the account and at the address the app remembers, is updated or removed.
+
+**Steps**, kept in `agents.setup` (UserDefaults, nothing secret): `cloudflare` (noted before the upload; going on needs a new access, finds the Worker and uploads again) → `address`
+(uploaded; polls `/api/info` for about four minutes until `setup_id` is this upload's, then swaps the setup secret for the keys; needs no access to Cloudflare) → `drime` (needs "Allow" at Drime, or a Drime token).
+The setup secret and the keys are in the Keychain meanwhile. The connection (`agents.link`) exists only after `/api/connect` worked.
+
+**Update** keeps `SETUP_SECRET` (`{type: "inherit"}`, `bindings_inherit=strict`) and the Durable Object, so keys and connection stay.
+
+**Remove Server** first tells the Worker to disconnect, so that it can revoke its sign-in at Drime, and then deletes it.
+
 ## 9 Privacy: what may be said
 
 True, and to be said:
 
 - A: nothing leaves the local network. The connection is not encrypted (plain HTTP with a key), so use it in a Wi-Fi you trust.
-- B: the data goes through your own Worker at Cloudflare. The Drime token you make for it can technically reach all files in your Drime; it is stored there encrypted with your access key.
+- B: the data goes through your own Worker at Cloudflare. The access to Drime you give it (allowed with a tap, or a token you make) can technically reach all files in your Drime; it is stored there encrypted with your access key.
 - B: list, texts and small pictures lie in your Drime as ordinary files; Drime can read them like your other files there.
 - Both: the AI client passes what it reads to the company that runs it.
 - Original Photos & Videos: assistants get the files themselves. A download link works for everybody who has it, for 15 minutes. With A, files leave without the place they were taken unless

@@ -43,7 +43,7 @@ final class CropView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    /// A plain layer: an image view that starts empty and only has its layer resized never shows its image.
+    /// A plain layer. As an image view the photo stayed invisible here (seen on iOS 26.4; why is not known).
     private let picture = CALayer()
     private var image: UIImage?
     private let shade = CAShapeLayer(), grid = CAShapeLayer(), border = CAShapeLayer(), corners = CAShapeLayer()

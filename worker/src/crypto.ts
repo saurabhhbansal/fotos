@@ -24,6 +24,7 @@ async function key(secret: string, salt: Bytes, info: string) {
 
 export const CREDENTIAL = 'homeroll drime credential v1';
 export const LINK = 'homeroll link v1';
+export const ACCESS = 'homeroll drime access v1';
 
 /** `value` as JSON, only readable with `secret`. */
 export async function seal(value: unknown, secret: string, info: string): Promise<string> {

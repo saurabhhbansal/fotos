@@ -318,6 +318,7 @@ final class SmokeTests: XCTestCase {
         app.launchArguments = ["-pinned", "hidden,trash,favorites"]
         app.launchEnvironment["HR_TEST_ALBUM_AUTH"] = "manual"
         app.launchEnvironment["HR_TEST_TRASH"] = "sample"
+        app.launchEnvironment["HR_AGENTS_DEMO"] = "1"
         app.launch()
         shot("9c-relaunched")   // the newest photos are there from the first frame (LaunchSnapshot)
         _ = tapFirst([app.buttons["Not now"], app.buttons["Not Now"]], timeout: 4)
@@ -331,15 +332,32 @@ final class SmokeTests: XCTestCase {
             let counts = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Photos, '")).firstMatch
             XCTAssertTrue(counts.waitForExistence(timeout: 5))
             note("account counts: \(counts.label)")
-            XCTAssertTrue(counts.label.hasSuffix(" 1 Videos"), counts.label)
+            XCTAssertTrue(counts.label.hasSuffix(" 1 Video"), counts.label)
             shot("10-account")
+            if tapFirst([app.buttons["account.agents"]], timeout: 3) {
+                sleep(1)
+                note("AI Assistants: \(app.buttons["agents.local"].exists ? "opened" : "not found")")
+                shot("10-agents")
+                _ = tapFirst([app.navigationBars.buttons["BackButton"], app.navigationBars.buttons.element(boundBy: 0)], timeout: 3)
+                sleep(1)
+            }
             if !tapFirst([app.buttons["Close"]], timeout: 3) { app.swipeDown(velocity: .fast) }
             sleep(1)
         }
+        // A pinned tile grows into its page; the tab tapped again brings the page back, with its tile in place
+        let saved = app.buttons["pin.recentlySaved"]
+        if tapFirst([saved], timeout: 3) {
+            XCTAssertTrue(app.staticTexts["collection.count"].waitForExistence(timeout: 8), "A collection shows its count")
+            shot("10b-collection")
+            XCTAssertTrue(tapFirst([collectionTab]))
+            XCTAssertTrue(saved.waitForExistence(timeout: 5) && saved.isHittable, "The tab tapped again must return to Collections")
+        }
+        // pushed pages keep the system's back button: without it there is no swipe back either
+        let back = [app.navigationBars.buttons["BackButton"], app.navigationBars.buttons.element(boundBy: 0)]
         for key in ["hidden", "trash"] {
             let pin = app.buttons["pin.\(key)"]
             guard tapFirst([pin]) else { XCTFail("Missing private album \(key)"); continue }
-            XCTAssertTrue(app.buttons["collection.close"].waitForExistence(timeout: 5))
+            XCTAssertTrue(back[1].waitForExistence(timeout: 5))
             if key == "hidden" {
                 let unlock = app.buttons["privateAlbum.unlock"]
                 XCTAssertTrue(unlock.waitForExistence(timeout: 5))
@@ -401,8 +419,31 @@ final class SmokeTests: XCTestCase {
             }
             sleep(1)
             shot("10a-\(key)")
-            XCTAssertTrue(tapFirst([app.buttons["collection.close"]]))
+            if key == "hidden" {
+                // at a finger's speed: a jump reaches a busy simulator as two or three touches only
+                func swipeBack() {
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+                        .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)),
+                               withVelocity: 500, thenHoldForDuration: 0)
+                }
+                // iOS drops a swipe that begins while the main thread is blocked for 200 ms or more (measured, with and
+                // without the zoom); a busy test machine does that. So one more try is allowed, and noted.
+                swipeBack()
+                sleep(1)
+                if !(pin.waitForExistence(timeout: 5) && pin.isHittable) {
+                    note("hidden: the first swipe back was dropped")
+                    shot("10a-hidden-swiped")
+                    swipeBack()
+                    if !(pin.waitForExistence(timeout: 5) && pin.isHittable) {
+                        XCTFail("hidden: the swipe from the edge must go back")
+                        _ = tapFirst(back)
+                    }
+                }
+            } else {
+                XCTAssertTrue(tapFirst(back))
+            }
             sleep(1)
+            XCTAssertTrue(pin.waitForExistence(timeout: 5) && pin.isHittable, "\(key): back must return to Collections")
         }
         // scroll (in short, controlled steps) until a person's tile – or the empty People card – is on screen
         let people = (analysis?["people"] as? Int) ?? -1
@@ -427,6 +468,7 @@ final class SmokeTests: XCTestCase {
             tile.tap()
             sleep(4)   // the person's photos and their face picture
             shot("11-person")
+            note("person page header: \(app.staticTexts["collection.count"].exists ? "yes" : "no")")
         } else if tapFirst(labelled(app.buttons, ["People", "Personen"]), timeout: 2) {
             // the section header opens all People
             sleep(3)
@@ -596,6 +638,7 @@ final class SmokeTests: XCTestCase {
         // Backup & Offline: the header, the review of a sample batch (it used to take the page down) and back again.
         app.launchEnvironment["HR_VIEWER_SAMPLE"] = nil
         app.launchEnvironment["HR_REVIEW_SAMPLE"] = "1"
+        app.launchEnvironment["DRIME_OAUTH_CLIENT_ID"] = "smoke-test"   // shows "Sign in with Drime"; never tapped
         app.terminate()
         app.launch()
         XCTAssertTrue(tapFirst([collectionTab], timeout: 12))
@@ -603,6 +646,8 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(tapFirst([app.buttons["Backup"]], timeout: 8))
         let review = app.descendants(matching: .any)["optimize.review"].firstMatch
         XCTAssertTrue(app.navigationBars["Backup & Offline"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["drime.signin"].waitForExistence(timeout: 5), "Sign in with Drime must be offered")
+        XCTAssertTrue(app.buttons["drime.token"].exists, "The access token stays as the second way")
         shot("17-backup")
         if !review.waitForExistence(timeout: 3) || !review.isHittable { app.swipeUp() }
         XCTAssertTrue(tapFirst([review], timeout: 8))

@@ -1,4 +1,4 @@
-# Handover – Photos for Drime (HomeRoll Drime)
+# Handover – Fotos
 
 State on 11 Dec 2026, for continuing in a new (local) Claude Code session. Read this first, then `README.md`
 and `docs/apple-photos-ios26.md`.
@@ -14,7 +14,8 @@ Requirements that were stated explicitly:
 - Battery-friendly background backup that is still fast.
 - Uploads organised like the existing Drime library; **never re-upload** what Drime's own app already uploaded
   (match by SHA-256 / name+size) – must also work for other people switching over.
-- Home-screen name **Photos**; project name HomeRoll Drime.
+- Home-screen name **Photos**; the project is called **Fotos** (before: HomeRoll Drime). Internal names keep "homeroll": bundle IDs, app group,
+  URL scheme, Keychain, Drime folder `HomeRoll Drime`, file formats, the Worker's name. Data and connections depend on them.
 - On-device intelligence (in this order): text/object search (Vision) ✅, People ✅, natural-language search
   (MobileCLIP) ✅. Clean Up: **not needed** (owner said so).
 - Free Up Space with a deferred, in-app/notification confirmation, then iOS' own delete prompt ✅.
@@ -27,7 +28,7 @@ Requirements that were stated explicitly:
 - **Release tag `v2.0.0` does not exist yet**: the cloud session could not create tags. Create it on GitHub
   (Releases → new → tag `v2.0.0` on `main`, pre-release) or locally:
   `git tag -a v2.0.0 -m "Photos for Drime 2.0.0" origin/main && git push origin v2.0.0`.
-  The `Build IPA` workflow attaches `HomeRollDrime.ipa` to a `v*` release.
+  The `Build IPA` workflow attaches `Fotos.ipa` to a `v*` release.
 - Latest IPA without a release: Actions → *Build IPA* run on `main` (run 48839020760) → artifact
   `HomeRollDrime-41` (≈ 115 MB, includes the three Core ML models).
 
@@ -52,8 +53,8 @@ in a phone album (smallest album wins), `Camera uploads/<phone>/…` otherwise. 
 `IMG_E1234.JPG` next to the original.
 
 Models (not in git; fetched/converted in CI, cached):
-- `scripts/face-model.sh` → SFace (OpenCV Zoo, Apache-2.0) ONNX → Core ML `FaceEmbedding.mlpackage`
-  (verified vs onnxruntime, cosine 0.9998).
+- `scripts/face-model.sh` → GhostFaceNetV1 1.3-1 (MIT) → Core ML `FaceIdentity.mlpackage`, and SFace (OpenCV Zoo,
+  Apache-2.0) → `FaceEmbedding.mlpackage`, the fallback when the first one is missing or does not load.
 - `scripts/clip-model.sh` → Apple MobileCLIP-S0 image/text Core ML from Hugging Face.
 - `Resources/clip-merges.txt` (OpenAI CLIP BPE merges, MIT) – committed.
 Without the models the app still builds; People / sentence search stay off.
@@ -305,3 +306,129 @@ Albums shared between people who use this app, with Drime's own accounts and per
   the device (Xcode 26 needs an extra toolchain download for `.metal` files). On/off is one state for the whole viewer.
 - Pure geometry for all of this is in `ViewerFit.swift`, checked by `scripts/check-viewer.swift`.
 - Vision and Core ML only through `VisionWork.run`, never from `Task`/`Task.detached`.
+
+## 22 Dec 2026: Collections (items 8, 9, 10, 12, 16, 23, 24, 25)
+
+- **One page for every collection**: `AssetGridScreen` (`App/Collections/CollectionGrid.swift`) – key photo with title, count
+  and dates (`PhotoGrid.header`), the Library's grid, order/filter menu, selection. Albums add `AlbumGridActions`; what a
+  person may do in a shared album comes from `SharedAlbums`.
+- **Back swipe**: never hide the navigation bar or the system's back button on a pushed page; that switches off the swipe.
+  The only exceptions are a running action and the selection.
+- **Zoom**: a tile is a `CollectionTile` whose picture carries `.tilePicture(radius:)` (`CollectionZoom.swift`); a stack
+  offers it by a destination for `CollectionLink` plus `.environment(\.collectionSpace, …)`, otherwise the tile pushes.
+  Headers, list rows and pills push. `ZoomReturns` builds a tile anew when its page is gone, because iOS 26 can leave it
+  invisible after an interactive swipe (Apple forums 796805, 807715) – remove it once Apple has fixed that.
+- **Photos from small rows and grids** (Featured, Duplicates, Large Videos, search) fly from their tile through
+  `PhotoTiles`; the big grids answer through `GridController`.
+- **Sections**: the page and "Reorder" read one list (`SectionOrder`, checked by `scripts/check-collections.swift`). Drime's
+  folders are a tile under Albums; the section is a switch in Reorder (`collections.showFolders`, off).
+- **Recently Deleted**: `TrashStore` lists Drime's trash ahead (first page at once, then four at a time), in memory only.
+- **The locked folder is gone.** It never could hold anything: it needed Immich's PIN session. A row that still said
+  "locked" would show in the Library, never nowhere. Hidden is something else and unchanged.
+- Check on a device: tile after a fast or cancelled back swipe, pinch in an album (tile size, not closing the page),
+  swipe down in a memory, look of the pills in Media Types.
+
+## People (item 11)
+
+Numbers, licences and limits: `docs/people-quality.md`. Photos' own People cannot be read by any public API.
+
+- **Models** (`FaceModel` in `DetectedFace.swift`): thresholds belong to a model, the model's ID is stored with every vector,
+  vectors of two models are never compared. nil = SFace (everything stored up to 2.0.11). A new model gets a new ID in `all`.
+- **Changing the model** needs no `VisionAnalyzer.version` bump: `outdated(for:)` makes a face due, the faces-only pass
+  makes new vectors (named people first; 300 photos a day on battery, the rest on the charger). A photo keeps its people
+  meanwhile. When ≤ 2 % are left, unnamed groups are formed anew once (`analysis.regrouped`). Until 75 % of the known
+  faces have new vectors no new people are created, else everybody would appear twice.
+- **Kept always**: names, favourites, key photos, hidden people, faces put by hand, "Not this person". `FaceStore.put` keeps a
+  face's ID by its place and keeps faces with a person even when a pass misses them. Unnamed groups keep their ID by majority.
+- **Coverage**: `VisionAnalyzer.findFaces`; raise `facePass` to look for faces again without repeating text and labels. Photos
+  only in Drime are looked at again once their preview is on the iPhone; nothing is downloaded for it.
+- **Names from contacts**: `ContactMatcher` (maths, tested), `ContactNaming` (contacts, answers). `PersonRecord.autoContact` marks a
+  name nobody confirmed, `notContacts` the refused ones. Neither they nor an unconfirmed name go into the copy in Drime
+  (`forCopy`). Switch: People › … › Names from Contacts.
+- **Sync**: vectors of the new model are under `v`, not `e`: versions up to 2.0.11 compare every `e` and could crash on 512 numbers.
+- Check on a device: time per photo at 2560 px, faces found in group photos, the first night after the update.
+
+## 22 Dec 2026: AI assistants / MCP (item 27)
+
+- **Contract first**: `docs/mcp-format.md` (tools, files in Drime, changes, the Worker's HTTP API, what may be said about privacy); user page
+  `docs/mcp.md`; tool list `Resources/agent-tools.json`, shared by app and Worker. Two ways: server in the app (`AgentServer`, port 8765, only on screen)
+  and a Worker in the user's own Cloudflare account (`worker/`, see below). No hosted service, nothing is sold.
+- **Rules without iOS** in `App/MCP`: `AgentModels`, `AgentApply`, `AgentDuplicates`, `AgentCatalog`, `AgentExport`, `AgentFiles`, `AgentTools`, `MCPJSON`,
+  `MCPCore`, `Cloudflare`, `AgentConsent` – Foundation only, checked on Linux by `scripts/check-mcp.swift` (its file list is in `smoke.yml`; add new files there).
+- **App side**: `AgentCenter` (switches `agents.*`, sync, proposals, links), `AgentAdapter` (library), `AgentDrive` (folder `HomeRoll Drime/AI Assistants/`),
+  `AgentOriginals` (files behind download links), `AgentWorker`, pages `AgentPage`, `AgentWorkerPage`, `AgentActivity`. State in `Application Support/Drime/agent/`.
+- **Never weaken**: no tool deletes; hidden, deleted and shared-album items do not exist for agents, also behind an old link; `AgentLibraryAdapter.exists`
+  is the one check for that. Without "Share Locations" the app hands out no file with a place in it; when in doubt it refuses.
+- Every way to narrow what is shared calls `endLinks()` and an urgent export. A new switch has to do the same.
+- To supply: `AgentConfig.donate` (row "Support the Developer", hidden while empty).
+- Simulator: `HR_AGENTS_DEMO=1` puts a proposal and two entries into the history.
+- Not tried on a device: local-network prompt, Wi-Fi server, `CGImageDestinationCopyImageSource` without GPS for HEIC, video export for sharing, anything with Drime.
+
+## Sign in with Drime (OAuth)
+
+Drime's rules: https://docs.drime.cloud/oauth. The client ID
+(public, no secret) is `DrimeOAuth.registeredClientID` in `App/Drime/OAuthCore.swift`, registered as "Photo Library Backup". Empty
+would mean access token only. Debug builds take `DRIME_OAUTH_CLIENT_ID` from the environment (the smoke test does). Until Drime's
+review at most 25 people can sign in; the access token has no such limit.
+
+- **Registering**: a desktop or mobile app (no secret), redirect `http://127.0.0.1/oauth/callback`, reach "The whole Drive", scopes
+  `files.write folders.write sharing.write`. `analytics.read` is not needed: only LiveCheck asks for the space used. Drime
+  refuses names containing "Drime".
+- **Sign-in** (`DrimeSignIn`, `OAuthLoopback`): Drime's page in the system's sheet, the answer on 127.0.0.1, PKCE. One valid callback;
+  the listener is open only during a sign-in, and is opened again on the same port when the user comes back from another app.
+- **Tokens** (`OAuthKeeper`): one Keychain item `oauth-tokens` next to `personal-access-token`. One renewal at a time in the whole
+  app, 5 minutes ahead or after a 401, stored before it is used. Killed between Drime's answer and storing: the next renewal uses
+  the old refresh token, Drime answers `invalid_grant`, the app says "Reconnect Drime". Never touch the ledger for that.
+- **Never put a bearer token into anything that is sent later.** Requests go through `DrimeAPI.send`, `fetch` or `upload(_:body:on:)`;
+  they renew. `accountSession` means the account and connection and does not change with a renewal.
+- **Background uploads** with a sign-in carry no token: file to Drime's storage (`presignedUpload`, an hour), then `register` when the
+  app hears of it. Only then does the ledger know the item. Too late: new address, up to three times, else the item stays
+  due without a failure noted. With an access token everything is sent as before.
+- **Video streams** get the storage address (`lastingStream`); `VideoState.renewStream` fetches a new one if it ran out.
+- **Share extension** never renews. It uses the app's token while that is good, else the file goes to `share-inbox` in the app group
+  (`ShareInbox`), and `ShareInboxSender` sends it when the app opens or iOS wakes it. Files for another account stay there.
+- **Accounts** (`DrimeConnection.signIn`): same `users/me` id → everything is kept, the access token leaves the Keychain last. Another
+  account → refused, "Disconnect first". That path never calls `logout` or `Ledger.reset`.
+- **Disconnect** revokes the refresh token (kept as `oauth-revocation` until Drime heard it). Drime then ends the sign-in on all
+  devices of that account that use this app. After a refused sign-in only the new access token is revoked, for that reason.
+- Check: `scripts/check-oauth.swift` (fake server; on a Mac also the real listener).
+- Check on a device: the whole sign-in, also with a password manager and with Safari's "Not Secure Connection Warning" on; a night
+  of background uploads; sharing from another app after an hour; a video paused for over an hour; Disconnect.
+
+## 22 Dec 2026: The Worker and the website
+
+- **One-tap setup** (`App/MCP/Cloudflare.swift`, `AgentCloudflare`, `AgentServerPage`, `App/Login/CloudflareSignIn`; rules in docs/mcp-format.md, 8a): the app uploads
+  `Resources/agent-server.js` into the user's account. **After every change in `worker/src` or `wrangler.jsonc`: `npm run app-bundle` there and commit the file**; CI and check-mcp refuse a stale one.
+  Never weaken: the access to Cloudflare stays in memory and is never in a text or a log; no Worker without our tag is overwritten or removed; a migration already applied is never sent again.
+- **"Set Up with Cloudflare" needs an OAuth client.** Until `AgentConfig.cloudflareClientID` is set, the page offers the token way only. Cloudflare dashboard → Manage Account → OAuth clients → Create client:
+  name `Fotos`; response type `code`; grant type `authorization_code`; token authentication method `none`; scope `workers-scripts.admin`; redirect URLs
+  `http://127.0.0.1:52741/oauth/callback`, `http://127.0.0.1:52742/oauth/callback`, `http://127.0.0.1:52743/oauth/callback` (exactly these: `Cloudflare.ports`). A new client works only for members
+  of the account it was made in. For everybody it must be made public, which needs a logo, a website and a TXT record on that website's domain (not possible with github.io) and cannot be undone.
+- `OAuthSheet` is the sign-in sheet for Drime, for Cloudflare and for the server's own access to Drime.
+- **The server's own sign-in at Drime** (docs/mcp-format.md, 7): a second Drime client, `AgentConfig.registeredDrimeServerClientID` = `foto_86a06ef1c60a99d5`. Registered as "Fotos AI Assistants",
+  desktop or mobile app (no secret), redirect `http://127.0.0.1/oauth/callback`, reach "The whole Drive" (originals lie outside the app's folder), scope `files.write` only. Empty = only a pasted token is
+  offered. Debug builds take `DRIME_SERVER_OAUTH_CLIENT_ID`. Drime's limit of 25 people before its review counts for this client too; pasting a token has none.
+  **Never use the app's own client for it**: Drime ends everything a client holds for a user when a refresh token comes twice, and that would sign the phone out.
+  App: `ServerSignIn` (asks, does not redeem), `AgentConsent` (rules), `AgentCenter.attach/allowServer/keepSignIn`. Worker: `Connection.access` is the only place that renews.
+- One Drime user, two servers or two iPhones with this client: ending one sign-in ends the other's, too. The other one then shows "Allow Again".
+- To try with real accounts: the button in the setup, by hand and on a server connected with a token; another Drime account (text, then again with the right one); an assistant after more than an hour, and a
+  download link made before that; "Disconnect" and "Remove Server" (is it gone under Devices & apps, and is the phone still signed in?); ending it in Drime → the notice and "Allow Again"; "Update Server"
+  from the version before, with its pasted token.
+- Not tried with a real account: everything against Cloudflare. To look at first: does `GET /accounts` answer with only this permission (else add `account-settings.read` / `account_settings` read),
+  the redirect addresses with a port, how "no workers.dev subdomain yet" is answered, how long a new address takes.
+- **`worker/`**: the server for the user's own Cloudflare account, TypeScript, no runtime dependency, made for the free plan. "Deploy to Cloudflare" copies **only this folder**,
+  as it is on `main`, into the user's GitHub and Cloudflare accounts: so it must stay complete in itself, and a push to `main` changes what new users get (not what others have).
+- `src/index.ts` only routes, limits and streams files (10 ms of CPU). `connection.ts` is the one Durable Object: keys, encrypted access to Drime, renewal, links, limits. `catalog.ts` reads
+  the files in Drime and lays queued changes over them; `tools.ts` has the tools, `mcp.ts` the protocol. Limits that shape it: 50 outgoing requests per call (a download costs two), 128 MB.
+- **Never weaken**: the Drime token goes to `app.drime.cloud` only, never to the address it redirects to; errors for agents are `Problem`s, anything else becomes one plain sentence;
+  nothing is logged; tokens and links are only stored encrypted with the key that opens them. `Connection`'s tables: only additive changes, `migrations` in `wrangler.jsonc` never edited.
+- The tool list is a copy: change `Resources/agent-tools.json`, then copy it to `worker/src/`. `test/fixture` comes from the app's exporter
+  (`check-mcp export worker/test/fixture`); `smoke.yml` fails when it is out of date, `worker.yml` runs the Worker's tests. Neither deploys.
+- Not tried: a real Cloudflare account, the deploy page, a real Drime (paging, `Range` at its storage, trashed files).
+- **`site/`**: the static website as published: start page (3D, `fotos.js`), `drime/` (what each Drime permission is for;
+  linked from Drime's app registrations), guide, privacy, terms. `fotos.js` is built from **`site-src/`** (`npm ci && npm run build`)
+  and committed. `site.yml` runs only by hand on `main`: it fits the links to the repository's name and points Download at the
+  newest release with an `.ipa` – **run it after every release**. Switches in `site/site.js`: `DONATE` (also in `AgentConfig`),
+  `CLOUDFLARE` (shows the guide for the own server and hides "coming with version 2.1"; set it with release 2.1).
+  The petals and colours in `glass.js` are measured in `AppIcon.png`. Apple's product bezels must not be used: their licence
+  covers App Store apps only.

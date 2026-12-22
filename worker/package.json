@@ -2,7 +2,7 @@
   "name": "homeroll-agents",
   "version": "1.0.0",
   "private": true,
-  "description": "Lets your AI assistant work with your HomeRoll for Drime photo library, from your own Cloudflare account.",
+  "description": "Lets your AI assistant work with your Fotos photo library, from your own Cloudflare account.",
   "license": "GPL-3.0-only",
   "type": "module",
   "engines": { "node": ">=22.18" },
@@ -12,10 +12,12 @@
     "types": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
     "measure": "node --expose-gc test/measure.ts",
-    "check-tools": "node scripts/check-tools.mjs"
+    "check-tools": "node scripts/check-tools.mjs",
+    "app-bundle": "node scripts/app-bundle.mjs",
+    "check-app-bundle": "node scripts/app-bundle.mjs --check"
   },
   "cloudflare": {
-    "label": "HomeRoll agents",
+    "label": "Fotos agents",
     "products": ["Workers", "Durable Objects"],
     "bindings": {
       "SETUP_SECRET": {

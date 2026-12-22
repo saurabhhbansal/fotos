@@ -24,10 +24,12 @@ jobs:
       - name: Face model cache
         uses: actions/cache@v4
         with:
-          path: App/Models/FaceEmbedding.mlpackage
+          path: |
+            App/Models/FaceIdentity.mlpackage
+            App/Models/FaceEmbedding.mlpackage
           key: face-model-${{ hashFiles('scripts/face-model.py', 'scripts/face-model.sh') }}
-      - name: Face model (SFace → Core ML)
-        run: scripts/face-model.sh
+      - name: Face models (GhostFaceNet, SFace → Core ML)
+        run: scripts/face-model.sh && test -d App/Models/FaceIdentity.mlpackage && test -d App/Models/FaceEmbedding.mlpackage
       - name: MobileCLIP cache
         uses: actions/cache@v4
         with:
@@ -48,9 +50,10 @@ jobs:
       - name: Build the check with the app's analyzer
         run: |
           swiftc -O -o vision-check App/Intelligence/VisionAnalyzer.swift App/Intelligence/FaceEmbedder.swift \
+            App/Intelligence/DetectedFace.swift App/Intelligence/FaceGrouping.swift App/Intelligence/ContactMatcher.swift \
             App/Intelligence/FaceStore.swift App/Intelligence/PeopleClusterer.swift App/Intelligence/CLIPEncoder.swift \
             App/Intelligence/CLIPTokenizer.swift App/Intelligence/VisionStore.swift VisionCheck/*.swift -lsqlite3
       - name: Run
         run: |
-          ./vision-check --model App/Models/FaceEmbedding.mlpackage --faces faces --merges Resources/clip-merges.txt \
+          ./vision-check --identity App/Models/FaceIdentity.mlpackage --model App/Models/FaceEmbedding.mlpackage --faces faces --merges Resources/clip-merges.txt \
             --clip-image App/Models/CLIPImage.mlpackage --clip-text App/Models/CLIPText.mlpackage --pictures pictures

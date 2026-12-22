@@ -127,7 +127,6 @@ final class LocalServer {
             if p.last == "unique-paths" { return try json(folders()) }
             return try json(folderItems(q["path"] ?? "").map { dto($0) })
         case "memories": return try json(memories())
-        case "auth": return try json(["pinCode": false, "isElevated": false, "password": true])
         default:
             // search/suggestions, search/cities, duplicates, shared-links, partners, activities, faces …
             return try json([])

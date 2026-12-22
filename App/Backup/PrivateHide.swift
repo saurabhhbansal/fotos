@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 /// Hiding belongs to this app, not to Apple's Photos.
 ///
 /// Apple's Hidden album is locked behind Face ID and other apps can no longer read what is in it, so a photo hidden
-/// there would vanish from Drime Photos too. Instead a hidden photo leaves the Photos library: it is backed up first
+/// there would vanish from this app too. Instead a hidden photo leaves the Photos library: it is backed up first
 /// (if it was not yet), Drime proves it holds the same bytes, its previews stay in the app, and only then is it
 /// removed from Photos (iOS asks; "Recently Deleted" keeps it 30 days). From then on it is a Drime item with the
 /// app's own hidden flag, shown only in the app's Hidden album (behind Face ID). No compressed copy is put back.

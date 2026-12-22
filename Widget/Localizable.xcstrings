@@ -54,13 +54,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Open HomeRoll so pictures appear here."
+            "value" : "Open the app so pictures appear here."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Откройте HomeRoll, чтобы здесь появились фото."
+            "value" : "Откройте приложение, чтобы здесь появились фото."
           }
         }
       }

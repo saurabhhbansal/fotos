@@ -142,13 +142,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Please open HomeRoll and sign in first."
+            "value" : "Please open the app and sign in first."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сначала откройте HomeRoll и войдите в аккаунт."
+            "value" : "Сначала откройте приложение и войдите в аккаунт."
           }
         }
       }
