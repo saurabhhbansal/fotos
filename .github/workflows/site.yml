@@ -30,17 +30,21 @@ jobs:
         with:
           persist-credentials: false
       # the pages are written for a repository called "fotos"; under another name their links still have to fit
-      - name: Links for this repository
+      - id: pages
+        uses: actions/configure-pages@v5
+      - name: Fit the links to the repository's name and the website's address
+        env:
+          BASE_URL: ${{ steps.pages.outputs.base_url }}
+          BASE_PATH: ${{ steps.pages.outputs.base_path }}
         run: |
-          name="${GITHUB_REPOSITORY#*/}"
-          find site -name '*.html' -exec sed -i -E "s#(saurabhhbansal|saurabhhbansal\.github\.io)/fotos#\1/$name#g; s#\"/fotos/#\"/$name/#g" {} +
+          # github.io/<repository>, or the root of an own domain (Settings, Pages, Custom domain)
+          scripts/site-address.sh site "${GITHUB_REPOSITORY#*/}" "${BASE_URL%/}" "${BASE_PATH%/}"
       - name: Download links to the newest version
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" > "$RUNNER_TEMP/releases.json"
           python3 scripts/site-release.py "$RUNNER_TEMP/releases.json" site
-      - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
