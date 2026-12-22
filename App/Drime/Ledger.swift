@@ -53,6 +53,12 @@ struct BackupRecord: Codable, Sendable, Hashable {
     var standIn: String? = nil
     /// Bytes of that compressed copy
     var standInSize: Int64? = nil
+    /// The files Drime has proven to hold: original, motion and edited version. (`verified` alone, as written by earlier
+    /// versions, can mean the original only.)
+    var proven: [FileProof]? = nil
+
+    /// Every file in Drime that is this photo
+    var entries: [Int64] { [entryID] + [liveEntryID, editedEntryID].compactMap { $0 } + (alternates ?? []) }
 }
 
 /// A media file in the Drime library folders (e.g. "Camera uploads"), from the last listing.
@@ -82,7 +88,8 @@ struct ItemExtra: Codable, Sendable, Hashable {
     var caption: String?
     var ratio: Double?
     var favorite: Bool?
-    var hidden: Bool?   // local visibility for Drime-only items, including freed originals
+    var hidden: Bool?   // hidden in this app (`PrivateHide`); set only by `Ledger.setHidden`
+    var hiddenAt: Double? = nil   // when that was changed last (seconds since 1970; nil: by an earlier version)
     var metadata: [String: String] = [:]
 }
 
@@ -232,6 +239,30 @@ final class Ledger {
         change(&e)
         extras[assetID] = e
         write("INSERT OR REPLACE INTO extra VALUES (?, ?)", assetID, e)
+    }
+
+    /// Hidden in this app, under its own ID or one of its files in Drime (`HiddenRules`).
+    func isHidden(_ id: String, entries: [Int64]) -> Bool {
+        extras[id]?.hidden == true || entries.contains { extras[HiddenRules.cloudID($0)]?.hidden == true }
+    }
+    func isHidden(_ r: BackupRecord) -> Bool { isHidden(r.assetID, entries: r.entries) }
+
+    /// The only place that changes the flag. `at`: when it was changed on another iPhone; nil: now, on this one.
+    @discardableResult
+    func setHidden(_ id: String, _ on: Bool, at: Double? = nil) -> Bool {
+        let old = extra(id)
+        guard old.hidden != on else {
+            if let at, at > (old.hiddenAt ?? 0) { updateExtra(id) { $0.hiddenAt = at } }
+            return false
+        }
+        updateExtra(id) { $0.hidden = on; $0.hiddenAt = at ?? HiddenRules.time(after: old.hiddenAt, now: Date().timeIntervalSince1970) }
+        return true
+    }
+
+    /// Flags of earlier versions have no time. Hidden ones count as hidden now, so nothing an iPhone wrote before shows them.
+    func dateHidden() {
+        let now = Date().timeIntervalSince1970
+        for (id, x) in extras where x.hidden == true && x.hiddenAt == nil { updateExtra(id) { $0.hiddenAt = now } }
     }
 
     /// Disconnect: forget everything about the Drime account.

@@ -18,6 +18,26 @@ enum WidgetFeeder {
         last = Date()
     }
 
+    /// Hidden a moment ago: off the Home Screen now, not with the next refill (at most every 30 minutes).
+    static func remove(_ ids: Set<String>) {
+        guard !ids.isEmpty, let dir = WidgetSnapshot.folder, let old = WidgetSnapshot.load() else { return }
+        let new = without(ids, old)
+        guard new.photos != old.photos || new.memories != old.memories else { return }
+        new.save()
+        let keep = Set((new.memories + new.photos).map(\.file))
+        for i in old.memories + old.photos where !keep.contains(i.file) { try? FileManager.default.removeItem(at: dir.appendingPathComponent(i.file)) }
+        last = .distantPast   // refilled the next time the app is left
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    /// Also a memory whose cover is one of them.
+    private static func without(_ ids: Set<String>, _ s: WidgetSnapshot) -> WidgetSnapshot {
+        var s = s
+        s.memories.removeAll { HiddenRules.shows(file: $0.file, ids) }
+        s.photos.removeAll { ids.contains($0.id) || HiddenRules.shows(file: $0.file, ids) }
+        return s
+    }
+
     private static func fill(_ timeline: TimelineStore) async {
         guard let dir = WidgetSnapshot.folder else { return }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -25,6 +45,7 @@ enum WidgetFeeder {
         if center.items.isEmpty, let server = try? await ImmichClient.shared.memories() {
             await center.rebuild(timeline: timeline, server: server)
         }
+        center.removeUnavailable()   // hidden or deleted since the memories were made
         var snap = WidgetSnapshot()
         // Rückblicke: die „Heute vor …“ zuerst, dann die übrigen
         let mems = Array(center.items.prefix(6))
@@ -41,6 +62,8 @@ enum WidgetFeeder {
         for (a, f) in zip(photos, photoFiles) {
             if let f { snap.photos.append(.init(id: a.id, title: Fmt.dayLongMonthYear.string(from: a.date), subtitle: a.city ?? "", file: f, memory: false)) }
         }
+        // hidden while the pictures were made
+        snap = without(Set(PhotoIndex.shared.hiddenIDs).union(Ledger.shared.extras.filter { $0.value.hidden == true }.keys), snap)
         // alte Bilder wegräumen
         let keep = Set((snap.memories + snap.photos).map(\.file) + ["snapshot.json"])
         for f in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] where !keep.contains(f) {
