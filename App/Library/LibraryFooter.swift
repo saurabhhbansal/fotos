@@ -68,14 +68,14 @@ struct LibraryFooter: View {
                 line(String(localized: "\(max(0, backup.total - backup.finished).formatted()) Objekte werden gesichert"),
                      action: String(localized: "Pausieren")) { backup.pause() }
             case .failed(let msg):
-                line(String(localized: "Backup unterbrochen: \(msg)"), action: String(localized: "Erneut versuchen")) { backup.start() }
+                line(String(localized: "Backup unterbrochen: \(msg)"), action: String(localized: "Erneut versuchen")) { backup.startNow() }
             case .idle, .done:
                 if backup.background > 0 {
                     line(String(localized: "\(backup.background.formatted()) Objekte werden im Hintergrund gesichert"),
                          action: String(localized: "Pausieren")) { backup.pause() }
                 } else if let n = backup.pending, n > 0 {
                     line(String(localized: "\(n.formatted()) Objekte noch nicht gesichert"),
-                         action: String(localized: "Jetzt sichern")) { backup.start() }
+                         action: String(localized: "Jetzt sichern")) { backup.startNow() }
                 } else if let last = backup.lastRun {
                     line(String(localized: "Auf deinem Server gesichert · \(last.formatted(.relative(presentation: .named).locale(appLocale)))"), action: nil) {}
                 }
