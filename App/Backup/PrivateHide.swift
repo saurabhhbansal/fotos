@@ -124,7 +124,12 @@ enum PrivateHide {
         var report = Report()
         let index = PhotoIndex.shared
         let items = ids.compactMap { index.item($0) }
-        for it in items { Ledger.shared.updateExtra(it.asset.id) { $0.hidden = false } }
+        for it in items {
+            // also under the other records of the same photo (it came back to the iPhone under a new identifier)
+            for id in [it.asset.id] + it.twins.compactMap({ Ledger.shared.record(local: $0)?.assetID }) {
+                Ledger.shared.updateExtra(id) { $0.hidden = false }
+            }
+        }
         // hidden in Apple's Photos (from an earlier version, or by hand while it was unlocked)
         let lids = items.compactMap(\.localID)
         if !lids.isEmpty {
