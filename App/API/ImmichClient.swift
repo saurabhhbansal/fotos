@@ -30,7 +30,8 @@ final class ImmichClient: @unchecked Sendable {
     var authHeaders: [String: String] { token.map { ["Authorization": "Bearer \($0)"] } ?? [:] }
 
     func logout() {
-        DrimeAPI.shared.setToken(nil)
+        BackgroundUploader.shared.cancelAll()   // what iOS still holds was meant for this account
+        DrimeAPI.shared.setToken(nil)   // ends a sign-in at Drime too
         DrimeAccountStore.account = nil
         Task { @MainActor in
             Ledger.shared.reset(); BackupIssues.shared.reset(); SharedAlbums.shared.forget(); PhotoIndex.shared.rebuild()
