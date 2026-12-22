@@ -10,10 +10,10 @@ enum HiddenSelfTest {
     nonisolated static let active = ProcessInfo.processInfo.environment["HR_TEST_HIDDEN"] == "1"
     nonisolated static let result = "/tmp/hr-hidden.json"
     nonisolated static let drime = FakeDrime()
-    private static var passed: [String] = [], failed: [String] = []
-    private static var step = ""
+    static var passed: [String] = [], failed: [String] = []
+    static var step = ""
     /// What the UI test should answer to iOS now
-    private static var answer = "Delete"
+    static var answer = "Delete"
 
     /// Before anything else of the app runs
     nonisolated static func begin() {
@@ -28,33 +28,33 @@ enum HiddenSelfTest {
         var body: some View { Text(verbatim: "Self-test").accessibilityIdentifier("selftest").task { await HiddenSelfTest.run() } }
     }
 
-    private static func write(done: Bool = false) {
+    static func write(done: Bool = false) {
         let j: [String: Any] = ["done": done, "step": step, "answer": answer, "passed": passed, "failed": failed]
         if let d = try? JSONSerialization.data(withJSONObject: j) { try? d.write(to: URL(fileURLWithPath: result), options: .atomic) }
     }
-    private static func expect(_ ok: Bool, _ what: String) {
+    static func expect(_ ok: Bool, _ what: String) {
         if ok { passed.append("\(step): \(what)") } else { failed.append("\(step): \(what)"); Log.note("self-test failed: \(step): \(what) – last calls: \(drime.calls.joined(separator: " | "))") }
         write()
     }
-    private static func begin(_ s: String) { step = s; answer = "Delete"; Log.note("self-test: \(s)"); write() }
+    static func begin(_ s: String) { step = s; answer = "Delete"; Log.note("self-test: \(s)"); write() }
     /// Answers the next question of iOS with "Don't Allow"
-    private static func decline() { answer = "Don’t Allow"; write() }
+    static func decline() { answer = "Don’t Allow"; write() }
 
     // MARK: Helpers
 
     /// The question of iOS is gone and the app is in front again. Before that, uploads go through iOS' background
     /// transfer, which an unsigned app in a simulator does not have.
-    private static func active() async {
+    static func active() async {
         for _ in 0..<50 where UIApplication.shared.applicationState != .active { try? await Task.sleep(for: .milliseconds(100)) }
     }
-    private static func hide(_ ids: [String]) async -> PrivateHide.Report { await active(); return await PrivateHide.hide(ids) }
-    private static func finishPending() async -> PrivateHide.Report { await active(); return await PrivateHide.finishPending() }
+    static func hide(_ ids: [String]) async -> PrivateHide.Report { await active(); return await PrivateHide.hide(ids) }
+    static func finishPending() async -> PrivateHide.Report { await active(); return await PrivateHide.finishPending() }
 
-    private static var index: PhotoIndex { .shared }
-    private static var ledger: Ledger { .shared }
-    private static var count = 0
+    static var index: PhotoIndex { .shared }
+    static var ledger: Ledger { .shared }
+    static var count = 0
 
-    private static func picture(_ n: Int, _ text: String = "") -> Data {
+    static func picture(_ n: Int, _ text: String = "") -> Data {
         UIGraphicsImageRenderer(size: CGSize(width: 1200, height: 900)).image { c in
             UIColor(hue: CGFloat(n % 24) / 24, saturation: 0.8, brightness: 0.8, alpha: 1).setFill()
             c.fill(CGRect(x: 0, y: 0, width: 1200, height: 900))
@@ -62,13 +62,13 @@ enum HiddenSelfTest {
         }.jpegData(compressionQuality: 0.9)!
     }
 
-    private static func asset(_ lid: String) -> PHAsset? {
-        PHAsset.fetchAssets(withLocalIdentifiers: [lid], options: PhotoIndex.fetchOptions(hidden: true)).firstObject
+    static func asset(_ lid: String) -> PHAsset? {
+        PhotoParts.photo(lid)
     }
-    private static func inPhotos(_ lid: String) -> Bool { asset(lid) != nil }
+    static func inPhotos(_ lid: String) -> Bool { asset(lid) != nil }
 
     /// A new photo in the simulator's library, known to the app. Returns its localIdentifier.
-    private static func photo() async -> String {
+    static func photo() async -> String {
         await active()
         count += 1
         let data = picture(count), n = count
@@ -89,7 +89,7 @@ enum HiddenSelfTest {
         return lid
     }
     /// The bytes Photos holds for the original
-    private static func bytes(_ lid: String) async -> Data {
+    static func bytes(_ lid: String) async -> Data {
         guard let a = asset(lid), let res = PHAssetResource.assetResources(for: a).first(where: { $0.type == .photo }) else { return Data() }
         let box = Received()
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
@@ -98,25 +98,25 @@ enum HiddenSelfTest {
         return box.data
     }
     private final class Received: @unchecked Sendable { var data = Data() }
-    private static func backUp(_ lids: [String]) async {
+    static func backUp(_ lids: [String]) async {
         await active()
         let done = await BackupEngine.shared.backUpNow(lids)
         expect(done.count == lids.count, "backed up: \(done.count) of \(lids.count)")
     }
-    private final class Box: @unchecked Sendable { var lid: String? }
+    final class Box: @unchecked Sendable { var lid: String? }
 
-    private static func id(_ lid: String) -> String { index.id(forLocal: lid) ?? ledger.record(local: lid)?.assetID ?? "?" }
-    private static func hidden(_ id: String) -> Bool { index.item(id)?.asset.isHidden == true }
+    static func id(_ lid: String) -> String { index.id(forLocal: lid) ?? ledger.record(local: lid)?.assetID ?? "?" }
+    static func hidden(_ id: String) -> Bool { index.item(id)?.asset.isHidden == true }
     /// In the library, where everybody sees it
-    private static func shown(_ id: String) -> Bool { index.months.values.contains { $0.contains(id) } }
+    static func shown(_ id: String) -> Bool { index.months.values.contains { $0.contains(id) } }
 
-    private static func list() async throws {
+    static func list() async throws {
         try await DrimeLayout.shared.prepare(device: "Test iPhone")
         try await BackupEngine.shared.reconcileIfDue(force: true)
         await index.linkCopies()
     }
     /// As after a reinstall: the app knows nothing, Photos and Drime are as they were.
-    private static func reinstall() async {
+    static func reinstall() async {
         ledger.reset()
         for id in ledger.extras.keys { ledger.updateExtra(id) { $0 = ItemExtra() } }
         BackupEngine.shared.invalidateListing()
@@ -124,14 +124,14 @@ enum HiddenSelfTest {
         await index.linkCopies()
     }
 
-    private static var lists: [FakeDrime.File] { drime.files.filter { HiddenListFile.matches($0.name) && !$0.trashed } }
-    private static func manifest() -> HiddenManifest? { lists.last.flatMap { HiddenManifest.read($0.data) } }
-    private static func camera() -> Int64? { drime.files.first { $0.folder && $0.name == BackupEngine.cameraUploads }?.id }
-    private static func writeList(_ m: HiddenManifest, at: Double = Date().timeIntervalSince1970) {
+    static var lists: [FakeDrime.File] { drime.files.filter { HiddenListFile.matches($0.name) && !$0.trashed } }
+    static func manifest() -> HiddenManifest? { lists.last.flatMap { HiddenManifest.read($0.data) } }
+    static func camera() -> Int64? { drime.files.first { $0.folder && $0.name == BackupEngine.cameraUploads }?.id }
+    static func writeList(_ m: HiddenManifest, at: Double = Date().timeIntervalSince1970) {
         drime.add(HiddenListFile.name, (try? JSONEncoder().encode(m)) ?? Data(), mime: "application/json", in: camera(), modified: Int64(at * 1000))
     }
     /// What the other iPhone on the same account does: reads the list, changes one photo, writes a copy of its own.
-    private static func otherPhone(_ entry: Int64, hidden on: Bool, at: Double = Date().timeIntervalSince1970) {
+    static func otherPhone(_ entry: Int64, hidden on: Bool, at: Double = Date().timeIntervalSince1970) {
         var m = manifest() ?? HiddenManifest()
         var marks = (m.marks ?? []).filter { $0.e != entry }
         marks.append(HiddenMark(e: entry, s: drime.file(entry)?.sha, h: on, t: at))
@@ -163,6 +163,8 @@ enum HiddenSelfTest {
             try await otherForms()
             await outOfSight()
             await missingEdit()
+            try await backAndForth()
+            try await burstsAndRAWThatStay()
             try await deleteAndRecover()
             try await twoPhones()
             try await afterReinstall()
@@ -170,7 +172,7 @@ enum HiddenSelfTest {
         write(done: true)
     }
 
-    private static func hideAndBack() async {
+    static func hideAndBack() async {
         begin("Hide")
         let a = await photo(), i = id(a)
         expect(shown(i), "a new photo is in the library")
@@ -196,7 +198,7 @@ enum HiddenSelfTest {
         expect(manifest()?.marks?.first { $0.e == rec.entryID }?.h == false, "the list says it was shown again")
     }
 
-    private static func declined() async {
+    static func declined() async {
         begin("Question declined")
         let a = await photo(), i = id(a)
         decline()
@@ -211,7 +213,7 @@ enum HiddenSelfTest {
         expect(hidden(i), "still in Hidden")
     }
 
-    private static func missingInDrime() async {
+    static func missingInDrime() async {
         begin("Gone from Drime since the backup")
         let a = await photo(), i = id(a), one = await bytes(a)
         await backUp([a])
@@ -238,7 +240,7 @@ enum HiddenSelfTest {
         expect(s.removed == 1 && file?.trashed == false && file?.data == two, "sent again, then removed: \(s)")
     }
 
-    private static func unreachable() async {
+    static func unreachable() async {
         begin("Drime can't be reached")
         let a = await photo(), i = id(a)
         drime.refuse = ""
@@ -259,7 +261,7 @@ enum HiddenSelfTest {
         expect(!inPhotos(b) && hidden(j), "removed later")
     }
 
-    private static func interrupted() async {
+    static func interrupted() async {
         begin("Ended right after the removal")
         let a = await photo(), i = id(a)
         await backUp([a])
@@ -272,7 +274,7 @@ enum HiddenSelfTest {
         expect(hidden(i) && !shown(i), "in Hidden")
     }
 
-    private static func unhideWithEdit() async {
+    static func unhideWithEdit() async {
         begin("Edited photo")
         let a = await photo(), i = id(a)
         guard let x = asset(a) else { return }
@@ -295,7 +297,7 @@ enum HiddenSelfTest {
         expect(again.removed == 1 && now?.editedEntryID.flatMap { drime.file($0) } != nil, "the edit is sent again first: \(again)")
     }
 
-    private static func edit(_ a: PHAsset, _ data: Data) async -> Bool {
+    static func edit(_ a: PHAsset, _ data: Data) async -> Bool {
         let box = Input()
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
             a.requestContentEditingInput(with: nil) { i, _ in box.input = i; c.resume() }
@@ -311,7 +313,7 @@ enum HiddenSelfTest {
     }
     private final class Input: @unchecked Sendable { var input: PHContentEditingInput? }
 
-    private static func copiesOfHidden() async {
+    static func copiesOfHidden() async {
         begin("Copy made from a hidden photo")
         let a = await photo(), i = id(a)
         _ = await hide([i])
@@ -330,7 +332,7 @@ enum HiddenSelfTest {
         expect(shown(k) && inPhotos(c), "a copy of any other photo is not")
     }
 
-    private static func freeUp() async {
+    static func freeUp() async {
         begin("Free Up Space")
         let a = await photo(), b = await photo(), c = await photo(), d = await photo()
         await backUp([a, b, c, d])
@@ -355,7 +357,7 @@ enum HiddenSelfTest {
         expect(r.removed == 1 && !inPhotos(copy) && hidden(i), "hidden later: its copy leaves Photos, too: \(r)")
     }
 
-    private static func otherForms() async throws {
+    static func otherForms() async throws {
         begin("Other forms of the photo in Drime")
         guard let folder = drime.files.first(where: { $0.folder && $0.name == "Test iPhone" })?.id else { expect(false, "folder"); return }
         let a = await photo(), i = id(a)
@@ -396,7 +398,7 @@ enum HiddenSelfTest {
         expect(!inPhotos(first) && !more.contains(where: inPhotos) && hidden(k), "both copies leave Photos")
     }
 
-    private static func outOfSight() async {
+    static func outOfSight() async {
         begin("First picture and widget")
         let a = await photo(), b = await photo(), i = id(a), j = id(b)
         guard let x = index.item(i)?.asset, let y = index.item(j)?.asset else { return }
@@ -441,7 +443,7 @@ enum HiddenSelfTest {
         expect(!inPhotos(a), "and removed when Hidden opens")
     }
 
-    private static func missingEdit() async {
+    static func missingEdit() async {
         begin("Edit that iOS did not take")
         let a = await photo()
         guard let folder = drime.files.first(where: { $0.folder && $0.name == "Test iPhone" })?.id else { return }
@@ -453,7 +455,7 @@ enum HiddenSelfTest {
         expect(UserDefaults.standard.dictionary(forKey: "hidden.missingEdits") == nil, "done once")
     }
 
-    private static func deleteAndRecover() async throws {
+    static func deleteAndRecover() async throws {
         begin("Deleted and recovered")
         let a = await photo(), i = id(a)
         _ = await hide([i])
@@ -466,7 +468,7 @@ enum HiddenSelfTest {
         expect(index.item(cloud) != nil && hidden(cloud) && !shown(cloud), "recovered in Drime: still hidden")
     }
 
-    private static func twoPhones() async throws {
+    static func twoPhones() async throws {
         begin("Two iPhones")
         guard let folder = drime.files.first(where: { $0.folder && $0.name == "Test iPhone" })?.id else { expect(false, "folder"); return }
         let x = drime.add("OTHER_1.JPG", picture(201), mime: "image/jpeg", in: folder), y = drime.add("OTHER_2.JPG", picture(202), mime: "image/jpeg", in: folder)
@@ -495,7 +497,7 @@ enum HiddenSelfTest {
         expect(shown(yi), "an older change of the other iPhone does not count")
     }
 
-    private static func afterReinstall() async throws {
+    static func afterReinstall() async throws {
         begin("Reinstall")
         await HiddenSync.sync()
         let all = manifest()?.entries ?? []
