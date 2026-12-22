@@ -5,7 +5,7 @@ import Foundation
 enum DrimeOAuth {
     /// The client ID of the app registered at https://app.drime.cloud/developers (public client, no secret).
     /// The one place to put it. Empty: no sign-in is offered, only the access token, and nothing here ever runs.
-    static let registeredClientID = ""
+    static let registeredClientID = "phot_1dfbee010e640e3a"
 
     static var clientID: String {
         #if DEBUG

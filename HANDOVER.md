@@ -350,9 +350,10 @@ Numbers, licences and limits: `docs/people-quality.md`. Photos' own People canno
 
 ## Sign in with Drime (OAuth)
 
-Drime's rules: https://docs.drime.cloud/oauth. **Switched off until `DrimeOAuth.registeredClientID` (`App/Drime/OAuthCore.swift`)
-is filled in**: empty = access token only, the page looks as before and no request is made. Debug builds take
-`DRIME_OAUTH_CLIENT_ID` from the environment (the smoke test uses it to see the button).
+Drime's rules: https://docs.drime.cloud/oauth. The client ID
+(public, no secret) is `DrimeOAuth.registeredClientID` in `App/Drime/OAuthCore.swift`, registered as "Photo Library Backup". Empty
+would mean access token only. Debug builds take `DRIME_OAUTH_CLIENT_ID` from the environment (the smoke test does). Until Drime's
+review at most 25 people can sign in; the access token has no such limit.
 
 - **Registering**: a desktop or mobile app (no secret), redirect `http://127.0.0.1/oauth/callback`, reach "The whole Drive", scopes
   `files.write folders.write sharing.write`. `analytics.read` is not needed: only LiveCheck asks for the space used. Drime
