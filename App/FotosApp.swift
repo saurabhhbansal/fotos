@@ -10,6 +10,9 @@ struct FotosApp: App {
 
     init() {
         SharedAlbums.install()   // before any backup: copies in shared albums never count as a backup
+        #if DEBUG && targetEnvironment(simulator)
+        HiddenSelfTest.begin()
+        #endif
         BackupEngine.registerBackgroundTask()
         VisionIndexer.registerBackgroundTask()
         AppGroup.saveTheme(AppTheme.saved.rawValue)   // Teilen-Erweiterung zeigt dasselbe Erscheinungsbild wie die App
@@ -25,10 +28,18 @@ struct FotosApp: App {
         #endif
     }
 
+    @ViewBuilder private var start: some View {
+        if app.loggedIn { RootView() } else { LoginView() }
+    }
+
     var body: some Scene {
         WindowGroup {
             Group {
-                if app.loggedIn { RootView() } else { LoginView() }
+                #if DEBUG && targetEnvironment(simulator)
+                if HiddenSelfTest.active { HiddenSelfTest.Page() } else { start }
+                #else
+                start
+                #endif
             }
             .environment(app)
             .environment(timeline)

@@ -122,7 +122,12 @@ enum DrimeToken {
 /// Drime Cloud REST API (https://docs.drime.cloud). Personal workspace 0 only.
 final class DrimeAPI: @unchecked Sendable {
     static let shared = DrimeAPI()
-    static let base = URL(string: "https://app.drime.cloud/api/v1/")!
+    static let base: URL = {
+        #if DEBUG && targetEnvironment(simulator)
+        if HiddenSelfTest.active { return FakeDrime.base }
+        #endif
+        return URL(string: "https://app.drime.cloud/api/v1/")!
+    }()
     /// Files from 5 MB use multipart uploads (uploads guide); smaller ones a single request.
     static let multipartCutoff: Int64 = 5 * 1024 * 1024
 
