@@ -132,7 +132,6 @@ struct RootView: View {
             PhotoIndex.shared.start()
             await timeline.showCached()
             Task { await ImmichClient.shared.prepareVideo() }
-            Task { await LockedFolder.lock() }   // falls die App mit offenem gesperrten Ordner beendet wurde
             var reloaded = false
             if let me = try? await ImmichClient.shared.me() {
                 app.userID = me.id; app.userName = me.name; reloaded = await timeline.setUser(me.id)
@@ -205,8 +204,7 @@ struct RootView: View {
             Task { await timeline.saveLaunchSnapshot(columns: app.columns) }
             Task { await MemoryNotifications.schedule(timeline: timeline); await WidgetFeeder.update(timeline: timeline) }
             app.privateUnlocked = false
-            Task { await LockedFolder.lock() }   // Immich-Sitzung wieder sperren (GitHub #68)
-            if app.viewer?.assets.contains(where: { $0.isHidden || $0.isLocked || $0.trashedAt != nil }) == true { app.viewer = nil }
+            if app.viewer?.assets.contains(where: { $0.isHidden || $0.trashedAt != nil }) == true { app.viewer = nil }
         }
         .fullScreenCover(item: $app.viewer) { req in
             // ohne Apples Zoom-Übergang: der verkleinerte das Raster dahinter (weiße Ränder, GitHub #63);
@@ -221,7 +219,10 @@ struct RootView: View {
         // Tippen aufs Widget: homeroll://memory/<id> bzw. homeroll://asset/<id>
         .onOpenURL { open($0) }
         .onReceive(NotificationCenter.default.publisher(for: .openFotosURL)) { n in if let u = n.object as? URL { open(u) } }
-        .fullScreenCover(item: $app.memory) { MemoryPlayer(memory: $0).preferredColorScheme(.dark) }
+        .fullScreenCover(item: $app.memory) { m in
+            // grows out of the card that was tapped
+            MemoryPlayer(memory: m).preferredColorScheme(.dark).grown(from: MemoryZoom.source(m), in: zoom)
+        }
     }
 
     /// The tiny pictures the grid shows in the first frame of a tile: draw those still missing, newest first.

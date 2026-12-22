@@ -177,7 +177,7 @@ enum SpatialMaker {
         }.value
         guard let input else { return nil }
         // Vision and Core ML block their thread: only on their own queue
-        let found = await VisionWork.run {
+        let found = await VisionWork.run(.userInitiated) {
             Found(subject: subject(input.image), depth: input.depth ?? DepthModel.shared?.depth(input.image))
         }
         return await Task.detached(priority: .userInitiated) { () -> SpatialScene? in
