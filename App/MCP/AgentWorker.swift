@@ -97,6 +97,6 @@ struct AgentKeys: Sendable {
     }
     static func remove() { for k in ["access", "manage", "url"] { Keychain.set(nil, for: "agents.worker.\(k)") } }
 
-    /// For apps that only take an address (claude.ai, Claude for iPhone).
+    /// For apps that only take an address, without a key of its own.
     var addressWithKey: String { url + "/" + access }
 }
