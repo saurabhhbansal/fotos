@@ -28,7 +28,7 @@ This is a fork of [HomeRoll](https://github.com/silentprovider423/HomeRoll) (an 
 
 Open **Collections → Recently Deleted** to restore individual files in Drime Trash. Recover iPhone copies separately in Apple Photos. The app cannot read the iPhone’s Recently Deleted album.
 
-iCloud Shared Albums are view-only. Clean Up, server sharing links and the locked folder are unavailable.
+Shared Albums can be shared with other Drime users (view, or add and remove photos); iCloud Shared Albums are view-only. Clean Up, server sharing links and the locked folder are unavailable.
 
 ## Sharing and editing
 

@@ -2,7 +2,7 @@ name: Drime live check
 on:
   push:
     branches-ignore: [main]
-    paths: ["App/Drime/DrimeAPI.swift", "App/Intelligence/AnalysisFile.swift", "LiveCheck/**", "SyncCheck/**", ".github/workflows/drime-live.yml"]
+    paths: ["App/Drime/DrimeAPI.swift", "App/Sharing/DrimeSharing.swift", "App/Intelligence/AnalysisFile.swift", "LiveCheck/**", "SyncCheck/**", ".github/workflows/drime-live.yml"]
   workflow_dispatch:
 
 permissions:
@@ -19,7 +19,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Build the check with the app's Drime client
-        run: swiftc -O -o drime-live-check App/Drime/DrimeAPI.swift LiveCheck/main.swift
+        run: swiftc -O -o drime-live-check App/Drime/DrimeAPI.swift App/Sharing/DrimeSharing.swift LiveCheck/main.swift
       - name: Run against Drime
         env:
           DRIME_TOKEN: ${{ secrets.TEST_TOKEN_DRIME || secrets.DRIME_TOKEN || secrets.DRIME_API_TOKEN || secrets.DRIME_API_KEY }}
