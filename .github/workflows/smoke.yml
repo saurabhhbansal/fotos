@@ -32,6 +32,13 @@ jobs:
             App/Models/CLIPImage.mlpackage
             App/Models/CLIPText.mlpackage
           key: clip-model-${{ hashFiles('scripts/clip-model.py', 'scripts/clip-model.sh') }}
+      - name: Depth model cache
+        uses: actions/cache@v4
+        with:
+          path: App/Models/DepthAnything.mlpackage
+          key: depth-model-${{ hashFiles('scripts/depth-model.py', 'scripts/depth-model.sh') }}
+      - name: Depth Anything V2 Small (Apple's Core ML version)
+        run: scripts/depth-model.sh || echo "::warning::depth model not fetched – spatial scenes only know subject and ground in this build"
       - name: MobileCLIP (Apple, Core ML)
         run: scripts/clip-model.sh || echo "::warning::MobileCLIP not fetched – natural-language search stays off in this build"
       - name: Face model (SFace → Core ML)
@@ -40,6 +47,20 @@ jobs:
         run: |
           swiftc App/Viewer/ViewerFit.swift App/Library/LibraryScrollState.swift App/Core/ShareProgress.swift scripts/check-viewer.swift -o /tmp/check-viewer
           /tmp/check-viewer
+          swiftc App/Sharing/SharedManifest.swift scripts/check-sharing.swift -o /tmp/check-sharing && /tmp/check-sharing
+      - name: Check backup and preview rules
+        run: |
+          swiftc App/Backup/BackupRules.swift App/Core/PreviewPolicy.swift scripts/check-backup.swift -o /tmp/check-backup
+          /tmp/check-backup
+          swiftc App/Drime/CatalogRules.swift scripts/check-catalog.swift -o /tmp/check-catalog && /tmp/check-catalog
+          swiftc App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/DialScale.swift scripts/check-editor.swift -o /tmp/check-editor && /tmp/check-editor
+      - name: Check editor pictures
+        run: |
+          swiftc -D RENDER App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/DialScale.swift App/Editor/EditRenderer.swift scripts/check-editor.swift -o /tmp/check-editor-pictures
+          /tmp/check-editor-pictures
+          swiftc -O App/Viewer/SpatialFill.swift scripts/check-spatial.swift -o /tmp/check-spatial
+          /tmp/check-spatial
+          swiftc App/Collections/SectionOrder.swift scripts/check-collections.swift -o /tmp/check-collections && /tmp/check-collections
       - name: Generate project
         run: |
           brew install xcodegen
@@ -116,6 +137,23 @@ jobs:
             xcrun simctl io "$UDID" screenshot /tmp/hr-shots/12b-scrubbing.png
           ) &
           scrub=$!
+          # After the analysis part: no new screenshot for two minutes means the app hangs. Record once what every
+          # thread of the app is doing, so a freeze can be told from a slow machine.
+          (
+            until [ -f /tmp/hr-shots/9b-search-receipt.png ]; do
+              [ ! -f /tmp/hr-walkthrough-finished ] || exit 0
+              sleep 2
+            done
+            while [ ! -f /tmp/hr-walkthrough-finished ]; do
+              newest=$(stat -f %m /tmp/hr-shots/*.png | sort -n | tail -1)
+              if [ $(( $(date +%s) - newest )) -gt 120 ]; then
+                pid=$(pgrep -x HomeRoll | tail -1)
+                [ -z "$pid" ] || sample "$pid" 3 -file /tmp/hr-shots/freeze.txt >/dev/null 2>&1 || true
+                exit 0
+              fi
+              sleep 5
+            done
+          ) &
           result=0
           xcodebuild -project HomeRollDrime.xcodeproj -scheme HomeRoll -configuration Debug \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO \
@@ -128,6 +166,7 @@ jobs:
           xcrun simctl spawn "$UDID" log show --last 15m --style compact --predicate 'subsystem == "org.homeroll.drime"' > app.log || true
           echo "=====analysis and people log"; grep -E "analysis|people|face" app.log | tail -40 || true
           echo "=====app log"; tail -30 app.log || true
+          if [ -f /tmp/hr-shots/freeze.txt ]; then echo "=====frozen app"; head -150 /tmp/hr-shots/freeze.txt; fi
           ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i homeroll && head -60 ~/Library/Logs/DiagnosticReports/*HomeRoll* || echo "no crash report"
           if [ "$result" -ne 0 ]; then tail -60 simulator.log; exit "$result"; fi
           grep -q 'Test Case .*testWalkthrough.* passed' simulator.log

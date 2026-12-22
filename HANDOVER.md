@@ -157,10 +157,157 @@ simulator/device directly instead of waiting for CI.
   album opens. Free Up and `StandIn.migrate` skip hidden items. Unhide = flag off, `PHAsset.isHidden` cleared; a freed
   item then follows Optimize (`OptimizeStorage.wouldFree`): freed → compressed copy now (`StandIn.migrate(only:)`), else
   the original is put back with its edit as a `PHContentEditingOutput` (record re-keyed to the new localID, same assetID).
-  Edited videos/Live Photos keep the copy. `HiddenSync` keeps the hidden list in `Camera uploads/.drime-photos-hidden.json`
-  (entry IDs + SHA-256); read once per install after the first listing (`hidden.manifestRestored`, cleared by
-  `Ledger.reset`), rewritten after each change, never before it was read.
+  Edited videos/Live Photos keep the copy. `HiddenSync` keeps the hidden list in `Camera uploads/drime-photos-hidden.json`
+  (entry IDs + SHA-256; the upload strips a leading dot, `HiddenListFile` accepts both names); read once per install after
+  the first listing (`hidden.listRead`, cleared by `Ledger.reset`), rewritten after each change, never before it was read;
+  older copies are trashed only after Drime verified the new one.
 - **Offline**: OfflineSync now also stores large previews of Drime-only items (it skipped them before).
 - **Info panel** (`App/Viewer/StorageCard.swift`): backup state and the sizes of original / large preview / small preview.
 - **Background backup**: background runs hand plain photos/videos to the background URLSession without waiting
   (`BackgroundUploader.HandedOff`), `adopt` records them and sets Drime metadata.
+
+## Shared albums through Drime (21 Dec 2026, `App/Sharing/`)
+
+Albums shared between people who use this app, with Drime's own accounts and permissions (no extra server).
+
+- **Where**: an album is a folder `HomeRoll Drime/Shared/<name>` in the owner's Drime, shared by e-mail with
+  `file-entries/{id}/share` (view = view+download, add = view+edit+download). It is outside "Camera uploads", so the
+  backup's listing never sees it. Members find it with `drive/file-entries?sharedOnly=true`.
+- **Photos are copies**: `file-entries/duplicate` with `destinationId`, one file per call; the backup is never moved or
+  shared. An item not in Drime yet goes through `BackupEngine.backUpNow` first. A copy that lands elsewhere is trashed
+  again. If Drime refuses a member's copy into the owner's folder, the file is uploaded into it instead.
+- **A shared copy is never a backup**: it has the same SHA-256, so `DrimeAPI.existing` asks `SharedAlbums.holds` (hook
+  `isSharedCopy`, set in `FotosApp.init`) and ignores matches inside shared folders. Without this, deleting an album
+  could take a photo's only "backup" with it. Do not remove it.
+- **Notes** (`SharedManifest`): each person writes only `drime-photos-album-<user id>.json`; readers merge all of them
+  (order-independent). They carry capture time, length and Live Photo pairs. Folder name = album name, folder content =
+  album content; notes are optional and untrusted (size limits, ranges, odd entries skipped).
+- **In the app**: `SharedAlbums.catalog()` is merged into `PhotoIndex.sharedItems/sharedAlbums` (IDs `sharedfile-…`,
+  `drimeshare-…`), so the rules of the iCloud Shared Albums apply (not in timeline, counts, backup, analysis, Free Up).
+  `AlbumScreen` shows them; `sharedAlbumSteps` adds the sheets. Cache: `Application Support/Drime/shared-albums.json`
+  (per account, removed on Disconnect).
+- **Checks**: `scripts/check-sharing.swift` (smoke workflow) and read-only/temp-folder steps in `LiveCheck`. Nothing in
+  CI invites anybody. **Not yet tried with two real accounts**: invitation mail, a member adding (copy or upload),
+  the `users`/`permissions` fields of a listed folder (undocumented; the app says so when they are missing).
+
+## Backup & Offline (items 13, 15, 16, 26, 29)
+
+- **What is pending** comes from one place: `BackupPlan.make` (PhotoKit, off the main thread) applies `BackupRules.need`.
+  The run uploads that list and `BackupEngine.pending` counts it. Left out: compressed copies (also ones the ledger does
+  not know), shared albums, freed items. A changed modification date without a rendered edit is only noted.
+- **Failures** keep their reason in `Application Support/Drime/backup-issues.json` (`BackupIssues`), shown in
+  `NotBackedUpPage`. Automatic runs retry after 15 min, 1 h, 4 h, 16 h, then daily; `startNow()` (Back Up Now, Retry All)
+  tries everything. Four network/server/storage failures in a row end the run. `BackupEngine.export` gives up when PhotoKit
+  delivers nothing for 5 minutes. With the app open, `BackgroundUploader.takeBack` reclaims uploads iOS has not begun.
+- **Page**: `BackupView` = header, backup, storage, offline, details; the rest is one level down (`OfflinePage`, `FreeUpPage`,
+  `SearchAnalysisPage`, `DrimePage`, `AdvancedPage`). Never hang `.sheet`, `.task` or dialogs on a `Section` in a `List`: they
+  run once per row. That is the likely cause of the "Review Verified Items" crash (no crash log, not reproduced); the review
+  is now pushed (`OptimizeReviewPage`) and shows a snapshot of the batch.
+- **Large previews**: `PreviewPolicy` decides, `OfflineStore.tidy` removes, `OfflineSync.tidy` triggers (at most every 6 h).
+  Optimize no longer makes previews for waiting items, only right before they are removed.
+- **Temp files**: `TempFiles.sweep`, by age, so files still in use stay.
+- `scripts/check-backup.swift` checks `BackupRules` and `PreviewPolicy` without a simulator (also in smoke.yml).
+- To check on a device: the review from Backup & Offline, a backup with items only in iCloud, haptics after Back Up Now.
+
+## Catalog: one item per photo (21 Dec 2026)
+
+- The rules (what is a compressed copy, which original it belongs to, Live Photo motion, counting) are pure functions in
+  `App/Drime/CatalogRules.swift`, tested by `scripts/check-catalog.swift` (Linux or macOS, first step of the smoke test).
+- **Compressed copies** ("… (Drime preview)", also "(1)", "2", copies of copies and files Drime's own app uploaded) never
+  show next to their original. `PhotoIndex.build` (`CopyLinks`) matches them with the iPhone's originals, records and Drime
+  files by name stem + capture moment, and corrects the ledger (`Built.repairs`, saved only if the record did not change
+  meanwhile): lost link, app ended before Free Up saved, original back from Recently Deleted, reinstall (replaces the old
+  `adoptStandIns`; the record keeps the file's ID `drime-<entry>`). Further copies and twin records are kept on the item
+  (`CatalogItem.copies/twins/copyEntries`): favorite and delete include them. Nothing is deleted automatically; the info
+  panel lists a leftover copy. A copy without any original shows on its own and is not backed up.
+- Original names come from `PHAssetResource` (slow), so they are read once, only for items modified since 17 Dec 2026 that
+  could be a copy or are not backed up, and kept in the table `name` of `library.sqlite`: 150 per build, the rest after it.
+- `StandIn.migrate` runs once at a time (two parallel runs made two copies of the same items).
+- Same moment = within 2 s, or shifted by a real UTC offset including the half- and quarter-hour ones: whole hours only
+  missed files whose local time was stored as UTC in e.g. a +5:30 zone.
+- **Live Photo motion** in Drime folds into its still across folders and as IMG_E… (≤ 5 s apart, ≤ 30 MB); without a
+  capture time (`CloudItem.dated`) only same folder + name and ≤ 12 MB. Real videos sharing the counter stay videos.
+- **Counts and "Photos in Drime"** come from `PhotoIndex.counts` (one per build). The size is the sum of the listed media
+  files in "Camera uploads", not the account's usage.
+- Deleting an item keeps a Drime file another shown item uses (duplicates in Photos share one file).
+- Limits on purpose: a copy matched by name only (no capture time) is folded on screen but neither linked in the ledger nor
+  deleted with the item; a clip trimmed from a copy and a duplicate with its own edit stay items of their own; records are
+  corrected for a missing original only with full access to Photos.
+
+## 22 Dec 2026: Library (grid, start, scale control)
+
+- **Pictures in the grid** (`App/Core/ImageLoader.swift`, `MicroThumbs.swift`, `TileFile.swift`): a tile shows a 64 px picture
+  in the frame it appears (`Application Support/microthumbs/`, 8 KB per item, at most 30 000 items, excluded from
+  backup), then Photos' small version, then the sharp one. All loading runs through `ImageLoader`: one shared, cancellable
+  job per picture on its own queues, each with a time limit. PhotoKit gives no callback for some cancelled or suspended
+  requests; waiting for one without a limit is what left the grid grey after a long time in the background. Never wait for
+  PhotoKit in a bare continuation again: `OneAnswer` (MediaSource). `restartAll` runs when the app returns, then
+  `.retryPictures` makes tiles that had given up ask again. Above 5000 pt/s (`rushing`) tiles show the 64 px picture only.
+- **First frame** (`App/Library/LaunchSnapshot.swift`): `Application Support/launch.plist` holds the month list, the newest
+  rows and the first screen as JPEGs; read synchronously in `TimelineStore.init`, replaced row by row once the index is
+  built. Written when the app leaves the front, 12 s after a start and after index changes. Hidden items are never
+  written; the first screen is checked against Photos before it is drawn (hidden or deleted meanwhile), the rest after.
+- Both files are derived data: deleting them loses nothing. They are cleared with `ImageCache.purge()` (Disconnect).
+- **Header text** is an own object (`GridCaption`): as `@State` of the Library it configured every visible tile per row.
+- **Years/Months/All** (`ScaleSegments` in RootView) lies above the bar's glass and is a drawn copy of the system lens
+  (`Glass.clear.interactive()` plus enlarged words): iOS has no public API for the real one, and the system segmented
+  control keeps a grey track. Tapping the selected item: `.scaleReselected`, `.scrollToNewest`, `.collectionsReselected`.
+- Check on a device: speed limit for `rushing`, look of the lens, return after hours in the background, time to first frame.
+
+## Editor (item 19, rewritten)
+
+- **Parts** (`App/Editor/`): `EditState` (settings, Foundation only), `CropMath` and `DialScale` (pure maths, undo history,
+  Auto), `EditRenderer` (Core Image, one shared context), `EditModel` = `EditSession` (load, preview, save), `EditorView`
+  (controls), `EditorStage` (picture), `CropCanvas`, `TickDial`, `MarkupEditor`, `VideoTrimView` (`EditVideo`: player, filmstrip,
+  export). Videos open in the same editor, on the Video tab.
+- **Preview**: one render at a time, always with the newest settings (`EditSession.render`). `interacting` = a finger is down:
+  smaller pictures, one undo step at the end. Rendering runs on `EditWork`'s own queue, Vision on `VisionWork`; never on
+  Swift's shared pool. Faces for Portrait are looked for once and kept in `DepthMaps`.
+- **Crop** is a frame over the turned photo (`CropSpace`: tilt, perspective, turns, fit). The crop view shows it as a layer
+  transform and `EditRenderer.place` calculates the same thing, so change both together. `scripts/check-editor.swift` tests the
+  maths; with `-D RENDER` on a Mac also real pixels (CI step "Check editor pictures").
+- **Saved edits**: photo adjustment data is still format "1"; new fields are Optional. `geometryVersion == nil` = saved up to
+  2.0.11, drawn with `savedGeometry` until Crop is opened. `colorVersion == nil` = warmth/tint were the wrong way round; their
+  sign is changed while decoding so the photo keeps its look. Videos: "2" = all settings; "1" only noted a cut and opens
+  as rendered. Adjustment data we cannot decode is not claimed as ours, so an earlier edit is never lost.
+- **Limits**: an edited HDR photo is saved as SDR (Display P3), a filtered video as Rec. 709; only cut or muted videos are copied
+  without encoding. A new Live Photo key frame saves a still. Photographic Styles saved earlier that used warmth/tint look
+  different when saved again. No Clean Up.
+
+## Viewer (22 Dec 2026)
+
+- **Stage** (`App/Viewer/ViewerStage.swift`): pages, the flight from/to the grid tile, the info and the pull to close
+  are UIKit layers moved by transforms and render-server springs; `ViewerView` only draws the bars. Every movement can be
+  caught where it is (`layer.presentation()`). Original, analysis, neighbour pages and info wait for `stage.landed`. The
+  tile comes from `app.zoomRect`; without one (grids that call `app.open` without a rect) the viewer fades.
+  `CADisableMinimumFrameDurationOnPhone` lets our own animations run at 120 Hz.
+- **Video scrubbing** (`VideoState`, `SeekChaser` in `ViewerFit.swift`): one seek at a time, newest target next, exact when the
+  finger rests. The bar drags the playhead from where it is; only a quick tap jumps.
+- **Spatial scenes**: Apple's maker is not public on iOS (`Spatial3DImage` is visionOS only). `SpatialScene.swift` takes the
+  depth from a portrait's own map, else from Depth Anything V2 Small (`scripts/depth-model.sh`, 19 MB, Apache-2.0,
+  optional), else subject + ground; the subject mask is Vision's. `SpatialFill.swift` (pure Swift, `scripts/check-spatial.swift`)
+  splits the photo into subject and a background continued behind it; `SpatialShader.swift` is Metal source compiled on
+  the device (Xcode 26 needs an extra toolchain download for `.metal` files). On/off is one state for the whole viewer.
+- Pure geometry for all of this is in `ViewerFit.swift`, checked by `scripts/check-viewer.swift`.
+- Vision and Core ML only through `VisionWork.run`, never from `Task`/`Task.detached`.
+
+## 22 Dec 2026: Collections (items 8, 9, 10, 12, 16, 23, 24, 25)
+
+- **One page for every collection**: `AssetGridScreen` (`App/Collections/CollectionGrid.swift`) – key photo with title, count
+  and dates (`PhotoGrid.header`), the Library's grid, order/filter menu, selection. Albums add `AlbumGridActions`; what a
+  person may do in a shared album comes from `SharedAlbums`.
+- **Back swipe**: never hide the navigation bar or the system's back button on a pushed page; that switches off the swipe.
+  The only exceptions are a running action and the selection.
+- **Zoom**: a tile is a `CollectionTile` whose picture carries `.tilePicture(radius:)` (`CollectionZoom.swift`); a stack
+  offers it by a destination for `CollectionLink` plus `.environment(\.collectionSpace, …)`, otherwise the tile pushes.
+  Headers, list rows and pills push. `ZoomReturns` builds a tile anew when its page is gone, because iOS 26 can leave it
+  invisible after an interactive swipe (Apple forums 796805, 807715) – remove it once Apple has fixed that.
+- **Photos from small rows and grids** (Featured, Duplicates, Large Videos, search) fly from their tile through
+  `PhotoTiles`; the big grids answer through `GridController`.
+- **Sections**: the page and "Reorder" read one list (`SectionOrder`, checked by `scripts/check-collections.swift`). Drime's
+  folders are a tile under Albums; the section is a switch in Reorder (`collections.showFolders`, off).
+- **Recently Deleted**: `TrashStore` lists Drime's trash ahead (first page at once, then four at a time), in memory only.
+- **The locked folder is gone.** It never could hold anything: it needed Immich's PIN session. A row that still said
+  "locked" would show in the Library, never nowhere. Hidden is something else and unchanged.
+- Check on a device: tile after a fast or cancelled back swipe, pinch in an album (tile size, not closing the page),
+  swipe down in a memory, look of the pills in Media Types.

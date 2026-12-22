@@ -1,327 +1,415 @@
 import SwiftUI
 import AVKit
+import CoreImage
 import CryptoKit
 
-/// Video bearbeiten wie in Fotos (PUTrimToolController): Anfang/Ende mit gelben Griffen am Filmstreifen,
-/// Ton aus, bei Zeitlupen der verlangsamte Bereich (Strichleiste darüber, weite Striche = langsam). Immich kann Videos nicht verändern → gekürzte Fassung wird auf dem iPhone geschnitten (ohne neu zu
-/// kodieren, volle Qualität), als neues Video hochgeladen und mit dem Original gestapelt (wie bei Fotos).
+/// Video bearbeiten: the same editor as for photos, opened on its “Video” tab (trim, sound, slo-mo).
 struct VideoTrimView: View {
     let asset: Asset
     let onDone: (Asset) -> Void
-    /// shown in place by the viewer (fades in and out like Photos), see EditorDismissAction
-    @Environment(\.editorDismiss) private var dismiss
-    @Environment(AppModel.self) private var app
-    @State private var player: AVPlayer?
-    @State private var frames: [UIImage] = []
-    @State private var duration: Double = 0
-    @State private var start: Double = 0
-    @State private var end: Double = 0
-    @State private var time: Double = 0
-    @State private var playing = false
-    @State private var muted = false
-    @State private var saving: String?
-    @State private var observer: Any?
-    @State private var source: AVURLAsset?
-    @State private var slow: SlowMo?
-    @State private var slowDefault: SlowMo?
+    var body: some View { EditorView(asset: asset, onDone: onDone) }
+}
 
-    private var changed: Bool { duration > 0 && (start > 0.05 || end < duration - 0.05 || muted || slow != slowDefault) }
+/// Player, filmstrip and export of the video being edited. All times are seconds of the unedited video,
+/// also for slo-mo clips (the player runs a stretched composition, `SlowMo` converts).
+@MainActor @Observable
+final class EditVideo {
+    /// Made on first use: SwiftUI builds the view (and with it this object) more often than it shows it
+    @ObservationIgnored private(set) lazy var player = AVPlayer()
+    private(set) var source: AVAsset?
+    private(set) var frames: [UIImage] = []
+    private(set) var duration: Double = 0
+    private(set) var time: Double = 0
+    private(set) var playing = false
+    private(set) var hasAudio = true
+    /// Ab 100 fps gilt ein Video als Zeitlupe: Standardbereich und Dehnung
+    private(set) var slowDefault: SlowMo?
+    /// The playhead has come to rest: the still picture for the other tabs is out of date.
+    @ObservationIgnored var still: (() async -> Void)?
+
+    @ObservationIgnored private var trim: VideoTrim?
+    @ObservationIgnored private var look = EditState()
+    @ObservationIgnored private var shown: (slow: SlowMo?, look: EditState)?
+    @ObservationIgnored private var refreshing: Task<Void, Never>?
+    @ObservationIgnored private var observer: Any?
+    @ObservationIgnored private var seeking = false
+    @ObservationIgnored private var nextSeek: Double?
+
+    // MARK: Settings
+
+    func range(_ t: VideoTrim?) -> ClosedRange<Double> {
+        let a = max(0, min(t?.start ?? 0, duration)), b = min(duration, t?.end ?? duration)
+        return a...max(a, b)
+    }
+    func slow(_ t: VideoTrim?) -> SlowMo? {
+        guard var s = slowDefault else { return nil }
+        if let a = t?.slowStart, let b = t?.slowEnd, b >= a { s.range = a...b }
+        return s
+    }
     /// Länge beim Abspielen (Zeitlupe dehnt)
-    private var playLength: Double { slow.map { $0.play(end) - $0.play(start) } ?? (end - start) }
+    func playLength(_ t: VideoTrim?) -> Double {
+        let r = range(t)
+        return slow(t).map { $0.play(r.upperBound) - $0.play(r.lowerBound) } ?? (r.upperBound - r.lowerBound)
+    }
+    /// Values that change nothing are left out, so “back to the full length” counts as not edited.
+    func normal(_ t: VideoTrim) -> VideoTrim? {
+        var t = t
+        if t.start < 0.05 { t.start = 0 }
+        if let e = t.end, e > duration - 0.05 { t.end = nil }
+        if t.muted == false { t.muted = nil }
+        if let d = slowDefault, let a = t.slowStart, let b = t.slowEnd,
+           abs(a - d.range.lowerBound) < 0.03, abs(b - d.range.upperBound) < 0.03 { t.slowStart = nil; t.slowEnd = nil }
+        return t == VideoTrim() ? nil : t
+    }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                circle("xmark") { player?.pause(); dismiss() }
-                Spacer()
-                Text(Fmt.duration(Int(playLength * 1000))).font(.system(size: 15, weight: .semibold).monospacedDigit())
-                    .padding(.horizontal, 14).frame(height: 36).glassEffect(.regular, in: .capsule)
-                Spacer()
-                Button { Task { await save() } } label: {
-                    Image(systemName: "checkmark").font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(changed ? Color.black : .white).frame(width: 34, height: 34)
-                }
-                .buttonStyle(.glassProminent).buttonBorderShape(.circle)
-                .tint(changed ? .yellow : .gray)
-                .disabled(!changed || saving != nil)
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 8)
-            ZStack {
-                if let player { PlayerSurface(player: player) } else { LoadingIndicator().tint(.white) }
-                if let s = saving {
-                    VStack(spacing: 10) { LoadingIndicator().tint(.white); Text(s).font(.headline) }
-                        .padding(24).glassEffect(.regular, in: .rect(cornerRadius: 22))
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .onTapGesture { toggle() }
-            VStack(spacing: 14) {
-                if slow != nil { slowBar.frame(height: 30).padding(.horizontal, 20) }
-                trimBar.frame(height: 56).padding(.horizontal, 20)
-                HStack(spacing: 26) {
-                    circle(muted ? "speaker.slash.fill" : "speaker.wave.2.fill") { muted.toggle(); player?.isMuted = muted }
-                        .accessibilityLabel(muted ? String(localized: "Ton ist aus") : String(localized: "Ton ist an"))
-                    circle(playing ? "pause.fill" : "play.fill") { toggle() }
-                    circle("arrow.counterclockwise") {
-                        start = 0; end = duration; muted = false; player?.isMuted = false
-                        if slow != slowDefault { slow = slowDefault; rebuild() }
-                    }
-                        .disabled(!changed)
-                }
-                Text(slow == nil ? String(localized: "Gelbe Griffe ziehen, um Anfang und Ende festzulegen. Das Original bleibt erhalten.")
-                     : String(localized: "Weiße Griffe oben legen die Zeitlupe fest, gelbe unten Anfang und Ende. Das Original bleibt erhalten."))
-                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 30)
-            }
-            .padding(.vertical, 14)
+    // MARK: Load
+
+    func load(_ av: AVAsset, trim: VideoTrim?) async -> Bool {
+        guard let d = try? await av.load(.duration).seconds, d.isFinite, d > 0 else { return false }
+        source = av; duration = d; self.trim = trim
+        slowDefault = await SlowMo.detect(av)
+        hasAudio = ((try? await av.loadTracks(withMediaType: .audio)) ?? []).isEmpty == false
+        time = range(trim).lowerBound
+        player.actionAtItemEnd = .pause
+        observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
+            MainActor.assumeIsolated { self?.tick(t.seconds) }
         }
-        .background(Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255).ignoresSafeArea())   // Photos' editor: #1C1C1E
-        .preferredColorScheme(.dark)
-        .task { await load() }
-        .onDisappear { player?.pause(); if let observer { player?.removeTimeObserver(observer) } }
+        Task { frames = await Self.strip(av, duration: d, count: 12) }
+        return true
     }
 
-    // MARK: Leiste mit Griffen
-
-    private var trimBar: some View {
-        GeometryReader { g in
-            let w = g.size.width
-            let x0 = duration > 0 ? CGFloat(start / duration) * w : 0
-            let x1 = duration > 0 ? CGFloat(end / duration) * w : w
-            ZStack(alignment: .leading) {
-                HStack(spacing: 0) {
-                    ForEach(Array(frames.enumerated()), id: \.offset) { _, f in
-                        Image(uiImage: f).resizable().scaledToFill().frame(width: w / CGFloat(max(1, frames.count)), height: 48).clipped()
-                    }
-                }
-                .frame(width: w, height: 48)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                // außerhalb des Ausschnitts abdunkeln
-                Rectangle().fill(.black.opacity(0.6)).frame(width: x0, height: 48)
-                Rectangle().fill(.black.opacity(0.6)).frame(width: max(0, w - x1), height: 48).offset(x: x1)
-                // gelber Rahmen mit Griffen
-                RoundedRectangle(cornerRadius: 6).stroke(Color.yellow, lineWidth: 3)
-                    .frame(width: max(24, x1 - x0), height: 52).offset(x: x0)
-                handle(left: true).offset(x: x0 - 12)
-                    .gesture(DragGesture().onChanged { v in
-                        start = max(0, min(end - 0.5, Double(v.location.x / w) * duration)); seek(start)
-                    })
-                handle(left: false).offset(x: x1 - 12)
-                    .gesture(DragGesture().onChanged { v in
-                        end = min(duration, max(start + 0.5, Double(v.location.x / w) * duration)); seek(end)
-                    })
-                // Abspielkopf
-                Capsule().fill(.white).frame(width: 3, height: 58)
-                    .offset(x: duration > 0 ? CGFloat(time / duration) * w - 1.5 : 0)
-                    .allowsHitTesting(false)
-            }
-            .frame(height: 56)
-        }
-    }
-
-    /// Zeitlupen-Leiste wie Apple: dichte Striche = normal, weite Striche = verlangsamt, zwei weiße Griffe.
-    private var slowBar: some View {
-        GeometryReader { g in
-            let w = g.size.width
-            let r = slow?.range ?? 0...0
-            let x0 = duration > 0 ? CGFloat(r.lowerBound / duration) * w : 0
-            let x1 = duration > 0 ? CGFloat(r.upperBound / duration) * w : w
-            ZStack(alignment: .leading) {
-                Canvas { ctx, size in
-                    var x: CGFloat = 0
-                    while x < size.width {
-                        let inSlow = x >= x0 && x <= x1
-                        ctx.fill(Path(CGRect(x: x, y: inSlow ? 4 : 8, width: 1.5, height: inSlow ? size.height - 8 : size.height - 16)),
-                                 with: .color(.white.opacity(inSlow ? 0.9 : 0.45)))
-                        x += inSlow ? 9 : 3
-                    }
-                }
-                slowHandle.offset(x: x0 - 7)
-                    .gesture(DragGesture().onChanged { v in
-                        guard var s = slow else { return }
-                        s.range = max(0, min(r.upperBound - 0.2, Double(v.location.x / w) * duration))...r.upperBound
-                        slow = s
-                    }.onEnded { _ in rebuild() })
-                slowHandle.offset(x: x1 - 7)
-                    .gesture(DragGesture().onChanged { v in
-                        guard var s = slow else { return }
-                        s.range = r.lowerBound...min(duration, max(r.lowerBound + 0.2, Double(v.location.x / w) * duration))
-                        slow = s
-                    }.onEnded { _ in rebuild() })
-            }
-        }
-        .accessibilityElement(children: .contain).accessibilityLabel(String(localized: "Zeitlupe"))
-    }
-
-    private var slowHandle: some View {
-        Capsule().fill(.white).frame(width: 14, height: 30)
-            .contentShape(Rectangle().inset(by: -12))
-            .accessibilityLabel(String(localized: "Zeitlupe Griff"))
-    }
-
-    private func handle(left: Bool) -> some View {
-        RoundedRectangle(cornerRadius: 4).fill(Color.yellow).frame(width: 24, height: 56)
-            .overlay { Image(systemName: left ? "chevron.left" : "chevron.right").font(.system(size: 12, weight: .bold)).foregroundStyle(.black) }
-            .contentShape(Rectangle().inset(by: -10))
-            .accessibilityLabel(left ? String(localized: "Anfang") : String(localized: "Ende"))
-    }
-
-    private func circle(_ icon: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: icon).font(.system(size: 18, weight: .semibold)).frame(width: 38, height: 38) }
-            .foregroundStyle(.white)
-            .buttonStyle(.glass).buttonBorderShape(.circle)
-    }
-
-    // MARK: Ablauf
-
-    private func load() async {
-        guard let av = await MediaSource.shared.avAsset(asset.id) else { return }
-        source = av
-        let s = await SlowMo.detect(av)
-        slow = s; slowDefault = s
-        let comp = s == nil ? nil : try? await s!.composition(av)
-        let p = AVPlayer(playerItem: comp.map(SlowMo.item) ?? AVPlayerItem(asset: av))
-        player = p
-        let d = (try? await av.load(.duration).seconds) ?? Double(asset.durationMs ?? 0) / 1000
-        duration = d.isFinite ? d : 0; end = duration
-        observer = p.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { t in
-            MainActor.assumeIsolated {
-                time = slow.map { $0.source(t.seconds) } ?? t.seconds
-                // nur den Ausschnitt abspielen
-                if playing, t.seconds >= end { p.pause(); playing = false; seek(start) }
-            }
-        }
+    /// Small pictures for a filmstrip, evenly spread.
+    static func strip(_ av: AVAsset, duration: Double, count n: Int) async -> [UIImage] {
+        guard duration > 0 else { return [] }
         let gen = AVAssetImageGenerator(asset: av)
         gen.appliesPreferredTrackTransform = true; gen.maximumSize = CGSize(width: 160, height: 160)
-        let n = 12
         let times = (0..<n).map { CMTime(seconds: duration * (Double($0) + 0.5) / Double(n), preferredTimescale: 600) }
         var out: [UIImage] = []
-        for await r in gen.images(for: times) { if let cg = try? r.image { out.append(UIImage(cgImage: cg)); frames = out } }
+        for await r in gen.images(for: times) { if let cg = try? r.image { out.append(UIImage(cgImage: cg)) } }
+        return out
     }
 
-    private func toggle() {
-        guard let p = player else { return }
-        if playing { p.pause(); playing = false; return }
-        if time < start || time >= end - 0.1 { seek(start) }
-        p.play(); playing = true
+    /// The unedited frame under the playhead.
+    func frame() async -> CIImage? {
+        guard let source else { return nil }
+        let gen = AVAssetImageGenerator(asset: source)
+        gen.appliesPreferredTrackTransform = true; gen.maximumSize = CGSize(width: 1600, height: 1600)
+        let close = CMTime(value: 1, timescale: 30)
+        gen.requestedTimeToleranceBefore = close; gen.requestedTimeToleranceAfter = close
+        let at = CMTime(seconds: min(time, max(0, duration - 0.05)), preferredTimescale: 600)
+        guard let cg = try? await gen.image(at: at).image else { return nil }
+        return CIImage(cgImage: cg)
     }
 
-    private func seek(_ t: Double) {
-        let p = slow.map { $0.play(t) } ?? t
-        player?.seek(to: CMTime(seconds: p, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-        time = t
+    // MARK: Playback
+
+    private func tick(_ t: Double) {
+        guard playing else { return }
+        let r = range(trim)
+        time = min(duration, slow(trim).map { $0.source(t) } ?? t)
+        if time >= r.upperBound - 0.02 { pause(); seek(r.lowerBound) }
     }
 
-    /// Nach Ändern der Zeitlupe das Abspiel-Element neu bauen (Position bleibt).
-    private func rebuild() {
-        guard let source, let slow else { return }
-        let at = time
+    func toggle() { if playing { pause() } else { play() } }
+    func play() {
+        let r = range(trim)
+        if time < r.lowerBound || time >= r.upperBound - 0.1 { seek(r.lowerBound) }
         Task {
-            guard let comp = try? await slow.composition(source) else { return }
-            player?.replaceCurrentItem(with: SlowMo.item(comp))
-            seek(min(max(at, start), end))
+            await refreshNow()
+            player.play(); playing = true
+        }
+    }
+    func pause() {
+        guard playing else { return }
+        player.pause(); playing = false
+        Task { await still?() }
+    }
+
+    /// Scrubbing: the newest position wins, never a queue of old ones.
+    func seek(_ t: Double, settled: Bool = false) {
+        time = min(duration, max(0, t))
+        nextSeek = time
+        if !seeking { chase() }
+        if settled { Task { await still?() } }
+    }
+    private func chase() {
+        guard let t = nextSeek else { return }
+        nextSeek = nil; seeking = true
+        let p = slow(trim).map { $0.play(t) } ?? t
+        player.seek(to: CMTime(seconds: p, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.seeking = false
+                self.chase()
+            }
         }
     }
 
-    /// Original laden, schneiden (Passthrough, ohne Qualitätsverlust), hochladen, mit Original stapeln.
-    private func save() async {
-        player?.pause(); playing = false
-        let api = ImmichClient.shared
-        do {
-            saving = String(localized: "Original wird geladen …")
-            let dto = try await api.asset(asset.id)
-            let file = try await MediaSource.shared.namedOriginal(asset.id, edited: true)
-            defer { if file.temporary { try? FileManager.default.removeItem(at: file.url) } }
-            let ext = file.temporary ? file.url.pathExtension : (file.name as NSString).pathExtension
-            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kuerzen", isDirectory: true)
-            try? FileManager.default.removeItem(at: dir)
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let src = dir.appendingPathComponent("original.\(ext.isEmpty ? "mov" : ext)")
-            try FileManager.default.copyItem(at: file.url, to: src)
-            saving = String(localized: "Video wird geschnitten …")
-            let source = AVURLAsset(url: src)
-            let meta = (try? await source.load(.metadata)) ?? []
-            let out = dir.appendingPathComponent("gekuerzt.mov")
-            if let slow {
-                // Zeitlupe einrechnen: neu kodieren mit 30 Bildern/s, sonst würde das Ergebnis erneut als Zeitlupe gelten
-                let comp = try await slow.composition(source, trim: start...end, audio: !muted)
-                guard let ex = AVAssetExportSession(asset: comp, presetName: AVAssetExportPresetHEVCHighestQuality) else { throw APIError.badURL }
-                let vc = try await AVMutableVideoComposition.videoComposition(withPropertiesOf: comp)
-                vc.frameDuration = CMTime(value: 1, timescale: 30)
-                vc.sourceTrackIDForFrameTiming = kCMPersistentTrackID_Invalid   // sonst übernimmt der Export die 240-fps-Bildzeiten
-                ex.videoComposition = vc
-                ex.audioTimePitchAlgorithm = .varispeed
-                ex.metadata = meta
-                try await ex.export(to: out, as: .mov)
-            } else {
-            let comp = AVMutableComposition()
-            let range = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600),
-                                    end: CMTime(seconds: end, preferredTimescale: 600))
-            for track in try await source.loadTracks(withMediaType: .video) {
-                let t = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
-                try t?.insertTimeRange(range, of: track, at: .zero)
-                t?.preferredTransform = try await track.load(.preferredTransform)
-            }
-            if !muted {
-                for track in try await source.loadTracks(withMediaType: .audio) {
-                    let t = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
-                    try t?.insertTimeRange(range, of: track, at: .zero)
-                }
-            }
-            // Ort, Kamera, Aufnahmedatum vom Original mitnehmen
-            guard let ex = AVAssetExportSession(asset: comp, presetName: AVAssetExportPresetPassthrough) else { throw APIError.badURL }
-            ex.metadata = meta
-            try await ex.export(to: out, as: .mov)
-            }
-            saving = String(localized: "Wird gesichert …")
-            // On this iPhone: saved into Photos as an edit of the same video (Revert to Original keeps working)
-            if let a = MediaSource.shared.phAsset(asset.id) {
-                try await PhotoEdits.saveVideo(a, movie: out, note: ["start": String(start), "end": String(end), "muted": String(muted)])
-                try? FileManager.default.removeItem(at: dir)
-                ImageCache.shared.bump(asset.id)
-                saving = nil
-                app.toast(slow != nil ? String(localized: "Zeitlupe gesichert") : String(localized: "Gekürztes Video gesichert"))
-                var new = asset
-                new = Asset(id: asset.id, isImage: false, isFavorite: asset.isFavorite, date: asset.date, ratio: asset.ratio,
-                            durationMs: Int(playLength * 1000), livePhotoVideoId: nil, city: asset.city, country: asset.country)
-                onDone(new)
-                dismiss()
-                return
-            }
-            let name = ((dto.originalFileName ?? "VIDEO") as NSString).deletingPathExtension + Category.editedSuffix + ".mov"
-            let sum = try Self.sha1(out)
-            let iso = ISO8601DateFormatter().string(from: Date())
-            let r = try await api.uploadAsset(file: out, filename: name, uti: "com.apple.quicktime-movie",
-                                              fields: ["fileCreatedAt": dto.fileCreatedAt, "fileModifiedAt": iso, "filename": name,
-                                                       "deviceAssetId": "fotos-trim-\(UUID().uuidString)", "deviceId": "fotos-app"],
-                                              checksum: sum, expensive: true)
-            _ = try? await api.raw("assets/copy", method: "PUT",
-                               body: api.json(["sourceId": asset.id, "targetId": r.id, "albums": true, "favorite": true] as [String: Any]))
-            try? await api.createStack([r.id, asset.id])
-            // Server liest das Datum aus der neuen Datei (= heute) → Aufnahmezeit des Originals setzen
-            // (mit Zeitzone wie im Original, sonst rechnet der Server die Uhrzeit um)
-            let when = dto.captureTimeWithZone ?? dto.exifInfo?.dateTimeOriginal ?? dto.fileCreatedAt
-            api.setCaptureTime(r.id, when)
-            try? await api.tag([r.id], with: "Kategorie/Bearbeitet")
-            try? FileManager.default.removeItem(at: dir)
-            saving = nil
-            app.toast(slow != nil ? String(localized: "Zeitlupe gesichert") : String(localized: "Gekürztes Video gesichert"))
-            let new = Asset(id: r.id, isImage: false, isFavorite: asset.isFavorite, date: asset.date, ratio: asset.ratio,
-                            durationMs: Int(playLength * 1000), livePhotoVideoId: nil, city: asset.city, country: asset.country)
-            onDone(new)
-            dismiss()
-        } catch {
-            saving = nil
-            app.toast(String(localized: "Sichern fehlgeschlagen"))
+    /// Settings changed: sound at once, slo-mo and look as soon as they rest for a moment.
+    func follow(_ s: EditState) {
+        trim = s.video; player.isMuted = s.video?.isMuted ?? false
+        look = s; look.video = nil
+        refreshing?.cancel()
+        refreshing = Task {
+            try? await Task.sleep(for: .milliseconds(200))
+            if !Task.isCancelled { await refreshNow() }
         }
     }
+    func refreshNow() async {
+        guard let source else { return }
+        let slow = slow(trim), look = look
+        if let s = shown, s.slow == slow, s.look == look, player.currentItem != nil { return }
+        let before = shown
+        shown = (slow, look)
+        var item = player.currentItem
+        if item == nil || before?.slow != slow {
+            if let slow, let comp = try? await slow.composition(source) { item = SlowMo.item(comp) } else { item = AVPlayerItem(asset: source) }
+        }
+        guard let item else { return }
+        if look.hasColor || look.hasGeometry {
+            item.videoComposition = try? await Self.composition(item.asset, look, renderer, slow: slow != nil)
+        } else if item.videoComposition != nil { item.videoComposition = nil }
+        guard shown?.slow == slow, shown?.look == look else { return }     // something newer is on its way
+        if player.currentItem !== item { player.replaceCurrentItem(with: item) }
+        seek(time)
+    }
+    @ObservationIgnored private let renderer = EditRenderer()
 
-    private static func sha1(_ url: URL) throws -> String {
+    func stop() {
+        player.pause(); playing = false; still = nil
+        refreshing?.cancel()
+        if let observer { player.removeTimeObserver(observer) }
+        observer = nil
+        player.replaceCurrentItem(with: nil)
+    }
+
+    // MARK: Look and export
+
+    /// Every frame goes through the photo renderer. Standard range (Rec. 709): the filters are made for it, and
+    /// player, preview picture and saved file then agree.
+    private static func composition(_ asset: AVAsset, _ s: EditState, _ r: EditRenderer, slow: Bool) async throws -> AVMutableVideoComposition {
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw EditError.render }
+        let (natural, turn) = try await track.load(.naturalSize, .preferredTransform)
+        let box = CGRect(origin: .zero, size: natural).applying(turn)
+        var state = s; state.upgradeGeometry(box.size, force: true)
+        let look = state, f = look.cropFrame(box.size)
+        // video encoders want even sides
+        let size = CGSize(width: max(16, CGFloat(f.a).rounded(.down) * 2), height: max(16, CGFloat(f.b).rounded(.down) * 2))
+        let vc = try await AVMutableVideoComposition.videoComposition(with: asset, applyingCIFiltersWithHandler: { req in
+            let out = r.apply(req.sourceImage, look), e = out.extent
+            let fit = out.transformed(by: CGAffineTransform(scaleX: size.width / e.width, y: size.height / e.height))
+                .cropped(to: CGRect(origin: .zero, size: size))
+            req.finish(with: fit, context: r.context)
+        })
+        vc.renderSize = size
+        vc.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+        vc.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
+        vc.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+        if slow { vc.frameDuration = CMTime(value: 1, timescale: 30); vc.sourceTrackIDForFrameTiming = kCMPersistentTrackID_Invalid }
+        return vc
+    }
+
+    /// The finished .mov. Only cut or muted: copied without encoding again (full quality, HDR stays).
+    func export(_ source: AVAsset, _ s: EditState, _ r: EditRenderer) async throws -> URL {
+        pause()
+        let slow = slow(s.video), range = range(s.video), look = s.hasColor || s.hasGeometry
+        // without slo-mo the same composition with nothing stretched: one video and the playable sound track
+        let comp = try await (slow ?? SlowMo(range: 0...0, factor: 1)).composition(source, trim: range, audio: !(s.video?.isMuted ?? false))
+        let preset = look || slow != nil ? AVAssetExportPresetHEVCHighestQuality : AVAssetExportPresetPassthrough
+        guard let ex = AVAssetExportSession(asset: comp, presetName: preset) else { throw EditError.render }
+        if look {
+            ex.videoComposition = try await Self.composition(comp, s, r, slow: slow != nil)
+        } else if slow != nil {
+            // Zeitlupe einrechnen: neu kodieren mit 30 Bildern/s, sonst würde das Ergebnis erneut als Zeitlupe gelten
+            let vc = try await AVMutableVideoComposition.videoComposition(withPropertiesOf: comp)
+            vc.frameDuration = CMTime(value: 1, timescale: 30)
+            vc.sourceTrackIDForFrameTiming = kCMPersistentTrackID_Invalid   // sonst übernimmt der Export die 240-fps-Bildzeiten
+            ex.videoComposition = vc
+        }
+        if slow != nil { ex.audioTimePitchAlgorithm = .varispeed }
+        ex.metadata = (try? await source.load(.metadata)) ?? []             // Ort, Kamera, Aufnahmedatum
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("original-edit-\(UUID().uuidString).mov")
+        do { try await ex.export(to: out, as: .mov) } catch { try? FileManager.default.removeItem(at: out); throw error }
+        return out
+    }
+
+    nonisolated static func sha1(_ url: URL) throws -> String {
         var h = Insecure.SHA1()
         let f = try FileHandle(forReadingFrom: url)
         try f.forEachChunk { h.update(data: $0) }
         try f.close()
         return h.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// The Video tab: sound, length, and the filmstrip with the play button, like Photos.
+struct VideoControlsPane: View {
+    let session: EditSession
+    let video: EditVideo
+
+    var body: some View {
+        let trim = session.state.video
+        VStack(spacing: 12) {
+            HStack {
+                Button {
+                    Haptics.light()
+                    session.trim { $0.muted = !$0.isMuted }
+                } label: {
+                    Image(systemName: trim?.isMuted == true || !video.hasAudio ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(.system(size: 17, weight: .semibold)).foregroundStyle(trim?.isMuted == true ? Color.yellow : .white)
+                        .frame(width: 44, height: 44).contentShape(.circle)
+                }
+                .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .circle)
+                .disabled(!video.hasAudio)
+                .accessibilityLabel(trim?.isMuted == true ? String(localized: "Ton ist aus") : String(localized: "Ton ist an"))
+                Spacer()
+                Text(Fmt.duration(Int(video.playLength(trim) * 1000)))
+                    .font(.system(size: 15, weight: .semibold).monospacedDigit()).foregroundStyle(.secondary)
+                Spacer()
+                Color.clear.frame(width: 44, height: 44)
+            }
+            if let slow = video.slow(trim) { SlowMoBar(session: session, video: video, range: slow.range).frame(height: 30).padding(.leading, 52) }
+            HStack(spacing: 2) {
+                Button { video.toggle() } label: {
+                    Image(systemName: video.playing ? "pause.fill" : "play.fill").font(.system(size: 20))
+                        .frame(width: 50, height: 56).contentShape(.rect)
+                }
+                .buttonStyle(.plain).background(Color(white: 0.2))
+                .accessibilityLabel(video.playing ? String(localized: "Pause") : String(localized: "Wiedergabe"))
+                TrimBar(session: session, video: video, range: video.range(trim)).frame(height: 56).background(Color(white: 0.2))
+            }
+            .clipShape(.rect(cornerRadius: 10))
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+    }
+}
+
+/// Filmstrip with a handle at both ends; dragging anywhere else moves the playhead.
+private struct TrimBar: View {
+    let session: EditSession
+    let video: EditVideo
+    let range: ClosedRange<Double>
+    private enum Grip { case start, end, playhead }
+    @State private var grip: (Grip, from: Double)?
+    private let handle: CGFloat = 18
+
+    var body: some View {
+        GeometryReader { g in
+            let w = max(1, g.size.width - 2 * handle), d = max(video.duration, 0.01)
+            let x0 = CGFloat(range.lowerBound / d) * w, x1 = CGFloat(range.upperBound / d) * w + handle
+            let cut = range.lowerBound > 0 || range.upperBound < video.duration || (grip.map { $0.0 != .playhead } ?? false)
+            ZStack(alignment: .topLeading) {
+                HStack(spacing: 0) {
+                    ForEach(Array(video.frames.enumerated()), id: \.offset) { _, f in
+                        Image(uiImage: f).resizable().scaledToFill()
+                            .frame(width: w / CGFloat(max(1, video.frames.count)), height: 48).clipped()
+                    }
+                }
+                .frame(width: w, height: 48, alignment: .leading).offset(x: handle, y: 4)
+                Color.black.opacity(0.6).frame(width: max(0, x0), height: 48).offset(x: handle, y: 4)
+                Color.black.opacity(0.6).frame(width: max(0, w + handle - x1), height: 48).offset(x: x1, y: 4)
+                TrimFrame(handle: handle).fill(cut ? Color.yellow : Color(white: 0.2), style: FillStyle(eoFill: true))
+                    .frame(width: x1 + handle - x0, height: 56).offset(x: x0)
+                chevron("chevron.compact.left", cut).offset(x: x0)
+                chevron("chevron.compact.right", cut).offset(x: x1)
+                Capsule().fill(.white).frame(width: 4, height: 56).shadow(color: .black.opacity(0.5), radius: 2)
+                    .offset(x: handle + CGFloat(min(video.time, d) / d) * w - 2)
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { v in drag(v, w: w, x0: x0, x1: x1, d: d) }
+                .onEnded { _ in
+                    if let g = grip?.0 { video.seek(g == .playhead ? video.time : g == .start ? range.lowerBound : range.upperBound, settled: true) }
+                    grip = nil; session.interacting = false
+                })
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(String(localized: "Video"))
+        .accessibilityValue(Fmt.duration(Int((range.upperBound - range.lowerBound) * 1000)))
+    }
+
+    private func chevron(_ name: String, _ on: Bool) -> some View {
+        Image(systemName: name).font(.system(size: 19, weight: .bold)).foregroundStyle(on ? Color.black : .white)
+            .frame(width: handle, height: 56)
+    }
+
+    private func drag(_ v: DragGesture.Value, w: CGFloat, x0: CGFloat, x1: CGFloat, d: Double) {
+        if grip == nil {
+            let x = v.startLocation.x
+            let near0 = abs(x - (x0 + handle / 2)), near1 = abs(x - (x1 + handle / 2))
+            let g: Grip = min(near0, near1) > 26 ? .playhead : near0 <= near1 ? .start : .end
+            video.pause()
+            grip = (g, g == .start ? range.lowerBound : g == .end ? range.upperBound : Double((x - handle) / w) * d)
+            session.interacting = true
+            if g != .playhead { Haptics.selection() }
+        }
+        guard let (g, from) = grip else { return }
+        let t = from + Double(v.translation.width / w) * d, least = min(0.5, d)
+        switch g {
+        case .playhead: video.seek(min(range.upperBound, max(range.lowerBound, t)))
+        case .start:
+            let to = max(0, min(range.upperBound - least, t))
+            if to == 0, range.lowerBound > 0 { Haptics.rigid() }
+            session.trim { $0.start = to }; video.seek(to)
+        case .end:
+            let to = min(d, max(range.lowerBound + least, t))
+            if to == d, range.upperBound < d { Haptics.rigid() }
+            session.trim { $0.end = to }; video.seek(to)
+        }
+    }
+}
+
+/// Handles left and right with a thin bar above and below.
+private struct TrimFrame: Shape {
+    let handle: CGFloat
+    func path(in r: CGRect) -> Path {
+        var p = Path(roundedRect: r, cornerRadius: 7)
+        p.addRect(CGRect(x: r.minX + handle, y: r.minY + 4, width: max(0, r.width - 2 * handle), height: max(0, r.height - 8)))
+        return p
+    }
+}
+
+/// Zeitlupen-Leiste wie Apple: dichte Striche = normal, weite Striche = verlangsamt, zwei weiße Griffe.
+private struct SlowMoBar: View {
+    let session: EditSession
+    let video: EditVideo
+    let range: ClosedRange<Double>
+    @State private var grip: (low: Bool, from: Double)?
+    private let inset: CGFloat = 18
+
+    var body: some View {
+        GeometryReader { g in
+            let w = max(1, g.size.width - 2 * inset), d = max(video.duration, 0.01)
+            let x0 = inset + CGFloat(range.lowerBound / d) * w, x1 = inset + CGFloat(range.upperBound / d) * w
+            ZStack(alignment: .leading) {
+                Canvas { ctx, size in
+                    var x = inset
+                    while x < size.width - inset {
+                        let slow = x >= x0 && x <= x1
+                        let y: CGFloat = slow ? 4 : 8
+                        ctx.fill(Path(CGRect(x: x, y: y, width: 1.5, height: size.height - 2 * y)), with: .color(.white.opacity(slow ? 0.9 : 0.45)))
+                        x += slow ? 9 : 3
+                    }
+                }
+                Capsule().fill(.white).frame(width: 6, height: 30).offset(x: x0 - 3)
+                Capsule().fill(.white).frame(width: 6, height: 30).offset(x: x1 - 3)
+            }
+            .contentShape(Rectangle().inset(by: -6))
+            .gesture(DragGesture(minimumDistance: 1)
+                .onChanged { v in
+                    if grip == nil {
+                        let low = abs(v.startLocation.x - x0) <= abs(v.startLocation.x - x1)
+                        video.pause(); session.interacting = true; Haptics.selection()
+                        grip = (low, low ? range.lowerBound : range.upperBound)
+                    }
+                    guard let grip else { return }
+                    let t = grip.from + Double(v.translation.width / w) * d
+                    let a = grip.low ? max(0, min(range.upperBound - 0.2, t)) : range.lowerBound
+                    let b = grip.low ? range.upperBound : min(d, max(range.lowerBound + 0.2, t))
+                    session.trim { $0.slowStart = a; $0.slowEnd = b }
+                }
+                .onEnded { _ in grip = nil; session.interacting = false })
+        }
+        .accessibilityElement(children: .ignore).accessibilityLabel(String(localized: "Zeitlupe"))
     }
 }

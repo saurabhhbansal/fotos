@@ -1,134 +1,104 @@
 import SwiftUI
 
-/// Bearbeiten wie in Fotos (iOS 26): Anpassen · Filter · Zuschneiden, mit Widerrufen/Wiederholen und „…“-Menü.
+/// Bearbeiten wie in Fotos (iOS 26), for photos, Live Photos and videos: Anpassen · Filter · Zuschneiden and the tabs
+/// the item itself brings along. The picture is `EditorStage`, the settings and the rendering `EditSession`.
 struct EditorView: View {
-    /// Breite der Reglerleiste (Fenster statt Bildschirm – iPad/Split View, GitHub #47)
-    @State private var dialWidth: CGFloat = 390
     let asset: Asset
     let onDone: (Asset) -> Void
     @State private var session: EditSession
-    @State private var mode: Mode = .adjust
-    @State private var current: DialItem? = .adjust(.exposure)
+    @State private var mode: Mode
+    /// Everything but the dial steps back while a value is set
     @State private var scrubbing = false
     @State private var confirmDiscard = false
+    @State private var confirmRestore = false
     @State private var saveError: String?
     @State private var geo: Geo = .straighten
-    @State private var showOriginal = false
     @State private var aspect: AspectChoice = .free
-    @State private var confirmRestore = false
-    @State private var undo: [EditState] = []
-    @State private var redo: [EditState] = []
-    @State private var committed: EditState?
-    /// Porträt: Blende statt der Regler zeigen
-    @State private var depthMode = false
+    @State private var aspectTurned = false
+    @State private var levelNote: String?
+    @State private var styleTool: StyleTool = .palette
     @State private var portraitPane: PortraitPane = .aperture
-    @State private var focusMark: CGPoint?
-    @State private var markingUp = false
-    @State private var straightenNote: String?
-    @State private var brush: Double = 0.06
+    @State private var markup: MarkupSheet?
     /// shown in place by the viewer (fades in and out like Photos), see EditorDismissAction
     @Environment(\.editorDismiss) private var dismiss
+    @Environment(\.verticalSizeClass) private var height
     @Environment(AppModel.self) private var app
 
-    enum Mode: String, CaseIterable { case live = "Live", adjust = "Anpassen", filter = "Filter", styles = "Stile", cleanup = "Bereinigen", crop = "Zuschneiden" }
+    enum Mode: String, CaseIterable { case video = "Video", live = "Live", portrait = "Porträt", adjust = "Anpassen", filter = "Filter", styles = "Stile", crop = "Zuschneiden" }
     enum Geo: String, CaseIterable { case straighten = "Begradigen", vertical = "Vertikal", horizontal = "Horizontal" }
+    enum StyleTool: String, CaseIterable { case palette, texture, grain }
+    struct MarkupSheet: Identifiable { let id = UUID(); let image: UIImage; let drawing: Data?; let canvas: CGSize? }
 
     init(asset: Asset, onDone: @escaping (Asset) -> Void) {
         self.asset = asset; self.onDone = onDone
         _session = State(initialValue: EditSession(asset: asset))
+        _mode = State(initialValue: asset.isVideo ? .video : .adjust)
     }
 
+    /// iPhone on its side: the tools stand next to the photo instead of below it.
+    private var sideways: Bool { height == .compact }
+
     var body: some View {
+        let layout = sideways ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
         VStack(spacing: 0) {
             topBar
-            if session.savesCopy {
-                Text("Edits will be saved as a new photo.").font(.footnote).foregroundStyle(.secondary)
+            if session.savesCopy && session.ready {
+                Text("Edits will be saved as a new photo.").font(.footnote).foregroundStyle(.secondary).padding(.bottom, 8)
+                    .opacity(scrubbing ? 0 : 1)
             }
-            ZStack {
-                if mode == .cleanup, let img = session.cleanupPreview ?? session.fullOriginal {
-                    CleanupCanvas(image: img, strokes: session.state.cleanup, brush: brush) { st in
-                        session.state.cleanup.append(st)
-                    }
-                    .padding(.horizontal, 12)
-                    if session.cleaning {
-                        VStack(spacing: 10) { LoadingIndicator().tint(.white); Text(String(localized: "Wird bereinigt …")).font(.headline) }
-                            .padding(22).glassEffect(.regular, in: .rect(cornerRadius: 20))
-                    }
-                } else if mode == .crop, let img = session.fullPreview {
-                    CropCanvas(image: img, crop: session.state.displayCrop, aspect: aspect.ratio(img.size)) {
-                        session.state.displayCrop = $0
-                    }
-                    .padding(28)
-                } else if let img = showOriginal ? session.fullOriginal : session.preview {
-                    Image(uiImage: img).resizable().scaledToFit()
-                        .accessibilityLabel("Photo")
-                        .accessibilityIdentifier("editor.ready")
-                        .overlay {
-                            // Fokus per Tippen (nur ohne Drehen/Spiegeln, damit der Punkt eindeutig im Original liegt)
-                            if depthMode, portraitActive, session.state.angle % 360 == 0, !session.state.mirrored {
-                                GeometryReader { g in
-                                    Color.clear.contentShape(Rectangle())
-                                        .onTapGesture { p in setFocus(p, in: g.size) }
-                                    if let m = focusMark {
-                                        RoundedRectangle(cornerRadius: 4).stroke(Color.yellow, lineWidth: 1.5)
-                                            .frame(width: 75, height: 75).position(m).allowsHitTesting(false)
-                                            .transition(.scale(scale: 1.3).combined(with: .opacity))
-                                    }
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                        .onLongPressGesture(minimumDuration: 0.15, perform: {}, onPressingChanged: { showOriginal = $0 })
-                } else if session.loading {
-                    LoadingIndicator().tint(.white)
-                } else if let e = session.error {
-                    ContentUnavailableView(e, systemImage: "exclamationmark.triangle")
+            layout {
+                EditorStage(session: session, playing: mode == .video, focusing: mode == .portrait && portraitActive,
+                            ratio: fixedRatio, dialing: mode == .crop && scrubbing)
+                VStack(spacing: 0) {
+                    controls.transition(.opacity)
+                    modeBar.opacity(scrubbing ? 0 : 1)
                 }
-                if session.saving {
-                    VStack(spacing: 10) { LoadingIndicator().tint(.white); Text(String(localized: "Wird gesichert …")).font(.headline) }
-                        .padding(24).glassEffect(.regular, in: .rect(cornerRadius: 22))
-                }
+                .frame(maxWidth: sideways ? 380 : .infinity)
+                .disabled(!session.ready)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            controls.disabled(session.preview == nil)
-            modeBar.opacity(scrubbing ? 0 : 1).disabled(session.preview == nil)
         }
-        .disabled(session.saving)
+        .allowsHitTesting(!session.saving)
+        .animation(.easeInOut(duration: 0.2), value: scrubbing)
+        .background(Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255).ignoresSafeArea())   // Photos' editor: #1C1C1E
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)     // like the system's own bars
+        .preferredColorScheme(.dark)
+        .task { await session.load() }
+        .onDisappear { if markup == nil { session.close() } }     // not when Markup covers it
+        .onChange(of: mode) { old, new in modeChanged(new) }
+        .onChange(of: scrubbing) { _, on in session.interacting = on }
         .alert("Couldn’t Save Changes", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(saveError ?? "") }
-        .animation(.easeInOut(duration: 0.2), value: scrubbing)
-        .background(Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255).ignoresSafeArea())   // Photos' editor: #1C1C1E
-        .preferredColorScheme(.dark)
-        .task { if session.loading { await session.load() } }
-        .onChange(of: session.loading) { _, loading in
-            if !loading { committed = session.initial }
-        }
-        // Bereinigen: bei jedem neuen/entfernten Strich (auch Widerrufen) neu rechnen lassen
-        .task(id: session.state.cleanup) { if !session.loading { await session.applyCleanup() } }
-        .task(id: session.state) {
-            guard !session.loading else { return }
-            try? await Task.sleep(for: .milliseconds(30))   // schnelles Schieben bündeln
-            await session.render()
-            // Verlauf für Widerrufen: erst festhalten, wenn der Regler kurz ruht
-            try? await Task.sleep(for: .milliseconds(400))
-            if let c = committed, c != session.state { undo.append(c); redo.removeAll(); committed = session.state }
-        }
-        .fullScreenCover(isPresented: $markingUp) {
-            if let img = session.preview {
-                MarkupEditor(image: img, drawing: session.state.markup, canvas: session.state.markupCanvas) { data, size in
-                    session.state.markup = data; session.state.markupCanvas = data == nil ? nil : size
-                }
+        .fullScreenCover(item: $markup) { m in
+            MarkupEditor(image: m.image, drawing: m.drawing, canvas: m.canvas) { data, size in
+                var s = session.state
+                s.markup = data; s.markupCanvas = data == nil ? nil : size
+                s.markupFrame = data == nil ? nil : s.currentMarkupFrame
+                session.state = s
             }
         }
         .confirmationDialog(String(localized: "Original wiederherstellen?"), isPresented: $confirmRestore, titleVisibility: .visible) {
-            Button(String(localized: "Original wiederherstellen"), role: .destructive) {
-                Task {
-                    do { onDone(try await session.restore()); dismiss() }
-                    catch { saveError = error.localizedDescription }
-                }
-            }
+            Button(String(localized: "Original wiederherstellen"), role: .destructive) { finish { try await session.restore() } }
         } message: { Text(String(localized: "Alle Änderungen an diesem Foto werden entfernt.")) }
+    }
+
+    private func modeChanged(_ m: Mode) {
+        session.wantsCrop = m == .crop
+        if m != .video { session.video?.pause() }
+        levelNote = nil
+    }
+
+    /// Save or revert, then back to the viewer. A "Don't Allow" in iOS' question leaves everything as it is.
+    private func finish(_ work: @escaping () async throws -> Asset) {
+        Task {
+            do {
+                let result = try await work()
+                Haptics.success()
+                onDone(result); dismiss()
+            } catch {
+                if !PhotoEdits.declined(error) { Haptics.error(); saveError = error.localizedDescription }
+            }
+        }
     }
 
     // MARK: Kopf
@@ -136,95 +106,103 @@ struct EditorView: View {
     private var topBar: some View {
         HStack(spacing: 8) {
             circle("xmark") { if session.changed { confirmDiscard = true } else { dismiss() } }
+                .accessibilityLabel(String(localized: "Abbrechen")).accessibilityIdentifier("editor.cancel")
                 .confirmationDialog(String(localized: "Möchtest du deine Änderungen wirklich verwerfen?"), isPresented: $confirmDiscard, titleVisibility: .visible) {
                     Button(String(localized: "Änderungen verwerfen"), role: .destructive) { dismiss() }
                 }
-            if mode == .crop {
-                HStack(spacing: 0) {
-                    capsuleItem("arrow.left.and.right.righttriangle.left.righttriangle.right") { session.state.mirrored.toggle() }
-                    capsuleItem("rotate.left") { rotate() }
-                }
-                .glassEffect(.regular.interactive(), in: .capsule)
-                Spacer(minLength: 0)
-                HStack(spacing: 0) {
-                    Menu {
-                        Picker(String(localized: "Format"), selection: $aspect) { ForEach(AspectChoice.allCases) { Text($0.title).tag($0) } }
-                    } label: { capsuleLabel("aspectratio") }
-                    Menu {
-                        Button(String(localized: "Zuschneiden zurücksetzen"), systemImage: "arrow.counterclockwise") {
-                            withAnimation {
-                                session.state.crop = EditState.unit; session.state.angle = 0; session.state.mirrored = false
-                                session.state.straighten = 0; session.state.perspV = 0; session.state.perspH = 0; aspect = .free
-                            }
-                        }
-                    } label: { capsuleLabel("ellipsis") }
-                }
-                .glassEffect(.regular.interactive(), in: .capsule)
-            } else {
-                if session.hasDepth {
-                    Button { withAnimation(.snappy) { depthMode.toggle(); mode = .adjust } } label: {
-                        Text(portraitActive ? "ƒ " + Self.fText(session.state.aperture ?? 4.5) : "ƒ")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(portraitActive ? Color.black : .white)
-                            .lineLimit(1).minimumScaleFactor(0.8)
-                            .padding(.horizontal, 10).frame(minHeight: 46)
-                    }
-                    .glassEffect(.regular.tint(portraitActive ? .yellow : nil).interactive(), in: .capsule)
-                    .accessibilityLabel(String(localized: "Porträt-Blende"))
-                }
-                HStack(spacing: 0) {
-                    capsuleItem("arrow.uturn.backward", disabled: undo.isEmpty) { undoStep() }
-                    capsuleItem("arrow.uturn.forward", disabled: redo.isEmpty) { redoStep() }
-                }
-                .glassEffect(.regular.interactive(), in: .capsule)
-                Spacer(minLength: 0)
-                Menu { moreMenu } label: { Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold)).frame(width: 34, height: 34) }
-                    .buttonStyle(.glass).buttonBorderShape(.circle)
-                    .disabled(session.preview == nil)
-            }
-            Button {
-                Task {
-                    do { onDone(try await session.save()); dismiss() }
-                    catch { saveError = error.localizedDescription }
-                }
-            } label: {
-                Image(systemName: "checkmark").font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(session.changed ? Color.black : .white).frame(width: 34, height: 34)
-            }
-            .buttonStyle(.glassProminent).buttonBorderShape(.circle)
-            .tint(session.changed ? .yellow : .gray)
-            .accessibilityIdentifier("editor.done")
-            .disabled(!session.changed || session.preview == nil)
+                .disabled(session.saving)
+            if mode == .crop { cropTools } else { editTools }
+            doneButton
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 8)
         .opacity(scrubbing ? 0 : 1)
     }
 
-    @ViewBuilder private var moreMenu: some View {
-        Button(String(localized: "Änderungen kopieren"), systemImage: "slider.horizontal.below.square.and.square.filled") { EditSession.copyEdits(session.state) }
-            .disabled(!session.state.hasColor)
-        Button(String(localized: "Änderungen einsetzen"), systemImage: "slider.horizontal.below.square.filled.and.square") {
-            if let c = EditSession.copiedEdits { session.state.pasteColor(from: c) }
+    private var doneButton: some View {
+        Button { finish { try await session.save() } } label: {
+            Image(systemName: "checkmark").font(.system(size: 18, weight: .bold))
+                .foregroundStyle(session.changed ? Color.black : .white).frame(width: 34, height: 34)
         }
-        .disabled(EditSession.copiedEdits == nil)
-        Divider()
-        Button(String(localized: "Markieren"), systemImage: "pencil.tip.crop.circle") { markingUp = true }
-        if session.state.markup != nil {
-            Button(String(localized: "Markierungen entfernen"), systemImage: "pencil.slash", role: .destructive) {
-                session.state.markup = nil; session.state.markupCanvas = nil
+        .buttonStyle(.glassProminent).buttonBorderShape(.circle)
+        .tint(session.changed ? .yellow : .gray)
+        .accessibilityLabel(String(localized: "Fertig")).accessibilityIdentifier("editor.done")
+        .disabled(!session.changed || !session.ready || session.saving)
+    }
+
+    @ViewBuilder private var editTools: some View {
+        HStack(spacing: 0) {
+            capsuleItem("arrow.uturn.backward", disabled: !session.canUndo) { undo() }
+                .accessibilityLabel(String(localized: "Widerrufen")).accessibilityIdentifier("editor.undo")
+            capsuleItem("arrow.uturn.forward", disabled: !session.history.canRedo) { redo() }
+                .accessibilityLabel("Redo").accessibilityIdentifier("editor.redo")
+        }
+        .glassEffect(.regular.interactive(), in: .capsule)
+        Spacer(minLength: 0)
+        HStack(spacing: 0) {
+            if !asset.isVideo {
+                capsuleItem("pencil.tip.crop.circle", disabled: !session.ready) { openMarkup() }
+                    .accessibilityLabel(String(localized: "Markieren")).accessibilityIdentifier("editor.markup")
             }
+            Menu { moreMenu } label: { capsuleLabel("ellipsis") }
+                .disabled(!session.ready)
+                .accessibilityLabel("More").accessibilityIdentifier("editor.more")
         }
-        Divider()
+        .glassEffect(.regular.interactive(), in: .capsule)
+    }
+
+    @ViewBuilder private var cropTools: some View {
+        HStack(spacing: 0) {
+            capsuleItem("arrow.left.and.right.righttriangle.left.righttriangle.right") { Haptics.light(); session.flip() }
+                .accessibilityLabel("Flip").accessibilityIdentifier("editor.flip")
+            capsuleItem("rotate.left") { Haptics.light(); session.rotateLeft() }
+                .accessibilityLabel("Rotate").accessibilityIdentifier("editor.rotate")
+        }
+        .glassEffect(.regular.interactive(), in: .capsule)
+        Spacer(minLength: 0)
+        if session.state.croppedOrTurned {
+            Button { Haptics.light(); aspect = .free; aspectTurned = false; session.resetCrop() } label: {
+                Text(String(localized: "Zurücksetzen").uppercased()).font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.yellow).lineLimit(1).minimumScaleFactor(0.7).frame(minHeight: 44).contentShape(.rect)
+            }
+            .buttonStyle(.plain).accessibilityIdentifier("editor.reset")
+            Spacer(minLength: 0)
+        }
+        Menu { aspectMenu } label: { capsuleLabel("aspectratio").foregroundStyle(aspect == .free ? Color.white : .yellow) }
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .accessibilityLabel(String(localized: "Format")).accessibilityIdentifier("editor.aspect")
+    }
+
+    @ViewBuilder private var aspectMenu: some View {
+        Picker(String(localized: "Format"), selection: Binding(get: { aspect }, set: { choose($0, turned: false) })) {
+            ForEach(AspectChoice.allCases) { Text($0.title).tag($0) }
+        }
+        if aspect.turns {
+            Button("Swap Width and Height", systemImage: "rectangle.portrait.rotate") { choose(aspect, turned: !aspectTurned) }
+        }
+    }
+    private var fixedRatio: Double? {
+        aspect.ratio(EditState.oriented(session.photoSize, session.state.angle), turned: aspectTurned).map { Double($0) }
+    }
+    private func choose(_ a: AspectChoice, turned: Bool) {
+        aspect = a; aspectTurned = turned
+        Haptics.selection()
+        if let r = fixedRatio { session.crop(ratio: r) }
+    }
+
+    @ViewBuilder private var moreMenu: some View {
         Button("Bearbeitungen kopieren", systemImage: "doc.on.doc") {
             app.toast(EditClipboard.copy(session.state) ? String(localized: "Bearbeitungen kopiert") : String(localized: "Nur Licht, Farbe, Filter und Stil lassen sich kopieren"))
         }
         .disabled(!(session.state.hasColor || session.state.auto))
         if let clip = EditClipboard.current {
-            Button("Bearbeitungen einsetzen", systemImage: "doc.on.clipboard") {
-                withAnimation {
-                    EditClipboard.apply(clip, to: &session.state) { session.base.map { session.renderer.autoValues(for: $0) } ?? [:] }
-                }
+            Button("Bearbeitungen einsetzen", systemImage: "doc.on.clipboard") { session.paste(clip) }
+        }
+        if session.state.markup != nil {
+            Button(String(localized: "Markierungen entfernen"), systemImage: "pencil.slash", role: .destructive) {
+                var s = session.state
+                s.markup = nil; s.markupCanvas = nil; s.markupFrame = nil
+                session.state = s
             }
         }
         Divider()
@@ -234,35 +212,27 @@ struct EditorView: View {
                     _ = try await session.saveAsDuplicate()
                     app.toast(String(localized: "Als Duplikat gesichert"))
                     dismiss()
-                } catch { saveError = error.localizedDescription }
+                } catch { if !PhotoEdits.declined(error) { saveError = error.localizedDescription } }
             }
         }
         .disabled(!session.changed)
-        Divider()
-        Button(String(localized: "Widerrufen"), systemImage: "arrow.uturn.backward") { undoStep() }.disabled(undo.isEmpty)
-        Button(String(localized: "Wiederholen"), systemImage: "arrow.uturn.forward") { redoStep() }.disabled(redo.isEmpty)
-        if session.changed || session.canRestore {
-            Divider()
-            if session.changed {
-                Button(String(localized: "Alle Änderungen verwerfen"), systemImage: "arrow.counterclockwise") {
-                    withAnimation { session.state = session.initial }
-                }
-            }
-            if session.canRestore {
-                Button(String(localized: "Original wiederherstellen"), systemImage: "arrow.uturn.backward.circle", role: .destructive) { confirmRestore = true }
-            }
+        if session.changed || session.canRestore { Divider() }
+        if session.changed {
+            Button(String(localized: "Alle Änderungen verwerfen"), systemImage: "arrow.counterclockwise") { session.state = session.initial }
+        }
+        if session.canRestore {
+            Button(String(localized: "Original wiederherstellen"), systemImage: "arrow.uturn.backward.circle", role: .destructive) { confirmRestore = true }
         }
     }
 
-    private func undoStep() {
-        guard let prev = undo.popLast() else { return }
-        redo.append(session.state); committed = prev
-        withAnimation(.snappy) { session.state = prev }
-    }
-    private func redoStep() {
-        guard let next = redo.popLast() else { return }
-        undo.append(session.state); committed = next
-        withAnimation(.snappy) { session.state = next }
+    private func undo() { Haptics.light(); withAnimation(.snappy) { session.undo() } }
+    private func redo() { Haptics.light(); withAnimation(.snappy) { session.redo() } }
+    private func openMarkup() {
+        Task {
+            guard let img = await session.canvasForMarkup() else { return }
+            let d = session.drawing()
+            markup = MarkupSheet(image: img, drawing: d?.data, canvas: d?.canvas)
+        }
     }
 
     private func circle(_ icon: String, action: @escaping () -> Void) -> some View {
@@ -272,391 +242,35 @@ struct EditorView: View {
         .buttonStyle(.glass).buttonBorderShape(.circle)
     }
     private func capsuleItem(_ icon: String, disabled: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) { capsuleLabel(icon) }.disabled(disabled).opacity(disabled ? 0.4 : 1)
+        Button(action: action) { capsuleLabel(icon) }.buttonStyle(.plain).disabled(disabled).opacity(disabled ? 0.4 : 1)
     }
     private func capsuleLabel(_ icon: String) -> some View {
-        Image(systemName: icon).font(.system(size: 18, weight: .semibold)).frame(minWidth: 44, idealWidth: 50, maxWidth: 50, minHeight: 46).contentShape(.rect)
+        Image(systemName: icon).font(.system(size: 18, weight: .semibold)).frame(width: 48, height: 46).contentShape(.rect)
     }
 
     // MARK: Werkzeuge
 
     @ViewBuilder private var controls: some View {
         switch mode {
-        case .adjust: if depthMode && session.hasDepth { depthControls } else { adjustControls }
-        case .filter: filterControls
+        case .video: if let v = session.video { VideoControlsPane(session: session, video: v) }
+        case .live: LivePane(session: session)
+        case .portrait: portraitControls
+        case .adjust: AdjustPane(session: session, scrubbing: $scrubbing)
+        case .filter: FilterPane(session: session, scrubbing: $scrubbing)
         case .styles: styleControls
-        case .live: liveControls
-        case .cleanup: cleanupControls
         case .crop: cropControls
         }
     }
 
-    /// Wie Fotos: der Knopf in der Mitte ist der aktive Regler. Wischen wählt, Tippen auf die Mitte schaltet aus/ein,
-    /// beim Schieben verschwindet alles außer dem aktiven Knopf und dem Lineal.
-    private var adjustControls: some View {
-        let item = current ?? .adjust(.exposure)
-        let s = session.state
-        return VStack(spacing: 14) {
-            Text(item.title.uppercased())
-                .font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
-                .contentTransition(.opacity)
-            ScrollView(.horizontal) {
-                HStack(spacing: dialSpacing) {
-                    ForEach(DialItem.all, id: \.self) { d in
-                        AdjustDial(item: d, state: s, centered: d == item)
-                            .contentShape(Circle())
-                            .onTapGesture {
-                                if d == item { toggle(d) } else { withAnimation(.snappy) { current = d } }
-                            }
-                            .opacity(scrubbing && d != item ? 0 : 1)
-                    }
-                }
-                .scrollTargetLayout()
-            }
-            .contentMargins(.horizontal, max(0, (dialWidth - AdjustDial.size) / 2), for: .scrollContent)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { dialWidth = $0 }
-            .scrollTargetBehavior(.viewAligned)
-            .scrollPosition(id: $current, anchor: .center)
-            .scrollIndicators(.hidden)
-            .scrollDisabled(scrubbing)
-            .frame(height: AdjustDial.size + 4)
-            .sensoryFeedback(.selection, trigger: current)
-            .onAppear {
-                // scrollPosition springt beim ersten Aufbau nicht von selbst zum gewählten Knopf
-                let start = current ?? .adjust(.exposure); current = nil
-                Task { @MainActor in current = start }
-            }
-            TickScrubber(value: scrubBinding(item), range: item.range, enabled: isOn(item)) { scrubbing = $0 }
-                .frame(height: 44)
-        }
-        .padding(.vertical, 12)
-    }
-
-    private let dialSpacing: CGFloat = 20
-
-    private func isOn(_ d: DialItem) -> Bool {
-        switch d {
-        case .auto: session.state.auto
-        case .adjust(let a): !session.state.disabled.contains(a)
-        }
-    }
-    private func toggle(_ d: DialItem) {
-        switch d {
-        case .auto: session.toggleAuto()
-        case .adjust(let a):
-            // Wie Apple: nur ein Regler mit Wert lässt sich aus- und wieder einschalten
-            guard session.state.storedValue(a) != 0 else { return }
-            if session.state.disabled.contains(a) { session.state.disabled.remove(a) } else { session.state.disabled.insert(a) }
-        }
-    }
-    private func scrubBinding(_ d: DialItem) -> Binding<Double> {
-        switch d {
-        case .auto:
-            return Binding(get: { session.state.autoStrength },
-                           set: { if !session.state.auto { session.toggleAuto() }; session.state.autoStrength = $0 })
-        case .adjust(let a):
-            return Binding(get: { session.state.storedValue(a) },
-                           set: { session.state.disabled.remove(a); session.state.values[a] = $0 })
-        }
-    }
-
-    private var filterControls: some View {
-        VStack(spacing: 10) {
-            filterStrip
-            if session.state.filter != .original {
-                Text("\(session.state.filter.title.uppercased())  \(Int((session.state.filterAmount * 100).rounded()))")
-                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
-                TickScrubber(value: $session.state.filterAmount, range: 0...1) { scrubbing = $0 }.frame(height: 40)
+    private var modes: [Mode] {
+        Mode.allCases.filter {
+            switch $0 {
+            case .video: asset.isVideo
+            case .live: asset.isLivePhoto
+            case .portrait: session.hasDepth
+            default: true
             }
         }
-    }
-
-    private var filterStrip: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 10) {
-                ForEach(PhotoFilter.allCases) { f in
-                    Button { session.state.filter = f } label: {
-                        VStack(spacing: 6) {
-                            Group {
-                                if let t = session.filterThumbs[f] { Image(uiImage: t).resizable().scaledToFill() } else { Color(white: 0.15) }
-                            }
-                            .frame(width: 72, height: 72).clipShape(RoundedRectangle(cornerRadius: 10))
-                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(session.state.filter == f ? Color.yellow : .clear, lineWidth: 2.5))
-                            Text(f.title).font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(session.state.filter == f ? .yellow : .secondary).lineLimit(1)
-                        }
-                        .frame(minWidth: 80)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 16)
-        }
-        .scrollIndicators(.hidden)
-        .padding(.vertical, 14)
-    }
-
-    /// Bereinigen wie Apple: über Störendes wischen, der Server füllt die Stelle passend auf.
-    private var cleanupControls: some View {
-        VStack(spacing: 10) {
-            Text(session.cleanError ?? (session.state.cleanup.isEmpty ? String(localized: "Über ein Objekt wischen, um es zu entfernen")
-                                                                         : String(localized: "\(session.state.cleanup.count) entfernt · Widerrufen oben links")))
-                .font(.system(size: 13, weight: .semibold)).foregroundStyle(session.cleanError == nil ? Color.secondary : .orange)
-                .multilineTextAlignment(.center).padding(.horizontal, 20)
-            HStack(spacing: 14) {
-                Image(systemName: "circle.fill").font(.system(size: 8))
-                Slider(value: $brush, in: 0.02...0.15)
-                Image(systemName: "circle.fill").font(.system(size: 20))
-            }
-            .foregroundStyle(.secondary).padding(.horizontal, 40)
-            Text(String(localized: "PINSELGRÖSSE")).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-        }
-        .padding(.vertical, 12)
-    }
-
-    /// Live Photo: Schlüsselbild aus dem Video wählen (wie Apple), „Original“ springt zurück zum Foto.
-    private var liveControls: some View {
-        VStack(spacing: 12) {
-            Text(session.state.keyFrame == nil ? String(localized: "SCHLÜSSELBILD: ORIGINAL") : String(localized: "NEUES SCHLÜSSELBILD"))
-                .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
-            GeometryReader { g in
-                let w = g.size.width, d = max(session.liveDuration, 0.01)
-                ZStack(alignment: .leading) {
-                    HStack(spacing: 0) {
-                        ForEach(Array(session.liveFrames.enumerated()), id: \.offset) { _, f in
-                            Image(uiImage: f).resizable().scaledToFill()
-                                .frame(width: w / CGFloat(max(1, session.liveFrames.count)), height: 52).clipped()
-                        }
-                    }
-                    .frame(width: w, height: 52).clipShape(RoundedRectangle(cornerRadius: 6))
-                    if let k = session.state.keyFrame {
-                        RoundedRectangle(cornerRadius: 4).stroke(Color.yellow, lineWidth: 3)
-                            .frame(width: 34, height: 60).offset(x: CGFloat(k / d) * (w - 34))
-                    }
-                }
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0).onEnded { v in
-                    let t = max(0, min(d, Double(v.location.x / w) * d))
-                    Task { await session.useKeyFrame(t) }
-                })
-            }
-            .frame(height: 60).padding(.horizontal, 20)
-            if session.liveFrames.isEmpty { LoadingIndicator().tint(.white) }
-            Button(String(localized: "Original-Schlüsselbild")) { Task { await session.useKeyFrame(nil) } }
-                .font(.system(size: 13, weight: .semibold)).foregroundStyle(.yellow)
-                .disabled(session.state.keyFrame == nil)
-        }
-        .padding(.vertical, 10)
-    }
-
-    /// Fotografische Stile wie Apple: Vorlagen, Steuerfeld (Ton ↕, Farbe ↔) und Palette.
-    private var styleControls: some View {
-        VStack(spacing: 10) {
-            ScrollView(.horizontal) {
-                HStack(spacing: 10) {
-                    ForEach(PhotoStyle.allCases) { st in
-                        Button { withAnimation(.snappy) { session.state.style = st } } label: {
-                            VStack(spacing: 5) {
-                                Group {
-                                    if let t = session.styleThumbs[st] { Image(uiImage: t).resizable().scaledToFill() } else { Color(white: 0.15) }
-                                }
-                                .frame(width: 58, height: 58).clipShape(RoundedRectangle(cornerRadius: 10))
-                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(session.state.style == st ? Color.yellow : .clear, lineWidth: 2.5))
-                                Text(st.title).font(.system(size: 10, weight: .medium)).lineLimit(1)
-                                    .foregroundStyle(session.state.style == st ? .yellow : .secondary)
-                            }
-                            .frame(minWidth: 70)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 16)
-            }
-            .scrollIndicators(.hidden)
-            HStack(spacing: 18) {
-                StylePad(tone: $session.state.styleTone, color: $session.state.styleColor) { scrubbing = $0 }
-                    .frame(width: 104, height: 104)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(String(localized: "PALETTE  \(Int((session.state.stylePalette * 100).rounded()))"))
-                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-                    TickScrubber(value: $session.state.stylePalette, range: 0...1) { scrubbing = $0 }.frame(height: 40)
-                    Text(String(format: String(localized: "Ton %+d · Farbe %+d"), Int(session.state.styleTone * 100), Int(session.state.styleColor * 100)))
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                    Button(String(localized: "Zurücksetzen")) {
-                        withAnimation {
-                            session.state.styleTone = 0; session.state.styleColor = 0; session.state.stylePalette = 1
-                            session.state.styleTexture = 0; session.state.styleGrain = 0
-                        }
-                    }
-                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(.yellow)
-                }
-            }
-            .padding(.horizontal, 20)
-            // Fotografische Stile 3: Textur und Körnung
-            HStack(spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(String(localized: "TEXTUR  \(Int((session.state.styleTexture * 100).rounded()))"))
-                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-                    TickScrubber(value: $session.state.styleTexture, range: -1...1) { scrubbing = $0 }.frame(height: 40)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(String(localized: "KÖRNUNG  \(Int((session.state.styleGrain * 100).rounded()))"))
-                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-                    TickScrubber(value: $session.state.styleGrain, range: 0...1) { scrubbing = $0 }.frame(height: 40)
-                }
-            }
-            .padding(.horizontal, 20)
-        }
-        .padding(.vertical, 8)
-    }
-
-    /// Porträt: Blende wie Apple (ƒ1,4 … ƒ16), Tippen auf den Knopf schaltet die Tiefenunschärfe aus/ein.
-    private var portraitActive: Bool { session.state.aperture != nil && !session.state.portraitOff }
-
-    /// Porträt wie in Fotos: Schalter „PORTRÄT“ (merkt sich alles), Blende in Drittelstufen mit „AUS“, Porträtlicht mit Stärke.
-    private var depthControls: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 14) {
-                Button {
-                    withAnimation(.snappy) {
-                        if session.state.aperture == nil { session.state.aperture = 4.5; session.state.portraitOff = false }
-                        else { session.state.portraitOff.toggle() }
-                    }
-                } label: {
-                    Text(String(localized: "PORTRÄT")).font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(portraitActive ? Color.black : .white)
-                        .lineLimit(1).minimumScaleFactor(0.8)
-                        .padding(.horizontal, 14).frame(minHeight: 30)
-                }
-                .glassEffect(.regular.tint(portraitActive ? .yellow : nil).interactive(), in: .capsule)
-                .accessibilityLabel(String(localized: "Porträtsteuerungen"))
-                // Unterbereiche: Licht | Blende (Licht nur mit Personen-Maske, wie Fotos)
-                if session.hasMatte {
-                    Picker("", selection: $portraitPane) {
-                        Image(systemName: "cube.transparent").tag(PortraitPane.light)
-                        Text(session.state.aperture.map { "ƒ " + Self.fText($0) } ?? "ƒ").tag(PortraitPane.aperture)
-                    }
-                    .pickerStyle(.segmented).frame(width: 150)
-                }
-            }
-            if portraitPane == .aperture || !session.hasMatte {
-                Text(portraitActive ? String(localized: "Tippe ins Foto, um den Fokus zu setzen") : String(localized: "Porträt ist aus"))
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
-                ApertureDial(value: Binding(get: { portraitActive ? session.state.aperture : nil },
-                                            set: { f in
-                                                if let f { session.state.aperture = f; session.state.portraitOff = false }
-                                                else { session.state.portraitOff = true }   // „AUS“ = ganzes Porträt aus
-                                            })) { scrubbing = $0 }
-                    .frame(height: 56)
-            } else {
-                lightControls
-            }
-        }
-        .padding(.vertical, 10)
-    }
-
-    @ViewBuilder private var lightControls: some View {
-        let light = session.state.light
-        Text(light.title).font(.system(size: 12, weight: .bold)).foregroundStyle(.yellow)
-        ScrollView(.horizontal) {
-            HStack(spacing: 10) {
-                ForEach(PortraitLight.allCases) { l in
-                    Button {
-                        withAnimation(.snappy) {
-                            session.state.light = l
-                            if session.state.aperture == nil { session.state.aperture = 4.5 }
-                            session.state.portraitOff = false   // Effekt wählen schaltet das Porträt wieder ein (wie Fotos)
-                        }
-                    } label: {
-                        Image(systemName: l.symbol).font(.system(size: 18))
-                            .foregroundStyle(light == l && portraitActive ? Color.black : .white)
-                            .frame(width: 48, height: 48)
-                    }
-                    .glassEffect(.regular.tint(light == l && portraitActive ? .yellow : nil).interactive(), in: .circle)
-                    .accessibilityLabel(l.title)
-                }
-            }
-            .padding(.horizontal, 20)
-        }
-        .scrollIndicators(.hidden)
-        if light != .natural {
-            TickScrubber(value: Binding(get: { session.state.strength(light) },
-                                        set: { session.state.lightStrength[light] = max(0, min(1, $0)) }),
-                         range: 0...1, enabled: portraitActive) { scrubbing = $0 }
-                .frame(height: 40)
-        }
-    }
-
-    /// Tippunkt (Anzeige, nach Zuschnitt) → Punkt im unbearbeiteten Bild, Rahmen kurz zeigen
-    private func setFocus(_ p: CGPoint, in size: CGSize) {
-        guard size.width > 0, size.height > 0 else { return }
-        let u = p.x / size.width, v = p.y / size.height
-        guard (0...1).contains(u), (0...1).contains(v) else { return }
-        let c = session.state.crop
-        session.state.focus = CGPoint(x: c.minX + u * c.width, y: c.minY + v * c.height)
-        withAnimation(.snappy) { focusMark = p }
-        Task { try? await Task.sleep(for: .seconds(1.2)); withAnimation { focusMark = nil } }
-    }
-
-    /// „4.5“, „16“ – Punkt als Trenner auch auf Deutsch, ab 10 ohne Nachkommastelle (wie Fotos)
-    static func fText(_ f: Double) -> String { f >= 10 ? String(Int(f.rounded())) : String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), f) }
-
-    /// Begradigen / Perspektive vertikal / horizontal – runde Knöpfe + Lineal wie bei Apple.
-    private var cropControls: some View {
-        VStack(spacing: 14) {
-            HStack(spacing: 10) {
-                Text(L(geo.rawValue).uppercased() + "  " + geoValueText)
-                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
-                // wie Apple: „AUTO“ richtet den Horizont aus
-                Button {
-                    Task {
-                        if let a = await session.suggestedStraighten() {
-                            withAnimation(.snappy) { session.state.straighten = max(-45, min(45, a)); geo = .straighten }
-                            straightenNote = nil
-                        } else { straightenNote = String(localized: "Kein schiefer Horizont gefunden") }
-                    }
-                } label: {
-                    Text("AUTO").font(.system(size: 12, weight: .bold)).foregroundStyle(.yellow)
-                        .lineLimit(1)
-                }
-                .buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.small)
-                .fixedSize()
-            }
-            if let n = straightenNote { Text(n).font(.system(size: 12)).foregroundStyle(.secondary) }
-            HStack(spacing: 18) {
-                ForEach(Geo.allCases, id: \.self) { g in
-                    Button { geo = g } label: {
-                        Image(systemName: g == .straighten ? "level" : g == .vertical ? "trapezoid.and.line.vertical" : "trapezoid.and.line.horizontal")
-                            .font(.system(size: 19))
-                            .foregroundStyle(geo == g ? .yellow : .white)
-                            .frame(width: 52, height: 52)
-                    }
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    .overlay { if geoValue(g) != 0 { Circle().stroke(Color.white, lineWidth: 2).allowsHitTesting(false) } }
-                }
-            }
-            TickScrubber(value: Binding(get: { geoValue(geo) }, set: { setGeo(geo, $0) })).frame(height: 44)
-        }
-        .padding(.vertical, 12)
-        .onChange(of: aspect) { applyAspect() }
-    }
-
-    private func geoValue(_ g: Geo) -> Double {
-        switch g {
-        case .straighten: session.state.straighten / 45
-        case .vertical: session.state.perspV
-        case .horizontal: session.state.perspH
-        }
-    }
-    private func setGeo(_ g: Geo, _ v: Double) {
-        switch g {
-        case .straighten: session.state.straighten = (v * 45).rounded()
-        case .vertical: session.state.perspV = v
-        case .horizontal: session.state.perspH = v
-        }
-    }
-    private var geoValueText: String {
-        geo == .straighten ? (session.state.straighten == 0 ? "" : "\(Int(session.state.straighten))°") : valueText(geoValue(geo))
     }
 
     /// Schmale Kapsel in der Mitte, gewählter Modus mit gelbem Punkt darüber (wie iOS 26).
@@ -675,520 +289,444 @@ struct EditorView: View {
 
     private func modeButtons(inset: CGFloat) -> some View {
         HStack(spacing: 6) {
-            // Clean Up needed the server's own model (LaMa); everything else runs on the iPhone
-            ForEach(Mode.allCases.filter { ($0 != .live || asset.isLivePhoto) && $0 != .cleanup }, id: \.self) { m in
-                Button { withAnimation(.snappy) { mode = m } } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: "arrowtriangle.down.fill").font(.system(size: 7))
-                            .foregroundStyle(.yellow).opacity(mode == m ? 1 : 0)
-                        Image(systemName: m == .live ? "livephoto" : m == .cleanup ? "eraser" : m == .adjust ? "dial.medium.fill" : m == .filter ? "camera.filters"
-                              : m == .styles ? "square.grid.2x2.fill" : "crop.rotate")
-                            .font(.system(size: 20))
-                        Text(L(m.rawValue)).font(.caption.weight(.medium)).lineLimit(1)
-                    }
-                    .foregroundStyle(mode == m ? Color.white : .secondary)
-                    .padding(.horizontal, inset).frame(minWidth: 44, minHeight: 62)
-                    .contentShape(.rect)
-                }
+            ForEach(modes, id: \.self) { m in
+                Button {
+                    guard mode != m else { return }
+                    Haptics.selection()
+                    withAnimation(.snappy(duration: 0.25)) { mode = m }
+                } label: { modeLabel(m).padding(.horizontal, inset).frame(minWidth: 44, minHeight: 62).contentShape(.rect) }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("editor.mode.\(m)")
+                .accessibilityAddTraits(mode == m ? .isSelected : [])
             }
         }
         .padding(.horizontal, 12)
     }
 
-    private func valueText(_ v: Double) -> String { v == 0 ? "" : String(Int((v * 100).rounded())) }
-
-    private func rotate() {
-        // Apple dreht gegen den Uhrzeigersinn → im Uhrzeigersinn 270°
-        withAnimation(.snappy) { session.state.angle = (session.state.angle + 270) % 360 }
+    private func modeLabel(_ m: Mode) -> some View {
+        VStack(spacing: 3) {
+            Image(systemName: "arrowtriangle.down.fill").font(.system(size: 7)).foregroundStyle(.yellow).opacity(mode == m ? 1 : 0)
+            Image(systemName: Self.symbol(m)).font(.system(size: 20)).frame(height: 25)     // one height, or the names sit unevenly
+            Text(L(m.rawValue)).font(.system(size: 12, weight: .medium)).lineLimit(1)
+        }
+        .foregroundStyle(mode == m ? Color.white : .secondary)
     }
-
-    private func applyAspect() {
-        guard let img = session.fullPreview, let r = aspect.ratio(img.size) else { return }
-        // größtmöglicher Ausschnitt im gewünschten Format, mittig
-        let W = img.size.width, H = img.size.height
-        var w = W, h = W / r
-        if h > H { h = H; w = H * r }
-        session.state.displayCrop = CGRect(x: (1 - w / W) / 2, y: (1 - h / H) / 2, width: w / W, height: h / H)
-    }
-}
-
-extension EditSession {
-    /// Für „gedrückt halten = Original zeigen“
-    var fullOriginal: UIImage? {
-        guard let base, let cg = renderer.cgImage(base) else { return nil }
-        return UIImage(cgImage: cg)
-    }
-}
-
-enum AspectChoice: String, CaseIterable, Identifiable {
-    case free, original, square, r916, r45, r57, r34, r35, r23
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .free: String(localized: "Frei"); case .original: String(localized: "Original"); case .square: String(localized: "Quadrat"); case .r916: "9:16"
-        case .r45: "4:5"; case .r57: "5:7"; case .r34: "3:4"; case .r35: "3:5"; case .r23: "2:3"
+    private static func symbol(_ m: Mode) -> String {
+        switch m {
+        case .video: "video.fill"
+        case .live: "livephoto"
+        case .portrait: "f.cursive"
+        case .adjust: "dial.medium.fill"
+        case .filter: "camera.filters"
+        case .styles: "square.grid.2x2.fill"
+        case .crop: "crop.rotate"
         }
     }
-    /// Breite/Höhe; Hochformat-Verhältnisse kippen bei Querformat-Bildern mit.
-    func ratio(_ size: CGSize) -> CGFloat? {
-        let land = size.width > size.height
-        func r(_ a: CGFloat, _ b: CGFloat) -> CGFloat { land ? b / a : a / b }
-        switch self {
-        case .free: return nil
-        case .original: return size.width / size.height
-        case .square: return 1
-        case .r916: return r(9, 16); case .r45: return r(4, 5); case .r57: return r(5, 7)
-        case .r34: return r(3, 4); case .r35: return r(3, 5); case .r23: return r(2, 3)
-        }
-    }
-}
 
-/// Eintrag in der Reglerreihe: zuerst „Auto“, dann die 15 Regler.
-enum DialItem: Hashable {
-    case auto
-    case adjust(Adjust)
-    static let all: [DialItem] = [.auto] + Adjust.allCases.map(DialItem.adjust)
-    var title: String {
-        switch self { case .auto: String(localized: "Auto"); case .adjust(let a): a.title }
-    }
-    var range: ClosedRange<Double> {
-        switch self { case .auto: -1...1; case .adjust(let a): a.range }
-    }
-}
+    // MARK: Stile
 
-/// Runder Regler-Knopf wie in Fotos: grauer Ring, bei Wert ≠ 0 gelber Bogen (Auto-Vorschlag: weißer Bogen),
-/// der Knopf in der Mitte zeigt statt des Symbols die Zahl. Ausgeschaltet = blass.
-struct AdjustDial: View {
-    static let size: CGFloat = 50
-    let item: DialItem
-    let state: EditState
-    let centered: Bool
-
-    var body: some View {
-        Group {
-            switch item {
-            case .auto:
-                let on = state.auto
-                ZStack {
-                    Circle().fill(on ? Color.white : Color(white: 0.24))
-                    Image(systemName: "wand.and.sparkles").font(.system(size: 21, weight: .medium))
-                        .foregroundStyle(on ? Color.black : .white)
-                }
-            case .adjust(let a):
-                let on = !state.disabled.contains(a)
-                let v = state.storedValue(a)
-                let tint: Color = state.isAuto(a) ? .white : .yellow
-                ZStack {
-                    Circle().fill(Color(white: 0.11))
-                    if v != 0 && on {
-                        Circle().stroke(tint.opacity(0.3), lineWidth: 2)
-                        Circle().trim(from: 0, to: abs(v))
-                            .stroke(tint, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                            .scaleEffect(x: v < 0 ? -1 : 1)
-                    } else {
-                        Circle().stroke(Color(white: 0.42), lineWidth: 2)
+    /// Fotografische Stile wie Apple: Vorlagen, Steuerfeld (Ton ↕, Farbe ↔), daneben Palette, Textur, Körnung.
+    private var styleControls: some View {
+        VStack(spacing: 12) {
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) { ForEach(PhotoStyle.allCases) { styleTile($0) } }.padding(.horizontal, 16)
+            }
+            .scrollIndicators(.hidden)
+            HStack(spacing: 16) {
+                StylePad(tone: $session.state.styleTone, color: $session.state.styleColor) { scrubbing = $0 }.frame(width: 92, height: 92)
+                VStack(spacing: 6) {
+                    Picker("", selection: $styleTool) {
+                        ForEach(StyleTool.allCases, id: \.self) { Text(Self.title($0)).tag($0) }
                     }
-                    if centered && v != 0 && on {
-                        Text("\(Int((v * 100).rounded()))").font(.system(size: 17, weight: .regular).monospacedDigit())
-                            .foregroundStyle(tint)
-                    } else {
-                        AdjustGlyph(adjust: a).frame(width: 21, height: 21)
+                    .pickerStyle(.segmented).labelsHidden()
+                    Text("\(Int((styleValue.wrappedValue * 100).rounded()))").font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundStyle(.secondary)
+                    TickDial(value: styleValue, scale: DialScale(range: styleTool == .texture ? -1...1 : 0...1), home: styleTool == .palette ? 1 : 0,
+                             label: Self.title(styleTool)) { scrubbing = $0 }
+                        .id(styleTool).frame(height: 36)
+                }
+            }
+            .padding(.horizontal, 20)
+        }
+        .padding(.vertical, 10)
+        .task { await session.renderStyleThumbs() }
+    }
+    private static func title(_ t: StyleTool) -> String {
+        switch t { case .palette: "Palette"; case .texture: "Texture"; case .grain: "Grain" }
+    }
+    private var styleValue: Binding<Double> {
+        switch styleTool {
+        case .palette: $session.state.stylePalette
+        case .texture: $session.state.styleTexture
+        case .grain: $session.state.styleGrain
+        }
+    }
+    private func styleTile(_ st: PhotoStyle) -> some View {
+        let on = session.state.style == st
+        return Button { if !on { Haptics.selection(); session.state.style = st } } label: {
+            VStack(spacing: 5) {
+                PhotoTile(image: session.styleThumbs[st], side: 56, selected: on)
+                Text(st.title).font(.system(size: 10, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(on ? Color.yellow : .secondary)
+            }
+            .frame(width: 72)
+        }
+        .buttonStyle(.plain).accessibilityLabel(st.title).accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    // MARK: Porträt
+
+    private var portraitActive: Bool { session.state.aperture != nil && !session.state.portraitOff }
+
+    /// Porträt wie in Fotos: Schalter „PORTRÄT“ (merkt sich alles), Blende in Drittelstufen mit „AUS“, Porträtlicht mit Stärke.
+    private var portraitControls: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 14) {
+                Button {
+                    Haptics.light()
+                    if session.state.aperture == nil { session.state.aperture = 4.5; session.state.portraitOff = false }
+                    else { session.state.portraitOff.toggle() }
+                } label: {
+                    Text(String(localized: "PORTRÄT")).font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(portraitActive ? Color.black : .white)
+                        .lineLimit(1).minimumScaleFactor(0.8).padding(.horizontal, 14).frame(minHeight: 34)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.tint(portraitActive ? .yellow : nil).interactive(), in: .capsule)
+                .accessibilityLabel(String(localized: "Porträtsteuerungen"))
+                // Unterbereiche: Licht | Blende (Licht nur mit Personen-Maske, wie Fotos)
+                if session.hasMatte {
+                    Picker("", selection: $portraitPane) {
+                        Image(systemName: "cube.transparent").tag(PortraitPane.light)
+                        Text(session.state.aperture.map { "ƒ " + FNumber.text($0) } ?? "ƒ").tag(PortraitPane.aperture)
                     }
+                    .pickerStyle(.segmented).frame(width: 150)
                 }
-                .opacity(on ? 1 : 0.35)
+            }
+            if portraitPane == .aperture || !session.hasMatte {
+                Text(portraitActive ? String(localized: "Tippe ins Foto, um den Fokus zu setzen") : String(localized: "Porträt ist aus"))
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                ApertureDial(value: apertureValue) { scrubbing = $0 }.frame(height: 56)
+            } else {
+                lightControls
             }
         }
-        .frame(width: Self.size, height: Self.size)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(item.title)
-        .accessibilityAddTraits(.isButton)
+        .padding(.vertical, 10)
     }
-}
-
-/// Die Symbole aus Fotos, wo es kein passendes SF-Symbol gibt, selbst gezeichnet.
-struct AdjustGlyph: View {
-    let adjust: Adjust
-    private let line: CGFloat = 1.4
-
-    var body: some View {
-        switch adjust {
-        case .exposure: sf("plusminus.circle")
-        case .brilliance:
-            GeometryReader { g in
-                let d = g.size.width, bg = Color(white: 0.11)
-                ZStack {
-                    Rectangle().fill(.white).frame(width: d / 2, height: d).offset(x: d / 4)
-                    Circle().fill(.white).frame(width: d / 2, height: d / 2).offset(y: -d / 4)
-                    Circle().fill(bg).frame(width: d / 2, height: d / 2).offset(y: d / 4)
-                    Circle().fill(bg).frame(width: d / 7, height: d / 7).offset(y: -d / 4)
-                    Circle().fill(.white).frame(width: d / 7, height: d / 7).offset(y: d / 4)
-                }
-                .frame(width: d, height: d)
-                .clipShape(Circle())
-                .overlay(Circle().stroke(.white, lineWidth: line))
-            }
-        case .highlights: halfCircle(leftStriped: true, rightFilled: false)
-        case .shadows: halfCircle(leftStriped: false, rightFilled: true)
-        case .contrast: sf("circle.lefthalf.filled")
-        case .brightness: sf("sun.min.fill")
-        case .blackPoint:
-            ZStack { Circle().fill(.white); Circle().fill(Color(white: 0.11)).frame(width: 6, height: 6) }
-        case .saturation:
-            Circle().fill(LinearGradient(colors: Self.rainbow, startPoint: .leading, endPoint: .trailing))
-        case .vibrance:
-            Canvas { ctx, size in
-                let n = 9, w = size.width / CGFloat(n)
-                ctx.clip(to: Path(ellipseIn: CGRect(origin: .zero, size: size)))
-                for i in 0..<n {
-                    let c = Self.rainbow[i * (Self.rainbow.count - 1) / (n - 1)]
-                    ctx.fill(Path(CGRect(x: CGFloat(i) * w + w * 0.25, y: 0, width: w * 0.5, height: size.height)), with: .color(c))
-                }
-            }
-        case .warmth: sf("thermometer.medium")
-        case .tint: sf("drop.halffull")
-        case .sharpness: sf("righttriangle.fill")
-        case .definition: sf("righttriangle")
-        case .noiseReduction:
-            Canvas { ctx, size in
-                let r = CGRect(origin: .zero, size: size)
-                ctx.stroke(Path(ellipseIn: r.insetBy(dx: line / 2, dy: line / 2)), with: .color(.white), lineWidth: line)
-                // untere rechte Hälfte gerastert
-                var half = Path(); half.move(to: CGPoint(x: size.width, y: 0)); half.addLine(to: CGPoint(x: 0, y: size.height))
-                half.addLine(to: CGPoint(x: size.width, y: size.height)); half.closeSubpath()
-                ctx.clip(to: Path(ellipseIn: r)); ctx.clip(to: half)
-                let c: CGFloat = 2.2
-                for yi in 0..<Int(size.height / c) + 1 {
-                    for xi in 0..<Int(size.width / c) + 1 where (xi + yi) % 2 == 0 {
-                        ctx.fill(Path(CGRect(x: CGFloat(xi) * c, y: CGFloat(yi) * c, width: c, height: c)), with: .color(.white))
-                    }
-                }
-            }
-        case .vignette:
-            ZStack {
-                Circle().stroke(.white, lineWidth: line)
-                Circle().stroke(.white, style: StrokeStyle(lineWidth: line, dash: [1.4, 2])).padding(4.5)
-            }
-        }
-    }
-
-    static let rainbow: [Color] = [.red, .orange, .yellow, .green, .cyan, .blue, .purple, .pink]
-
-    private func sf(_ name: String) -> some View {
-        Image(systemName: name).resizable().scaledToFit().fontWeight(.medium).foregroundStyle(.white)
-    }
-
-    /// Kreis halb gestreift / halb gefüllt (Glanzlichter, Schatten).
-    private func halfCircle(leftStriped: Bool, rightFilled: Bool) -> some View {
-        Canvas { ctx, size in
-            let r = CGRect(origin: .zero, size: size)
-            ctx.stroke(Path(ellipseIn: r.insetBy(dx: line / 2, dy: line / 2)), with: .color(.white), lineWidth: line)
-            ctx.clip(to: Path(ellipseIn: r))
-            let leftHalf = CGRect(x: 0, y: 0, width: size.width / 2, height: size.height)
-            let rightHalf = CGRect(x: size.width / 2, y: 0, width: size.width / 2, height: size.height)
-            if rightFilled { ctx.fill(Path(leftHalf), with: .color(.white)) }
-            let striped = leftStriped ? leftHalf : rightHalf
-            var y: CGFloat = 1.5
-            while y < size.height {
-                ctx.fill(Path(CGRect(x: striped.minX, y: y, width: striped.width, height: 1)), with: .color(.white))
-                y += 2.6
-            }
-            ctx.fill(Path(CGRect(x: size.width / 2 - line / 2, y: 0, width: line, height: size.height)), with: .color(.white))
-        }
-    }
-}
-
-/// Strich-Lineal wie in Fotos: 5er-Schritte pro Strich, lange Striche bei 0/±50/±100, nur so weit gezeichnet
-/// wie der Regler reicht, grauer Punkt markiert die 0, rastet bei 0 mit Haptik ein.
-struct TickScrubber: View {
-    @Binding var value: Double
-    var range: ClosedRange<Double> = -1...1
-    var enabled = true
-    var onEditing: (Bool) -> Void = { _ in }
-    @State private var start: Double?
-
-    private let spacing: CGFloat = 9      // Punkte pro Strich
-    private let step = 0.05               // Wert pro Strich (= 5 von 100)
-
-    var body: some View {
-        Canvas { ctx, size in
-            let mid = size.width / 2, cur = value / step
-            let lo = Int((range.lowerBound / step).rounded()), hi = Int((range.upperBound / step).rounded())
-            let active = start != nil
-            for i in lo...hi {
-                let x = mid + (CGFloat(i) - CGFloat(cur)) * spacing
-                guard x > -2 && x < size.width + 2 else { continue }
-                let major = i % 10 == 0
-                // beim Schieben werden die Striche nahe der Mitte größer (wie bei Apple)
-                let boost = active ? max(0, 1 - abs(x - mid) / 40) * 10 : 0
-                let h: CGFloat = (major ? 22 : 16) + boost
-                ctx.fill(Path(CGRect(x: x - 0.9, y: size.height - 6 - h, width: 1.8, height: h)),
-                         with: .color(.white.opacity(major ? 0.75 : 0.42)))
-            }
-            if value != 0 {
-                let x0 = mid - CGFloat(cur) * spacing
-                if x0 > 0 && x0 < size.width { ctx.fill(Path(ellipseIn: CGRect(x: x0 - 3, y: 0, width: 6, height: 6)), with: .color(.gray)) }
-            }
-            // Mittelstrich: weiß bei 0, gelb sobald ein Wert gesetzt ist (wie Apple)
-            ctx.fill(Path(CGRect(x: mid - 1.25, y: 4, width: 2.5, height: size.height - 10)),
-                     with: .color(value != 0 ? .yellow : .white))
-        }
-        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12),
-                                     .init(color: .black, location: 0.88), .init(color: .clear, location: 1)],
-                             startPoint: .leading, endPoint: .trailing))
-        .opacity(enabled || start != nil ? 1 : 0.45)
-        .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 0)
-            .onChanged { g in
-                if start == nil { start = value; onEditing(true) }
-                var v = (start ?? 0) - Double(g.translation.width / spacing) * step
-                v = min(range.upperBound, max(range.lowerBound, v))
-                if abs(v) < 0.02 { v = 0 }
-                value = (v * 100).rounded() / 100
-            }
-            .onEnded { _ in start = nil; onEditing(false) })
-        .sensoryFeedback(.impact(weight: .light), trigger: value == 0) { _, isZero in isZero }
-    }
-}
-
-/// Zuschnitt-Rahmen mit Eck-Griffen über dem ganzen (gedrehten) Bild.
-struct CropCanvas: View {
-    let image: UIImage
-    let crop: CGRect                 // normiert, in Anzeige-Koordinaten
-    let aspect: CGFloat?
-    let onChange: (CGRect) -> Void
-    @State private var startRect: CGRect?
-
-    var body: some View {
-        GeometryReader { geo in
-            let fit = fitted(image.size, in: geo.size)
-            let frame = CGRect(x: fit.minX + crop.minX * fit.width, y: fit.minY + crop.minY * fit.height,
-                               width: crop.width * fit.width, height: crop.height * fit.height)
-            ZStack(alignment: .topLeading) {
-                Image(uiImage: image).resizable().frame(width: fit.width, height: fit.height).offset(x: fit.minX, y: fit.minY)
-                // abgedunkelter Bereich außerhalb des Rahmens
-                Color.black.opacity(0.6)
-                    .mask {
-                        ZStack(alignment: .topLeading) {
-                            Rectangle()
-                            Rectangle().frame(width: frame.width, height: frame.height)
-                                .offset(x: frame.minX, y: frame.minY).blendMode(.destinationOut)
-                        }
-                        .compositingGroup()
-                    }
-                    .allowsHitTesting(false)
-                // Drittel-Raster + Rahmen
-                Path { p in
-                    for i in 1...2 {
-                        let x = frame.minX + frame.width * CGFloat(i) / 3, y = frame.minY + frame.height * CGFloat(i) / 3
-                        p.move(to: CGPoint(x: x, y: frame.minY)); p.addLine(to: CGPoint(x: x, y: frame.maxY))
-                        p.move(to: CGPoint(x: frame.minX, y: y)); p.addLine(to: CGPoint(x: frame.maxX, y: y))
-                    }
-                }
-                .stroke(Color.white.opacity(0.35), lineWidth: 0.7).allowsHitTesting(false)
-                Rectangle().stroke(Color.white, lineWidth: 1.5).frame(width: frame.width, height: frame.height)
-                    .offset(x: frame.minX, y: frame.minY).allowsHitTesting(false)
-                ForEach(0..<4, id: \.self) { corner in
-                    handle(corner, frame: frame, fit: fit)
-                }
-            }
-        }
-    }
-
-    private func handle(_ c: Int, frame: CGRect, fit: CGRect) -> some View {
-        let x = c % 2 == 0 ? frame.minX : frame.maxX, y = c < 2 ? frame.minY : frame.maxY
-        return Corner(index: c)
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
-            .position(x: x, y: y)
-            .gesture(DragGesture()
-                .onChanged { g in
-                    if startRect == nil { startRect = crop }
-                    guard var r = startRect else { return }
-                    let dx = g.translation.width / fit.width, dy = g.translation.height / fit.height
-                    let minS: CGFloat = 0.08
-                    if c % 2 == 0 { let nx = min(max(0, r.minX + dx), r.maxX - minS); r.size.width = r.maxX - nx; r.origin.x = nx }
-                    else { r.size.width = min(max(minS, r.width + dx), 1 - r.minX) }
-                    if c < 2 { let ny = min(max(0, r.minY + dy), r.maxY - minS); r.size.height = r.maxY - ny; r.origin.y = ny }
-                    else { r.size.height = min(max(minS, r.height + dy), 1 - r.minY) }
-                    if let a = aspect {
-                        // Format halten: Höhe aus Breite ableiten (im Pixel-Verhältnis des Bildes)
-                        let wantH = r.width * fit.width / a / fit.height
-                        if c < 2 { r.origin.y = r.maxY - min(wantH, r.maxY) }
-                        r.size.height = min(wantH, 1 - r.minY)
-                    }
-                    onChange(r)
-                }
-                .onEnded { _ in startRect = nil })
-    }
-
-    private func fitted(_ img: CGSize, in box: CGSize) -> CGRect {
-        let s = min(box.width / img.width, box.height / img.height)
-        let w = img.width * s, h = img.height * s
-        return CGRect(x: (box.width - w) / 2, y: (box.height - h) / 2, width: w, height: h)
-    }
-}
-
-private struct Corner: View {
-    let index: Int
-    var body: some View {
-        Path { p in
-            let l: CGFloat = 18
-            p.move(to: CGPoint(x: 22, y: 22 + (index < 2 ? l : -l))); p.addLine(to: CGPoint(x: 22, y: 22))
-            p.addLine(to: CGPoint(x: 22 + (index % 2 == 0 ? l : -l), y: 22))
-        }
-        .stroke(Color.white, style: StrokeStyle(lineWidth: 4, lineCap: .square))
-    }
-}
-
-
-extension Double {
-    func rounded(toPlaces p: Int) -> Double { let m = pow(10, Double(p)); return (self * m).rounded() / m }
-}
-
-/// Steuerfeld der Fotografischen Stile (Apple: PhotoStyleDPad): senkrecht Ton, waagerecht Farbe, Punkteraster.
-struct StylePad: View {
-    @Binding var tone: Double
-    @Binding var color: Double
-    var onEditing: (Bool) -> Void = { _ in }
-    @State private var active = false
-
-    var body: some View {
-        GeometryReader { g in
-            let w = g.size.width, h = g.size.height
-            ZStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(LinearGradient(colors: [Color(white: 0.22), Color(white: 0.1)], startPoint: .top, endPoint: .bottom))
-                // Punkteraster 7 × 7
-                Canvas { ctx, size in
-                    for i in 0..<7 { for j in 0..<7 {
-                        let x = size.width * (CGFloat(i) + 0.5) / 7, y = size.height * (CGFloat(j) + 0.5) / 7
-                        ctx.fill(Path(ellipseIn: CGRect(x: x - 1.2, y: y - 1.2, width: 2.4, height: 2.4)), with: .color(.white.opacity(0.35)))
-                    } }
-                }
-                Circle().fill(Color.yellow).frame(width: active ? 22 : 16, height: active ? 22 : 16)
-                    .shadow(color: .black.opacity(0.4), radius: 3)
-                    .position(x: w / 2 + CGFloat(color) * (w / 2 - 12), y: h / 2 - CGFloat(tone) * (h / 2 - 12))
-            }
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { v in
-                    if !active { active = true; onEditing(true) }
-                    // in kleine Schritte zerlegt: sonst meldet der Compiler im neuen SDK "ambiguous use of operator"
-                    let nx: CGFloat = max(-1, min(1, (v.location.x - w / 2) / (w / 2 - 12)))
-                    let ny: CGFloat = max(-1, min(1, -(v.location.y - h / 2) / (h / 2 - 12)))
-                    color = Double(nx * 100).rounded() / 100
-                    tone = Double(ny * 100).rounded() / 100
-                }
-                .onEnded { _ in active = false; onEditing(false) })
-            .onTapGesture(count: 2) { withAnimation(.snappy) { tone = 0; color = 0 } }
-            .sensoryFeedback(.selection, trigger: Int(tone * 10) * 100 + Int(color * 10))
-        }
-        .accessibilityElement()
-        .accessibilityLabel(String(localized: "Steuerfeld Ton und Farbe"))
-        .accessibilityValue(String(localized: "Ton \(Int(tone * 100)), Farbe \(Int(color * 100))"))
-    }
-}
-
-
-/// Bereinigen-Fläche: zeigt das (unbearbeitete) Foto, Wischen malt halbtransparent, beim Loslassen wird entfernt.
-struct CleanupCanvas: View {
-    let image: UIImage
-    let strokes: [CleanStroke]
-    let brush: Double
-    let done: (CleanStroke) -> Void
-    @State private var current: [CGPoint] = []
-
-    var body: some View {
-        GeometryReader { g in
-            let fit = fitted(image.size, in: g.size)
-            ZStack(alignment: .topLeading) {
-                Image(uiImage: image).resizable().frame(width: fit.width, height: fit.height)
-                // aktueller Strich (wie Apples leuchtende Spur)
-                Path { p in
-                    guard let f = current.first else { return }
-                    p.move(to: CGPoint(x: f.x * fit.width, y: f.y * fit.height))
-                    for q in current.dropFirst() { p.addLine(to: CGPoint(x: q.x * fit.width, y: q.y * fit.height)) }
-                }
-                .stroke(Color.white.opacity(0.55), style: StrokeStyle(lineWidth: brush * fit.width, lineCap: .round, lineJoin: .round))
-                .blendMode(.plusLighter)
-            }
-            .frame(width: fit.width, height: fit.height)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { v in current.append(CGPoint(x: min(1, max(0, v.location.x / fit.width)), y: min(1, max(0, v.location.y / fit.height)))) }
-                .onEnded { _ in
-                    if !current.isEmpty { done(CleanStroke(points: current, width: brush)) }
-                    current = []
+    private var apertureValue: Binding<Double?> {
+        Binding(get: { portraitActive ? session.state.aperture : nil },
+                set: { f in
+                    if let f { session.state.aperture = f; session.state.portraitOff = false }
+                    else { session.state.portraitOff = true }   // „AUS“ = ganzes Porträt aus
                 })
-            .frame(width: g.size.width, height: g.size.height)
+    }
+
+    @ViewBuilder private var lightControls: some View {
+        let light = session.state.light
+        Text(light.title).font(.system(size: 12, weight: .bold)).foregroundStyle(.yellow)
+        ScrollView(.horizontal) {
+            HStack(spacing: 10) { ForEach(PortraitLight.allCases) { lightButton($0) } }.padding(.horizontal, 20)
+        }
+        .scrollIndicators(.hidden)
+        TickDial(value: Binding(get: { session.state.strength(light) }, set: { session.state.lightStrength[light] = $0 }),
+                 scale: DialScale(range: 0...1), home: 0.5, enabled: portraitActive && light != .natural, label: light.title) { scrubbing = $0 }
+            .id(light).frame(height: 40)
+            .opacity(light == .natural ? 0 : 1).allowsHitTesting(light != .natural)
+    }
+    private func lightButton(_ l: PortraitLight) -> some View {
+        let on = session.state.light == l && portraitActive
+        return Button {
+            Haptics.selection()
+            var s = session.state
+            s.light = l
+            if s.aperture == nil { s.aperture = 4.5 }
+            s.portraitOff = false   // Effekt wählen schaltet das Porträt wieder ein (wie Fotos)
+            session.state = s
+        } label: {
+            Image(systemName: l.symbol).font(.system(size: 18)).foregroundStyle(on ? Color.black : .white).frame(width: 48, height: 48)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.tint(on ? .yellow : nil).interactive(), in: .circle)
+        .accessibilityLabel(l.title)
+    }
+
+    // MARK: Zuschneiden
+
+    /// Begradigen / Perspektive vertikal / horizontal – runde Knöpfe + Lineal wie bei Apple.
+    private var cropControls: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 10) {
+                Text(levelNote ?? L(geo.rawValue).uppercased()).font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+                // wie Apple: „AUTO“ richtet den Horizont aus
+                if geo == .straighten && !scrubbing {
+                    Button { level() } label: {
+                        Text("AUTO").font(.system(size: 12, weight: .bold)).foregroundStyle(.yellow).padding(.horizontal, 10).frame(height: 26)
+                    }
+                    .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .capsule).accessibilityLabel("Straighten automatically")
+                }
+            }
+            .frame(height: 28)
+            HStack(spacing: 18) { ForEach(Geo.allCases, id: \.self) { geoButton($0) } }
+            TickDial(value: geoBinding, scale: geo == .straighten ? DialScale(range: -45...45, step: 1, unit: 0.1) : DialScale(),
+                     label: L(geo.rawValue), onEditing: { scrubbing = $0 }, text: { geoText($0, geo) })
+                .id(geo).frame(height: 44)
+        }
+        .padding(.vertical, 12)
+    }
+    private func geoButton(_ g: Geo) -> some View {
+        let v = geoValue(g), full = g == .straighten ? 45.0 : 1
+        return Button { if geo != g { Haptics.selection(); geo = g; levelNote = nil } } label: {
+            ZStack {
+                ValueRing(share: v / full, tint: .yellow)
+                if geo == g && v != 0 {
+                    Text(geoText(v, g)).font(.system(size: 15).monospacedDigit()).foregroundStyle(.yellow).minimumScaleFactor(0.7)
+                } else {
+                    Image(systemName: g == .straighten ? "level" : g == .vertical ? "trapezoid.and.line.vertical" : "trapezoid.and.line.horizontal")
+                        .font(.system(size: 19)).foregroundStyle(geo == g ? Color.white : .secondary)
+                }
+            }
+            .frame(width: AdjustDial.size, height: AdjustDial.size).contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .opacity(scrubbing && geo != g ? 0 : 1)
+        .accessibilityLabel(L(g.rawValue)).accessibilityValue(geoText(v, g)).accessibilityAddTraits(geo == g ? .isSelected : [])
+    }
+    private func geoValue(_ g: Geo) -> Double {
+        switch g {
+        case .straighten: session.state.straighten
+        case .vertical: session.state.perspV
+        case .horizontal: session.state.perspH
         }
     }
-    private func fitted(_ img: CGSize, in box: CGSize) -> CGSize {
-        let s = min(box.width / img.width, box.height / img.height)
-        return CGSize(width: img.width * s, height: img.height * s)
+    private func geoText(_ v: Double, _ g: Geo) -> String {
+        guard g == .straighten else { return String(Int((v * 100).rounded())) }
+        return v == v.rounded() ? "\(Int(v))°" : String(format: "%.1f°", v)
+    }
+    private var geoBinding: Binding<Double> {
+        let g = geo
+        return Binding(get: { geoValue(g) }, set: { v in
+            session.tilt { s in
+                switch g {
+                case .straighten: s.straighten = v
+                case .vertical: s.perspV = v
+                case .horizontal: s.perspH = v
+                }
+            }
+        })
+    }
+    private func level() {
+        Haptics.light()
+        Task {
+            if let a = await session.suggestedStraighten() {
+                session.tilt { $0.straighten = max(-45, min(45, a)) }
+            } else {
+                levelNote = String(localized: "Kein schiefer Horizont gefunden")
+                try? await Task.sleep(for: .seconds(2)); levelNote = nil
+            }
+        }
     }
 }
 
-enum PortraitPane { case light, aperture }
+// MARK: - Anpassen
 
-/// Blendenregler wie in Fotos: Drittelstufen ƒ1.4 … ƒ16, ganze Blenden als lange Striche, ganz rechts „AUS“ (= nil).
-struct ApertureDial: View {
-    @Binding var value: Double?
-    var onEditing: (Bool) -> Void = { _ in }
-    static let stops: [Double] = [1.4, 1.6, 1.8, 2.0, 2.2, 2.5, 2.8, 3.2, 3.5, 4.0, 4.5, 5.0, 5.6, 6.3, 7.1, 8, 9, 10, 11, 13, 14, 16]
-    static let full: Set<Double> = [1.4, 2.0, 2.8, 4.0, 5.6, 8, 11, 16]
-    private let spacing: CGFloat = 16
-    @State private var start: (x: CGFloat, index: Int)?
-
-    /// Index der aktuellen Stufe; stops.count = „AUS“
-    private var index: Int {
-        guard let v = value else { return Self.stops.count }
-        return Self.stops.enumerated().min { abs($0.element - v) < abs($1.element - v) }?.offset ?? 10
-    }
+/// Wie Fotos: der Knopf in der Mitte ist der aktive Regler. Wischen wählt, Tippen auf die Mitte schaltet aus/ein,
+/// beim Schieben verschwindet alles außer dem aktiven Knopf und dem Lineal.
+private struct AdjustPane: View {
+    let session: EditSession
+    @Binding var scrubbing: Bool
+    @State private var current: DialItem?
+    @State private var shown: DialItem = .adjust(.exposure)
+    @State private var width: CGFloat = 390
 
     var body: some View {
-        Canvas { ctx, size in
-            let mid = size.width / 2
-            for i in 0...Self.stops.count {
-                let x = mid + CGFloat(i - index) * spacing
-                guard x > -10 && x < size.width + 10 else { continue }
-                if i == Self.stops.count {
-                    ctx.draw(Text(String(localized: "AUS")).font(.system(size: 11, weight: .bold)).foregroundColor(.white.opacity(0.8)),
-                             at: CGPoint(x: x, y: size.height - 14))
-                    continue
+        let s = session.state
+        VStack(spacing: 12) {
+            Text(shown.title.uppercased()).font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
+                .contentTransition(.opacity)
+            ScrollView(.horizontal) {
+                HStack(spacing: 20) {
+                    ForEach(DialItem.all, id: \.self) { d in
+                        AdjustDial(item: d, state: s, centered: d == shown)
+                            .contentShape(Circle())
+                            .onTapGesture { tap(d) }
+                            .opacity(scrubbing && d != shown ? 0 : 1)
+                    }
                 }
-                let f = Self.stops[i], major = Self.full.contains(f)
-                let h: CGFloat = major ? 20 : 12
-                ctx.fill(Path(CGRect(x: x - 0.9, y: size.height - 24 - h, width: 1.8, height: h)), with: .color(.white.opacity(major ? 0.8 : 0.45)))
-                if major {
-                    ctx.draw(Text(EditorView.fText(f)).font(.system(size: 10)).foregroundColor(.white.opacity(0.6)), at: CGPoint(x: x, y: size.height - 8))
+                .scrollTargetLayout()
+                .padding(.vertical, 3)      // room for the rings, else they are cut off at the top and bottom
+            }
+            .contentMargins(.horizontal, max(0, (width - AdjustDial.size) / 2), for: .scrollContent)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .scrollTargetBehavior(.viewAligned)
+            .scrollPosition(id: $current, anchor: .center)
+            .scrollIndicators(.hidden)
+            .scrollDisabled(scrubbing)
+            .frame(height: AdjustDial.size + 6)
+            TickDial(value: binding(shown), scale: DialScale(range: shown.range), enabled: isOn(shown), label: shown.title) { scrubbing = $0 }
+                .id(shown).frame(height: 44)
+        }
+        .padding(.vertical, 12)
+        .onChange(of: current) { old, new in
+            guard let new, new != shown else { return }
+            shown = new
+            Haptics.selection()
+        }
+        // scrollPosition springt beim ersten Aufbau nicht von selbst zum gewählten Knopf
+        .onAppear { let start = shown; Task { @MainActor in current = start } }
+    }
+
+    private func tap(_ d: DialItem) {
+        guard d == shown else { return withAnimation(.snappy) { current = d } }
+        switch d {
+        case .auto: Haptics.light(); session.toggleAuto()
+        case .adjust(let a):
+            // Wie Apple: nur ein Regler mit Wert lässt sich aus- und wieder einschalten
+            guard session.state.storedValue(a) != 0 else { return }
+            Haptics.light()
+            if session.state.disabled.contains(a) { session.state.disabled.remove(a) } else { session.state.disabled.insert(a) }
+        }
+    }
+    private func isOn(_ d: DialItem) -> Bool {
+        switch d {
+        case .auto: session.state.auto
+        case .adjust(let a): !session.state.disabled.contains(a)
+        }
+    }
+    private func binding(_ d: DialItem) -> Binding<Double> {
+        switch d {
+        case .auto:
+            Binding(get: { session.state.autoStrength },
+                    set: { if !session.state.auto { session.toggleAuto() }; session.state.autoStrength = $0 })
+        case .adjust(let a):
+            Binding(get: { session.state.storedValue(a) },
+                    set: { v in
+                        var s = session.state
+                        s.disabled.remove(a)
+                        // back at 0 with nothing from Auto: as if never touched
+                        if v == 0 && s.autoValue(a) == 0 { s.values[a] = nil } else { s.values[a] = v }
+                        session.state = s
+                    })
+        }
+    }
+}
+
+// MARK: - Filter
+
+/// The tile in the middle is the chosen filter, its name and strength above, the ruler below.
+private struct FilterPane: View {
+    let session: EditSession
+    @Binding var scrubbing: Bool
+    @State private var current: PhotoFilter?
+    @State private var placed = false
+    @State private var width: CGFloat = 390
+    private let side: CGFloat = 56
+
+    var body: some View {
+        let chosen = session.state.filter
+        VStack(spacing: 12) {
+            Text(title).font(.system(size: 15, weight: .medium).monospacedDigit()).foregroundStyle(.secondary)
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(PhotoFilter.allCases) { f in
+                        Button { withAnimation(.snappy) { current = f } } label: { PhotoTile(image: session.filterThumbs[f], side: side, selected: f == chosen) }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(f.title).accessibilityAddTraits(f == chosen ? .isSelected : [])
+                            .opacity(scrubbing && f != chosen ? 0 : 1)
+                    }
+                }
+                .scrollTargetLayout()
+                .padding(.vertical, 2)
+            }
+            .contentMargins(.horizontal, max(0, (width - side) / 2), for: .scrollContent)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .scrollTargetBehavior(.viewAligned)
+            .scrollPosition(id: $current, anchor: .center)
+            .scrollIndicators(.hidden)
+            .scrollDisabled(scrubbing)
+            .onScrollPhaseChange { _, p in if placed { session.interacting = p != .idle } }     // one undo step per swipe
+            .frame(height: side + 6)
+            // always there, so the photo above does not change its size with the first filter
+            TickDial(value: Binding(get: { session.state.filterAmount }, set: { session.state.filterAmount = $0 }), scale: DialScale(range: 0...1), home: 1,
+                     enabled: chosen != .original, label: chosen.title) { scrubbing = $0 }
+                .id(chosen).frame(height: 44).allowsHitTesting(chosen != .original)
+        }
+        .padding(.vertical, 12)
+        .onChange(of: current) { _, f in
+            guard placed, let f, f != session.state.filter else { return }
+            Haptics.selection()
+            var s = session.state
+            s.filter = f; s.filterAmount = 1
+            session.state = s
+        }
+        .onChange(of: chosen) { _, f in if current != f { withAnimation(.snappy) { current = f } } }      // undo
+        .onAppear { let start = chosen; Task { @MainActor in current = start; try? await Task.sleep(for: .milliseconds(150)); placed = true } }
+        .task { await session.renderFilterThumbs() }
+    }
+    private var title: String {
+        let s = session.state
+        return s.filter == .original ? s.filter.title.uppercased() : "\(s.filter.title.uppercased())  \(Int((s.filterAmount * 100).rounded()))"
+    }
+}
+
+/// Square thumbnail with a yellow frame when chosen
+private struct PhotoTile: View {
+    let image: UIImage?
+    let side: CGFloat
+    let selected: Bool
+    var body: some View {
+        Color(white: 0.15)
+            .overlay { if let image { Image(uiImage: image).resizable().scaledToFill() } }
+            .frame(width: side, height: side)
+            .clipShape(.rect(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(selected ? Color.yellow : .clear, lineWidth: 2.5))
+            .contentShape(.rect)
+    }
+}
+
+// MARK: - Live Photo
+
+/// Schlüsselbild aus dem Video wählen (wie Apple), „Original“ springt zurück zum Foto.
+private struct LivePane: View {
+    let session: EditSession
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text(session.state.keyFrame == nil ? String(localized: "SCHLÜSSELBILD: ORIGINAL") : String(localized: "NEUES SCHLÜSSELBILD"))
+                .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+            GeometryReader { g in strip(g.size.width) }.frame(height: 60).padding(.horizontal, 20)
+            Button(String(localized: "Original-Schlüsselbild")) { Haptics.light(); session.state.keyFrame = nil }
+                .font(.system(size: 13, weight: .semibold)).foregroundStyle(.yellow)
+                .opacity(session.state.keyFrame == nil ? 0 : 1).disabled(session.state.keyFrame == nil)
+            Text("With a new key photo the item is saved as a still photo.").font(.system(size: 12)).foregroundStyle(.secondary)
+                .opacity(session.state.keyFrame == nil ? 0 : 1)
+        }
+        .padding(.vertical, 10)
+        .task { await session.loadLive() }
+    }
+
+    private func strip(_ w: CGFloat) -> some View {
+        let d = max(session.liveDuration, 0.01), n = CGFloat(max(1, session.liveFrames.count))
+        return ZStack(alignment: .leading) {
+            HStack(spacing: 0) {
+                ForEach(Array(session.liveFrames.enumerated()), id: \.offset) { _, f in
+                    Image(uiImage: f).resizable().scaledToFill().frame(width: w / n, height: 52).clipped()
                 }
             }
-            ctx.fill(Path(CGRect(x: mid - 1.25, y: 0, width: 2.5, height: size.height - 22)), with: .color(value == nil ? .white : .yellow))
+            .frame(width: w, height: 52, alignment: .leading).background(Color(white: 0.15)).clipShape(.rect(cornerRadius: 6))
+            if session.liveFrames.isEmpty { LoadingIndicator(diameter: 22).tint(.white).frame(width: w) }
+            if let k = session.state.keyFrame {
+                RoundedRectangle(cornerRadius: 4).strokeBorder(Color.yellow, lineWidth: 3)
+                    .frame(width: 34, height: 60).offset(x: CGFloat(k / d) * (w - 34))
+            }
         }
-        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12),
-                                     .init(color: .black, location: 0.88), .init(color: .clear, location: 1)],
-                             startPoint: .leading, endPoint: .trailing))
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 0)
-            .onChanged { g in
-                if start == nil { start = (g.startLocation.x, index); onEditing(true) }
-                guard let s = start else { return }
-                let i = max(0, min(Self.stops.count, s.index - Int(((g.location.x - s.x) / spacing).rounded())))
-                if i != index {
-                    value = i == Self.stops.count ? nil : Self.stops[i]
-                    UISelectionFeedbackGenerator().selectionChanged()
-                }
+            .onChanged { v in
+                guard !session.liveFrames.isEmpty else { return }
+                session.interacting = true
+                // in steps of a frame: that is what can be told apart, and felt
+                let t = (max(0, min(d, Double((v.location.x - 17) / max(1, w - 34)) * d)) * 30).rounded() / 30
+                if t != session.state.keyFrame { Haptics.selection(); session.state.keyFrame = min(t, max(0, d - 0.04)) }
             }
-            .onEnded { _ in start = nil; onEditing(false) })
-        .accessibilityElement()
-        .accessibilityLabel(String(localized: "Blendenöffnung"))
-        .accessibilityValue(value.map { "ƒ " + EditorView.fText($0) } ?? String(localized: "AUS"))
-        .accessibilityAdjustableAction { d in
-            let i = d == .increment ? min(Self.stops.count, index + 1) : max(0, index - 1)
-            value = i == Self.stops.count ? nil : Self.stops[i]
-        }
+            .onEnded { _ in session.interacting = false })
+        .accessibilityElement(children: .ignore).accessibilityLabel(String(localized: "NEUES SCHLÜSSELBILD"))
     }
 }

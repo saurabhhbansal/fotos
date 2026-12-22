@@ -137,6 +137,16 @@ final class SmokeTests: XCTestCase {
             }
         }
         shot("2-library")
+        // Every visible tile gets its picture, also after the app sat in the background.
+        let waitingTile = app.images["tile.loading"].firstMatch
+        XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 20), "The grid must show pictures")
+        XCTAssertTrue(waitingTile.waitForNonExistence(timeout: 20), "A visible tile has no picture")
+        XCUIDevice.shared.press(.home)
+        sleep(3)
+        app.activate()
+        XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitingTile.waitForNonExistence(timeout: 10), "A visible tile has no picture after returning")
+        shot("2c-returned")
         let select = app.buttons["library.select"]
         XCTAssertTrue(tapFirst([select]))
         let cancel = app.buttons["library.cancel"]
@@ -170,6 +180,19 @@ final class SmokeTests: XCTestCase {
                 shot("5-editor")
                 applyAuto()
                 shot("5a-auto")
+                XCTAssertTrue(app.buttons["editor.undo"].isEnabled, "One finished change is one undo step")
+                app.buttons["editor.mode.filter"].tap()
+                sleep(1)
+                shot("5b-filters")
+                app.buttons["editor.mode.crop"].tap()
+                XCTAssertTrue(app.images["editor.crop"].waitForExistence(timeout: 5), "Crop must show the whole photo in its frame")
+                app.buttons["editor.rotate"].tap()
+                XCTAssertTrue(app.buttons["editor.reset"].waitForExistence(timeout: 3), "A turned photo can be reset")
+                sleep(1)
+                shot("5b-crop")
+                app.buttons["editor.reset"].tap()
+                app.buttons["editor.mode.adjust"].tap()
+                XCTAssertTrue(app.images["editor.ready"].waitForExistence(timeout: 5), "Back from Crop the edited photo is shown")
                 saveEdit()
                 shot("5c-saved")
             }
@@ -238,6 +261,13 @@ final class SmokeTests: XCTestCase {
             shot("8b-newest")
             XCTAssertTrue(tapFirst([tab("tabs.library", "Library")]))
             XCTAssertTrue(collectionTab.exists)
+            // "All" tapped while it is selected goes back to the newest photos
+            app.swipeDown()
+            XCTAssertTrue(years.waitForExistence(timeout: 6))
+            sleep(1)
+            XCTAssertTrue(tapFirst([scale.buttons.element(boundBy: 2)]))
+            XCTAssertTrue(collectionTab.waitForExistence(timeout: 6), "Tapping All again should scroll to the newest photos")
+            XCTAssertFalse(scale.exists)
         }
 
         // On-device analysis of the sample photos (labels, Live Text, faces, picture vectors), then People
@@ -266,16 +296,37 @@ final class SmokeTests: XCTestCase {
         app.launchEnvironment["HR_TEST_ALBUM_AUTH"] = "manual"
         app.launchEnvironment["HR_TEST_TRASH"] = "sample"
         app.launch()
+        shot("9c-relaunched")   // the newest photos are there from the first frame (LaunchSnapshot)
         _ = tapFirst([app.buttons["Not now"], app.buttons["Not Now"]], timeout: 4)
         let collections = tapFirst([collectionTab], timeout: 8)
         XCTAssertTrue(collections)
         note("collections tab: \(collections ? "opened" : "not found")")
         sleep(3)
         shot("10-collections")
+        // The account sheet counts the library: the seeded clip is its only video (Live Photo motion is none)
+        if tapFirst([app.buttons["Account"]], timeout: 3) {
+            let counts = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Photos, '")).firstMatch
+            XCTAssertTrue(counts.waitForExistence(timeout: 5))
+            note("account counts: \(counts.label)")
+            XCTAssertTrue(counts.label.hasSuffix(" 1 Videos"), counts.label)
+            shot("10-account")
+            if !tapFirst([app.buttons["Close"]], timeout: 3) { app.swipeDown(velocity: .fast) }
+            sleep(1)
+        }
+        // A pinned tile grows into its page; the tab tapped again brings the page back, with its tile in place
+        let saved = app.buttons["pin.recentlySaved"]
+        if tapFirst([saved], timeout: 3) {
+            XCTAssertTrue(app.staticTexts["collection.count"].waitForExistence(timeout: 8), "A collection shows its count")
+            shot("10b-collection")
+            XCTAssertTrue(tapFirst([collectionTab]))
+            XCTAssertTrue(saved.waitForExistence(timeout: 5) && saved.isHittable, "The tab tapped again must return to Collections")
+        }
+        // pushed pages keep the system's back button: without it there is no swipe back either
+        let back = [app.navigationBars.buttons["BackButton"], app.navigationBars.buttons.element(boundBy: 0)]
         for key in ["hidden", "trash"] {
             let pin = app.buttons["pin.\(key)"]
             guard tapFirst([pin]) else { XCTFail("Missing private album \(key)"); continue }
-            XCTAssertTrue(app.buttons["collection.close"].waitForExistence(timeout: 5))
+            XCTAssertTrue(back[1].waitForExistence(timeout: 5))
             if key == "hidden" {
                 let unlock = app.buttons["privateAlbum.unlock"]
                 XCTAssertTrue(unlock.waitForExistence(timeout: 5))
@@ -337,8 +388,14 @@ final class SmokeTests: XCTestCase {
             }
             sleep(1)
             shot("10a-\(key)")
-            XCTAssertTrue(tapFirst([app.buttons["collection.close"]]))
+            if key == "hidden" {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+                    .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+            } else {
+                XCTAssertTrue(tapFirst(back))
+            }
             sleep(1)
+            XCTAssertTrue(pin.waitForExistence(timeout: 5) && pin.isHittable, "\(key): back must return to Collections")
         }
         // scroll (in short, controlled steps) until a person's tile – or the empty People card – is on screen
         let people = (analysis?["people"] as? Int) ?? -1
@@ -363,6 +420,7 @@ final class SmokeTests: XCTestCase {
             tile.tap()
             sleep(4)   // the person's photos and their face picture
             shot("11-person")
+            note("person page header: \(app.staticTexts["collection.count"].exists ? "yes" : "no")")
         } else if tapFirst(labelled(app.buttons, ["People", "Personen"]), timeout: 2) {
             // the section header opens all People
             sleep(3)
@@ -444,6 +502,14 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(edit.waitForExistence(timeout: 5))
         sleep(1)
         shot("13b-restored")
+        let spatial = app.buttons["viewer.spatial"]
+        XCTAssertTrue(spatial.waitForExistence(timeout: 5), "Photos offer a spatial scene")
+        spatial.tap()
+        shot("13c-spatial-making")
+        sleep(4)
+        shot("13d-spatial")
+        note("Spatial scene on: \(spatial.isSelected)")
+        if spatial.isSelected { spatial.tap(); sleep(1) }
         if edit.exists {
             edit.tap()
             XCTAssertTrue(app.images["editor.ready"].waitForExistence(timeout: 15), "Drime photo must render in Edit")
@@ -498,6 +564,8 @@ final class SmokeTests: XCTestCase {
         }
         XCTAssertTrue(more.waitForNonExistence(timeout: 12))
         XCTAssertTrue(select.waitForExistence(timeout: 10))
+        // Photos are being analysed while Collections opens: Vision used up by both once froze the app here for good.
+        app.launchEnvironment["HR_TEST_ANALYSIS"] = "busy"
         launchViewer("cloud")
         XCTAssertTrue(tapFirst([collectionTab], timeout: 12))
         XCTAssertTrue(tapFirst([app.buttons["pin.hidden"]], timeout: 10))
@@ -515,5 +583,24 @@ final class SmokeTests: XCTestCase {
         }
         XCTAssertTrue(app.descendants(matching: .any)["hidden.status"].waitForExistence(timeout: 10))
         shot("16a-unhidden")
+
+        // Backup & Offline: the header, the review of a sample batch (it used to take the page down) and back again.
+        app.launchEnvironment["HR_VIEWER_SAMPLE"] = nil
+        app.launchEnvironment["HR_REVIEW_SAMPLE"] = "1"
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(tapFirst([collectionTab], timeout: 12))
+        XCTAssertTrue(tapFirst([app.buttons["Account"], app.buttons["Konto"]], timeout: 10))
+        XCTAssertTrue(tapFirst([app.buttons["Backup"]], timeout: 8))
+        let review = app.descendants(matching: .any)["optimize.review"].firstMatch
+        XCTAssertTrue(app.navigationBars["Backup & Offline"].waitForExistence(timeout: 8))
+        shot("17-backup")
+        if !review.waitForExistence(timeout: 3) || !review.isHittable { app.swipeUp() }
+        XCTAssertTrue(tapFirst([review], timeout: 8))
+        XCTAssertTrue(app.buttons["optimize.remove"].waitForExistence(timeout: 8), "The review must open")
+        sleep(2)
+        shot("17a-review")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(review.waitForExistence(timeout: 8), "Backup & Offline must still be there")
     }
 }

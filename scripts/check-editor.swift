@@ -1,0 +1,331 @@
+import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
+#if RENDER
+import CoreImage
+import PencilKit
+#endif
+
+// The editor's maths, without a simulator:
+//   swiftc App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/DialScale.swift scripts/check-editor.swift
+// On a Mac add App/Editor/EditRenderer.swift and -D RENDER: then every slider's direction, the crop and the pictures
+// of edits saved by earlier versions are checked in real pixels too.
+
+#if !canImport(Darwin)
+extension String { init(localized s: String) { self = s } }
+#endif
+
+@main
+enum CheckEditor {
+    nonisolated(unsafe) static var checks = 0
+    static func check(_ ok: @autoclosure () -> Bool, _ what: @autoclosure () -> String, line: Int = #line) {
+        checks += 1
+        guard ok() else { print("FAILED line \(line): \(what())"); exit(1) }
+    }
+    static func near(_ a: Double, _ b: Double, _ e: Double = 1e-6) -> Bool { abs(a - b) <= e }
+
+    static func main() throws {
+        dial(); history(); auto(); crop(); turns(); markup(); try saved()
+        #if RENDER
+        Pixels.run()
+        #endif
+        print("Passed", checks, "editor checks")
+    }
+
+    static func dial() {
+        for r in [-1.0...1.0, 0.0...1.0] {
+            let d = DialScale(range: r)
+            for i in Int(r.lowerBound * 100)...Int(r.upperBound * 100) {
+                let v = Double(i) / 100
+                check(abs(i) == 1 || near(d.value(d.offset(v)), v), "dial round trip \(v)")
+            }
+            check(d.value(-500) == r.lowerBound && d.value(9999) == r.upperBound, "dial ends")
+            check(d.value(d.offset(0) + 1) == 0, "0 holds")
+        }
+        let d = DialScale()
+        check(d.tick(from: 0.04, to: 0.05) == .mark && d.tick(from: 0.05, to: 0.06) == .none, "tick per mark")
+        check(d.tick(from: 0.03, to: 0) == .stop && d.tick(from: -0.02, to: 0.02) == .stop && d.tick(from: 0.98, to: 1) == .stop, "stop")
+        check(d.tick(from: 0, to: 0) == .none, "rest")
+    }
+
+    static func history() {
+        var h = EditHistory(0)
+        for i in 1...3 { h.commit(i) }
+        h.commit(3)
+        check(h.undoSteps == [0, 1, 2], "one step per commit")
+        check(h.undo(from: 3) == 2, "undo"); h.commit(2)
+        check(h.canRedo && h.redo() == 3, "redo survives undo's own commit")
+        check(h.undo(from: 9) == 3 && h.redo() == 9, "an unfinished change is kept")
+        _ = h.undo(from: 9); h.commit(7)
+        check(!h.canRedo, "a new change ends redo")
+    }
+
+    static func auto() {
+        func flat(_ a: Double, _ b: Double) -> [Double] { (0..<400).map { a + (b - a) * Double($0) / 399 } }
+        check((AutoTone.values(flat(0.0, 0.4), saturation: 0.3)[.exposure] ?? 0) > 0.1, "dark photo gets lighter")
+        let white = AutoTone.values(flat(0.7, 1), saturation: 0.1)
+        check((white[.exposure] ?? 0) >= -0.08 && white[.highlights] == nil, "a white photo stays white")
+        for a in stride(from: 0.0, to: 0.9, by: 0.1) {
+            for (k, v) in AutoTone.values(flat(a, 1), saturation: 0.2) { check(k.range.contains(v) && abs(v) <= 0.5, "auto in range") }
+        }
+    }
+
+    static func crop() {
+        for (w, h) in [(4000.0, 3000.0), (3000, 4000), (1000, 1000), (9000, 2000)] {
+            for vertical in [-1.0, -0.3, 0, 0.6, 1] { for horizontal in [-1.0, 0, 0.7] {
+                let s = CropSpace(width: w, height: h, vertical: vertical, horizontal: horizontal)
+                check(s.contains(CropFrame(a: 1, b: 1)), "the middle is always on the photo")
+                for deg in stride(from: -45.0, through: 45, by: 15) {
+                    let full = CropFrame(a: w / 2, b: h / 2, turn: deg * .pi / 180)
+                    let f = s.fit(full)
+                    check(s.contains(f), "fit stays on the photo"); check(near(f.a / f.b, w / h, 1e-3), "fit keeps the ratio")
+                    check(f.a > w * 0.05, "fit is not tiny")
+                    check(!s.contains(f.scaled(1.02)) || f == full || s.fit(f.scaled(1.02)).a > f.a, "fit is the largest")
+                    // moving a small frame anywhere ends inside, at an unchanged size
+                    let small = f.scaled(0.3)
+                    for dx in [-1.0, 0, 1] { for dy in [-1.0, 1] {
+                        var m = small; m.center = m.center + CropPoint(dx * w, dy * h)
+                        let g = s.fit(m)
+                        check(s.contains(g) && near(g.a, small.a, 1e-6), "pan only moves")
+                        for x in [CropSpace.Edge.near, .far, .none] { for y in [CropSpace.Edge.near, .far, .none] {
+                            for ratio in [nil, 1.0, 1.5] as [Double?] {
+                                var start = small
+                                if let ratio { start = s.fit(CropFrame(center: small.center, a: small.b * ratio, b: small.b, turn: small.turn)) }
+                                let r = s.resize(start, x: x, y: y, by: .init(dx * w, dy * h * 0.2), ratio: ratio, least: 50)
+                                check(s.contains(r), "resize stays on the photo")
+                                check(r.a >= 24.9 && r.b >= 24.9, "resize keeps a least size \(r)")
+                                if let ratio { check(near(r.a / r.b, ratio, 1e-3), "resize keeps the ratio") }
+                            }
+                        } }
+                    } }
+                }
+            } }
+        }
+        // the opposite corner does not move
+        let s = CropSpace(width: 4000, height: 3000)
+        let f = CropFrame(a: 500, b: 400), g = s.resize(f, x: .far, y: .near, by: .init(100, -50), ratio: nil, least: 50)
+        check(near(g.center.x - g.a, -500) && near(g.center.y + g.b, 400) && near(g.a, 550) && near(g.b, 425), "corner drag")
+        // 45° in a square: the largest upright square has half the diagonal
+        let q = CropSpace(width: 1000, height: 1000).fit(CropFrame(a: 500, b: 500, turn: .pi / 4))
+        check(near(q.a, 500 / 2.0.squareRoot(), 0.01), "45°")
+        check(near(s.largest(ratio: 1, near: f).a, 1500, 0.01), "square")
+        // vertical + narrows the top, horizontal + narrows the right side
+        let v = CropSpace(width: 1000, height: 1000, vertical: 1), z = CropSpace(width: 1000, height: 1000, horizontal: 1)
+        check(v.corners[1].x < v.corners[2].x && z.corners[1].y > z.corners[0].y, "perspective direction")
+    }
+
+    static func turns() {
+        let size = CGSize(width: 4000, height: 3000)
+        var s = EditState()
+        s.crop = CGRect(x: 0.1, y: 0.2, width: 0.3, height: 0.4); s.straighten = 10; s.perspV = 0.4; s.perspH = -0.2
+        let start = s
+        for flip in [false, true] {
+            s = start; if flip { s.flip(); s.flip(); check(s == start, "flip twice"); s.flip() }
+            let before = s.cropFrame(size)
+            for _ in 0..<4 {
+                let a = s.cropFrame(size), inside = s.cropSpace(size).contains(a)
+                s.rotateLeft()
+                let b = s.cropFrame(size)
+                check(near(b.center.x, a.center.y, 1e-6) && near(b.center.y, -a.center.x, 1e-6) && near(a.a, b.b) && near(a.turn, b.turn), "a quarter to the left on the screen")
+                check(inside && s.cropSpace(size).contains(b), "still on the photo")
+            }
+            let after = s.cropFrame(size)
+            check(near(before.center.x, after.center.x) && near(before.a, after.a), "four quarters")
+        }
+        s = EditState(); s.straighten = 20
+        s.setCropFrame(s.cropSpace(size).fit(s.cropFrame(size)), size)
+        let f = s.cropFrame(size)
+        s.setCropFrame(f, size)
+        check(near(s.cropFrame(size).a, f.a, 1e-6), "frame round trip")
+        s.resetGeometry(); check(s.isIdentity, "reset")
+    }
+
+    static func markup() {
+        let size = CGSize(width: 4000, height: 3000), unit = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let plain = EditState.placement(crop: unit, angle: 0, mirrored: false, straighten: 0, size)
+        check(near(plain.apply(.init(7, 9)).x, 7) && near(plain.apply(.init(7, 9)).y, 9), "whole photo")
+        let left = EditState.placement(crop: unit, angle: 270, mirrored: false, straighten: 0, size)   // to the left
+        check(near(left.apply(.init(4000, 0)).x, 0) && near(left.apply(.init(4000, 0)).y, 0), "top right goes to the top left")
+        let odd = EditState.placement(crop: CGRect(x: 0.2, y: 0.1, width: 0.5, height: 0.3), angle: 90, mirrored: true, straighten: 12, size)
+        let p = odd.then(odd.inverse).apply(.init(123, 456))
+        check(near(p.x, 123, 1e-6) && near(p.y, 456, 1e-6), "inverse")
+    }
+
+    static func saved() throws {
+        // new round trip
+        var s = EditState()
+        s.values = [.exposure: 0.2, .warmth: -0.4]; s.filter = .vividWarm; s.straighten = 5; s.perspH = 0.3
+        s.disabled = [.exposure]; s.markupFrame = MarkupFrame(crop: s.crop, angle: 90, mirrored: true, straighten: 2)
+        s.video = VideoTrim(start: 1, end: 4, muted: true, slowStart: 1.5, slowEnd: 3)
+        let again = try JSONDecoder().decode(EditState.self, from: JSONEncoder().encode(s))
+        check(again == s, "state round trip")
+
+        // as 2.0.11 wrote it: no versions, straighten on the cropped picture, warmth the wrong way round
+        let old = """
+        {"values":["warmth",0.5,"exposure",0.1],"auto":false,"autoValues":[],"autoStrength":0,"disabled":[],"filter":"dramaticCool",
+         "angle":90,"mirrored":false,"crop":[[0.1,0.2],[0.5,0.6]],"straighten":10,"perspV":0,"perspH":0,"filterAmount":0.8}
+        """
+        var o = try JSONDecoder().decode(EditState.self, from: Data(old.utf8))
+        check(o.values[.warmth] == -0.5 && o.values[.exposure] == 0.1 && o.filter == .dramaticWarm && o.filterAmount == 0.8, "old colours")
+        check(o.geometryVersion == nil && o.crop.width == 0.5, "old geometry is marked")
+        let size = CGSize(width: 4000, height: 3000), before = o.cropFrame(size)
+        o.upgradeGeometry(size)
+        let after = o.cropFrame(size)
+        check(o.geometryVersion == 2 && near(after.center.x, before.center.x, 1e-6) && after.a < before.a && near(after.a / after.b, before.a / before.b, 1e-6), "smaller, same middle")
+        check(near(after.a * (cos(after.turn) + sin(after.turn) * before.a / before.b), before.a, 1e-6)
+              || near(after.a * (cos(after.turn) + sin(after.turn) * before.b / before.a), before.a, 1e-6), "old zoom")
+        // inside the rectangle it was cut from
+        let box = CropSpace(width: before.a * 2, height: before.b * 2)
+        check(box.contains(CropFrame(a: after.a, b: after.b, turn: after.turn)), "old picture had no empty corners")
+        let plain = try JSONDecoder().decode(EditState.self, from: Data(#"{"angle":90}"#.utf8))
+        check(plain.geometryVersion == 2 && plain.colorVersion == 2 && plain.angle == 90, "nothing to convert")
+        var warped = try JSONDecoder().decode(EditState.self, from: Data(#"{"perspV":0.5}"#.utf8))
+        warped.upgradeGeometry(size); check(warped.geometryVersion == nil, "old perspective keeps its calculation")
+        warped.upgradeGeometry(size, force: true)
+        check(warped.geometryVersion == 2 && warped.cropSpace(size).contains(warped.cropFrame(size)), "until it is touched")
+    }
+}
+
+#if RENDER
+/// Real pictures, on a Mac: does every slider do what its name says, and is the crop where the frame was?
+enum Pixels {
+    static let r = EditRenderer()
+    static func check(_ ok: Bool, _ what: String, line: Int = #line) { CheckEditor.check(ok, what, line: line) }
+
+    static func fill(_ c: (Double, Double, Double), _ rect: CGRect) -> CIImage {
+        CIImage(color: CIColor(red: c.0, green: c.1, blue: c.2, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)!).cropped(to: rect)
+    }
+    /// Mean colour (sRGB 0…1) around a point given as fractions from the top left.
+    static func at(_ img: CIImage, _ x: Double, _ y: Double, _ size: CGFloat = 8) -> (r: Double, g: Double, b: Double) {
+        let e = img.extent, c = CGPoint(x: e.minX + e.width * x, y: e.minY + e.height * (1 - y))
+        let box = CGRect(x: c.x - size / 2, y: c.y - size / 2, width: size, height: size).integral
+        let n = Int(box.width) * Int(box.height)
+        var px = [UInt8](repeating: 0, count: n * 4)
+        r.context.render(img, toBitmap: &px, rowBytes: Int(box.width) * 4, bounds: box, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        func mean(_ k: Int) -> Double { stride(from: k, to: px.count, by: 4).reduce(0.0) { $0 + Double(px[$1]) } / Double(n) / 255 }
+        return (mean(0), mean(1), mean(2))
+    }
+    static func light(_ c: (r: Double, g: Double, b: Double)) -> Double { (c.r + c.g + c.b) / 3 }
+    static func colour(_ c: (r: Double, g: Double, b: Double)) -> Double { max(c.r, c.g, c.b) - min(c.r, c.g, c.b) }
+
+    static func run() { sliders(); filters(); geometry(); older(); drawing() }
+
+    static func sliders() {
+        let e = CGRect(x: 0, y: 0, width: 800, height: 600)
+        // left dark, middle muted colour, right bright
+        let img = fill((0.15, 0.15, 0.15), CGRect(x: 0, y: 0, width: 266, height: 600))
+            .composited(over: fill((0.85, 0.85, 0.85), CGRect(x: 534, y: 0, width: 266, height: 600)))
+            .composited(over: fill((0.55, 0.45, 0.4), e))
+        func values(_ a: Adjust, _ v: Double) -> (dark: Double, mid: (r: Double, g: Double, b: Double), bright: Double, corner: Double, edge: Double) {
+            var s = EditState(); s.values = [a: v]
+            let o = r.apply(img, s)
+            check(o.extent == e, "\(a) keeps the size")
+            return (light(at(o, 0.16, 0.5)), at(o, 0.5, 0.5), light(at(o, 0.84, 0.5)), light(at(o, 0.99, 0.02)), light(at(o, 535.5 / 800, 0.5, 2)) - light(at(o, 532.5 / 800, 0.5, 2)))
+        }
+        for a in Adjust.allCases {
+            let up = values(a, 0.8), no = values(a, 0), down = a.range.lowerBound < 0 ? values(a, -0.8) : no
+            func rises(_ k: (Double, Double, Double), _ what: String) {
+                check(k.2 > k.1 + 0.002 && (a.range.lowerBound == 0 || k.1 > k.0 + 0.002), "\(a): \(what) should rise from − to +, is \(k)")
+            }
+            switch a {
+            case .exposure, .brightness: rises((light(down.mid), light(no.mid), light(up.mid)), "brightness")
+            case .brilliance, .shadows: rises((down.dark, no.dark, up.dark), "the dark part")
+            case .highlights: rises((down.bright, no.bright, up.bright), "the bright part")
+            case .contrast: rises((down.bright - down.dark, no.bright - no.dark, up.bright - up.dark), "the difference")
+            case .blackPoint: rises((-down.dark, -no.dark, -up.dark), "depth of the blacks")
+            case .saturation, .vibrance: rises((colour(down.mid), colour(no.mid), colour(up.mid)), "colour")
+            case .warmth: rises((down.mid.r - down.mid.b, no.mid.r - no.mid.b, up.mid.r - up.mid.b), "red against blue")
+            case .tint: rises(((down.mid.r + down.mid.b) / 2 - down.mid.g, (no.mid.r + no.mid.b) / 2 - no.mid.g, (up.mid.r + up.mid.b) / 2 - up.mid.g), "magenta against green")
+            case .sharpness, .definition: check(up.edge >= no.edge, "\(a): the edge gets clearer \(no.edge) \(up.edge)")
+            case .vignette: rises((-down.corner, -no.corner, -up.corner), "dark corners")
+            case .noiseReduction: break
+            }
+        }
+    }
+
+    static func filters() {
+        let img = fill((0.55, 0.5, 0.45), CGRect(x: 0, y: 0, width: 200, height: 200))
+        func with(_ f: PhotoFilter, _ amount: Double = 1) -> (r: Double, g: Double, b: Double) {
+            var s = EditState(); s.filter = f; s.filterAmount = amount
+            return at(r.apply(img, s), 0.5, 0.5)
+        }
+        func warm(_ f: PhotoFilter) -> Double { let c = with(f); return c.r - c.b }
+        check(warm(.vividWarm) > warm(.vivid) && warm(.vivid) > warm(.vividCool), "vivid warm / cool")
+        check(warm(.dramaticWarm) > warm(.dramatic) && warm(.dramatic) > warm(.dramaticCool), "dramatic warm / cool")
+        for f in [PhotoFilter.mono, .silvertone, .noir] { check(colour(with(f)) < 0.02, "\(f) has no colour") }
+        check(abs(light(with(.noir, 0)) - light(with(.original))) < 0.01 && colour(with(.mono, 0.5)) > colour(with(.mono)), "filter strength")
+    }
+
+    /// Red top left, green top right, blue bottom left, white bottom right
+    static func quarters(_ w: CGFloat = 800, _ h: CGFloat = 600) -> CIImage {
+        fill((1, 0, 0), CGRect(x: 0, y: h / 2, width: w / 2, height: h / 2))
+            .composited(over: fill((0, 1, 0), CGRect(x: w / 2, y: h / 2, width: w / 2, height: h / 2)))
+            .composited(over: fill((0, 0, 1), CGRect(x: 0, y: 0, width: w / 2, height: h / 2)))
+            .composited(over: fill((1, 1, 1), CGRect(x: 0, y: 0, width: w, height: h)))
+    }
+    static func name(_ c: (r: Double, g: Double, b: Double)) -> String {
+        c.r > 0.8 && c.g > 0.8 ? "W" : c.r > 0.8 ? "R" : c.g > 0.6 ? "G" : c.b > 0.8 ? "B" : "?"
+    }
+    static func corners(_ i: CIImage, _ d: Double = 0.15) -> String { name(at(i, d, d)) + name(at(i, 1 - d, d)) + name(at(i, d, 1 - d)) + name(at(i, 1 - d, 1 - d)) }
+
+    static func geometry() {
+        let img = quarters()
+        var s = EditState()
+        check(corners(r.apply(img, s)) == "RGBW", "as it is: \(corners(r.apply(img, s)))")
+        s.rotateLeft()
+        check(corners(r.apply(img, s)) == "GWRB" && r.apply(img, s).extent.width == 600, "rotate left: \(corners(r.apply(img, s)))")
+        s.flip()
+        check(corners(r.apply(img, s)) == "WGBR", "then mirrored: \(corners(r.apply(img, s)))")
+        s.rotateLeft()
+        check(corners(r.apply(img, s)) == "GRWB", "a mirrored photo also turns left: \(corners(r.apply(img, s)))")
+        s = EditState(); s.crop = CGRect(x: 0.5, y: 0, width: 0.5, height: 0.5)
+        check(corners(r.apply(img, s)) == "GGGG" && r.apply(img, s).extent == CGRect(x: 0, y: 0, width: 400, height: 300), "crop to the top right quarter")
+        // + tilts clockwise: above the middle, slightly left, was red and becomes … red moves over to the right
+        s = EditState(); s.straighten = 20; s.setCropFrame(s.cropSpace(img.extent.size).fit(s.cropFrame(img.extent.size)), img.extent.size)
+        check(name(at(r.apply(img, s), 0.53, 0.1)) == "R", "straighten + turns clockwise")
+        // no empty corners, whatever is set
+        for (v, h, t) in [(1.0, 0.0, 0.0), (-0.7, 0.8, 30), (0, 0, -45), (0.4, -1, 12)] {
+            s = EditState(); s.perspV = v; s.perspH = h; s.straighten = t
+            s.setCropFrame(s.cropSpace(img.extent.size).fit(s.cropFrame(img.extent.size)), img.extent.size)
+            let o = r.apply(fill((1, 1, 1), img.extent), s)
+            for (x, y) in [(0.0, 0.0), (1, 0), (0, 1), (1, 1), (0.5, 0), (0, 0.5)] {
+                let c = CGPoint(x: min(o.extent.width - 2, max(1, o.extent.width * x)), y: min(o.extent.height - 2, max(1, o.extent.height * y)))
+                check(light(at(o, c.x / o.extent.width, c.y / o.extent.height, 1)) > 0.97, "no empty corner at \(x)/\(y) for \(v)/\(h)/\(t)")
+            }
+        }
+        // the point where the colours meet is where CropSpace says
+        s = EditState(); s.perspV = 0.8; s.crop = CGRect(x: 0.3, y: 0.35, width: 0.5, height: 0.4)
+        let o = r.apply(img, s)
+        check(name(at(o, 0.36, 0.33)) == "R" && name(at(o, 0.44, 0.33)) == "G" && name(at(o, 0.36, 0.42)) == "B", "crop on a warped photo: \(corners(o))")
+        // a smaller preview shows the same picture
+        let small = r.finish(r.prepare(img, s, edge: 200), s)
+        check(max(small.extent.width, small.extent.height) <= 201 && name(at(small, 0.36, 0.33)) == "R" && name(at(small, 0.44, 0.33)) == "G", "preview size")
+    }
+
+    /// Edits saved by 2.0.11 look the same after their values were converted.
+    static func older() {
+        for (deg, angle) in [(10.0, 0), (-17, 0), (8, 90)] {
+            var old = EditState(); old.geometryVersion = nil
+            old.crop = CGRect(x: 0.2, y: 0.1, width: 0.6, height: 0.7); old.straighten = deg; old.angle = angle
+            var new = old; new.upgradeGeometry(CGSize(width: 800, height: 600))
+            let a = r.apply(quarters(), old), b = r.apply(quarters(), new)
+            var same = 0
+            for x in stride(from: 0.05, to: 1, by: 0.1) { for y in stride(from: 0.05, to: 1, by: 0.1) where name(at(a, x, y, 2)) == name(at(b, x, y, 2)) { same += 1 } }
+            check(same >= 90, "old straighten \(deg)° at \(angle)°: \(same) of 100 points alike")
+        }
+    }
+
+    static func drawing() {
+        let line = PKStrokePath(controlPoints: stride(from: 60.0, through: 140, by: 4).map {
+            PKStrokePoint(location: CGPoint(x: $0, y: 75), timeOffset: 0, size: CGSize(width: 24, height: 24), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
+        }, creationDate: Date())
+        let d = PKDrawing(strokes: [PKStroke(ink: PKInk(.pen, color: .black), path: line)])
+        var s = EditState(); s.markup = d.dataRepresentation(); s.markupCanvas = CGSize(width: 200, height: 150); s.markupFrame = s.currentMarkupFrame
+        let white = fill((1, 1, 1), CGRect(x: 0, y: 0, width: 800, height: 600))
+        check(light(at(r.apply(white, s), 0.5, 0.5)) < 0.3 && light(at(r.apply(white, s), 0.5, 0.2)) > 0.9, "drawn in the middle")
+        s.crop = CGRect(x: 0, y: 0, width: 1, height: 0.5)
+        check(light(at(r.apply(white, s), 0.5, 0.98)) < 0.3 && light(at(r.apply(white, s), 0.5, 0.5)) > 0.9, "stays on its part of the photo after cropping")
+    }
+}
+#endif
