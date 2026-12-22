@@ -281,6 +281,7 @@ struct RecentlyDeletedAlbum: View {
         let ids = Set(items.map(\.id))
         withAnimation(.snappy) { store.remove(ids) }
         guard app.privateUnlocked else { return }
+        Haptics.success()
         if filter.apply(entries ?? []).isEmpty { filter = .all }
         preview = nil
         selecting = false
@@ -328,7 +329,7 @@ private struct TrashActions: View {
             Button(String(localized: "Recover to Drime")) {
                 Task {
                     do { try await perform(items, false) }
-                    catch { failed = true }
+                    catch { Haptics.error(); failed = true }
                 }
             }
             .accessibilityIdentifier("trash.confirm")
@@ -339,7 +340,7 @@ private struct TrashActions: View {
             Button(String(localized: "Delete Permanently from Drime"), role: .destructive) {
                 Task {
                     do { try await perform(confirmed, true) }
-                    catch { deleteFailed = true }
+                    catch { Haptics.error(); deleteFailed = true }
                 }
             }
             .accessibilityIdentifier("trash.delete.confirm")
