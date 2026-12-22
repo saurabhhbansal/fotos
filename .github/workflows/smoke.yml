@@ -41,6 +41,10 @@ jobs:
           swiftc App/Viewer/ViewerFit.swift App/Library/LibraryScrollState.swift App/Core/ShareProgress.swift scripts/check-viewer.swift -o /tmp/check-viewer
           /tmp/check-viewer
           swiftc App/Sharing/SharedManifest.swift scripts/check-sharing.swift -o /tmp/check-sharing && /tmp/check-sharing
+      - name: Check backup and preview rules
+        run: |
+          swiftc App/Backup/BackupRules.swift App/Core/PreviewPolicy.swift scripts/check-backup.swift -o /tmp/check-backup
+          /tmp/check-backup
       - name: Generate project
         run: |
           brew install xcodegen

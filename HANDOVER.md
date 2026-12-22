@@ -157,9 +157,10 @@ simulator/device directly instead of waiting for CI.
   album opens. Free Up and `StandIn.migrate` skip hidden items. Unhide = flag off, `PHAsset.isHidden` cleared; a freed
   item then follows Optimize (`OptimizeStorage.wouldFree`): freed → compressed copy now (`StandIn.migrate(only:)`), else
   the original is put back with its edit as a `PHContentEditingOutput` (record re-keyed to the new localID, same assetID).
-  Edited videos/Live Photos keep the copy. `HiddenSync` keeps the hidden list in `Camera uploads/.drime-photos-hidden.json`
-  (entry IDs + SHA-256); read once per install after the first listing (`hidden.manifestRestored`, cleared by
-  `Ledger.reset`), rewritten after each change, never before it was read.
+  Edited videos/Live Photos keep the copy. `HiddenSync` keeps the hidden list in `Camera uploads/drime-photos-hidden.json`
+  (entry IDs + SHA-256; the upload strips a leading dot, `HiddenListFile` accepts both names); read once per install after
+  the first listing (`hidden.listRead`, cleared by `Ledger.reset`), rewritten after each change, never before it was read;
+  older copies are trashed only after Drime verified the new one.
 - **Offline**: OfflineSync now also stores large previews of Drime-only items (it skipped them before).
 - **Info panel** (`App/Viewer/StorageCard.swift`): backup state and the sizes of original / large preview / small preview.
 - **Background backup**: background runs hand plain photos/videos to the background URLSession without waiting
@@ -188,3 +189,22 @@ Albums shared between people who use this app, with Drime's own accounts and per
 - **Checks**: `scripts/check-sharing.swift` (smoke workflow) and read-only/temp-folder steps in `LiveCheck`. Nothing in
   CI invites anybody. **Not yet tried with two real accounts**: invitation mail, a member adding (copy or upload),
   the `users`/`permissions` fields of a listed folder (undocumented; the app says so when they are missing).
+
+## Backup & Offline (items 13, 15, 16, 26, 29)
+
+- **What is pending** comes from one place: `BackupPlan.make` (PhotoKit, off the main thread) applies `BackupRules.need`.
+  The run uploads that list and `BackupEngine.pending` counts it. Left out: compressed copies (also ones the ledger does
+  not know), shared albums, freed items. A changed modification date without a rendered edit is only noted.
+- **Failures** keep their reason in `Application Support/Drime/backup-issues.json` (`BackupIssues`), shown in
+  `NotBackedUpPage`. Automatic runs retry after 15 min, 1 h, 4 h, 16 h, then daily; `startNow()` (Back Up Now, Retry All)
+  tries everything. Four network/server/storage failures in a row end the run. `BackupEngine.export` gives up when PhotoKit
+  delivers nothing for 5 minutes. With the app open, `BackgroundUploader.takeBack` reclaims uploads iOS has not begun.
+- **Page**: `BackupView` = header, backup, storage, offline, details; the rest is one level down (`OfflinePage`, `FreeUpPage`,
+  `SearchAnalysisPage`, `DrimePage`, `AdvancedPage`). Never hang `.sheet`, `.task` or dialogs on a `Section` in a `List`: they
+  run once per row. That is the likely cause of the "Review Verified Items" crash (no crash log, not reproduced); the review
+  is now pushed (`OptimizeReviewPage`) and shows a snapshot of the batch.
+- **Large previews**: `PreviewPolicy` decides, `OfflineStore.tidy` removes, `OfflineSync.tidy` triggers (at most every 6 h).
+  Optimize no longer makes previews for waiting items, only right before they are removed.
+- **Temp files**: `TempFiles.sweep`, by age, so files still in use stay.
+- `scripts/check-backup.swift` checks `BackupRules` and `PreviewPolicy` without a simulator (also in smoke.yml).
+- To check on a device: the review from Backup & Offline, a backup with items only in iCloud, haptics after Back Up Now.

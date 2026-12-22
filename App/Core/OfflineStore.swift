@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Photos
 import UIKit
 
 /// Vorschaubilder dauerhaft auf dem iPhone – damit die Mediathek auch ohne Verbindung zum Server
@@ -75,14 +76,21 @@ final class OfflineStore: @unchecked Sendable {
     }
 
     private let writeLock = NSLock()
+    /// Bytes of large previews outside the cache (the only offline picture of their item), as of the last clean-up
+    private var protectedBytes = 0
+
+    /// `optionalCopy`: a large preview of a photo that is only in Drime – part of the cache, within the owner's limit
+    /// (the longest unseen makes room). Everything else is the item's only offline picture and always stored.
     func store(_ kind: Kind, _ id: String, _ d: Data, optionalCopy: Bool = false) {
+        let cached = optionalCopy && kind == .preview
+        if cached, !LargePreviews.stored { return }
+        write(kind, id, d)
+        if cached, let limit = LargePreviews.limitBytes, bytes(.preview) - lock.withLock({ protectedBytes }) > limit { tidy() }
+    }
+
+    private func write(_ kind: Kind, _ id: String, _ d: Data) {
         guard !d.isEmpty, let n = name(id) else { return }
         writeLock.lock(); defer { writeLock.unlock() }
-        if optionalCopy && kind == .preview {
-            let gb = UserDefaults.standard.integer(forKey: "offline.previewGB")
-            // Never trim copies made by Free Up Space. The cap controls new cache writes.
-            guard gb >= 0, gb == 0 || (ready && bytes(kind) + d.count <= gb << 30) else { return }
-        }
         let u = url(kind, n)
         lock.lock(); let oldName = keys[kind]?[id]; lock.unlock()
         let oldSize = oldName.flatMap { (try? url(kind, $0).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 } ?? 0
@@ -99,15 +107,22 @@ final class OfflineStore: @unchecked Sendable {
     }
 
     /// Drops both previews of an item (its compressed copy in Photos took their place).
-    func remove(_ id: String) {
-        for kind in Kind.allCases {
-            lock.lock(); let n = keys[kind]?.removeValue(forKey: id); lock.unlock()
-            guard let n else { continue }
-            let u = url(kind, n)
-            let size = (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            try? FileManager.default.removeItem(at: u)
-            lock.lock(); sizes[kind, default: 0] -= size; lock.unlock()
-        }
+    func remove(_ id: String) { for kind in Kind.allCases { remove(kind, id) } }
+
+    func remove(_ kind: Kind, _ id: String) {
+        writeLock.lock(); defer { writeLock.unlock() }
+        lock.lock(); let n = keys[kind]?.removeValue(forKey: id); lock.unlock()
+        guard let n else { return }
+        let u = url(kind, n)
+        let size = (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        try? FileManager.default.removeItem(at: u)
+        lock.lock(); sizes[kind, default: 0] -= size; lock.unlock()
+    }
+
+    /// Counts as just used.
+    func touch(_ kind: Kind, _ id: String) {
+        guard has(kind, id), let n = name(id) else { return }
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url(kind, n).path)
     }
 
     /// Bytes of one stored preview (info panel)
@@ -125,24 +140,66 @@ final class OfflineStore: @unchecked Sendable {
     }
     func bytes(_ kind: Kind) -> Int { lock.lock(); defer { lock.unlock() }; return sizes[kind] ?? 0 }
 
-    /// Große Vorschauen über der Grenze: die am längsten nicht angesehenen zuerst löschen.
-    func evict(_ kind: Kind, limit: Int) {
-        guard bytes(kind) > limit else { return }
-        let dir = root.appendingPathComponent(kind.rawValue)
-        var files: [(URL, Date, Int)] = []
-        if let e = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]) {
-            for case let u as URL in e where !u.hasDirectoryPath {
-                let v = try? u.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-                files.append((u, v?.contentModificationDate ?? .distantPast, v?.fileSize ?? 0))
-            }
+    // MARK: Large previews that are no longer needed (rules: PreviewPolicy)
+
+    /// Where the item's picture comes from.
+    private static func place(_ id: String) -> PreviewPolicy.Place {
+        guard let it = MediaSource.shared.item(id) else { return .unknown }
+        switch it.source {
+        case .local(let lid): return .onIPhone(lid)
+        case .freed: return it.standIn.map { .copyInPhotos($0) } ?? .onlyHere
+        case .cloud: return .inDrime
         }
-        var total = files.reduce(0) { $0 + $1.2 }
-        for (u, _, s) in files.sorted(by: { $0.1 < $1.1 }) where total > limit {
-            try? FileManager.default.removeItem(at: u); total -= s
-            let name = u.lastPathComponent
-            if let us = name.firstIndex(of: "_") { lock.lock(); keys[kind]?[String(name[..<us])] = nil; lock.unlock() }
+    }
+
+    private func largeEntries() -> [PreviewPolicy.Entry] {
+        var out: [PreviewPolicy.Entry] = []
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
+        guard let e = FileManager.default.enumerator(at: root.appendingPathComponent(Kind.preview.rawValue),
+                                                     includingPropertiesForKeys: Array(keys)) else { return out }
+        for case let u as URL in e where !u.hasDirectoryPath {
+            guard let us = u.lastPathComponent.firstIndex(of: "_") else { continue }
+            let id = String(u.lastPathComponent[..<us]), v = try? u.resourceValues(forKeys: keys)
+            out.append(PreviewPolicy.Entry(id: id, place: Self.place(id), used: v?.contentModificationDate ?? Date(), size: v?.fileSize ?? 0))
         }
-        lock.lock(); sizes[kind] = total; lock.unlock()
+        return out
+    }
+
+    /// Bytes of the cache: large previews of photos that are only in Drime
+    func cacheBytes() -> Int { largeEntries().reduce(0) { $1.place.isCache ? $0 + $1.size : $0 } }
+
+    /// Removes large previews whose item is on the iPhone again or has its compressed copy in Photos – after Photos
+    /// has just confirmed that file – and what is beyond the limit of the cache. Small previews are never touched.
+    /// Off the main thread, with the library loaded.
+    func tidy() {
+        guard ready else { return }
+        let entries = largeEntries()
+        let present = Self.inPhotos(entries.compactMap(\.place.photosID))
+        let gone = Set(PreviewPolicy.removable(entries, present: present, limit: LargePreviews.limitBytes,
+                                               keepAll: LargePreviews.keep, now: Date()))
+        for id in gone { remove(.preview, id) }
+        let kept = entries.reduce(0) { $1.place.isCache || gone.contains($1.id) ? $0 : $0 + $1.size }
+        lock.withLock { protectedBytes = kept }
+        if !gone.isEmpty { Log.note("large previews tidied: \(gone.count) removed") }
+        tidyVideoCopies()
+    }
+
+    /// Small videos kept by an earlier version: leftovers once the video or its copy is in Photos.
+    private func tidyVideoCopies() {
+        let files = (try? FileManager.default.contentsOfDirectory(at: VideoCopies.dir, includingPropertiesForKeys: nil)) ?? []
+        guard !files.isEmpty else { return }
+        let owned = files.map { (file: $0, lid: Self.place($0.deletingPathExtension().lastPathComponent).photosID) }
+        let present = Self.inPhotos(owned.compactMap(\.lid))
+        for o in owned { if let l = o.lid, present.contains(l) { try? FileManager.default.removeItem(at: o.file) } }
+    }
+
+    /// Which of these are in the Photos library right now (without access: none, so nothing is removed)
+    private static func inPhotos(_ lids: [String]) -> Set<String> {
+        guard !lids.isEmpty else { return [] }
+        var out = Set<String>()
+        PHAsset.fetchAssets(withLocalIdentifiers: lids, options: PhotoIndex.fetchOptions(hidden: true))
+            .enumerateObjects { a, _, _ in out.insert(a.localIdentifier) }
+        return out
     }
 
     func clear() {
@@ -152,7 +209,21 @@ final class OfflineStore: @unchecked Sendable {
             try? FileManager.default.removeItem(at: d)
             try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         }
-        lock.lock(); keys = [:]; sizes = [:]; lock.unlock()
+        lock.lock(); keys = [:]; sizes = [:]; protectedBytes = 0; lock.unlock()
+    }
+}
+
+/// The owner's choice for large previews (full screen) of photos that are only in Drime. Readable from any thread.
+enum LargePreviews {
+    static let limitKey = "offline.previewGB", keepKey = "offline.keepLarge"
+    /// "Keep Large Previews Offline": never removed for space
+    static var keep: Bool { UserDefaults.standard.bool(forKey: keepKey) }
+    /// GB; 0 = no limit, below = none stored, nil = never chosen (`OfflineSync.tidy` then picks one that keeps all there is)
+    static var limitGB: Int? { UserDefaults.standard.object(forKey: limitKey) as? Int }
+    static var stored: Bool { keep || (limitGB ?? PreviewPolicy.defaultGB) >= 0 }
+    static var limitBytes: Int? {
+        guard !keep, let gb = limitGB, gb != 0 else { return nil }
+        return gb < 0 ? 0 : gb << 30
     }
 }
 
@@ -223,7 +294,8 @@ final class Connectivity {
     }
 }
 
-/// Füllt den Offline-Speicher im Hintergrund: erst alle kleinen Vorschauen (~1 GB), dann die großen.
+/// Füllt den Offline-Speicher im Hintergrund mit den kleinen Vorschauen (~1 GB). Large ones are saved when a photo is
+/// opened; all of them only on request (`downloadLarge`).
 /// Nur im WLAN, nur solange die App offen ist oder der nächtliche Hintergrund-Auftrag läuft.
 @MainActor @Observable
 final class OfflineSync {
@@ -233,9 +305,32 @@ final class OfflineSync {
     }
     /// Für Nicht-MainActor-Code (Bild-Cache): Offline-Speicher eingeschaltet?
     nonisolated static var enabledFlag: Bool { UserDefaults.standard.object(forKey: "offline.enabled") as? Bool ?? true }
-    /// Grenze für große Vorschauen in GB, 0 = alle
-    var previewLimitGB = UserDefaults.standard.object(forKey: "offline.previewGB") as? Int ?? 0 {
-        didSet { UserDefaults.standard.set(previewLimitGB, forKey: "offline.previewGB"); cancelLarge(); kick() }
+    /// Limit of the cache of large previews in GB, 0 = none, -1 = store none
+    var previewLimitGB = LargePreviews.limitGB ?? PreviewPolicy.defaultGB {
+        didSet { UserDefaults.standard.set(previewLimitGB, forKey: LargePreviews.limitKey); tidy(now: true) }
+    }
+    /// Large previews of photos only in Drime stay on the iPhone whatever their size, and can be downloaded in bulk.
+    var keepLarge = LargePreviews.keep {
+        didSet { UserDefaults.standard.set(keepLarge, forKey: LargePreviews.keepKey); cancelLarge(); tidy(now: true) }
+    }
+
+    @ObservationIgnored private var lastTidy = Date.distantPast
+    /// Clears out large previews that are done with (`OfflineStore.tidy`): a few times a day and after a change of
+    /// the setting. Never while items are leaving Photos.
+    func tidy(now: Bool = false) {
+        guard now || Date().timeIntervalSince(lastTidy) > 6 * 3600,
+              PhotoIndex.shared.ready, OfflineStore.shared.ready, !FreeUp.shared.removing else { return }
+        lastTidy = Date()
+        let undecided = LargePreviews.limitGB == nil
+        Task {
+            if undecided {
+                // First time with a limit: one that keeps every preview there is of photos only in Drime.
+                let bytes = await Task.detached(priority: .utility) { OfflineStore.shared.cacheBytes() }.value
+                if LargePreviews.limitGB == nil { previewLimitGB = PreviewPolicy.startLimit(cached: bytes); return }   // tidies
+            }
+            await Task.detached(priority: .utility) { OfflineStore.shared.tidy() }.value
+            refreshStats()
+        }
     }
     private(set) var running = false
     private(set) var failedCount = 0
@@ -259,7 +354,7 @@ final class OfflineSync {
 
     // A bounded, user-initiated pass. Automatic sync never pulls every original.
     func downloadLarge(limit: Int) {
-        guard limit > 0, enabled, !fetchingLarge, previewLimitGB >= 0, Connectivity.shared.previewNetworkOK,
+        guard limit > 0, enabled, keepLarge, !fetchingLarge, Connectivity.shared.previewNetworkOK,
               let timeline, OfflineStore.shared.ready else { return }
         largeID = UUID()
         let token = largeID
@@ -289,9 +384,6 @@ final class OfflineSync {
                 while finished < ids.count {
                     guard token == largeID, !Task.isCancelled else { group.cancelAll(); return }
                     if let wait = Connectivity.shared.networkWait { reason = wait; group.cancelAll(); return }
-                    if previewLimitGB < 0 || (previewLimitGB > 0 && OfflineStore.shared.bytes(.preview) >= previewLimitGB << 30) {
-                        reason = "Large preview limit reached"; group.cancelAll(); return
-                    }
                     if freeSpace() < Self.minFree { reason = "Stopped to keep 10 GB free"; group.cancelAll(); return }
                     let pause = !prioritise && Date() < busyUntil
                     if pause && next == finished {
@@ -299,7 +391,7 @@ final class OfflineSync {
                         try? await Task.sleep(for: .milliseconds(250))
                         continue
                     }
-                    // Two downloads at most. The store checks the cap under its write lock.
+                    // Two downloads at most.
                     while !pause && next < ids.count && next - finished < 2 {
                         let id = ids[next]
                         next += 1
@@ -367,6 +459,7 @@ final class OfflineSync {
 
     /// Bei Bedarf starten (WLAN da, eingeschaltet, Zeitleiste geladen); stoppt selbst ohne WLAN.
     func kick() {
+        tidy()
         guard enabled, Connectivity.shared.previewNetworkOK, task == nil,
               let t = timeline, !t.allLoaded.isEmpty, !t.restoring, OfflineStore.shared.ready else { return }
         let id = UUID()
