@@ -34,7 +34,7 @@ enum AgentDuplicates {
         var shown = Set<String>()     // members of an identical group other than its keeper
         for (_, l) in bySHA.sorted(by: { $0.key < $1.key }) where l.count > 1 {
             let (keep, why) = keeper(l)
-            out.append(AgentDuplicateGroup(kind: "identical", keep: keep, reason: why, items: l.map(\.id).sorted()))
+            out.append(AgentDuplicateGroup(kind: "identical", keep: keep, reason: why, items: l.map(\.id).sorted(), bytes: extra(l, keep)))
             shown.formUnion(l.map(\.id).filter { $0 != keep })
         }
         // similar: neighbours in time, chained (a – b – c), one representative per identical group
@@ -52,11 +52,14 @@ enum AgentDuplicates {
         var sets: [String: [String]] = [:]
         for id in parent.keys { sets[root(id), default: []].append(id) }
         for l in sets.values.map({ $0.sorted() }).sorted(by: { $0[0] < $1[0] }) where l.count > 1 {
-            let (keep, why) = keeper(l.compactMap { byID[$0] })
-            out.append(AgentDuplicateGroup(kind: "similar", keep: keep, reason: why, items: l))
+            let members = l.compactMap { byID[$0] }
+            let (keep, why) = keeper(members)
+            out.append(AgentDuplicateGroup(kind: "similar", keep: keep, reason: why, items: l, bytes: extra(members, keep)))
         }
         return out
     }
+
+    private static func extra(_ l: [Candidate], _ keep: String) -> Int64 { l.reduce(0) { $0 + ($1.id == keep ? 0 : $1.bytes) } }
 
     /// The copy worth keeping, and what decided it.
     static func keeper(_ l: [Candidate]) -> (id: String, reason: String) {

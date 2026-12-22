@@ -1,56 +1,32 @@
 import Foundation
 
-// The files the app and the MCP server (mcp/homeroll-mcp.mjs) exchange through Drime's "HomeRoll Drime" folder.
-// Foundation only: scripts/check-agents.sh compiles this file on Linux and macOS and runs it against the server.
-// The format is described in docs/mcp.md; both sides ignore fields they do not know.
+// The files the app and the Worker exchange through Drime, and the state the app keeps. The contract is
+// docs/mcp-format.md: change it there first. Foundation only; scripts/check-mcp.swift tests it on Linux and macOS.
 
 enum AgentFormat {
     static let version = 1
-    static let catalogName = "agent-catalog-v1.json.deflate"
-    static let catalogPrefix = "agent-catalog-v1"
-    static let resultsName = "agent-results-v1.json"
+    static let indexPrefix = "agent-index-v1"
     static let resultsPrefix = "agent-results-v1"
     static let changesFolder = "agent-changes"
+    static let picturesFolder = "agent-pictures"
 
-    // Limits of a change file (the server keeps them too; a file from elsewhere is held to them here)
+    // Limits of a change file (the servers keep them too; a file from elsewhere is held to them here)
     static let maxChangeBytes = 1_000_000
     static let maxOps = 50
     static let maxItemsPerOp = 2_000
     static let maxName = 200
     static let maxCaption = 2_000
 
-    /// Recognised text per item in the catalog
-    static let catalogText = 1_000
+    /// Recognised text per item
+    static let maxText = 1_000
+    static let itemsPerShard = 1_500
 }
 
-// MARK: Catalog
+// MARK: Library as an agent may see it
 
-/// What an AI agent may see of the library. Hidden items are left out by the builder, not marked.
-struct AgentCatalog: Codable, Sendable {
-    var format = "homeroll-agent-catalog"
-    var version = AgentFormat.version
-    /// Grows with every copy written; a change file names the one it was made from.
-    var generation: Int64 = 0
-    var written = ""
-    var app = ""
-    var allowChanges = false
-    var includesLocation = false
-    var items: [AgentItem] = []
-    var albums: [AgentAlbum] = []
-    var people: [AgentPerson] = []
-    var duplicates: [AgentDuplicateGroup] = []
-    var storage: AgentStorage?
-
-    enum CodingKeys: String, CodingKey {
-        case format, version, generation, written, app, items, albums, people, duplicates, storage
-        case allowChanges = "allow_changes", includesLocation = "includes_location"
-    }
-}
-
+/// Hidden, deleted and shared-album items are left out when this is built, not marked.
 struct AgentItem: Codable, Sendable, Equatable {
     var id: String
-    /// Drime entry of the picture to show (the edited rendition when there is one)
-    var entry: Int64?
     var type: String            // photo | video
     var taken: String           // 2026-07-15T15:30:00+02:00
     var name: String?
@@ -63,7 +39,8 @@ struct AgentItem: Codable, Sendable, Equatable {
     var cap: String?
     var labels: [String]?
     var tags: [String]?
-    var text: String?
+    var text: String?           // in Drime in a file of its own
+    var albums: [String]?
     var people: [String]?
     var `where`: String         // phone | freed | drime
     var backedUp: Bool
@@ -72,12 +49,13 @@ struct AgentItem: Codable, Sendable, Equatable {
     var lon: Double?
 
     enum CodingKeys: String, CodingKey {
-        case id, entry, type, taken, name, size, w, h, dur, live, fav, cap, labels, tags, text, people, verified, lat, lon
+        case id, type, taken, name, size, w, h, dur, live, fav, cap, labels, tags, text, albums, people, verified, lat, lon
         case `where`, backedUp = "backed_up"
     }
+    var year: String { String(taken.prefix(4)) }
 }
 
-struct AgentAlbum: Codable, Sendable, Equatable { var id: String; var name: String; var items: [String] }
+struct AgentAlbum: Codable, Sendable, Equatable { var id: String; var name: String; var count: Int }
 struct AgentPerson: Codable, Sendable, Equatable { var id: String; var name: String; var photos: Int }
 
 struct AgentDuplicateGroup: Codable, Sendable, Equatable {
@@ -85,6 +63,8 @@ struct AgentDuplicateGroup: Codable, Sendable, Equatable {
     var keep: String
     var reason: String
     var items: [String]
+    /// Size of all but the kept one
+    var bytes: Int64 = 0
 }
 
 struct AgentStorage: Codable, Sendable, Equatable {
@@ -97,10 +77,30 @@ struct AgentStorage: Codable, Sendable, Equatable {
     }
 }
 
+/// What the owner lets agents see and do.
+struct AgentSharing: Sendable, Equatable {
+    var changes = false
+    var people = false
+    var locations = false
+    /// How many of the newest items get a small picture in Drime (0: none). The in-app server shows pictures anyway.
+    var pictures = 0
+}
+
+/// One consistent view of the library, items oldest first.
+struct AgentSnapshot: Sendable {
+    var generation: Int64 = 0
+    var written = ""
+    var sharing = AgentSharing()
+    var items: [AgentItem] = []
+    var albums: [AgentAlbum] = []
+    var people: [AgentPerson] = []
+    var duplicates: [AgentDuplicateGroup] = []
+    var storage = AgentStorage()
+}
+
 // MARK: Changes
 
 struct AgentCaption: Codable, Sendable, Equatable { var id: String; var was: String; var text: String }
-struct AgentPersonWas: Codable, Sendable, Equatable { var id: String; var was: String }
 
 /// One change. Which fields count depends on `op`; `was` is the value the agent saw (three-way comparison).
 struct AgentOp: Codable, Sendable, Equatable {
@@ -112,13 +112,12 @@ struct AgentOp: Codable, Sendable, Equatable {
     var person: String?
     var was: String?
     var name: String?
-    var people: [AgentPersonWas]?
     var change: String?
 
     init(_ op: String, value: Bool? = nil, items: [String]? = nil, captions: [AgentCaption]? = nil, album: String? = nil,
-         person: String? = nil, was: String? = nil, name: String? = nil, people: [AgentPersonWas]? = nil, change: String? = nil) {
+         person: String? = nil, was: String? = nil, name: String? = nil, change: String? = nil) {
         self.op = op; self.value = value; self.items = items; self.captions = captions; self.album = album
-        self.person = person; self.was = was; self.name = name; self.people = people; self.change = change
+        self.person = person; self.was = was; self.name = name; self.change = change
     }
 
     static let requests: Set<String> = ["delete_items", "free_up", "delete_album"]
@@ -154,12 +153,6 @@ struct AgentOp: Codable, Sendable, Equatable {
         case "rename_album": return id(album, "album") ?? (was == nil ? "The previous name is missing." : text(name, AgentFormat.maxName))
         case "add_to_album", "remove_from_album": return id(album, "album") ?? idList(items)
         case "name_person": return id(person, "person") ?? (was == nil ? "The previous name is missing." : text(name, AgentFormat.maxName, empty: true))
-        case "merge_people":
-            if let p = id(person, "person") { return p }
-            guard was != nil, let o = people, !o.isEmpty else { return "The people to merge are missing." }
-            guard o.count <= 50, o.allSatisfy({ AgentText.isID($0.id) && $0.id != person }) else { return "Not a valid person ID." }
-            return nil
-        case "not_person": return id(person, "person") ?? idList(items)
         case "delete_items", "free_up": return idList(items)
         case "delete_album": return id(album, "album") ?? (was == nil ? "The album's name is missing." : nil)
         case "cancel": return AgentText.isChangeID(change ?? "") ? nil : "The change ID is not valid."
@@ -168,7 +161,7 @@ struct AgentOp: Codable, Sendable, Equatable {
     }
 }
 
-/// One file of `agent-changes/`: written once by the server, never edited.
+/// One file of `agent-changes/`: written once by the Worker, never edited.
 struct AgentChange: Sendable {
     var id: String
     var created: String?
@@ -196,7 +189,7 @@ struct AgentChange: Sendable {
         guard AgentText.isChangeID(raw.id) else { throw Rejected(id: named, reason: "The change has no valid ID.") }
         guard named == nil || named == raw.id else { throw Rejected(id: named, reason: "The change's ID does not match its file.") }
         guard raw.version == AgentFormat.version else {
-            throw Rejected(id: raw.id, reason: "The change was made by another version of the MCP server.")
+            throw Rejected(id: raw.id, reason: "The change was made for another version of the app.")
         }
         guard !raw.ops.isEmpty else { throw Rejected(id: raw.id, reason: "The change is empty.") }
         guard raw.ops.count <= AgentFormat.maxOps else { throw Rejected(id: raw.id, reason: "Too many changes in one file.") }
@@ -229,6 +222,7 @@ enum AgentText {
     /// One line without control or direction characters, for text of the agent shown in the app.
     static func line(_ s: String, _ max: Int) -> String {
         let clean = String(String.UnicodeScalarView(s.unicodeScalars.map { u -> Unicode.Scalar in
+            if u.value == 0x200D { return u }   // joins emoji
             switch u.properties.generalCategory {
             case .control, .format, .lineSeparator, .paragraphSeparator, .privateUse, .surrogate: return " "
             default: return u
@@ -275,7 +269,7 @@ struct AgentOpResult: Codable, Sendable, Equatable {
     }
 }
 
-/// `agent-results-v1.json`: what the server reports back to the agent.
+/// `agent-results-v1.json`: what the Worker reports back to the agent.
 struct AgentResults: Codable, Sendable {
     struct Change: Codable, Sendable {
         var id: String
@@ -283,6 +277,7 @@ struct AgentResults: Codable, Sendable {
         /// Catalogs from this generation on show the change.
         var generation: Int64
         var at: String
+        var note: String?
         var ops: [AgentOpResult]
     }
     var format = "homeroll-agent-results"
@@ -347,14 +342,11 @@ struct AgentState: Codable, Sendable {
     /// Drime account these belong to
     var account: String?
     var generation: Int64 = 0
-    var catalogHash: String?
-    var catalogWritten: Date?
-    var hiddenHash: String?
     /// "new-…" → library album ID
     var albumIDs: [String: String] = [:]
     var batches: [AgentBatch] = []
     var requests: [AgentRequest] = []
-    /// Applied change IDs beyond the history kept in `batches`
+    /// Finished change IDs older than the history kept in `batches`
     var seen: [String] = []
     /// Results that are not in Drime yet
     var resultsDirty: Bool?
@@ -376,7 +368,7 @@ struct AgentState: Codable, Sendable {
         var r = AgentResults()
         r.updated = AgentTime.iso(now)
         r.changes = batches.filter(\.finished).map {
-            .init(id: $0.id, status: $0.status, generation: $0.generation, at: AgentTime.iso($0.received), ops: $0.results)
+            .init(id: $0.id, status: $0.status, generation: $0.generation, at: AgentTime.iso($0.received), note: $0.note, ops: $0.results)
         }
         r.albumIDs = albumIDs
         return r

@@ -13,7 +13,6 @@ protocol AgentLibrary: AnyObject {
     func albumMembers(_ album: String) -> Set<String>
     func album(named: String) -> String?
     func personName(_ person: String) -> String?
-    func personPhotos(_ person: String) -> Set<String>
 
     func setFavorite(_ items: [String], _ value: Bool) async throws
     func setCaptions(_ captions: [String: String]) async throws
@@ -22,8 +21,6 @@ protocol AgentLibrary: AnyObject {
     func addToAlbum(_ album: String, _ items: [String]) async throws
     func removeFromAlbum(_ album: String, _ items: [String]) async throws
     func setPersonName(_ person: String, _ name: String) async throws
-    func mergePeople(into person: String, _ others: [String]) async throws
-    func notThisPerson(_ person: String, _ items: [String]) async throws
 }
 
 /// Applies the agent's change files. Every change can be applied twice with the same outcome: finished files are
@@ -234,29 +231,6 @@ final class AgentApplier {
                 try await library.setPersonName(p, want); r.applied = 1
                 undo = AgentOp("name_person", person: p, was: want, name: now)
             }
-
-        case "merge_people":
-            guard let p = op.person, let now = library.personName(p) else { r.skip(1, Self.personGone); break }
-            guard now == op.was else { r.skip(op.people?.count ?? 1, Self.phoneWins); break }
-            var name = now
-            var others: [String] = []
-            for o in op.people ?? [] where !others.contains(o.id) {
-                guard let n = library.personName(o.id) else { r.skip(1, Self.personGone); continue }
-                guard n == o.was else { r.skip(1, Self.phoneWins); continue }
-                // two different names are two people until the owner says otherwise
-                guard name.isEmpty || n.isEmpty || n == name else { r.reject(1, "Both people have a name, and the names differ."); continue }
-                if name.isEmpty { name = n }
-                others.append(o.id)
-            }
-            if !others.isEmpty { try await library.mergePeople(into: p, others); r.applied = others.count }
-
-        case "not_person":
-            guard let p = op.person, library.personName(p) != nil else { r.skip(op.items?.count ?? 1, Self.personGone); break }
-            let mine = library.personPhotos(p)
-            let there = present(op.items, &r)
-            let todo = there.filter(mine.contains)
-            already(there.count - todo.count)
-            if !todo.isEmpty { try await library.notThisPerson(p, todo); r.applied = todo.count }
 
         case "delete_items", "free_up":
             let there = present(op.items, &r)
