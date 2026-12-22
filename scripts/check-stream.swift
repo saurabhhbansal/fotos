@@ -154,13 +154,16 @@ struct Served: Decodable { let bytes: Int; let requests: Int; let refused: Int }
 
         // the connection breaks for four seconds while the address runs out: it goes on by itself
         do {
-            let asset = open("a")!.asset(filename: "film.mov")
+            let asset = open("c")!.asset(filename: "film.mov")     // nothing of this one is here yet
             let item = AVPlayerItem(asset: asset)
             await item.seek(to: CMTime(seconds: 20, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-            var cut = false
-            let r = await play(item, to: 26, limit: 35) { t in
-                if t > 21, !cut { cut = true; Task { _ = try await tell("expire"); _ = try await tell("break/4") } }
+            // in the middle of loading, however fast this Mac is: the picture needs 6 s of film, a third of that has come
+            let outage = Task {
+                while try await served().bytes - first.bytes < Int(rate * 2) { try await Task.sleep(for: .milliseconds(30)) }
+                _ = try await tell("expire"); _ = try await tell("break/4")
             }
+            let r = await play(item, to: 26, limit: 35)
+            outage.cancel()
             let seen = try await served()
             check("the old address was refused", seen.refused > 0)
             check("goes on after a broken connection and a new address", r.reached >= 26, text(r))
@@ -169,15 +172,16 @@ struct Served: Decodable { let bytes: Int; let requests: Int; let refused: Int }
 
         // the rest as a whole file, given up once in between
         let target = try await { () async throws -> URL in
-            let t = Task { try await open("a")!.complete() }
+            let t = Task { try await open("c")!.complete() }
             try await Task.sleep(for: .milliseconds(400)); t.cancel()
             let given = await t.result
             if case .failure(let e) = given { check("can be given up", e is CancellationError) } else { print("INFO it was already complete") }
-            return try await open("a")!.complete()
+            return try await open("c")!.complete()
         }()
         check("the file is whole", try Data(contentsOf: target) == whole)
         let now = try await served()
         check("what was loaded is not loaded again", Double(now.bytes - first.bytes) < Double(whole.count) * 1.25, "\(first.bytes / 1_000_000) MB for the first part, \((now.bytes - first.bytes) / 1_000_000) MB after, \(now.refused) refused")
+        _ = try await open("a")!.complete()
         check("nothing left over", ((try? FileManager.default.contentsOfDirectory(atPath: parts.path)) ?? []).isEmpty)
 
         // slow motion plays a composition made of the same asset

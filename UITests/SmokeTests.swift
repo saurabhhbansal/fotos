@@ -485,7 +485,7 @@ final class SmokeTests: XCTestCase {
         // Sharing an album asks how; a new shared album opens its people page.
         // The first round on an iPhone set to German: the app stays English.
         let arguments = app.launchArguments
-        for page in ["choose", "linked", "new"] {
+        for page in ["choose", "linked", "new", "clips"] {
             app.terminate()
             app.launchArguments = arguments + (page == "choose" ? ["-AppleLanguages", "(de)", "-AppleLocale", "de_DE"] : [])
             app.launchEnvironment["HR_ALBUM_SHARE"] = page
@@ -498,6 +498,11 @@ final class SmokeTests: XCTestCase {
                 XCTAssertTrue(app.textFields["E-mail address"].waitForExistence(timeout: 8), "after Create comes the page with the people")
                 XCTAssertEqual(app.activityIndicators.count, 0, "nothing may keep turning")
                 sleep(1); shot("11c-shared-album-made")
+            case "clips":
+                // the clip of a Live Photo without its photo: no video of the library, on a page of its own
+                XCTAssertTrue(app.staticTexts["Live Photo Clips"].firstMatch.waitForExistence(timeout: 15), "a clip should leave the library for its own page")
+                XCTAssertTrue(app.buttons["collection.select"].waitForExistence(timeout: 5), "the clip should be listed")
+                sleep(1); shot("11d-clips")
             default:
                 let link = app.buttons["albumShare.link"]
                 XCTAssertTrue(link.waitForExistence(timeout: 15), "an album should offer a link first")

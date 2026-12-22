@@ -210,6 +210,22 @@ enum CatalogRules {
         return unknown && sameName && sameFolder && v.size > 0 && v.size <= undatedMotionLimit ? 1 : nil
     }
 
+    /// The first and the last bytes of a movie: is it the clip of a Live Photo? Apple marks those ("still-image-time" says
+    /// where the photo was taken, the content identifier which photo it is) and they are a few seconds long.
+    /// Their index is small, so it is in one of the two parts; a movie whose index is not is a longer one.
+    static func isLiveClip(head: Data, tail: Data) -> Bool {
+        for d in [tail, head] {
+            guard let m = d.range(of: Data("mvhd".utf8)), m.upperBound + 32 <= d.endIndex else { continue }
+            let marks = ["still-image-time", "com.apple.quicktime.content.identifier"]
+            guard marks.contains(where: { d.range(of: Data($0.utf8)) != nil }) else { return false }
+            func number(_ at: Int, _ n: Int) -> UInt64 { d[(m.upperBound + at)..<(m.upperBound + at + n)].reduce(0) { $0 << 8 | UInt64($1) } }
+            let long = d[m.upperBound] == 1
+            let scale = number(long ? 20 : 12, 4), length = number(long ? 24 : 16, long ? 8 : 4)
+            return scale > 0 && length > 0 && Double(length) / Double(scale) <= 6
+        }
+        return false
+    }
+
     // MARK: Counting
 
     /// Visible items (ID, is a video) and the library's files in Drime (entry ID → size).
