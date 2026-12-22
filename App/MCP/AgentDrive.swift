@@ -1,0 +1,185 @@
+import Foundation
+
+/// The agent folder in Drime (docs/mcp-format.md, sections 4 and 5): reads change files, writes the catalogue. Only
+/// what differs is written, and only files of this folder are ever moved to the trash.
+struct AgentDrive: Sendable {
+    let folder: DrimeEntry
+    /// Mobile data too: something hidden has to leave the catalogue
+    var anyNetwork = false
+    private var api: DrimeAPI { .shared }
+
+    /// "HomeRoll Drime/AI Assistants" for a server that uses a Drime token. Beside "Shared", outside "Camera uploads".
+    static let folderName = "AI Assistants"
+    static func ownFolder() async throws -> DrimeEntry {
+        let api = DrimeAPI.shared
+        return try await api.folder(named: folderName, in: try await api.folder(named: AnalysisFile.folderName, in: nil))
+    }
+
+    /// The folder's sub-folders are made at connecting, so the server can write into them.
+    func prepare() async throws {
+        _ = try await api.folder(named: AgentFormat.changesFolder, in: folder)
+        _ = try await api.folder(named: AgentFormat.picturesFolder, in: folder)
+    }
+
+    // MARK: Changes
+
+    /// Change files, oldest first.
+    func changes() async throws -> [DrimeEntry] {
+        let l = try await api.children(of: folder, type: "folder")
+        guard let f = l.first(where: { $0.isFolder && $0.name == AgentFormat.changesFolder }) else { return [] }
+        return try await api.children(of: f).filter { !$0.isFolder && $0.name.hasPrefix("chg_") }.sorted { $0.id < $1.id }
+    }
+
+    func read(_ e: DrimeEntry) async throws -> Result<AgentChange, AgentChange.Rejected> {
+        // refused before it is downloaded
+        guard (e.fileSize ?? 0) <= Int64(AgentFormat.maxChangeBytes) else {
+            return .failure(.init(id: AgentChange.id(fromFile: e.name), reason: "The change file is too large."))
+        }
+        let d = try await api.data(e.hash)
+        do { return .success(try AgentChange.parse(d, file: e.name)) }
+        catch let r as AgentChange.Rejected { return .failure(r) }
+    }
+
+    func trash(_ entries: [Int64]) async throws {
+        for start in stride(from: 0, to: entries.count, by: 200) { try await api.trash(Array(entries[start..<min(entries.count, start + 200)])) }
+    }
+
+    /// Everything the app and the server put here goes to the trash (files by name, then the two sub-folders).
+    func removeAll() async throws {
+        let l = try await api.children(of: folder)
+        let files = AgentExport.stale(l.filter { !$0.isFolder }.map { ($0.id, $0.name) }, used: [])
+        let folders = l.filter { $0.isFolder && [AgentFormat.changesFolder, AgentFormat.picturesFolder].contains($0.name) }.map(\.id)
+        try await trash(files + folders)
+    }
+
+    // MARK: Writing
+
+    private func upload(_ d: Data, _ name: String, to parent: DrimeEntry) async throws -> DrimeEntry {
+        guard Int64(d.count) < DrimeAPI.multipartCutoff else { throw DrimeError.tooLarge }
+        let dir = FileManager.default.temporaryDirectory, id = UUID().uuidString
+        let file = dir.appendingPathComponent("agents-\(id)"), body = dir.appendingPathComponent("agents-body-\(id)")
+        defer { try? FileManager.default.removeItem(at: file); try? FileManager.default.removeItem(at: body) }
+        try d.write(to: file)
+        let u = DrimeAPI.Upload(file: file, name: name, size: Int64(d.count), mime: "application/octet-stream", parentID: parent.id,
+                                sha256: AgentHash.hex(d), lastModified: Int64(Date().timeIntervalSince1970 * 1000))
+        var r = try api.directUploadRequest(u, body: body)
+        if anyNetwork { r.allowsCellularAccess = true; r.allowsExpensiveNetworkAccess = true; r.allowsConstrainedNetworkAccess = true }
+        let (answer, resp) = try await URLSession.shared.upload(for: r, fromFile: body)
+        return try DrimeAPI.uploadResult(answer, resp)
+    }
+
+    private static func pack(_ d: Data) throws -> Data { try (d as NSData).compressed(using: .zlib) as Data }
+
+    func write(results: AgentResults) async throws {
+        let old = try await api.children(of: folder).filter { !$0.isFolder && $0.name.hasPrefix(AgentFormat.resultsPrefix) }
+        let new = try await upload(try AgentCoding.encode(results), AgentFormat.resultsPrefix + ".json", to: folder)
+        try await trash(old.map(\.id).filter { $0 != new.id })
+    }
+
+    struct Done: Sendable { var wrote: Bool; var fingerprint: String }
+
+    /// Writes the catalogue: files whose content is new, then the index, then clears away what it no longer names.
+    /// `fingerprint` (of the last index) unchanged: nothing is written.
+    func export(_ s: AgentSnapshot, app: String, last: String?, newPictures: Bool) async throws -> Done {
+        let there = try await api.children(of: folder)
+        var known = Dictionary(there.filter { !$0.isFolder }.map { ($0.name, $0) }, uniquingKeysWith: { a, b in a.id > b.id ? a : b })
+        let first = !there.contains { $0.name.hasPrefix(AgentFormat.indexPrefix) }
+        let pictureFolder = try await api.folder(named: AgentFormat.picturesFolder, in: folder)
+        var pictures = try await self.pictures(s, in: pictureFolder)
+        var done = Done(wrote: false, fingerprint: last ?? "")
+        // the first pictures take a while: the list is there before them
+        if newPictures, !pictures.missing.isEmpty, first {
+            done = try await write(s, app: app, last: nil, pictures: pictures.hashes, known: &known)
+        }
+        if newPictures, !pictures.missing.isEmpty { try await add(&pictures, to: pictureFolder) }
+        let final = try await write(s, app: app, last: first && !done.wrote ? nil : (done.wrote ? done.fingerprint : last), pictures: pictures.hashes, known: &known)
+        if !pictures.stale.isEmpty { try await trash(pictures.stale) }
+        return Done(wrote: done.wrote || final.wrote, fingerprint: final.fingerprint)
+    }
+
+    private func write(_ s: AgentSnapshot, app: String, last: String?, pictures: [String: String], known: inout [String: DrimeEntry]) async throws -> Done {
+        let slices = AgentExport.slices(s.items)
+        var index = AgentExport.index(s, slices: slices, app: app)
+        var used = Set<Int64>()
+        func store(_ d: AgentExport.Draft?) async throws -> AgentIndex.File? {
+            guard let d else { return nil }
+            let packed = try Self.pack(d.json)
+            // named by the content before packing, which another iOS version may do differently
+            let name = d.prefix + AgentHash.short(d.json) + ".json.deflate"
+            let entry: DrimeEntry
+            if let e = known[name] { entry = e } else { entry = try await upload(packed, name, to: folder); known[name] = entry }
+            used.insert(entry.id)
+            return .init(name: name, hash: entry.hash, bytes: Int(entry.fileSize ?? Int64(packed.count)))
+        }
+        for slice in slices {
+            try Task.checkCancellation()
+            let d = try AgentExport.draft(slice, pictures: pictures)
+            guard let items = try await store(d.items) else { continue }
+            index.shards.append(.init(key: slice.key, from: slice.items.first?.taken ?? "", to: slice.items.last?.taken ?? "", count: slice.items.count,
+                                      items: items, text: try await store(d.text), pictures: try await store(d.pictures)))
+        }
+        if !s.duplicates.isEmpty {
+            index.duplicates = try await store(.init(prefix: "agent-duplicates-v1-", json: try AgentCoding.encode(AgentDuplicatesFile(groups: s.duplicates))))
+        }
+        let print = try AgentExport.fingerprint(index)
+        let current = known.values.filter { $0.name.hasPrefix(AgentFormat.indexPrefix) }.max { $0.id < $1.id }
+        var wrote = false
+        if print != last || current == nil {
+            let e = try await upload(try Self.pack(try AgentCoding.encode(index)), AgentFormat.indexPrefix + ".json.deflate", to: folder)
+            known[e.name] = e
+            used.insert(e.id); wrote = true
+        } else if let current { used.insert(current.id) }
+        if let r = known.values.filter({ $0.name.hasPrefix(AgentFormat.resultsPrefix) }).max(by: { $0.id < $1.id }) { used.insert(r.id) }
+        // a fresh listing of this folder: nothing else can be among them
+        let now = try await api.children(of: folder).filter { !$0.isFolder }
+        let stale = AgentExport.stale(now.map { ($0.id, $0.name) }, used: used)
+        try await trash(stale)
+        for (n, e) in known where stale.contains(e.id) { known[n] = nil }
+        return Done(wrote: wrote, fingerprint: print)
+    }
+
+    // MARK: Pictures
+
+    private struct Pictures { var hashes: [String: String]; var missing: [(id: String, name: String)]; var stale: [Int64] }
+
+    /// What is there for the newest items, what is missing, and what has to go. A picture's name carries the version of
+    /// the photo in Drime, so an unchanged photo is never uploaded again.
+    private func pictures(_ s: AgentSnapshot, in f: DrimeEntry) async throws -> Pictures {
+        let there = try await api.children(of: f).filter { !$0.isFolder && $0.name.hasSuffix(".bin") }
+        let versions = await Self.versions()
+        let plan = AgentExport.pictures(s.items.map(\.id), versions: versions, limit: s.sharing.pictures, there: there.map { ($0.id, $0.name) })
+        let hash = Dictionary(there.map { ($0.id, $0.hash) }, uniquingKeysWith: { a, _ in a })
+        return Pictures(hashes: plan.keep.compactMapValues { hash[$0] }, missing: plan.missing, stale: plan.stale)
+    }
+
+    @MainActor private static func versions() -> [String: String] {
+        var out: [String: String] = [:]
+        for (id, it) in PhotoIndex.shared.items {
+            guard let e = it.entryID else { continue }   // pictures only of what is backed up
+            out[id] = "\(e)-\(Ledger.shared.record(asset: id)?.editedEntryID ?? 0)"
+        }
+        return out
+    }
+
+    private func add(_ p: inout Pictures, to f: DrimeEntry) async throws {
+        for start in stride(from: 0, to: p.missing.count, by: 4) {
+            try Task.checkCancellation()
+            let part = p.missing[start..<min(p.missing.count, start + 4)]
+            let made = await withTaskGroup(of: (String, String)?.self) { g in
+                for x in part {
+                    g.addTask {
+                        guard let d = await AgentCenter.shared.picture(x.id, edge: 512, limit: 200_000),
+                              let e = try? await upload(d, x.name, to: f) else { return nil }
+                        return (x.id, e.hash)
+                    }
+                }
+                var l: [(String, String)] = []
+                for await r in g { if let r { l.append(r) } }
+                return l
+            }
+            for (id, hash) in made { p.hashes[id] = hash }
+            // Drime or the network refuses: the rest another time
+            if made.isEmpty { return }
+        }
+    }
+}

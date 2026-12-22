@@ -51,6 +51,7 @@ targets:
         NSPhotoLibraryUsageDescription: "Damit deine Fotos angezeigt und in deinem Drime gesichert werden."
         NSPhotoLibraryAddUsageDescription: "Damit bearbeitete Fotos und Fotos aus Drime auf dem iPhone gespeichert werden können."
         NSFaceIDUsageDescription: "Damit „Ausgeblendet“ und „Zuletzt gelöscht“ nur du öffnen kannst."
+        NSLocalNetworkUsageDescription: "So an AI assistant on your own computer can reach this app while you have switched that on."
         NSContactsUsageDescription: "So you can name people in your photos by choosing from your contacts."
         CFBundleURLTypes:
           - CFBundleURLName: org.homeroll.drime

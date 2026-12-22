@@ -165,6 +165,47 @@ enum AgentExport {
         return t
     }
 
+    /// Equal for two indexes that say the same. Time, number and free space do not count: they alone are no reason to write.
+    static func fingerprint(_ x: AgentIndex) throws -> String {
+        var x = x
+        x.generation = 0; x.written = ""; x.storage = nil
+        // FNV-1a, 64 bit: only compared with the one before
+        var h: UInt64 = 0xcbf2_9ce4_8422_2325
+        for b in try AgentCoding.encode(x) { h = (h ^ UInt64(b)) &* 0x100_0000_01b3 }
+        return String(h, radix: 16)
+    }
+
+    struct PicturePlan: Equatable {
+        /// item → entry of its picture
+        var keep: [String: Int64] = [:]
+        var missing: [(id: String, name: String)] = []
+        var stale: [Int64] = []
+        static func == (a: Self, b: Self) -> Bool {
+            a.keep == b.keep && a.stale == b.stale && a.missing.map(\.id) == b.missing.map(\.id) && a.missing.map(\.name) == b.missing.map(\.name)
+        }
+    }
+
+    /// `items`: oldest first. Pictures are named "<item>.<version>.bin". Wanted are those of the newest `limit` items; ones that
+    /// slipped a little out of that range stay, so a new photo does not throw out an old picture every time.
+    static func pictures(_ items: [String], versions: [String: String], limit: Int, there: [(id: Int64, name: String)]) -> PicturePlan {
+        var p = PicturePlan()
+        var wanted: [String: String] = [:]     // name → item
+        guard limit > 0 else { p.stale = there.map(\.id).sorted(); return p }
+        let having = items.reversed().filter { versions[$0] != nil }
+        var order: [(String, String)] = []
+        for (n, id) in having.prefix(limit + limit / 4).enumerated() {
+            let name = "\(id).\(versions[id]!).bin"
+            wanted[name] = id
+            if n < limit { order.append((id, name)) }
+        }
+        for e in there.sorted(by: { $0.id > $1.id }) {
+            if let id = wanted[e.name], p.keep[id] == nil { p.keep[id] = e.id } else { p.stale.append(e.id) }
+        }
+        p.missing = order.filter { p.keep[$0.0] == nil }.map { (id: $0.0, name: $0.1) }
+        p.stale.sort()
+        return p
+    }
+
     /// Files in the agent folder that the new index does not name. Only names this app gives are ever returned, so
     /// nothing else in the folder can be moved to the trash.
     static func stale(_ existing: [(id: Int64, name: String)], used: Set<Int64>) -> [Int64] {

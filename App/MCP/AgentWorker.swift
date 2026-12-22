@@ -1,6 +1,7 @@
 import AuthenticationServices
 import CryptoKit
 import Foundation
+import UIKit
 
 /// The way to a Worker, the user's own or the hosted one (docs/mcp-format.md, section 7).
 struct AgentWorker: Sendable {
@@ -130,14 +131,17 @@ final class AgentSignIn: NSObject, ASWebAuthenticationPresentationContextProvidi
                         URLQueryItem(name: "code_challenge_method", value: "S256")]
         guard let page = c.url else { throw AgentWorker.Failure(text: String(localized: "The server sent an unexpected reply.")) }
         let answer: URL? = try await withCheckedThrowingContinuation { done in
+            var open = true     // answered once, whatever the system reports
+            func finish(_ r: Result<URL?, Error>) { if open { open = false; done.resume(with: r) } }
+            let failed = AgentWorker.Failure(text: String(localized: "Drime's page could not be opened."))
             let s = ASWebAuthenticationSession(url: page, callbackURLScheme: "homeroll") { url, error in
-                if let url { done.resume(returning: url) }
-                else if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin { done.resume(returning: nil) }
-                else { done.resume(throwing: AgentWorker.Failure(text: String(localized: "Drime's page could not be opened."))) }
+                if let url { finish(.success(url)) }
+                else if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin { finish(.success(nil)) }
+                else { finish(.failure(failed)) }
             }
             s.presentationContextProvider = self
             session = s
-            if !s.start() { session = nil }   // the handler is called with the reason
+            if !s.start() { finish(.failure(failed)) }
         }
         session = nil
         guard let answer else { return nil }
