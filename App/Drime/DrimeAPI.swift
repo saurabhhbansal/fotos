@@ -845,6 +845,15 @@ extension DrimeAPI {
         return streamAsset(entryHash, filename: filename)
     }
 
+    /// The request `RemoteFile` adds its ranges to: the address in the storage, which needs no token, for as long as it lasts.
+    func pieceRequest(_ entryHash: String) async throws -> URLRequest {
+        var r = try downloadRequest(entryHash)
+        r.setValue("bytes=0-1", forHTTPHeaderField: "Range")
+        r.timeoutInterval = 20
+        if let url = await storageAddress(r) { return URLRequest(url: url) }
+        return try await authorized(try downloadRequest(entryHash), for: 1800)
+    }
+
     private func storageAddress(_ request: URLRequest) async -> URL? {
         /// The address of the redirect, not followed; the body is never read.
         func ask(_ r: URLRequest) async throws -> HTTPURLResponse? {

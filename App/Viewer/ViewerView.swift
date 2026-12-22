@@ -128,7 +128,8 @@ struct ViewerView: View {
                     onSettle: { settled($0) },
                     // the grid behind shows (and leaves empty) the tile of the photo that is pulled away
                     onPull: { if app.viewer != nil, app.zoomID != selection { app.zoomID = selection } },
-                    onClosing: { video.stop() },
+                    // taking the player apart costs a few frames: that comes after the flight (onDisappear)
+                    onClosing: { video.pause() },
                     onClosed: { finish() })
     }
 
@@ -868,6 +869,7 @@ private struct VideoPage: View {
         .restingFit(fit.transform(ratio: ratio), zoomed: scale > 1.01, chrome: $chrome)
         .overlay {
             if video.id == asset.id, video.unplayable { UnplayableVideoNote() }
+            else if video.id == asset.id, video.buffering { LoadingIndicator().tint(.white).allowsHitTesting(false).accessibilityIdentifier("video.buffering") }
             else if video.id != asset.id, Connectivity.shared.serverOffline {
                 VStack(spacing: 10) {
                     Image(systemName: "play.slash.fill").font(.system(size: 40))
