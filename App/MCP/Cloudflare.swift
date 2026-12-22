@@ -381,8 +381,10 @@ struct AgentServerWait: Sendable {
     let info: @Sendable (URL) async -> (setupID: String?, build: String?)?
     let pause: @Sendable (Double) async throws -> Void
 
-    /// Seconds between the questions; together about four minutes
-    static let pauses: [Double] = [3, 3, 4, 5, 5] + Array(repeating: 8, count: 10) + Array(repeating: 12, count: 11)
+    /// Seconds between the questions; together about ten minutes
+    static let pauses: [Double] = [3, 3, 4, 5, 5] + Array(repeating: 8, count: 10) + Array(repeating: 12, count: 11) + Array(repeating: 20, count: 18)
+    /// A new address reaches Cloudflare's places one after the other: the next question can land where nobody knows it yet
+    static let lagging: [Double] = [3, 4, 5, 8, 8, 12, 12, 15, 15, 20, 20]
     static let notYet = CloudflareFailure(text: "The server is uploaded, but its address does not answer yet. A new address can take a while, sometimes longer than ten minutes. Come back later and tap Continue; nothing is lost.", kind: .busy)
 
     /// Until this very upload answers, not the version before it.
@@ -396,11 +398,20 @@ struct AgentServerWait: Sendable {
     }
 
     /// `setUp` sends the setup secret. The part that checks it can be a moment behind the address, and says "wrong" then
-    /// (`refused`). The server allows five tries in ten minutes, so there are three.
-    func keys<K>(_ setUp: () async throws -> K, refused: (Error) -> Bool) async throws -> K {
-        for p in [6.0, 15] {
-            do { return try await setUp() } catch where refused(error) { try await pause(p) }
+    /// (`refused`). The server allows five tries in ten minutes, so there are three. `unheard`: the question did not get to
+    /// the server at all; that costs nothing and gets better with time.
+    func keys<K>(_ setUp: () async throws -> K, refused: (Error) -> Bool, unheard: (Error) -> Bool = { _ in false }) async throws -> K {
+        var after = [6.0, 15], late = Self.lagging
+        while true {
+            do { return try await setUp() } catch {
+                if unheard(error) {
+                    guard !late.isEmpty else { throw Self.notYet }
+                    try await pause(late.removeFirst())
+                } else {
+                    guard refused(error), !after.isEmpty else { throw error }
+                    try await pause(after.removeFirst())
+                }
+            }
         }
-        return try await setUp()
     }
 }

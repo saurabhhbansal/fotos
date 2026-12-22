@@ -438,7 +438,7 @@ a workers.dev subdomain gets a random one; an existing one is never changed.
 Only a Worker with the tag, in the account and at the address the app remembers, is updated or removed.
 
 **Steps**, kept in `agents.setup` (UserDefaults, nothing secret): `cloudflare` (noted before the upload; going on needs a new access, finds the Worker and uploads again) → `address`
-(uploaded; polls `/api/info` for about four minutes until `setup_id` is this upload's, then swaps the setup secret for the keys; needs no access to Cloudflare) → `drime` (needs "Allow" at Drime, or a Drime token).
+(uploaded; polls `/api/info` for about ten minutes until `setup_id` is this upload's, then swaps the setup secret for the keys; needs no access to Cloudflare) → `drime` (needs "Allow" at Drime, or a Drime token).
 The setup secret and the keys are in the Keychain meanwhile. The connection (`agents.link`) exists only after `/api/connect` worked.
 
 **Update** keeps `SETUP_SECRET` (`{type: "inherit"}`, `bindings_inherit=strict`) and the Durable Object, so keys and connection stay.
