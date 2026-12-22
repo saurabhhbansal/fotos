@@ -32,15 +32,15 @@ struct FaceModel: Sendable, Equatable {
 
     /// OpenCV Zoo's SFace (Apache-2.0): the fallback when the better model is missing from the build.
     static let sface = FaceModel(id: "sface", resource: "FaceEmbedding", dimension: 128,
-                                 tuning: Tuning(link: 0.50, join: 0.50, lead: 0.06, merge: 0.55, different: 0.15,
-                                                suggest: 0.33, nameByItself: 0.60, nameSuggest: 0.42, minStrength: 0))
-    /// fal's AuraFace (Apache-2.0, ResNet-100 trained with ArcFace on data cleared for commercial use).
-    static let auraface = FaceModel(id: "auraface1", resource: "FaceIdentity", dimension: 512,
-                                    tuning: Tuning(link: 0.36, join: 0.36, lead: 0.05, merge: 0.42, different: 0.12,
-                                                   suggest: 0.24, nameByItself: 0.45, nameSuggest: 0.30, minStrength: 0))
+                                 tuning: Tuning(link: 0.42, join: 0.42, lead: 0.05, merge: 0.46, different: 0.14,
+                                                suggest: 0.30, nameByItself: 0.50, nameSuggest: 0.38, minStrength: 0))
+    /// GhostFaceNetV1 1.3-1 (MIT, trained with ArcFace): smaller than SFace and far better at age and pose.
+    static let ghostface = FaceModel(id: "ghostface1", resource: "FaceIdentity", dimension: 512,
+                                     tuning: Tuning(link: 0.34, join: 0.34, lead: 0.05, merge: 0.37, different: 0.10,
+                                                    suggest: 0.22, nameByItself: 0.42, nameSuggest: 0.28, minStrength: 48))
 
     /// Best first.
-    static let all = [auraface, sface]
+    static let all = [ghostface, sface]
     /// Vectors stored before the model was noted next to them are SFace's.
     static func named(_ id: String?) -> FaceModel? { id == nil ? sface : all.first { $0.id == id } }
     /// 0 = best; a model this version does not know (a newer version made it) is never replaced.
@@ -80,7 +80,7 @@ struct DetectedFace: Codable, Sendable, Equatable {
     var coverScore: Float { w * quality * (0.5 + (captureQuality ?? 0.5)) }
 
     /// Below this many pixels across, a face says too little about who it is.
-    static let minPixels: Float = 32
+    static let minPixels: Float = 20
 
     /// Good enough to say who it is.
     var usable: Bool {

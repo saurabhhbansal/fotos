@@ -127,6 +127,8 @@ enum PeopleClusterer {
                 var votes: [String: Int] = [:]
                 for f in members { if let p = before[f.id], !protected.contains(p) { votes[p, default: 0] += 1 } }
                 let refused = Set(members.flatMap(\.rejected))
+                // people in the background of an event are nobody's album
+                guard votes.count > 0 || members.contains(where: { $0.face.w >= 0.04 }) else { continue }
                 let old = votes.filter { !claimed.contains($0.key) && !refused.contains($0.key) }
                     .max { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }?.key
                 let id: String
@@ -309,11 +311,16 @@ enum PeopleSuggestions {
         return Array(hits.prefix(limit))
     }
 
+    /// How everyone looks.
+    static func looks(_ store: FaceStore, _ library: Set<String>?, _ model: FaceModel) -> [String: [PeopleClusterer.Look]] {
+        var byPerson: [String: [FaceRecord]] = [:]
+        for f in faces(store, library, model).sorted(by: { $0.id < $1.id }) { if let p = f.person { byPerson[p, default: []].append(f) } }
+        return PeopleClusterer.looks(of: byPerson, model: model)
+    }
+
     /// People who may be the same person as this one, most alike first (for "Merge with Person").
     static func alike(_ person: String, store: FaceStore = .shared, library: Set<String>? = nil,
                       model: FaceModel = .current) -> [(person: String, score: Float)] {
-        var byPerson: [String: [FaceRecord]] = [:]
-        for f in faces(store, library, model).sorted(by: { $0.id < $1.id }) { if let p = f.person { byPerson[p, default: []].append(f) } }
-        return PeopleClusterer.samePerson(person, PeopleClusterer.looks(of: byPerson, model: model))
+        PeopleClusterer.samePerson(person, looks(store, library, model))
     }
 }

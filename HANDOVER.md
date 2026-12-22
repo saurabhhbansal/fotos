@@ -52,8 +52,8 @@ in a phone album (smallest album wins), `Camera uploads/<phone>/…` otherwise. 
 `IMG_E1234.JPG` next to the original.
 
 Models (not in git; fetched/converted in CI, cached):
-- `scripts/face-model.sh` → SFace (OpenCV Zoo, Apache-2.0) ONNX → Core ML `FaceEmbedding.mlpackage`
-  (verified vs onnxruntime, cosine 0.9998).
+- `scripts/face-model.sh` → GhostFaceNetV1 1.3-1 (MIT) → Core ML `FaceIdentity.mlpackage`, and SFace (OpenCV Zoo,
+  Apache-2.0) → `FaceEmbedding.mlpackage`, the fallback when the first one is missing or does not load.
 - `scripts/clip-model.sh` → Apple MobileCLIP-S0 image/text Core ML from Hugging Face.
 - `Resources/clip-merges.txt` (OpenAI CLIP BPE merges, MIT) – committed.
 Without the models the app still builds; People / sentence search stay off.
@@ -273,3 +273,23 @@ Albums shared between people who use this app, with Drime's own accounts and per
 - **Limits**: an edited HDR photo is saved as SDR (Display P3), a filtered video as Rec. 709; only cut or muted videos are copied
   without encoding. A new Live Photo key frame saves a still. Photographic Styles saved earlier that used warmth/tint look
   different when saved again. No Clean Up.
+
+## People (item 11)
+
+Numbers, licences and limits: `docs/people-quality.md`. Photos' own People cannot be read by any public API.
+
+- **Models** (`FaceModel` in `DetectedFace.swift`): thresholds belong to a model, the model's ID is stored with every vector,
+  vectors of two models are never compared. nil = SFace (everything stored up to 2.0.11). A new model gets a new ID in `all`.
+- **Changing the model** needs no `VisionAnalyzer.version` bump: `outdated(for:)` makes a face due, the faces-only pass
+  makes new vectors (named people first; 300 photos a day on battery, the rest on the charger). A photo keeps its people
+  meanwhile. When ≤ 2 % are left, unnamed groups are formed anew once (`analysis.regrouped`). Until 75 % of the known
+  faces have new vectors no new people are created, else everybody would appear twice.
+- **Kept always**: names, favourites, key photos, hidden people, faces put by hand, "Not this person". `FaceStore.put` keeps a
+  face's ID by its place and keeps faces with a person even when a pass misses them. Unnamed groups keep their ID by majority.
+- **Coverage**: `VisionAnalyzer.findFaces`; raise `facePass` to look for faces again without repeating text and labels. Photos
+  only in Drime are looked at again once their preview is on the iPhone; nothing is downloaded for it.
+- **Names from contacts**: `ContactMatcher` (maths, tested), `ContactNaming` (contacts, answers). `PersonRecord.autoContact` marks a
+  name nobody confirmed, `notContacts` the refused ones. Neither they nor an unconfirmed name go into the copy in Drime
+  (`forCopy`). Switch: People › … › Names from Contacts.
+- **Sync**: vectors of the new model are under `v`, not `e`: versions up to 2.0.11 compare every `e` and could crash on 512 numbers.
+- Check on a device: time per photo at 2560 px, faces found in group photos, the first night after the update.

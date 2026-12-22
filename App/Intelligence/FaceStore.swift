@@ -29,6 +29,25 @@ struct PersonRecord: Codable, Sendable, Equatable {
     var notContacts: [String]?
 }
 
+extension PersonRecord {
+    /// This person as the copy in Drime shows them. What came from the contacts and nobody confirmed – the name, the
+    /// birthday, which contact it is – stays on this iPhone; a name typed on another device (`remote`) is not lost.
+    func forCopy(remote: PersonRecord?) -> PersonRecord {
+        var p = self
+        if p.autoContact != nil { p.name = remote?.name ?? ""; p.birthDate = remote?.birthDate }
+        p.autoContact = nil; p.notContacts = nil
+        return p
+    }
+
+    /// Takes over the name another device gave this person: only when there is none here, or just an automatic one.
+    mutating func adoptName(of remote: PersonRecord) {
+        guard name.isEmpty || autoContact != nil, !remote.name.isEmpty else { return }
+        name = remote.name
+        birthDate = birthDate ?? remote.birthDate
+        autoContact = nil
+    }
+}
+
 /// Faces and people (SQLite next to the analysis, all in memory). Thread-safe.
 final class FaceStore: @unchecked Sendable {
     static let shared = FaceStore()
@@ -154,7 +173,7 @@ final class FaceStore: @unchecked Sendable {
     func resetAutomaticGrouping() {
         let changed = allFaces().map { r -> FaceRecord in
             var r = r
-            r.face.embedding = nil; r.face.tried = nil
+            r.face.embedding = nil; r.face.tried = nil; r.face.model = nil; r.face.triedWith = nil
             if !r.manual { r.person = nil }
             return r
         }
@@ -167,6 +186,22 @@ final class FaceStore: @unchecked Sendable {
     /// the model already looked at without result are not tried again on every run.)
     func needsEmbedding(_ asset: String, model: FaceModel = .current) -> Bool {
         lock.withLock { (byAsset[asset] ?? []).contains { faces[$0]?.face.outdated(for: model) ?? false } }
+    }
+
+    /// This model looked at the photo: what it could not read is not asked again until a better model comes.
+    func markTried(_ asset: String, model: FaceModel = .current) {
+        lock.withLock {
+            let left = (byAsset[asset] ?? []).compactMap { faces[$0] }.filter { $0.face.outdated(for: model) }
+            guard !left.isEmpty else { return }
+            exec("BEGIN")
+            for var r in left { r.face.tried = true; r.face.triedWith = model.id; faces[r.id] = r; write(face: r) }
+            exec("COMMIT")
+        }
+    }
+
+    /// The faces of a photo that belong to somebody or carry a correction.
+    func placed(in asset: String) -> [DetectedFace] {
+        faces(of: asset).filter { $0.person != nil || $0.manual || !$0.rejected.isEmpty }.map(\.face)
     }
 
     /// Photos with a face that still needs its identity vector (`needsEmbedding`), in one pass.
