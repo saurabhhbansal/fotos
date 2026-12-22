@@ -24,7 +24,7 @@ enum LocalCopy {
 
     /// Video with its current edits (trim) from Photos, else the small copy kept by Free Up, else streamed from Drime.
     static func video(_ id: String) async -> AVURLAsset? {
-        await MediaSource.shared.playbackAsset(id)
+        await MediaSource.shared.viewingAsset(id)
     }
 
     static func image(_ id: String, edge: CGFloat) async -> UIImage? {
