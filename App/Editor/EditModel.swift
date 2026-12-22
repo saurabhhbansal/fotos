@@ -227,7 +227,7 @@ final class EditSession {
         guard let file = data, var maps = await EditWork.run({ DepthMaps(data: file) }) else { return }
         // Portrait light and the focus need the faces; looked for once, in Vision's own queue
         if let base = photoBase, let cg = await small(base, 800) {
-            maps.faces = await VisionWork.run {
+            maps.faces = await VisionWork.run(.userInitiated) {
                 let req = VNDetectFaceRectanglesRequest()
                 try? VNImageRequestHandler(cgImage: cg).perform([req])
                 return (req.results ?? []).map { DepthMaps.Face(box: $0.boundingBox, upright: abs($0.roll?.doubleValue ?? 0) < .pi / 3) }
@@ -445,7 +445,7 @@ final class EditSession {
     func suggestedStraighten() async -> Double? {
         guard let base, let cg = await small(base, 1024) else { return nil }
         let flipped = state.mirrored
-        return await VisionWork.run {
+        return await VisionWork.run(.userInitiated) {
             let req = VNDetectHorizonRequest()
             try? VNImageRequestHandler(cgImage: cg).perform([req])
             guard let a = req.results?.first?.angle else { return nil }
