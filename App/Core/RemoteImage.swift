@@ -300,7 +300,7 @@ struct PersonThumb: View {
     @State private var reload = 0
     var body: some View {
         Rectangle().fill(Color.appFill2)
-            .overlay { if let image { Image(uiImage: image).resizable().scaledToFill() } }
+            .overlay { if let image = image ?? ImageCache.shared.get("person-\(id)") { Image(uiImage: image).resizable().scaledToFill() } }
             .clipped()
             .onReceive(NotificationCenter.default.publisher(for: .personThumbChanged)) { n in
                 if n.object as? String == id { reload += 1 }

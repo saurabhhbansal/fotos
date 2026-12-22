@@ -345,6 +345,7 @@ struct LockGate<Content: View>: View {
 struct LargeVideosScreen: View {
     @Environment(AppModel.self) private var app
     @State private var videos: [(Asset, Int)]?
+    @State private var tiles = PhotoTiles()
     @State private var loaded = 0
 
     var body: some View {
@@ -357,13 +358,14 @@ struct LargeVideosScreen: View {
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
                 ForEach(Array(list.enumerated()), id: \.element.0.id) { i, e in
-                    Button { app.open(list.map(\.0), at: i) } label: {
+                    Button { tiles.open(list.map(\.0), at: i, app: app) } label: {
                         GridCell(asset: e.0).overlay(alignment: .topLeading) {
                             Text(ByteCountFormatter.string(fromByteCount: Int64(e.1), countStyle: .file))
                                 .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
                                 .padding(.horizontal, 6).padding(.vertical, 3)
                                 .background(Capsule().fill(.black.opacity(0.55))).padding(5)
                         }
+                        .photoTile(e.0.id, tiles)
                     }
                     .buttonStyle(.plain)
                     .assetContextMenu(e.0) { videos?.removeAll { $0.0.id == e.0.id } }
@@ -371,6 +373,7 @@ struct LargeVideosScreen: View {
             }
             .padding(.top, 8)
         }
+        .photoTilePage(tiles)
         .overlay {
             if videos == nil { LoadingIndicator(label: loaded > 0 ? String(localized: "\(loaded) Videos geprüft …") : String(localized: "Videos werden geprüft …")) }
             else if list.isEmpty { ContentUnavailableView(String(localized: "Keine Videos"), systemImage: "video") }
@@ -392,6 +395,7 @@ struct DuplicatesScreen: View {
     @Environment(AppModel.self) private var app
     @State private var groups: [DuplicateGroupDTO]?
     @State private var confirm: DuplicateGroupDTO?
+    @State private var tiles = PhotoTiles()
 
     var body: some View {
         ScrollView {
@@ -416,7 +420,7 @@ struct DuplicatesScreen: View {
                             HStack(spacing: 8) {
                                 let list = g.assets.map(\.asset)
                                 ForEach(Array(list.enumerated()), id: \.element.id) { i, a in
-                                    Button { app.open(list, at: i) } label: {
+                                    Button { tiles.open(list, at: i, app: app) } label: {
                                         AssetThumb(id: a.id).frame(width: 110, height: 110)
                                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                                             .overlay(alignment: .bottomTrailing) {
@@ -425,6 +429,7 @@ struct DuplicatesScreen: View {
                                                         .font(.system(size: 20)).padding(6)
                                                 }
                                             }
+                                            .photoTile(a.id, tiles)
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -437,6 +442,7 @@ struct DuplicatesScreen: View {
             }
             .padding(.top, 4).padding(.bottom, 110)
         }
+        .photoTilePage(tiles)
         .background(Color.appBackground)
         .navigationTitle(String(localized: "Duplikate"))
         .navigationBarTitleDisplayMode(.large)

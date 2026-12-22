@@ -67,14 +67,14 @@ extension EnvironmentValues {
 struct PinCard: View {
     let item: PinItem
     let model: CollectionsModel
+    var place = "pinned"
     @Environment(TimelineStore.self) private var timeline
     @Environment(\.cardSide) private var side
     @State private var cover: String?
 
     var body: some View {
-        NavigationLink(value: route) { card }
+        CollectionTile(route: route, place: place) { card.tilePicture() }
             .accessibilityIdentifier("pin.\(item.key)")
-            .buttonStyle(.plain)
             .task(id: item) { cover = await coverID() }
             .onChange(of: PhotoIndex.shared.version) {
                 if let id = cover, PhotoIndex.shared.item(id)?.asset.isHidden != false { cover = nil }
@@ -206,7 +206,7 @@ struct PinnedScreen: View {
         let n = max(2, Int((width - 40) / 200))
         ScrollView {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: n), spacing: 16) {
-                ForEach(items, id: \.self) { p in PinCard(item: p, model: model) }
+                ForEach(items, id: \.self) { p in PinCard(item: p, model: model, place: "allPinned") }
             }
             .padding(20)
         }

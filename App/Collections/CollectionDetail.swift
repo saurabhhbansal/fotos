@@ -37,7 +37,8 @@ struct CollectionDetail: View {
     }
 
     private var grid: some View {
-        AssetGridScreen(title: renamed ?? title, assets: loaded ?? [], loading: loaded == nil, total: total, menu: extraMenu,
+        AssetGridScreen(title: renamed ?? title, subtitle: subtitle, assets: loaded ?? known ?? [], loading: loaded == nil && known == nil,
+                        total: total, menu: extraMenu,
                         onRemove: { id in withAnimation(.snappy) { loaded?.removeAll { $0.id == id } } })
             .task {
                 guard loaded == nil else { return }
@@ -66,8 +67,24 @@ struct CollectionDetail: View {
         return AnyView(PersonMenu(person: p) { renamed = $0.isEmpty ? String(localized: "Unbenannt") : $0 })
     }
 
+    /// What the tile already had: the page grows out of it with its photos in place
+    private var known: [Asset]? {
+        switch route {
+        case .trip(let t): t.assets
+        case .day(let d): d.assets
+        default: nil
+        }
+    }
+
+    private var subtitle: String {
+        if case .day(let d) = route { return Fmt.weekdayDay.string(from: d.day) }
+        return ""
+    }
+
     private var title: String {
         switch route {
+        case .trip(let t): t.title
+        case .day(let d): d.title
         case .category(let c): c.title
         case .album(let a): a.name
         case .person(let p): p.name.isEmpty ? String(localized: "Unbenannt") : p.name
@@ -109,6 +126,8 @@ struct CollectionDetail: View {
         case .assets(_, let ids):
             let set = Set(ids); return all.filter { set.contains($0.id) }
         case .folderPhotos(let p): return await FolderStore.shared.assets(p)
+        case .trip(let t): return t.assets
+        case .day(let d): return d.assets
         case .smart(let id):
             guard let a = SmartAlbums.shared.album(id) else { return [] }
             return ((try? await c.search(filter: a.filter, size: 2000)) ?? []).map(\.asset)
@@ -133,9 +152,10 @@ struct PeopleScreen: View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 18) {
                 ForEach(list) { p in
-                    NavigationLink(value: CollectionRoute.person(PersonRef(id: p.id, name: p.name))) {
+                    CollectionTile(route: .person(PersonRef(id: p.id, name: p.name)), place: "list") {
                         VStack(spacing: 6) {
                             PersonThumb(id: p.id).aspectRatio(1, contentMode: .fit).clipShape(Circle())
+                                .tilePicture(radius: 200)
                                 .opacity(p.isHidden == true ? 0.45 : 1)
                                 .overlay(alignment: .bottomTrailing) {
                                     if p.isFavorite == true {
@@ -147,7 +167,6 @@ struct PeopleScreen: View {
                                 .foregroundStyle(p.name.isEmpty ? Color.blue : .primary).lineLimit(1)
                         }
                     }
-                    .buttonStyle(.plain)
                 }
             }
             .padding(20)

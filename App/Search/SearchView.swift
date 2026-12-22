@@ -50,6 +50,7 @@ struct SearchView: View {
     @State private var query = ""
     @State private var tokens: [SearchToken] = []
     @State private var searching = false
+    @State private var tiles = PhotoTiles()
     @State private var result = SearchResult()
     @State private var resultKey = ""
     @State private var loadingMore = false
@@ -92,6 +93,7 @@ struct SearchView: View {
                     if active { activeView } else { start }
                 }
                 .scrollDismissesKeyboard(.interactively)
+                .photoTilePage(tiles)
                 if !active && !selecting && !ideas.isEmpty { suggestionChips.padding(.bottom, 10) }
                 if selecting { selectionBar }
             }
@@ -492,8 +494,8 @@ struct SearchView: View {
             ForEach(list) { a in
                 Button {
                     if selecting { if selected.contains(a.id) { selected.remove(a.id) } else { selected.insert(a.id) } }
-                    else { remember(); app.open(all, at: all.firstIndex(of: a) ?? 0) }
-                } label: { GridCell(asset: a, selected: selecting ? selected.contains(a.id) : nil) }
+                    else { remember(); tiles.open(all, at: all.firstIndex(of: a) ?? 0, app: app) }
+                } label: { GridCell(asset: a, selected: selecting ? selected.contains(a.id) : nil).photoTile(a.id, tiles) }
                 .buttonStyle(.plain)
             }
         }

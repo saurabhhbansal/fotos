@@ -368,16 +368,16 @@ struct SharedAlbumsListScreen: View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], spacing: 18) {
                 ForEach(list) { a in
-                    NavigationLink(value: CollectionRoute.album(AlbumRef(id: a.id, name: a.albumName))) {
+                    CollectionTile(route: .album(AlbumRef(id: a.id, name: a.albumName)), place: "list") {
                         VStack(alignment: .leading, spacing: 4) {
                             Group { if let t = a.albumThumbnailAssetId { AssetThumb(id: t, size: .preview) } else { Color.appFill } }
                                 .aspectRatio(1, contentMode: .fit)
                                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                .tilePicture(radius: 18)
                             Text(a.albumName).font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
                             Text("\(a.assetCount)").font(.system(size: 14)).foregroundStyle(.secondary)
                         }
                     }
-                    .buttonStyle(.plain)
                 }
             }
             .padding(20)
@@ -441,20 +441,20 @@ struct AlbumsListScreen: View {
                     // the folders of the Drime drive, as one tile
                     if !FolderStore.shared.paths.isEmpty {
                         let root = FolderStore.shared.root
-                        NavigationLink(value: CollectionRoute.folder(root)) { FolderTile(path: root) }.buttonStyle(.plain)
+                        CollectionTile(route: .folder(root), place: "list") { FolderTile(path: root) }
                     }
                 }
                 ForEach(visible(sort)) { a in
-                    NavigationLink(value: CollectionRoute.album(AlbumRef(id: a.id, name: a.albumName))) {
+                    CollectionTile(route: .album(AlbumRef(id: a.id, name: a.albumName)), place: "list") {
                         VStack(alignment: .leading, spacing: 4) {
                             Group { if let t = a.albumThumbnailAssetId { AssetThumb(id: t, size: .preview) } else { Color.appFill } }
                                 .aspectRatio(1, contentMode: .fit)
                                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                .tilePicture(radius: 18)
                             Text(a.albumName).font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
                             Text("\(a.assetCount)").font(.system(size: 14)).foregroundStyle(.secondary)
                         }
                     }
-                    .buttonStyle(.plain)
                     .albumContextMenu(a)
                 }
             }
@@ -504,16 +504,16 @@ struct AlbumsListScreen: View {
 
     /// Kachel eines intelligenten Albums (Zahnrad wie in Fotos)
     private func smartTile(_ s: SmartAlbum) -> some View {
-        NavigationLink(value: CollectionRoute.smart(s.id)) {
+        CollectionTile(route: .smart(s.id), place: "list") {
             VStack(alignment: .leading, spacing: 4) {
                 RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.appFill)
                     .aspectRatio(1, contentMode: .fit)
                     .overlay { Image(systemName: "gearshape").font(.system(size: 44)).foregroundStyle(.secondary) }
+                    .tilePicture(radius: 18)
                 Text(s.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
                 Text(String(localized: "Intelligentes Album")).font(.system(size: 14)).foregroundStyle(.secondary)
             }
         }
-        .buttonStyle(.plain)
         .contextMenu {
             Button(String(localized: "Regeln bearbeiten"), systemImage: "slider.horizontal.3") { editingSmart = s }
             Button(String(localized: "Intelligentes Album löschen"), systemImage: "trash", role: .destructive) { smart.delete(s.id) }
@@ -523,7 +523,7 @@ struct AlbumsListScreen: View {
     /// Ordner-Kachel: bis zu vier Schlüsselfotos der Alben darin
     private func folderTile(_ f: AlbumFolders.Folder) -> some View {
         let covers = model.albums.filter { f.albums.contains($0.id) }.compactMap(\.albumThumbnailAssetId).prefix(4)
-        return NavigationLink(value: CollectionRoute.albumFolder(f.id)) {
+        return CollectionTile(route: .albumFolder(f.id), place: "list") {
             VStack(alignment: .leading, spacing: 4) {
                 RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.appFill)
                     .aspectRatio(1, contentMode: .fit)
@@ -538,11 +538,11 @@ struct AlbumsListScreen: View {
                             .padding(8)
                         }
                     }
+                    .tilePicture(radius: 18)
                 Label(f.name, systemImage: "folder").font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
                 Text(f.albums.count == 1 ? "1 Album" : "\(f.albums.count) Alben").font(.system(size: 14)).foregroundStyle(.secondary)
             }
         }
-        .buttonStyle(.plain)
         .contextMenu {
             Button("Umbenennen", systemImage: "pencil") { naming = (f.id, f.name) }
             Button("Ordner löschen", systemImage: "trash", role: .destructive) {
