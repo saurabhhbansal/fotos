@@ -331,3 +331,19 @@ Numbers, licences and limits: `docs/people-quality.md`. Photos' own People canno
   (`forCopy`). Switch: People › … › Names from Contacts.
 - **Sync**: vectors of the new model are under `v`, not `e`: versions up to 2.0.11 compare every `e` and could crash on 512 numbers.
 - Check on a device: time per photo at 2560 px, faces found in group photos, the first night after the update.
+
+## 22 Dec 2026: AI assistants / MCP (item 27)
+
+- **Contract first**: `docs/mcp-format.md` (tools, files in Drime, changes, the Worker's HTTP API, what may be said about privacy); user page
+  `docs/mcp.md`; tool list `Resources/agent-tools.json`, shared by app and Worker. Two ways: server in the app (`AgentServer`, port 8765, only on screen)
+  and a Worker in the user's own Cloudflare account, which is not written yet. No hosted service, nothing is sold.
+- **Rules without iOS** in `App/MCP`: `AgentModels`, `AgentApply`, `AgentDuplicates`, `AgentCatalog`, `AgentExport`, `AgentFiles`, `AgentTools`, `MCPJSON`,
+  `MCPCore` – Foundation only, checked on Linux by `scripts/check-mcp.swift` (its file list is in `smoke.yml`; add new files there).
+- **App side**: `AgentCenter` (switches `agents.*`, sync, proposals, links), `AgentAdapter` (library), `AgentDrive` (folder `HomeRoll Drime/AI Assistants/`),
+  `AgentOriginals` (files behind download links), `AgentWorker`, pages `AgentPage`, `AgentWorkerPage`, `AgentActivity`. State in `Application Support/Drime/agent/`.
+- **Never weaken**: no tool deletes; hidden, deleted and shared-album items do not exist for agents, also behind an old link; `AgentLibraryAdapter.exists`
+  is the one check for that. Without "Share Locations" the app hands out no file with a place in it; when in doubt it refuses.
+- Every way to narrow what is shared calls `endLinks()` and an urgent export. A new switch has to do the same.
+- To supply: `AgentConfig.deploy` (Cloudflare deploy link) and `AgentConfig.donate` (row "Support the Developer", hidden while empty).
+- Simulator: `HR_AGENTS_DEMO=1` puts a proposal and two entries into the history.
+- Not tried on a device: local-network prompt, Wi-Fi server, `CGImageDestinationCopyImageSource` without GPS for HEIC, video export for sharing, anything with Drime.

@@ -122,6 +122,7 @@ final class BackupEngine {
     private func handleRefresh(_ t: BGTask) {
         t.expirationHandler = { Task { @MainActor in if UIApplication.shared.applicationState != .active { BackupEngine.shared.cancel() } } }
         Task {
+            let agents = Task { await AgentCenter.refresh(seconds: 22) }   // changes AI assistants left in Drime
             if !paused, !running, !ProcessInfo.processInfo.isLowPowerModeEnabled {
                 start()
                 let deadline = Date().addingTimeInterval(22)
@@ -129,6 +130,7 @@ final class BackupEngine {
                 while task != nil, Date() < deadline { try? await Task.sleep(for: .milliseconds(500)) }
                 if UIApplication.shared.applicationState != .active { cancel() }
             }
+            await agents.value
             t.setTaskCompleted(success: true)
             schedule()
         }
