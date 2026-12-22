@@ -150,6 +150,7 @@ struct PeopleScreen: View {
 
     var body: some View {
         ScrollView {
+            PersonQuestionCard().padding(.horizontal, 20).padding(.top, 12)
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 18) {
                 ForEach(list) { p in
                     CollectionTile(route: .person(PersonRef(id: p.id, name: p.name)), place: "list") {
@@ -177,6 +178,7 @@ struct PeopleScreen: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Toggle(isOn: $showHidden) { Label(String(localized: "Ausgeblendete anzeigen"), systemImage: "eye") }
+                    ContactNamesToggle()
                 } label: { Image(systemName: "ellipsis") }
             }
         }
@@ -216,6 +218,7 @@ struct PersonMenu: View {
 
     var body: some View {
         Menu {
+            AutomaticNameButtons(person: person.id, name: person.name) { linked = false; contactPhoto = false; renamed("") }
             Button(person.name.isEmpty ? String(localized: "Name hinzufügen") : String(localized: "Umbenennen"), systemImage: "pencil") { askName = true }
             Button(favorite ? String(localized: "Kein Favorit") : String(localized: "Als Favorit"), systemImage: favorite ? "heart.slash" : "heart") {
                 favorite.toggle()
@@ -474,7 +477,19 @@ struct MergePeopleSheet: View {
                 }
             } message: { Text(String(localized: "Alle Fotos dieser Personen erscheinen danach unter einem Namen.")) }
         }
-        .task { people = (try? await ImmichClient.shared.allPeople(withHidden: false)) ?? [] }
+        .task {
+            let all = (try? await ImmichClient.shared.allPeople(withHidden: false)) ?? []
+            people = all
+            // the most alike first: usually the one looked for
+            let id = target.id, library = LocalServer.shared.visibleIDs
+            let alike = await Task.detached(priority: .userInitiated) { () -> [String] in
+                PeopleSuggestions.alike(id, library: library)
+                    .filter { $0.score >= FaceModel.current.tuning.suggest }.map { $0.person }
+            }.value
+            let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            let first = alike.compactMap { byID[$0] }, ids = Set(first.map(\.id))
+            people = first + all.filter { !ids.contains($0.id) }
+        }
     }
 }
 

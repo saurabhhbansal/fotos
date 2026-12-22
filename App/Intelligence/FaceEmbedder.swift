@@ -6,42 +6,34 @@ import CoreImage
 import CoreML
 import Vision
 
-/// A face found in a photo. Coordinates are normalized to the upright picture, origin top left.
-struct DetectedFace: Codable, Sendable, Equatable {
-    var x: Float, y: Float, w: Float, h: Float
-    /// Face-detector confidence and how frontal the face is (1 = straight at the camera).
-    var quality: Float
-    /// 128 numbers describing who it is (L2-normalized); nil when the face model is not available.
-    var embedding: [Float]?
-    /// The face model looked at this face (true even when it found no landmarks to align it), so a face
-    /// without a vector is not analyzed again and again. nil: analyzed before the model was there.
-    var tried: Bool? = nil
-    /// Vision's capture score ranks photos of the same person only. Older records have no score.
-    var captureQuality: Float? = nil
-    var coverScore: Float { w * quality * (0.5 + (captureQuality ?? 0.5)) }
-
-    var usable: Bool { embedding != nil && quality >= 0.45 && w >= 0.035 }
-    /// Worth giving to the face model.
-    var wantsEmbedding: Bool { quality >= 0.45 }
+extension FaceModel {
+    /// The model whose vectors are compared on this device: the best one in the app that works.
+    static var current: FaceModel { FaceEmbedder.shared?.model ?? .sface }
 }
 
 /// Face identity on the iPhone: Vision finds the face and its landmarks, the face is aligned to the standard
-/// five-point template (eyes, nose, mouth corners) and SFace (OpenCV Zoo, Apache-2.0) turns it into a 128-d vector.
+/// five-point template (eyes, nose, mouth corners) and the face model (`FaceModel`) turns it into a vector.
 /// Faces of the same person have vectors pointing the same way (cosine similarity).
 final class FaceEmbedder: @unchecked Sendable {
-    /// `static let`: created once, thread-safely, on first use. Only the file is looked up here; the model itself
+    /// `static let`: created once, thread-safely, on first use. Only the files are looked up here; the model itself
     /// is loaded on the first face (off the main thread – on a CPU-only simulator that takes half a minute).
     static let shared: FaceEmbedder? = {
         #if os(iOS)
-        guard let url = Bundle.main.url(forResource: "FaceEmbedding", withExtension: "mlmodelc") else { return nil }
-        return FaceEmbedder(lazy: url)
+        let found = FaceModel.all.compactMap { m in
+            Bundle.main.url(forResource: m.resource, withExtension: "mlmodelc").map { (model: m, url: $0) }
+        }
+        return found.isEmpty ? nil : FaceEmbedder(lazy: found)
         #else
         return nil
         #endif
     }()
 
-    private let url: URL
-    private var model: MLModel?
+    /// What the model says about a face.
+    struct Identity { let vector: [Float]; let strength: Float; let model: String }
+
+    /// Models in the app, best first. One that fails to load is dropped and the next one used.
+    private var choices: [(model: FaceModel, url: URL)]
+    private var loaded: MLModel?
     private var loadFailed = false
     private let lock = NSLock()
     /// Own lock: asking whether the model works must not wait for a face being embedded (or the model loading).
@@ -50,12 +42,12 @@ final class FaceEmbedder: @unchecked Sendable {
     static let log = Logger(subsystem: "org.homeroll.drime", category: "faces")
 
     /// Loads the model now (the macOS check wants to know at once whether it works).
-    init(compiled url: URL) throws {
-        self.url = url
-        model = try Self.load(url)
+    init(compiled url: URL, model: FaceModel = .sface) throws {
+        choices = [(model, url)]
+        loaded = try Self.load(url)
     }
 
-    private init(lazy url: URL) { self.url = url }
+    private init(lazy found: [(model: FaceModel, url: URL)]) { choices = found }
 
     private static func load(_ url: URL) throws -> MLModel {
         let c = MLModelConfiguration()
@@ -63,8 +55,22 @@ final class FaceEmbedder: @unchecked Sendable {
         return try MLModel(contentsOf: url, configuration: c)
     }
 
-    /// False once the model failed to load: faces are then not analyzed again for it.
+    /// False once no model could be loaded: faces are then not analyzed again for it.
     var works: Bool { flagLock.withLock { !loadFailed } }
+    /// The model in use (or about to be, before the first face).
+    var model: FaceModel { flagLock.withLock { choices[0].model } }
+
+    /// Caller holds `lock`.
+    private func ready() -> MLModel? {
+        while loaded == nil, works {
+            let (m, url) = flagLock.withLock { choices[0] }
+            do { loaded = try Self.load(url) } catch {
+                Self.log.error("face model \(m.id, privacy: .public) failed to load: \(error.localizedDescription, privacy: .public)")
+                flagLock.withLock { if choices.count > 1 { choices.removeFirst() } else { loadFailed = true } }
+            }
+        }
+        return loaded
+    }
 
     /// ArcFace/SFace template for a 112×112 crop (pixels, origin top left).
     static let template: [CGPoint] = [CGPoint(x: 38.2946, y: 51.6963), CGPoint(x: 73.5318, y: 51.5014),
@@ -97,12 +103,21 @@ final class FaceEmbedder: @unchecked Sendable {
                 let eyes = [e1, e2].sorted { $0.x < $1.x }
                 let pts = [eyes[0], eyes[1], n, m1, m2]
                 let box = CGRect(x: bb.minX * W, y: bb.minY * H, width: bb.width * W, height: bb.height * H)
+                // a tilted head: judge the points with the tilt of the eyes taken back, so its landmarks count too
+                // (the straight framing below would hand the model a tilted face)
+                let tilt = atan2(eyes[1].y - eyes[0].y, eyes[1].x - eyes[0].x)
+                let level = abs(tilt) < 1 ? pts.map { turn($0, by: -tilt, around: CGPoint(x: box.midX, y: box.midY)) } : pts
                 // landmarks refine the framing only when every point is close to where the box expects it
-                let close = zip(pts, template).allSatisfy { hypot($0.x - $1.x, $0.y - $1.y) < box.width * 0.18 }
-                if close, plausible(pts, box: box) { return pts }
+                let close = zip(level, template).allSatisfy { hypot($0.x - $1.x, $0.y - $1.y) < box.width * 0.18 }
+                if close, plausible(level, box: box) { return pts }
             }
         }
         return template
+    }
+
+    private static func turn(_ p: CGPoint, by angle: CGFloat, around c: CGPoint) -> CGPoint {
+        let dx = p.x - c.x, dy = p.y - c.y
+        return CGPoint(x: c.x + dx * cos(angle) - dy * sin(angle), y: c.y + dx * sin(angle) + dy * cos(angle))
     }
 
     /// Eyes a sensible distance apart, above the nose and the mouth, everything near the face box.
@@ -135,63 +150,70 @@ final class FaceEmbedder: @unchecked Sendable {
         // template is top-left based; Core Image works bottom-left
         let dst = template.map { CGPoint(x: $0.x, y: 112 - $0.y) }
         let t = similarity(points, dst)
-        let out = image.transformed(by: t).cropped(to: CGRect(x: 0, y: 0, width: 112, height: 112))
+        // a big face shrinks a lot: average its pixels instead of picking some (jagged crops look like other people)
+        let out = image.transformed(by: t, highQualityDownsample: true).cropped(to: CGRect(x: 0, y: 0, width: 112, height: 112))
         return ci.createCGImage(out, from: CGRect(x: 0, y: 0, width: 112, height: 112),
                                 format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
     }
 
-    func embed(_ face: CGImage) -> [Float]? {
-        let out: MLFeatureProvider? = lock.withLock {
-            if model == nil, works {
-                do { model = try Self.load(url) } catch {
-                    Self.log.error("face model failed to load: \(error.localizedDescription, privacy: .public)")
-                    flagLock.withLock { loadFailed = true }
-                }
-            }
-            guard let model else { return nil }
-            guard let constraint = model.modelDescription.inputDescriptionsByName["face"]?.imageConstraint else {
-                Self.log.error("face model has no image input named face: \(model.modelDescription.inputDescriptionsByName.keys.joined(separator: ","), privacy: .public)")
+    func embed(_ face: CGImage) -> Identity? {
+        let out: (MLFeatureProvider, String)? = lock.withLock {
+            guard let net = ready() else { return nil }
+            guard let constraint = net.modelDescription.inputDescriptionsByName["face"]?.imageConstraint else {
+                Self.log.error("face model has no image input named face: \(net.modelDescription.inputDescriptionsByName.keys.joined(separator: ","), privacy: .public)")
                 return nil
             }
             do {
                 let input = try MLFeatureValue(cgImage: face, constraint: constraint, options: nil)
-                return try model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["face": input]))
+                return (try net.prediction(from: MLDictionaryFeatureProvider(dictionary: ["face": input])), model.id)
             } catch {
                 Self.log.error("face embedding failed: \(error.localizedDescription, privacy: .public)")
                 return nil
             }
         }
-        guard let arr = out?.featureValue(for: "embedding")?.multiArrayValue, arr.count >= 64 else { return nil }
+        guard let out, let arr = out.0.featureValue(for: "embedding")?.multiArrayValue, arr.count >= 64 else { return nil }
         var v = (0..<arr.count).map { arr[$0].floatValue }
         let len = sqrt(v.reduce(0) { $0 + $1 * $1 })
         guard len > 0, len.isFinite else { return nil }
         for i in v.indices { v[i] /= len }
-        return v
+        return Identity(vector: v, strength: len, model: out.1)
+    }
+
+    /// A face to look at: Vision's observation (with landmarks when it found some), how sure the detector was,
+    /// and how far the head is turned.
+    struct Candidate {
+        let face: VNFaceObservation
+        let confidence: Float
+        let yaw: Float
+        /// The quality noted before, for a face that is only looked at again.
+        var quality: Float?
     }
 
     /// Faces of one picture (upright CGImage) with their identity vectors.
-    static func faces(_ observations: [VNFaceObservation], in image: CGImage, embedder: FaceEmbedder?) -> [DetectedFace] {
+    static func faces(_ candidates: [Candidate], in image: CGImage, embedder: FaceEmbedder?) -> [DetectedFace] {
         let W = image.width, H = image.height
         let ciImage = CIImage(cgImage: image)
         var out: [DetectedFace] = []
-        for o in observations where o.confidence >= 0.5 {
-            let b = o.boundingBox
-            guard b.width >= 0.02 else { continue }
+        for c in candidates {
+            let b = c.face.boundingBox
             // frontal faces cluster best; strong profiles are kept (counted) but not used for identity
             // Vision reports yaw in 45° steps: 0 and ±45° are fine for identity, ±90° (profile) is not;
             // roll is undone by the alignment
-            let yaw = abs(o.yaw?.floatValue ?? 0)
+            let yaw = abs(c.yaw)
             let frontal: Float = yaw > 1.2 ? 0.3 : (yaw > 0.5 ? 0.85 : 1)
+            let quality = c.quality ?? (c.confidence * frontal * 1000).rounded() / 1000
             var f = DetectedFace(x: Float(b.minX), y: Float(1 - b.maxY), w: Float(b.width), h: Float(b.height),
-                                 quality: (o.confidence * frontal * 1000).rounded() / 1000, embedding: nil)
+                                 quality: quality, pixels: Float(b.width) * Float(W))
             if let embedder, f.wantsEmbedding {
-                if let p = points(o, width: W, height: H), let crop = aligned(ciImage, points: p) {
-                    f.embedding = embedder.embed(crop)
+                if let p = points(c.face, width: W, height: H), let crop = aligned(ciImage, points: p) {
+                    if let id = embedder.embed(crop) {
+                        f.embedding = id.vector; f.strength = id.strength; f.model = id.model
+                    }
                     #if DEBUG && targetEnvironment(simulator)
                     debugDump(crop)   // the smoke test prints these: what the model really sees
                     #endif
                 }
-                f.tried = embedder.works ? true : nil
+                if embedder.works { f.tried = true; f.triedWith = embedder.model.id }
             }
             out.append(f)
         }
