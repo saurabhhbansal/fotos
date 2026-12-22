@@ -189,6 +189,9 @@ struct CollectionsView: View {
             AccountSheet(name: model.userName) { await model.load(); await timeline.reload(); await timeline.loadAll() }
         }
         .onDisappear { if reordering { endReorder() } }
+        // Recently Deleted opens with its list ready (metadata only, shown after the unlock)
+        .onAppear { TrashStore.shared.prefetch() }
+        .onChange(of: app.privateUnlocked) { _, open in if !open { TrashStore.shared.forgetPictures() } }
         .onReceive(NotificationCenter.default.publisher(for: .albumsChanged)) { _ in Task { await model.reloadAlbums() } }
         // people found by the on-device analysis show up while the app is open
         .onReceive(NotificationCenter.default.publisher(for: .peopleChanged)) { _ in Task { await model.reloadPeople() } }
