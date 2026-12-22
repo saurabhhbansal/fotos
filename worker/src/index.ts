@@ -66,7 +66,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     }) as Reply);
   }
 
-  if (path.startsWith('/api/')) return api(request, url, connection);
+  if (path.startsWith('/api/')) return api(request, env, url, connection);
   if (path === '/' && request.method === 'GET') {
     return answer({ status: 200, headers: { 'content-type': 'text/plain; charset=utf-8' },
       body: `This is your server for AI assistants in HomeRoll for Drime. It works.\n\nEnter this address in the app, under AI Assistants → Your Own Cloudflare:\n${url.origin}\n` });
@@ -83,7 +83,7 @@ async function read(request: Request, max: number): Promise<string | null> {
 
 type Stub = DurableObjectStub<import('./connection.ts').Connection>;
 
-async function api(request: Request, url: URL, connection: () => Stub): Promise<Response> {
+async function api(request: Request, env: Env, url: URL, connection: () => Stub): Promise<Response> {
   const call = `${request.method} ${url.pathname}`, who = address(request);
   const key = bearer(request), manage = request.headers.get('homeroll-manage-key');
   const body = async (): Promise<Record<string, unknown> | null> => {
@@ -94,7 +94,7 @@ async function api(request: Request, url: URL, connection: () => Stub): Promise<
   };
   const bad = () => refuse(400, 'bad_request', 'The request could not be read.');
   switch (call) {
-    case 'GET /api/info': return answer({ status: 200, body: '{"service":"homeroll-agents","api":1}', headers: { 'content-type': 'application/json' } });
+    case 'GET /api/info': return answer({ status: 200, body: JSON.stringify({ service: 'homeroll-agents', api: 1, setup_id: env.SETUP_ID, build: env.BUILD }), headers: { 'content-type': 'application/json' } });
     case 'POST /api/setup': { const b = await body(); return b ? answer(await connection().setup(b.secret as string, who, url.origin) as Reply) : bad(); }
     case 'POST /api/connect': { const b = await body(); return b ? answer(await connection().attach(key, manage, who, b.token as string, b.folder_id as number) as Reply) : bad(); }
     case 'GET /api/status': return answer(await connection().status(key, who) as Reply);

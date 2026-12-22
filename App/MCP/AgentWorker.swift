@@ -4,11 +4,14 @@ import Foundation
 struct AgentWorker: Sendable {
     let base: URL
 
-    struct Failure: LocalizedError { let text: String; var errorDescription: String? { text } }
+    struct Failure: LocalizedError { let text: String; var code: String? = nil; var errorDescription: String? { text } }
 
     struct Info: Decodable, Sendable {
         let service: String
         let api: Int
+        /// Only from a server the app uploaded: which upload, and which version of the code
+        let setup_id: String?
+        let build: String?
     }
     struct Keys: Decodable, Sendable { let access_key: String; let manage_key: String; let mcp_url: String }
     struct Rotated: Decodable, Sendable { let access_key: String; let mcp_url: String }
@@ -42,7 +45,7 @@ struct AgentWorker: Sendable {
         return URLSession(configuration: c, delegate: SameHost(), delegateQueue: nil)
     }()
 
-    private struct Refusal: Decodable { struct Reason: Decodable { let message: String? }; let error: Reason? }
+    private struct Refusal: Decodable { struct Reason: Decodable { let message: String?; let code: String? }; let error: Reason? }
     private func call<T: Decodable>(_ path: String, _ method: String = "GET", body: [String: Any]? = nil, access: String? = nil, manage: String? = nil) async throws -> T {
         guard base.scheme == "https" else { throw Failure(text: String(localized: "Only HTTPS addresses are allowed.")) }
         var r = URLRequest(url: base.appendingPathComponent(path))
@@ -58,8 +61,8 @@ struct AgentWorker: Sendable {
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard d.count < 1_000_000 else { throw Failure(text: String(localized: "The server sent an unexpected reply.")) }
         guard (200..<300).contains(status) else {
-            let said = (try? JSONDecoder().decode(Refusal.self, from: d))?.error?.message.map { AgentText.line($0, 200) }
-            throw Failure(text: said ?? String(localized: "The server answered with error \(status)."))
+            let e = (try? JSONDecoder().decode(Refusal.self, from: d))?.error
+            throw Failure(text: e?.message.map { AgentText.line($0, 200) } ?? String(localized: "The server answered with error \(status)."), code: e?.code)
         }
         guard let v = try? JSONDecoder().decode(T.self, from: d) else { throw Failure(text: String(localized: "The server sent an unexpected reply.")) }
         return v
@@ -83,7 +86,7 @@ struct AgentWorker: Sendable {
 }
 
 /// Keys of the connection to a Worker, in the Keychain.
-struct AgentKeys: Sendable {
+struct AgentKeys: Codable, Sendable {
     var access: String
     var manage: String
     var url: String

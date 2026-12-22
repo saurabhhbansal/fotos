@@ -8,7 +8,9 @@ import { type Allowed, failure, handle, type Reply } from './mcp.ts';
 import { escaped, Problem } from './text.ts';
 import { type LinkWish, run } from './tools.ts';
 
-export interface Env { CONNECTION: DurableObjectNamespace<Connection>; SETUP_SECRET?: string; ALLOWED_ORIGINS?: string }
+export interface Env { CONNECTION: DurableObjectNamespace<Connection>; SETUP_SECRET?: string; ALLOWED_ORIGINS?: string;
+  /** Set by the app when it uploads the server itself: which upload this is, and which version. Not secret. */
+  SETUP_ID?: string; BUILD?: string }
 
 const MINUTE = 60_000;
 const LIFE = 15 * MINUTE, USES = 100, MOST = 500;
