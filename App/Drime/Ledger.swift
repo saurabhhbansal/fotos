@@ -56,9 +56,39 @@ struct BackupRecord: Codable, Sendable, Hashable {
     /// The files Drime has proven to hold: original, motion and edited version. (`verified` alone, as written by earlier
     /// versions, can mean the original only.)
     var proven: [FileProof]? = nil
+    /// Hidden photos: the files the backup leaves out, and the other frames of a burst (`PhotoParts`)
+    var files: [PhotoFile]? = nil
+    var frames: [PhotoFrame]? = nil
+    /// Hidden photos: the file name in Photos (`name` is the one in Drime)
+    var nameInPhotos: String? = nil
+    /// Bursts that were hidden once: the burst IDs in their files in Drime, first that of the photo itself (`BurstID`)
+    var burstIDs: [String]? = nil
 
+    private var backedUp: [Int64] { [entryID] + [liveEntryID, editedEntryID].compactMap { $0 } }
     /// Every file in Drime that is this photo
-    var entries: [Int64] { [entryID] + [liveEntryID, editedEntryID].compactMap { $0 } + (alternates ?? []) }
+    var entries: [Int64] {
+        let main = backedUp + (alternates ?? [])
+        return main + Set((files ?? []).map(\.entry)).subtracting(main + [0]).sorted()
+    }
+    /// Files in Drime that show no photo of their own while they belong to this one (a frame, the RAW …)
+    var partEntries: Set<Int64> { Set((files ?? []).map(\.entry)).subtracting(backedUp + [0]) }
+    /// The record when Photos shows another frame of the burst in the photo's place.
+    func shown(_ n: Int) -> BackupRecord {
+        guard n != 0, let list = files, let p = list.first(where: { $0.frame == n && $0.type == PhotoFile.Kind.photo }) else { return self }
+        var r = self
+        let edit = list.first { $0.frame == n && $0.type == PhotoFile.Kind.editedPhoto }
+        r.entryID = p.entry; r.entryHash = p.hash; r.sha256 = p.sha; r.name = p.name
+        r.editedEntryID = edit?.entry; r.editedEntryHash = edit?.hash
+        r.liveEntryID = nil; r.liveEntryHash = nil
+        r.proven = nil; r.verified = false; r.alternateOnly = nil
+        r.burstIDs = burstIDs?.last.map { [$0] }
+        r.files = list.map { f in var x = f; x.frame = f.frame == n ? 0 : f.frame == 0 ? n : f.frame; return x }
+        // the file shown before is one of the other frames now
+        r.alternates = Array(Set((alternates ?? []) + backedUp).subtracting(r.backedUp)).sorted()
+        return r
+    }
+    /// Those only Hide uploaded: they go when the photo is shown again or deleted
+    var hideEntries: Set<Int64> { Set((files ?? []).filter(\.mine).map(\.entry)).subtracting(backedUp + (alternates ?? []) + [0]) }
 }
 
 /// A media file in the Drime library folders (e.g. "Camera uploads"), from the last listing.
@@ -195,12 +225,7 @@ final class Ledger {
     /// All Drime entry IDs that belong to a known iPhone asset (they are not shown a second time as cloud items).
     var claimedEntries: Set<Int64> {
         var s = Set<Int64>()
-        for r in records.values {
-            s.insert(r.entryID)
-            if let l = r.liveEntryID { s.insert(l) }
-            if let e = r.editedEntryID { s.insert(e) }
-            for a in r.alternates ?? [] { s.insert(a) }
-        }
+        for r in records.values { s.formUnion(r.entries) }
         return s
     }
 

@@ -68,7 +68,7 @@ final class FreeUp {
         do {
             let files = [r.entryID, r.liveEntryID, r.editedEntryID]
             if trashed != nil || !r.verified || !BackupRules.proven(files, by: r.proven) {
-                guard BackupRules.stillInDrime(files, trashed: trashed ?? []), let proofs = try await Self.verify(a, r) else {
+                guard BackupRules.stillInDrime(files, trashed: trashed ?? []), let proofs = try await Self.verify(a, r, hiding: trashed != nil) else {
                     Self.unproven(r)
                     return false
                 }
@@ -201,10 +201,11 @@ final class FreeUp {
     /// Drime hashes its stored copy; it must equal the SHA-256 of the file on this iPhone (photo, Live Photo motion and
     /// the edited version).
     /// nil: at least one of them is not there.
-    private static func verify(_ a: PHAsset, _ r: BackupRecord) async throws -> [FileProof]? {
+    /// `hiding`: the other files are proven by Hide (`PhotoParts.proven`).
+    private static func verify(_ a: PHAsset, _ r: BackupRecord, hiding: Bool = false) async throws -> [FileProof]? {
         let res = PHAssetResource.assetResources(for: a)
         let video = a.mediaType == .video
-        guard complete(a, res), let main = res.first(where: { $0.type == (video ? .video : .photo) }) else { return nil }
+        guard hiding || complete(a, res), let main = res.first(where: { $0.type == (video ? .video : .photo) }) else { return nil }
         var files: [(PHAssetResource, Int64?)] = [(main, r.entryID)]
         if a.mediaSubtypes.contains(.photoLive) {
             guard let motion = res.first(where: { $0.type == .pairedVideo }) else { return nil }
@@ -214,7 +215,8 @@ final class FreeUp {
         var proofs: [FileProof] = []
         for (file, entry) in files {
             guard let entry else { return nil }
-            let sha = try await localHash(file)
+            // a burst that was hidden before has another ID in Photos than in Drime
+            let sha = try await localHash(file, burst: a.burstIdentifier, as: r.burstIDs?.first)
             guard try await DrimeAPI.shared.verify(entry, sha256: sha) else { return nil }
             proofs.append(FileProof(entry: entry, sha: sha))
         }
@@ -261,11 +263,15 @@ final class FreeUp {
         BackupRules.mayLeavePhotos(burst: a.representsBurst, hasAlternatePhoto: res.contains { $0.type == .alternatePhoto })
     }
 
-    private static func localHash(_ res: PHAssetResource) async throws -> String {
+    /// `as`: with this burst ID in place of its own (`BurstID`).
+    static func localHash(_ res: PHAssetResource, burst: String? = nil, as other: String? = nil) async throws -> String {
         let f = FileManager.default.temporaryDirectory.appendingPathComponent("backup-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: f) }
         try await MediaSource.write(res, to: f, network: true)
-        return try await Task.detached(priority: .utility) { try BackupEngine.sha256(of: f).0 }.value
+        return try await Task.detached(priority: .utility) {
+            if let burst, let other, burst != other { try BurstID.replaced(Data(contentsOf: f), [burst], with: other).write(to: f) }
+            return try BackupEngine.sha256(of: f).0
+        }.value
     }
 
     /// Thumbnail and screen-size preview in the app's store.

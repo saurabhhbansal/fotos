@@ -199,7 +199,7 @@ struct RootView: View {
             if p == .active { DrimeConnection.shared.refresh(); Task { await ShareInboxSender.shared.send() } }
             if p == .active, !app.userID.isEmpty {
                 LibraryWatcher.shared.start(); LocalPending.shared.refresh()
-                HiddenSync.refresh(); Task { await PrivateHide.retryEdits() }
+                HiddenSync.refresh(); Task { await PrivateHide.retryEdits(); await PhotoParts.tidy() }
                 BackupEngine.shared.runIfDue(); Task { await timeline.reload(); OfflineSync.shared.kick() }
             }
             // wie Fotos: geschützte Alben sperren sich wieder, sobald die App in den Hintergrund geht
