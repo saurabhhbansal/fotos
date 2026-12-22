@@ -152,7 +152,7 @@ struct AssetGridScreen: View {
         if app.selecting {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Menu { selectionMenu(list) } label: { Image(systemName: "ellipsis") }
-                    .accessibilityLabel(String(localized: "Mehr"))
+                    .accessibilityLabel(String(localized: "More"))
                     .disabled(app.selected.isEmpty)
                 Button(role: .close) { withAnimation(.snappy) { app.endSelection() } }
                     .accessibilityIdentifier("collection.cancel")

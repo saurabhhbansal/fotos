@@ -1288,7 +1288,7 @@ private struct InfoPanel: View {
                                                         if let now = await fetch(), now != before { break }
                                                     }
                                                     ImageCache.shared.bumpPerson(p.id)
-                                                } catch { app.toast("Hat nicht geklappt") }
+                                                } catch { app.toast(String(localized: "Hat nicht geklappt")) }
                                             }
                                         }
                                         Button("Das ist nicht \(p.name)", systemImage: "person.crop.circle.badge.xmark") {

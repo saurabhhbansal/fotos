@@ -123,7 +123,7 @@ struct AlbumScreen: View {
         AssetGridScreen(title: name, assets: assets ?? [], loading: assets == nil, total: loadingRest ? info?.assetCount : nil,
                         cover: cover,
                         menu: AnyView(Menu { albumMenu } label: { Image(systemName: "ellipsis") }
-                            .accessibilityLabel(String(localized: "Mehr")).accessibilityIdentifier("album.more")),
+                            .accessibilityLabel(String(localized: "More")).accessibilityIdentifier("album.more")),
                         onRemove: { id in assets?.removeAll { $0.id == id } }, album: actions)
         .task { await load() }
         .onReceive(NotificationCenter.default.publisher(for: .albumsChanged)) { _ in Task { await load() } }

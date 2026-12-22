@@ -4,7 +4,7 @@ options:
   deploymentTarget:
     iOS: "26.0"
   createIntermediateGroups: true
-  developmentLanguage: de
+  developmentLanguage: en
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -39,7 +39,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDisplayName: Photos
         CFBundleDevelopmentRegion: en
-        CFBundleLocalizations: [en, de, ru]
+        CFBundleLocalizations: [en]
         UILaunchScreen: {}
         # iPhone Pro: without it iOS holds every animation of an app's own (viewer, bars, springs) at 60 Hz
         CADisableMinimumFrameDurationOnPhone: true
@@ -48,9 +48,9 @@ targets:
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UIBackgroundModes: [fetch, processing]
         BGTaskSchedulerPermittedIdentifiers: [org.homeroll.drime.backup, org.homeroll.drime.refresh, org.homeroll.drime.analyze]
-        NSPhotoLibraryUsageDescription: "Damit deine Fotos angezeigt und in deinem Drime gesichert werden."
-        NSPhotoLibraryAddUsageDescription: "Damit bearbeitete Fotos und Fotos aus Drime auf dem iPhone gespeichert werden können."
-        NSFaceIDUsageDescription: "Damit „Ausgeblendet“ und „Zuletzt gelöscht“ nur du öffnen kannst."
+        NSPhotoLibraryUsageDescription: "Photos shows your library and backs it up to your Drime."
+        NSPhotoLibraryAddUsageDescription: "So edited photos and photos from Drime can be saved to this iPhone."
+        NSFaceIDUsageDescription: "So only you can open “Hidden” and “Recently Deleted”."
         NSContactsUsageDescription: "So you can name people in your photos from your contacts, also by their contact photos. This happens only on your iPhone."
         NSLocalNetworkUsageDescription: "So an AI assistant on your own computer can reach this app while you have switched that on."
         CFBundleURLTypes:
@@ -96,7 +96,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDisplayName: Photos
         CFBundleDevelopmentRegion: en
-        CFBundleLocalizations: [en, de, ru]
+        CFBundleLocalizations: [en]
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
@@ -128,7 +128,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDisplayName: Photos
         CFBundleDevelopmentRegion: en
-        CFBundleLocalizations: [en, de, ru]
+        CFBundleLocalizations: [en]
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:

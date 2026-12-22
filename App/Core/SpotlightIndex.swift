@@ -23,14 +23,14 @@ enum SpotlightIndex {
             let attr = CSSearchableItemAttributeSet(contentType: .content)
             attr.title = p.name
             attr.contentDescription = String(localized: "Person in Fotos")
-            attr.keywords = ["Person", "Fotos von \(p.name)", p.name]
+            attr.keywords = ["Person", "Photos of \(p.name)", p.name]
             items.append(item("person/\(p.id)?name=\(p.name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")", attr))
         }
         for m in memories.prefix(30) {
             let attr = CSSearchableItemAttributeSet(contentType: .content)
             attr.title = m.title
             attr.contentDescription = String(localized: "Rückblick") + " · " + m.subtitle
-            attr.keywords = ["Rückblick", m.title]
+            attr.keywords = ["Memory", m.title]
             items.append(item("memory/\(m.id)", attr))
         }
         let index = CSSearchableIndex.default()
