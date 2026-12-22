@@ -55,6 +55,14 @@ import Foundation
         let i = issue(.icloud, 2, ago: 5)
         expect((try? JSONDecoder().decode([BackupIssue].self, from: JSONEncoder().encode([i]))) == [i], "codable")
 
+        // the hidden list's file in Drime
+        typealias H = HiddenListFile
+        expect(H.matches("drime-photos-hidden.json") && H.matches(".drime-photos-hidden.json"), "both names")
+        expect(!H.matches("drime-photos-hidden.jpg") && !H.matches("drime-photos-hidden-backup.json") && !H.matches("a.json"), "other files")
+        expect(H.newest([]) == nil, "no list")
+        expect(H.newest([(id: 5, modified: 200), (id: 9, modified: 100)]) == 5, "newest by date")
+        expect(H.newest([(id: 5, modified: nil), (id: 9, modified: nil)]) == 9, "newest by entry")
+
         // large previews
         typealias P = PreviewPolicy
         func e(_ id: String, _ p: P.Place, days: Double, _ size: Int = 10) -> P.Entry {
