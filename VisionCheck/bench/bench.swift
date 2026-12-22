@@ -1,5 +1,6 @@
 // People on a labelled public face set (docs/people-quality.md): runs the app's own FaceStore and PeopleClusterer on
-// vectors prepared by scripts/face-bench.py and prints how pure and how complete the people are.
+// vectors made beforehand with the face model and prints how pure and how complete the people are.
+// <vectors.f32>: the faces' vectors in the same order, <dim> little-endian Float32 each.
 // Not part of the app or of CI. Usage: bench <faces.txt> <vectors.f32> <dim> [incremental]
 import Foundation
 

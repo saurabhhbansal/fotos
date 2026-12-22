@@ -17,6 +17,10 @@ struct ContentAnalysis: Codable, Sendable, Equatable {
     var faces: Int = 0
     /// Analyzer version that produced this (older ones are analyzed again).
     var version: Int = VisionAnalyzer.version
+    /// The way faces were looked for (`VisionAnalyzer.facePass`) and the long edge of the picture used, in pixels.
+    /// nil: before small faces were looked for in a bigger picture.
+    var facePass: Int?
+    var faceEdge: Int?
 }
 
 enum VisionAnalyzer {
@@ -24,6 +28,10 @@ enum VisionAnalyzer {
 
     /// Long edge of the image handed to Vision. Big enough for Live Text in a receipt photo, small enough to be quick.
     static let edge: CGFloat = 1280
+    /// Faces are read from a bigger one: people at the back of a group photo are a few dozen pixels across there.
+    static let faceEdge: CGFloat = 2560
+    /// Raised when faces should be looked for again (faces only; labels, text and picture vectors stay).
+    static let facePass = 1
 
     /// Runs every request on the same decoded image in one pass (Vision shares the scaled buffers between them).
     /// Faces come back separately (People keeps them in their own store).
@@ -34,9 +42,11 @@ enum VisionAnalyzer {
         var clip: [Float]?
     }
 
-    static func analyze(_ source: CGImage, orientation: CGImagePropertyOrientation = .up,
+    /// `known`: faces somebody or the grouping gave to a person before; they are looked at even if not found again.
+    static func analyze(_ source: CGImage, orientation: CGImagePropertyOrientation = .up, known: [DetectedFace] = [],
                         embedder: FaceEmbedder? = FaceEmbedder.shared, clip: CLIPEncoder? = CLIPEncoder.shared) throws -> Output {
-        let image = upright(source, orientation)
+        let big = upright(source, orientation)
+        let image = scaled(big, edge)
         let classify = VNClassifyImageRequest()
         let text = VNRecognizeTextRequest()
         text.recognitionLevel = .accurate
@@ -46,17 +56,17 @@ enum VisionAnalyzer {
         let codes = VNDetectBarcodesRequest()
         codes.symbologies = [.qr, .aztec, .dataMatrix, .microQR]
         let animals = VNRecognizeAnimalsRequest()
-        let faces = VNDetectFaceLandmarksRequest()
 
         let handler = VNImageRequestHandler(cgImage: image, orientation: .up, options: [:])
-        try handler.perform([classify, text, codes, animals, faces])
+        try handler.perform([classify, text, codes, animals])
 
         var a = ContentAnalysis()
         for o in classify.results ?? [] where keep(o) { a.labels[o.identifier] = (o.confidence * 1000).rounded() / 1000 }
         let lines = (text.results ?? []).compactMap { $0.topCandidates(1).first }.filter { $0.confidence >= 0.3 }.map(\.string)
         a.text = lines.joined(separator: "\n")
-        let found = measureFaces(faces.results ?? [], in: image, handler: handler, embedder: embedder)
+        let found = try findFaces(in: big, known: known, embedder: embedder)
         a.faces = found.filter { $0.w >= 0.04 }.count
+        a.facePass = facePass; a.faceEdge = max(big.width, big.height)
         let pets = (animals.results ?? []).filter { $0.confidence >= 0.6 }.flatMap { $0.labels.prefix(1).map(\.identifier) }
         let qr = !(codes.results ?? []).isEmpty
         a.categories = categories(labels: a.labels, lines: lines, qr: qr, pets: !pets.isEmpty)
@@ -66,35 +76,136 @@ enum VisionAnalyzer {
     /// Faces only (detection, landmarks, identity vector) – for photos whose labels, text and picture vector are
     /// already there and only the faces need their vectors again (a new face model or alignment). A fraction of
     /// the full analysis: no classification, Live Text, codes, animals or picture vector.
-    static func faces(_ source: CGImage, orientation: CGImagePropertyOrientation = .up,
+    static func faces(_ source: CGImage, orientation: CGImagePropertyOrientation = .up, known: [DetectedFace] = [],
                       embedder: FaceEmbedder? = FaceEmbedder.shared) throws -> [DetectedFace] {
-        let image = upright(source, orientation)
-        let faces = VNDetectFaceLandmarksRequest()
-        let handler = VNImageRequestHandler(cgImage: image, orientation: .up, options: [:])
-        try handler.perform([faces])
-        return measureFaces(faces.results ?? [], in: image, handler: handler, embedder: embedder)
+        try findFaces(in: upright(source, orientation), known: known, embedder: embedder)
     }
 
-    private static func measureFaces(_ observations: [VNFaceObservation], in image: CGImage,
-                                     handler: VNImageRequestHandler, embedder: FaceEmbedder?) -> [DetectedFace] {
-        guard !observations.isEmpty else { return [] }
+    // MARK: Faces
+
+    /// A face box (normalized, origin bottom left) before its landmarks are read.
+    private struct Box { let rect: CGRect; let confidence: Float; let yaw: Float; var quality: Float? }
+
+    /// Detection in the whole picture; when that shows a group, small faces or more bodies than faces, again in
+    /// four overlapping parts, where the people at the back are twice as big. Then landmarks, quality and identity
+    /// for every face from the big picture.
+    private static func findFaces(in image: CGImage, known: [DetectedFace], embedder: FaceEmbedder?) throws -> [DetectedFace] {
+        let handler = VNImageRequestHandler(cgImage: image, orientation: .up, options: [:])
+        let detect = VNDetectFaceRectanglesRequest()
+        let bodies = VNDetectHumanRectanglesRequest()
+        let large = max(image.width, image.height) >= 1600
+        try handler.perform([detect])
+        var boxes = (detect.results ?? []).filter { $0.confidence >= 0.5 }.map(box)
+        if large {
+            try? handler.perform([bodies])
+            let people = (bodies.results ?? []).filter { $0.confidence >= 0.5 }.count
+            let small = boxes.contains { $0.rect.width < 0.06 }
+            if boxes.count >= 3 || small || people > boxes.count { boxes += inParts(image, besides: boxes) }
+        }
+        boxes = boxes.filter { $0.rect.width * CGFloat(image.width) >= 16 && $0.rect.width >= 0.008 }
+        for f in known {
+            let r = CGRect(x: CGFloat(f.x), y: CGFloat(1 - f.y - f.h), width: CGFloat(f.w), height: CGFloat(f.h))
+            if !boxes.contains(where: { overlap($0.rect, r) >= 0.4 }) {
+                boxes.append(Box(rect: r, confidence: f.quality, yaw: 0, quality: f.quality))
+            }
+        }
+        guard !boxes.isEmpty else { return [] }
+
+        // landmarks of exactly these faces
+        let observations = boxes.map { b in
+            VNFaceObservation(requestRevision: VNDetectFaceRectanglesRequestRevision3, boundingBox: b.rect,
+                              roll: nil, yaw: NSNumber(value: b.yaw), pitch: nil)
+        }
+        let marks = VNDetectFaceLandmarksRequest()
+        marks.inputFaceObservations = observations
+        try? handler.perform([marks])
+        let withMarks = marks.results ?? []
+        let candidates = zip(boxes, observations).map { b, plain -> FaceEmbedder.Candidate in
+            let o = result(for: b.rect, in: withMarks) ?? plain
+            return FaceEmbedder.Candidate(face: o, confidence: b.confidence, yaw: b.yaw, quality: b.quality)
+        }
+        var found = FaceEmbedder.faces(candidates, in: image, embedder: embedder)
+
         // Ask Vision to score these exact detections. A missing score must never
         // discard landmarks, a face, or the rest of a photo's analysis.
         let quality = VNDetectFaceCaptureQualityRequest()
-        quality.inputFaceObservations = observations
+        quality.inputFaceObservations = candidates.map(\.face)
         try? handler.perform([quality])
         let scores = quality.results ?? []
-        var found = FaceEmbedder.faces(observations, in: image, embedder: embedder)
         for i in found.indices {
-            let face = found[i]
-            let match = scores.first {
-                let b = $0.boundingBox
-                return abs(Float(b.minX) - face.x) < 0.001 && abs(Float(1 - b.maxY) - face.y) < 0.001 &&
-                    abs(Float(b.width) - face.w) < 0.001 && abs(Float(b.height) - face.h) < 0.001
-            }
-            found[i].captureQuality = match?.faceCaptureQuality
+            found[i].captureQuality = result(for: candidates[i].face.boundingBox, in: scores)?.faceCaptureQuality
         }
         return found
+    }
+
+    private static func box(_ o: VNFaceObservation) -> Box {
+        Box(rect: o.boundingBox, confidence: o.confidence, yaw: o.yaw?.floatValue ?? 0, quality: nil)
+    }
+
+    /// Faces the whole picture did not show, from four parts that overlap (each 60 % of the width and height).
+    private static func inParts(_ image: CGImage, besides seen: [Box]) -> [Box] {
+        let W = CGFloat(image.width), H = CGFloat(image.height), share: CGFloat = 0.6
+        var new: [Box] = []
+        for left in [0, 1 - share] {
+            for top in [0, 1 - share] {
+                let part = CGRect(x: left * W, y: top * H, width: share * W, height: share * H).integral
+                guard let crop = image.cropping(to: part) else { continue }
+                let detect = VNDetectFaceRectanglesRequest()
+                try? VNImageRequestHandler(cgImage: crop, orientation: .up, options: [:]).perform([detect])
+                let w = CGFloat(crop.width), h = CGFloat(crop.height)
+                for o in detect.results ?? [] where o.confidence >= 0.6 {
+                    let b = o.boundingBox
+                    // part (origin bottom left) → whole picture
+                    let r = CGRect(x: (part.minX + b.minX * w) / W, y: (H - part.minY - h + b.minY * h) / H,
+                                   width: b.width * w / W, height: b.height * h / H)
+                    let face = Box(rect: r, confidence: o.confidence, yaw: o.yaw?.floatValue ?? 0, quality: nil)
+                    // a face cut by the part's edge is whole in the next part
+                    let cut = (b.minX < 0.01 && part.minX > 1) || (b.maxX > 0.99 && part.maxX < W - 1)
+                        || (b.maxY > 0.99 && part.minY > 1) || (b.minY < 0.01 && part.maxY < H - 1)
+                    guard !cut, !(seen + new).contains(where: { overlap($0.rect, r) >= 0.3 || covers($0.rect, r) }) else { continue }
+                    new.append(face)
+                }
+            }
+        }
+        return new
+    }
+
+    /// Intersection over union.
+    private static func overlap(_ a: CGRect, _ b: CGRect) -> CGFloat {
+        let i = a.intersection(b)
+        guard !i.isNull else { return 0 }
+        let both = i.width * i.height
+        return both / max(a.width * a.height + b.width * b.height - both, .leastNormalMagnitude)
+    }
+
+    /// One lies mostly inside the other (a nose taken for a face).
+    private static func covers(_ a: CGRect, _ b: CGRect) -> Bool {
+        let i = a.intersection(b)
+        guard !i.isNull else { return false }
+        return i.width * i.height >= 0.6 * min(a.width * a.height, b.width * b.height)
+    }
+
+    /// What a request answered for the face at this place.
+    private static func result(for rect: CGRect, in list: [VNFaceObservation]) -> VNFaceObservation? {
+        var best: (face: VNFaceObservation, overlap: CGFloat)?
+        for o in list {
+            let s = overlap(o.boundingBox, rect)
+            if s >= 0.6, s > (best?.overlap ?? 0) { best = (o, s) }
+        }
+        return best?.face
+    }
+
+    /// The picture with this long edge (unchanged when it is not clearly bigger).
+    static func scaled(_ image: CGImage, _ edge: CGFloat) -> CGImage {
+        let long = CGFloat(max(image.width, image.height))
+        guard long > edge * 1.1 else { return image }
+        let w = Int((CGFloat(image.width) * edge / long).rounded()), h = Int((CGFloat(image.height) * edge / long).rounded())
+        guard w > 0, h > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return image }
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return ctx.makeImage() ?? image
     }
 
     /// The picture as it is seen (EXIF orientation applied), so face boxes and crops need no further turning.
