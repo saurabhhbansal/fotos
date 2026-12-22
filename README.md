@@ -53,7 +53,7 @@ Full description: [AI assistants](docs/mcp.md).
 2. Install it with [SideStore](https://sidestore.io) or [AltStore](https://altstore.io). Requires iOS 26.
 3. Open **Photos**, allow access to your photos and connect your Drime account. The [set-up guide](https://saurabhhbansal.github.io/homeroll-drime/setup/) shows each step.
 
-> The AI assistants and *Sign in with Drime* come with version 2.1. Until then the app connects with a Drime access token: Drime → **Settings → Developers → Create token** ([direct link](https://app.drime.cloud/account-settings#developers)), with read and write access to files and folders. It is kept in the iPhone's Keychain.
+> The AI assistants and *Sign in with Drime* come with version 2.1, which is in beta now ([releases](../../releases)). Version 2.0 connects with a Drime access token: Drime → **Settings → Developers → Create token** ([direct link](https://app.drime.cloud/account-settings#developers)), with read and write access to files and folders. It is kept in the iPhone's Keychain.
 
 ## Build
 

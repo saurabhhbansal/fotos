@@ -196,6 +196,8 @@ struct Served: Decodable { let bytes: Int; let requests: Int; let refused: Int }
             check("slow motion", r.reached >= 3, text(r))
         }
         print(failures == 0 ? "ALL CHECKS PASSED" : "\(failures) CHECK(S) FAILED")
+        // exit runs no defer: the server and the films must not stay behind
+        py.terminate(); try? FileManager.default.removeItem(at: dir)
         exit(failures == 0 ? 0 : 1)
     }
 }

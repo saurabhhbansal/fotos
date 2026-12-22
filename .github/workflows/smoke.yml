@@ -8,6 +8,21 @@ permissions:
   contents: read
 
 jobs:
+  # on a Mac of its own: it plays films in real time, which the walkthrough should not have to share
+  streaming:
+    runs-on: macos-26
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Check streaming in pieces (slow and broken connections, a real player)
+        run: |
+          swiftc App/Drime/RemoteFile.swift App/Drime/DrimeAPI.swift App/Drime/OAuthCore.swift scripts/check-stream.swift -parse-as-library -o /tmp/check-stream
+          /tmp/check-stream
+
   simulator:
     runs-on: macos-26
     timeout-minutes: 50
@@ -51,10 +66,6 @@ jobs:
           /tmp/check-viewer
           python3 scripts/check-english.py
           swiftc App/Sharing/SharedManifest.swift scripts/check-sharing.swift -o /tmp/check-sharing && /tmp/check-sharing
-      - name: Check streaming in pieces (slow and broken connections, a real player)
-        run: |
-          swiftc App/Drime/RemoteFile.swift App/Drime/DrimeAPI.swift App/Drime/OAuthCore.swift scripts/check-stream.swift -parse-as-library -o /tmp/check-stream
-          /tmp/check-stream
       - name: Check backup and preview rules
         run: |
           swiftc App/Backup/BackupRules.swift App/Core/PreviewPolicy.swift scripts/check-backup.swift -o /tmp/check-backup
