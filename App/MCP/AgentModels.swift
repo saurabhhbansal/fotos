@@ -65,6 +65,8 @@ struct AgentDuplicateGroup: Codable, Sendable, Equatable {
     var items: [String]
     /// Size of all but the kept one
     var bytes: Int64 = 0
+    /// Only in the file for the Worker: the shards that hold the items
+    var `in`: [String]?
 }
 
 struct AgentStorage: Codable, Sendable, Equatable {

@@ -120,7 +120,7 @@ struct AgentDrive: Sendable {
                                       files: try await store(d.files)))
         }
         if !s.duplicates.isEmpty {
-            index.duplicates = try await store(.init(prefix: "agent-duplicates-v1-", json: try AgentCoding.encode(AgentDuplicatesFile(groups: s.duplicates))))
+            index.duplicates = try await store(AgentExport.duplicates(s, slices: slices))
         }
         let print = try AgentExport.fingerprint(index)
         let current = known.values.filter { $0.name.hasPrefix(AgentFormat.indexPrefix) }.max { $0.id < $1.id }
