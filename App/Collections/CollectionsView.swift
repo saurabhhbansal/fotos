@@ -619,7 +619,7 @@ struct CollectionsView: View {
             guard cur.count >= 3, let f = cur.first, let l = cur.last else { cur = []; return }
             let place = Dictionary(grouping: cur.compactMap(\.city), by: { $0 }).max { $0.value.count < $1.value.count }?.key
             let country = Dictionary(grouping: cur.compactMap(\.country), by: { $0 }).max { $0.value.count < $1.value.count }?.key
-            out.append(Trip(title: Self.countryDE(country) ?? place ?? String(localized: "Reise"), start: f.date, end: l.date, assets: cur))
+            out.append(Trip(title: country ?? place ?? String(localized: "Reise"), start: f.date, end: l.date, assets: cur))
             cur = []
         }
         for (i, a) in all.sorted(by: { $0.date < $1.date }).enumerated() {
@@ -642,13 +642,6 @@ struct CollectionsView: View {
         }
     }
 
-    nonisolated static func countryDE(_ c: String?) -> String? {
-        guard let c else { return nil }
-        guard CountryName.german else { return c }
-        let map = ["Germany": "Deutschland", "United Arab Emirates": "Dubai", "Thailand": "Thailand", "Indonesia": "Indonesien",
-                   "Turkey": "Türkei", "Türkiye": "Türkei", "Saudi Arabia": "Saudi-Arabien", "United States": "USA"]
-        return map[c] ?? c
-    }
 }
 
 // MARK: - Karten-Bausteine

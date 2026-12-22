@@ -483,8 +483,11 @@ final class SmokeTests: XCTestCase {
             app.launch()
         }
         // Sharing an album asks how; a new shared album opens its people page.
+        // The first round on an iPhone set to German: the app stays English.
+        let arguments = app.launchArguments
         for page in ["choose", "linked", "new"] {
             app.terminate()
+            app.launchArguments = arguments + (page == "choose" ? ["-AppleLanguages", "(de)", "-AppleLocale", "de_DE"] : [])
             app.launchEnvironment["HR_ALBUM_SHARE"] = page
             app.launch()
             switch page {
@@ -502,6 +505,7 @@ final class SmokeTests: XCTestCase {
                 sleep(1); shot("11a-share-album-\(page)")
                 link.tap()
                 XCTAssertTrue((page == "linked" ? app.staticTexts["https://dri.me/sample"] : app.buttons["albumShare.go"]).waitForExistence(timeout: 6))
+                if page == "choose" { XCTAssertTrue(app.staticTexts["Allow Downloads"].exists && app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Link expires'")).count > 0 || app.buttons.matching(NSPredicate(format: "label CONTAINS 'Link expires'")).count > 0, "English also on a German iPhone") }
                 sleep(1); shot("11b-share-link-\(page)")
             }
         }

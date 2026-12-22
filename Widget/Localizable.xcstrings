@@ -1,5 +1,5 @@
 {
-  "sourceLanguage" : "de",
+  "sourceLanguage" : "en",
   "strings" : {
     "Ausgewählte Fotos" : {
       "localizations" : {
@@ -7,12 +7,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Featured Photos"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Подборка фото"
           }
         }
       }
@@ -24,12 +18,6 @@
             "state" : "translated",
             "value" : "Memories like “2 Years Ago Today” from your library."
           }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Воспоминания из вашей медиатеки, например «В этот день 2 года назад»."
-          }
         }
       }
     },
@@ -39,12 +27,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "A different favorite photo every hour."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Каждый час — другое любимое фото."
           }
         }
       }
@@ -56,12 +38,6 @@
             "state" : "translated",
             "value" : "Open the app so pictures appear here."
           }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Откройте приложение, чтобы здесь появились фото."
-          }
         }
       }
     },
@@ -71,12 +47,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Memories"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Воспоминания"
           }
         }
       }

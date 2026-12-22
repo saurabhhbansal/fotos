@@ -313,7 +313,7 @@ private struct TrashActions: View {
                     if busy { LoadingIndicator(diameter: 22) }
                     else { Image(systemName: "ellipsis") }
                 }
-                .accessibilityLabel(String(localized: "Mehr"))
+                .accessibilityLabel(String(localized: "More"))
                 .accessibilityIdentifier("trash.more")
             } else {
                 Button { confirming = true } label: {

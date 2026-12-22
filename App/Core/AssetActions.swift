@@ -171,7 +171,7 @@ enum AssetActions {
         let pc = UIPrintInteractionController.shared
         let info = UIPrintInfo.printInfo()
         info.outputType = .photo
-        info.jobName = images.count == 1 ? "Foto" : "\(images.count) Fotos"
+        info.jobName = images.count == 1 ? "Photo" : "\(images.count) Photos"
         pc.printInfo = info
         pc.printingItems = images
         pc.present(animated: true)
