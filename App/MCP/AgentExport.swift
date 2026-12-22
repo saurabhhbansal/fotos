@@ -124,6 +124,15 @@ enum AgentExport {
                           files: files.isEmpty ? nil : Draft(prefix: "agent-files-v1-\(s.key)-", json: try AgentCoding.encode(AgentFilesFile(files: files))))
     }
 
+    /// Duplicates with the shards of their items, so the Worker need not look for them in the whole library.
+    static func duplicates(_ s: AgentSnapshot, slices: [Slice]) throws -> Draft {
+        let wanted = Set(s.duplicates.flatMap(\.items))
+        var shard: [String: String] = [:]
+        for x in slices { for i in x.items where wanted.contains(i.id) { shard[i.id] = x.key } }
+        let groups = s.duplicates.map { g in var g = g; g.in = Set(g.items.compactMap { shard[$0] }).sorted(); return g }
+        return Draft(prefix: "agent-duplicates-v1-", json: try AgentCoding.encode(AgentDuplicatesFile(groups: groups)))
+    }
+
     /// Everything in the index that does not depend on stored files.
     static func index(_ s: AgentSnapshot, slices: [Slice], app: String) -> AgentIndex {
         var x = AgentIndex()
