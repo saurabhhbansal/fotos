@@ -15,7 +15,8 @@ final class DrimeConnection {
     private static let toldKey = "drime.reconnect.told"
 
     /// Once at launch, before anything talks to Drime.
-    nonisolated static func install() {
+    static func install() {
+        _ = shared   // knows how it stood, so that a sign-in ending later is noticed as news
         let oauth = DrimeAPI.shared.oauth
         oauth.hold = {
             // iOS must not suspend the app between Drime's answer and the Keychain

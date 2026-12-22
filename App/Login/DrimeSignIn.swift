@@ -46,7 +46,7 @@ final class DrimeSignIn: NSObject, ASWebAuthenticationPresentationContextProvidi
         let url = DrimeOAuth.authorize(client: client, redirect: redirect, state: state, challenge: challenge)
         watch { post.yield(.lost) }
 
-        let web = ASWebAuthenticationSession(url: url, callback: .customScheme(DrimeOAuth.doneScheme)) { @Sendable _, error in
+        let web = ASWebAuthenticationSession(url: url, callback: .customScheme(DrimeOAuth.doneScheme)) { @Sendable (_, error) in
             post.yield(.closed(done: error == nil))
         }
         web.presentationContextProvider = self
