@@ -83,7 +83,7 @@
 <tbody>
 <tr><th scope="row">Works</th><td data-for="On this iPhone">While the app is open and on screen, in the same Wi-Fi</td><td data-for="Your own Cloudflare">Always, also while the iPhone is off</td></tr>
 <tr><th scope="row">For</th><td data-for="On this iPhone">Claude Code and other programs that connect from your own computer</td><td data-for="Your own Cloudflare">Claude Code, claude.ai, Claude Desktop, Claude on the iPhone</td></tr>
-<tr><th scope="row">You need</th><td data-for="On this iPhone">Nothing more</td><td data-for="Your own Cloudflare">A free Cloudflare account, a GitHub account and a second Drime token</td></tr>
+<tr><th scope="row">You need</th><td data-for="On this iPhone">Nothing more</td><td data-for="Your own Cloudflare">A free Cloudflare account and a second Drime token</td></tr>
 <tr><th scope="row">Changes</th><td data-for="On this iPhone">Made at once</td><td data-for="Your own Cloudflare">Wait until the app opens</td></tr>
 </tbody></table></div>
 </div>
@@ -102,15 +102,25 @@
 <h3 id="cloudflare">Your own Cloudflare</h3>
 <p>You put a small server into your own <a href="https://www.cloudflare.com">Cloudflare</a> account. The free plan is enough. Nobody else runs or sees it; the app’s developer has no access.</p>
 <ol>
-<li>In the app: AI Assistants → <strong>Your Own Cloudflare</strong> → <strong>Deploy to Cloudflare</strong>, or use <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/saurabhhbansal/homeroll-drime/tree/main/worker">this link</a>.</li>
+<li>In the app: AI Assistants → <strong>Your Own Cloudflare</strong> → <strong>Set Up with Cloudflare</strong>. Sign in to Cloudflare and allow it.<br>If your version shows only <strong>Use a Cloudflare Token</strong>: tap <strong>Open Cloudflare</strong>. The form is filled in already; create the token, copy it, go back to the app and paste it.</li>
+<li>Wait. The app makes the server in your account and connects to it. A new address can take a few minutes to answer.</li>
+<li>In Drime, open Settings → Developers and create a token only for this server: <strong>Restricted</strong>, <strong>Files</strong> on <strong>Write</strong>, everything else <strong>No Access</strong>. Paste it into the app.</li>
+</ol>
+<p>The app then shows the address and the key for your assistant. It keeps no access to your Cloudflare account. If you pasted a Cloudflare token, you can delete it in Cloudflare now.</p>
+<p class="note">The token can technically reach all files in your Drime. Your server keeps it encrypted, and it can only be decrypted with your access key. The app writes a list of your photos into your Drime for the server to read.</p>
+
+<details>
+<summary>Set up by hand instead</summary>
+<p>This way the server is built from a copy of its source code in your own GitHub account, so that you can change it.</p>
+<ol>
+<li>In the app: AI Assistants → Your Own Cloudflare → <strong>Set Up by Hand</strong> → <strong>Deploy to Cloudflare</strong>, or use <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/saurabhhbansal/homeroll-drime/tree/main/worker">this link</a>.</li>
 <li>Sign in to Cloudflare and connect your GitHub account. Cloudflare copies the server’s source code into a new repository of yours, so that you can see and change it.</li>
 <li>Cloudflare asks for a <strong>SETUP_SECRET</strong>. Replace what is there with a long random password of at least 16 characters, and keep it for step 6.</li>
 <li>Press deploy and wait until it is done. Cloudflare then shows the address, <code>https://….workers.dev</code>.</li>
 <li>In Drime, open <a href="https://app.drime.cloud/account-settings#developers">Settings → Developers</a> and create a token only for this server: <em>Restricted</em>, <em>Files</em> on <em>Write</em>, everything else <em>No Access</em>.</li>
 <li>Back in the app, enter the address, the setup secret and the token, and tap <strong>Connect</strong>.</li>
 </ol>
-<p class="note">The token can technically reach all files in your Drime. Your server keeps it encrypted, and it can only be decrypted with your access key. The app writes a list of your photos into your Drime for the server to read.</p>
-
+</details>
 <h3 id="clients">Add it to your assistant</h3>
 <p>The app shows the address and the key after connecting. Treat the key like a password.</p>
 <p><strong>claude.ai, Claude Desktop and Claude on the iPhone.</strong> Add it once on claude.ai; it then appears in all of them.</p>
@@ -133,7 +143,7 @@
 <h2 id="stop">Stop or remove</h2>
 <ul>
 <li><strong>AI assistants on the iPhone:</strong> switch off <em>Allow Connections</em>. A new key locks out everyone with the old one.</li>
-<li data-cloudflare hidden><strong>Your Cloudflare server:</strong> tap <em>Disconnect</em> in the app, then delete the token in Drime, the Worker in Cloudflare and the repository in GitHub.</li>
+<li data-cloudflare hidden><strong>Your Cloudflare server:</strong> tap <em>Remove Server</em> in the app, then delete its token in Drime. If you set it up by hand: tap <em>Disconnect</em>, then delete the token in Drime, the Worker in Cloudflare and the repository in GitHub.</li>
 <li><strong>The app:</strong> sign out first, then delete it. Your photos stay in Drime and on the iPhone. The originals of photos you removed with Free Up Space are only in Drime.</li>
 </ul>
 
@@ -141,7 +151,8 @@
 <ul>
 <li><strong>Drime asks again, or the app says “Reconnect Drime”:</strong> sign in again with the same account. Nothing is uploaded twice.</li>
 <li data-cloudflare hidden><strong>The assistant finds no catalog:</strong> open the app and keep it open for a few minutes, on Wi-Fi.</li>
-<li data-cloudflare hidden><strong>The setup secret is lost or too short:</strong> in Cloudflare, open the Worker → Settings → Variables and Secrets, set <code>SETUP_SECRET</code> anew and connect again.</li>
+<li data-cloudflare hidden><strong>“The address does not answer yet”:</strong> a new address can take a few minutes, sometimes longer. Come back later and tap <em>Continue</em>; nothing is lost.</li>
+<li data-cloudflare hidden><strong>Set up by hand, and the setup secret is lost or too short:</strong> in Cloudflare, open the Worker → Settings → Variables and Secrets, set <code>SETUP_SECRET</code> anew and connect again.</li>
 <li data-cloudflare hidden><strong>“Exceeded a limit” from Cloudflare:</strong> the free plan has daily limits. They start again at midnight UTC.</li>
 <li>Anything else: <a href="https://github.com/saurabhhbansal/homeroll-drime/issues">open an issue on GitHub</a>. Issues are public, so leave out keys, addresses with keys and private photos.</li>
 </ul>

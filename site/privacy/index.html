@@ -95,7 +95,7 @@
 <ul>
 <li><strong>The assistant’s provider,</strong> for example Anthropic for Claude, receives what the assistant reads: file names, dates, labels, captions, text found in pictures, album names, and pictures if it looks at them. If you allow it, also people, places and original files. Their privacy policy applies. You choose the provider; the app contacts none by itself.</li>
 <li><strong>On this iPhone:</strong> the assistant connects directly over your Wi-Fi. This connection is protected by a key but not encrypted.</li>
-<li><strong>Your own Cloudflare:</strong> a server in your own Cloudflare account answers the assistant. The app sends it a Drime token that you made for this purpose. The server keeps the token encrypted with your access key, reads the list of your photos from your Drime, and holds what it has read only in memory. It writes no logs of requests. Cloudflare processes the traffic for you under <a href="https://www.cloudflare.com/privacypolicy/">its own policy</a>. The developer has no access to your server.</li>
+<li><strong>Your own Cloudflare:</strong> a server in your own Cloudflare account answers the assistant. If you let the app make, update or remove this server, it talks to Cloudflare directly with the access you give it. It uses that access only for this, keeps it only in memory, and ends it afterwards; a token you pasted you can delete in Cloudflare. The app sends it a Drime token that you made for this purpose. The server keeps the token encrypted with your access key, reads the list of your photos from your Drime, and holds what it has read only in memory. It writes no logs of requests. Cloudflare processes the traffic for you under <a href="https://www.cloudflare.com/privacypolicy/">its own policy</a>. The developer has no access to your server.</li>
 <li><strong>Download links</strong> to originals work for 15 minutes, for anyone who has the link. Files that come through the Cloudflare server contain the place they were taken, if the camera saved it.</li>
 </ul>
 
@@ -111,7 +111,7 @@
 <li><strong>End the access:</strong> sign out in the app. You can also remove the app’s access, or a token you made, in your Drime account.</li>
 <li><strong>Delete in Drime:</strong> your files stay until you delete them there. Backups are in <code>Camera uploads</code>, the app’s own files in <code>HomeRoll Drime</code>. Deleted files stay in Drime’s trash until it is emptied.</li>
 <li><strong>Delete on the iPhone:</strong> deleting the app removes its previews, lists and results. iOS can keep a Keychain entry of a deleted app, so sign out first.</li>
-<li><strong>Your Cloudflare server:</strong> <em>Disconnect</em> in the app wipes the token, the keys and all links on the server. Cloudflare’s own recovery copies can last up to 30 days; they contain the token only in encrypted form. Then delete the token in Drime and the Worker in Cloudflare.</li>
+<li><strong>Your Cloudflare server:</strong> <em>Disconnect</em> in the app wipes the token, the keys and all links on the server. Cloudflare’s own recovery copies can last up to 30 days; they contain the token only in encrypted form. <em>Remove Server</em> also deletes the server from your Cloudflare account, if the app made it; otherwise delete the Worker in Cloudflare. Then delete the token in Drime.</li>
 </ul>
 <p>Rights to information, correction or deletion have to be used with the service that holds the data. The developer has nothing to hand over or delete.</p>
 
