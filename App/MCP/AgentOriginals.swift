@@ -65,7 +65,7 @@ final class AgentOriginals {
     /// Reads names and types only. `cloud`: the files of this item in Drime.
     nonisolated static func offer(_ it: CatalogItem, _ stored: AgentStored?, original: Bool) -> AgentOffer {
         let video = it.asset.isVideo
-        if let size = it.size, let free = free(), size * 2 + 200_000_000 > free {
+        if let size = it.size, let room = freeSpace(), size * 2 + 200_000_000 > room {
             return .refused("There is not enough free space on the iPhone to prepare this file.")
         }
         var main = AgentFileOffer(part: video ? "video" : "photo", name: it.filename ?? "", mime: "", bytes: nil, width: it.width, height: it.height)
@@ -97,7 +97,7 @@ final class AgentOriginals {
         return ext.isEmpty || (taken as NSString).pathExtension.lowercased() == ext.lowercased() ? taken : AgentFileName.with(taken, ext: ext)
     }
 
-    nonisolated private static func free() -> Int64? {
+    nonisolated private static func freeSpace() -> Int64? {
         try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
     }
 
@@ -205,6 +205,6 @@ final class AgentOriginals {
     nonisolated private static func hasPlace(video f: URL) async -> Bool {
         guard let l = try? await AVURLAsset(url: f).load(.metadata) else { return true }
         let places: [AVMetadataIdentifier] = [.commonIdentifierLocation, .quickTimeMetadataLocationISO6709, .quickTimeUserDataLocationISO6709]
-        return l.contains { m in m.commonKey == .commonKeyLocation || m.identifier.map(places.contains) == true }
+        return l.contains { m in m.commonKey == .commonKeyLocation || (m.identifier.map { places.contains($0) } ?? false) }
     }
 }
