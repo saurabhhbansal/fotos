@@ -909,12 +909,15 @@ func checkCloudflare() async throws {
     let text = await failure { try await AgentServerWait(info: { _ in nil }, pause: { await never.pass($0) }).ready(base, "x") }
     check(text == AgentServerWait.notYet.text, "after a while it says that it takes longer")
     let passed = await never.t
-    check(passed > 180 && passed < 300, "which is after about four minutes")
+    check(passed > 480 && passed < 660, "which is after about ten minutes")
     var tries = 0
     let k = try await wait.keys({ tries += 1; if tries < 3 { throw CloudflareFailure(text: "wrong", kind: .refused) }; return "keys" }, refused: { _ in true })
     check(k == "keys" && tries == 3, "a secret that has not arrived everywhere is tried again")
     tries = 0
     check(await failure { _ = try await wait.keys({ () -> String in tries += 1; throw CloudflareFailure(text: "wrong", kind: .refused) }, refused: { _ in true }) } == "wrong" && tries == 3, "three times at most: the server allows five")
+    tries = 0
+    let late = try await wait.keys({ () -> String in tries += 1; if tries < 7 { throw CloudflareFailure(text: "404", kind: .busy) }; return "keys" }, refused: { _ in false }, unheard: { _ in true })
+    check(late == "keys" && tries == 7, "an address that is not known everywhere yet is asked again")
     check((try? JSONDecoder().decode(AgentSetup.self, from: Data(#"{"account":"a","script":"s","base":"https://x.example","setupID":"i","step":"drime","later":1}"#.utf8)))?.step == .drime, "a remembered setup is read again")
 }
 
