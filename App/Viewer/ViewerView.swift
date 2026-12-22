@@ -36,6 +36,8 @@ struct ViewerView: View {
     @State private var sheet: ActionSheet?
     @State private var video = VideoState()
     @State private var analysis = PhotoAnalysis()
+    /// Spatial scene on/off; stays on while one swipes on, like Photos
+    @State private var spatial = SpatialState()
     /// Live-Photo-Effekt je Foto (gemerkt, siehe LiveMode)
     @State private var liveModes: [String: LiveMode] = [:]
     /// Wischen durch die Vorschau-Leiste: Fotos wechseln im Takt, Video und Analyse erst beim Loslassen
@@ -92,7 +94,7 @@ struct ViewerView: View {
             // a page turn reports when it has come to rest
             if !stage.paging { settled(id) }
         }
-        .onDisappear { video.stop(); Orientation.set(.portrait); ViewerZoom.zoomed = false; ViewerZoom.holding = false }
+        .onDisappear { spatial.on = false; SpatialScenes.shared.clear(); video.stop(); Orientation.set(.portrait); ViewerZoom.zoomed = false; ViewerZoom.holding = false }
         .onAppear { ViewerZoom.zoomed = false }
         // Quer drehen nur in der Einzelansicht selbst – Bearbeiten, Info und Teilen bleiben im Hochformat
         .onChange(of: !stage.landed || editing != nil || stage.infoOpen || sheet != nil) { _, busy in
@@ -143,7 +145,7 @@ struct ViewerView: View {
 
     private func page(_ a: Asset) -> AnyView {
         AnyView(Page(asset: a, isCurrent: a.id == settledID, chrome: $chrome, video: video, fit: fit(a),
-                     live: liveModes[a.id] ?? LiveMode.get(a.id), analysis: analysis, onPinchClose: { stage.close() })
+                     live: liveModes[a.id] ?? LiveMode.get(a.id), analysis: analysis, spatial: spatial, onPinchClose: { stage.close() })
             .environment(app).environment(timeline).environment(\.colorScheme, .dark))
     }
 
@@ -179,7 +181,7 @@ struct ViewerView: View {
             VStack(spacing: 8) {
                 topBar(a)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { barTop = $0.minY; barHeight = $0.height }
-                if a.isLivePhoto && a.isImage { liveMenu(a).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 18) }
+                pills(a)
             }
             .opacity(chrome && !video.scrubbing && !open ? 1 : 0)
             .allowsHitTesting(chrome && !open && !video.scrubbing)
@@ -209,6 +211,22 @@ struct ViewerView: View {
         .animation(.easeOut(duration: 0.18), value: open)
         .ignoresSafeArea(.keyboard)   // the caption field in the info must not lift the toolbar
         .transition(.opacity)
+    }
+
+    /// Second row of the top bar: LIVE on the left, spatial scene on the right
+    @ViewBuilder private func pills(_ a: Asset) -> some View {
+        let live = a.isLivePhoto && a.isImage, offered = spatial.offeredID == a.id
+        if live || offered {
+            HStack(spacing: 0) {
+                if live { liveMenu(a).padding(.leading, 18) }
+                Spacer(minLength: 0)
+                if offered { SpatialPill(state: spatial) { toggleSpatial() }.padding(.trailing, 16).transition(.opacity) }
+            }
+        }
+    }
+    private func toggleSpatial() {
+        Haptics.soft()
+        spatial.on.toggle()
     }
 
     @ViewBuilder private func editorLayer(_ a: Asset) -> some View {
@@ -252,6 +270,7 @@ struct ViewerView: View {
         // the grid behind scrolls to this tile; once per rested photo, not for every one that passes by
         if app.viewer != nil, app.zoomID != id { app.zoomID = id }
         RecentStore.add(id, to: .recentlyViewed)
+        withAnimation(.easeOut(duration: 0.2)) { spatial.offer(assets.first { $0.id == id }) }
         if let a = assets.first(where: { $0.id == id }), a.isVideo, !Connectivity.shared.serverOffline {
             if first { video.attach(a); video.play() }
         } else { video.stop() }
@@ -541,6 +560,7 @@ private struct Page: View {
     let fit: ViewerFit
     let live: LiveMode
     let analysis: PhotoAnalysis
+    let spatial: SpatialState
     var onPinchClose: () -> Void = {}
 
     var body: some View {
@@ -549,7 +569,7 @@ private struct Page: View {
                 VideoPage(asset: asset, video: video, chrome: $chrome, fit: fit, isCurrent: isCurrent, onPinchClose: onPinchClose)
             } else {
                 ZoomableImage(asset: asset, chrome: $chrome, fit: fit, live: isCurrent ? live : .live,
-                              analysis: isCurrent ? analysis : nil, onPinchClose: onPinchClose)
+                              analysis: isCurrent ? analysis : nil, spatial: spatial, onPinchClose: onPinchClose)
             }
         }
         // the bars come and go: the photo glides between its two places
@@ -633,6 +653,7 @@ final class OriginalImages {
     /// After an edit (same ID, new pixels): forget the cached original so the viewer shows the new version
     func forget(_ id: String) {
         cache.removeAll { $0.0 == id }; depthData.removeAll { $0.0 == id }; running[id]?.cancel(); running[id] = nil
+        SpatialScenes.shared.forget(id)
     }
     private var cache: [(String, UIImage)] = []
     /// schon geladenes Original (ohne Laden) – für den Rückflug in die Kachel
@@ -640,36 +661,7 @@ final class OriginalImages {
     private var running: [String: Task<UIImage?, Never>] = [:]
     /// Originaldaten von Fotos mit Tiefenkarte (für die räumliche Szene)
     private var depthData: [(String, Data)] = []
-    func hasDepth(_ id: String) -> Bool { depthData.contains { $0.0 == id } }
-
-    /// Vorder-/Hintergrund für die räumliche Szene (auf 2048 px verkleinert).
-    /// Ohne Tiefenkarte (alle Fotos außer Porträts) wie Apple in iOS 26 eine Tiefe schätzen (GitHub #61):
-    /// das freigestellte Motiv vorne, der Hintergrund von unten (nah) nach oben (fern).
-    func spatialLayers(_ id: String) async -> SpatialLayers? {
-        guard let data = depthData.first(where: { $0.0 == id })?.1 else {
-            guard let ui = cache.first(where: { $0.0 == id })?.1,
-                  let src = CIImage(image: ui, options: [.applyOrientationProperty: true]) else { return nil }
-            return await Task.detached(priority: .userInitiated) { () -> SpatialLayers? in
-                let s = min(1, 2048 / max(src.extent.width, src.extent.height))
-                let img = src.transformed(by: CGAffineTransform(scaleX: s, y: s))
-                let img0 = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
-                guard let subject = SpatialLayers.subjectMask(img0) else { return nil }
-                let e = img0.extent
-                let mask = EditRenderer.fit(subject, to: e)
-                // Boden-Verlauf: unten nah (0,6) → oben fern (0); Core Image zählt y von unten
-                let ground = CIImage(color: .black).cropped(to: e).applyingFilter("CILinearGradient", parameters: [
-                    "inputPoint0": CIVector(x: 0, y: e.minY), "inputColor0": CIColor(red: 0.6, green: 0.6, blue: 0.6),
-                    "inputPoint1": CIVector(x: 0, y: e.maxY), "inputColor1": CIColor(red: 0, green: 0, blue: 0)]).cropped(to: e)
-                let disparity = mask.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: ground]).cropped(to: e)
-                return SpatialLayers.make(image: img0, depth: DepthMaps(disparity: disparity, matte: nil))
-            }.value
-        }
-        return await Task.detached(priority: .userInitiated) { () -> SpatialLayers? in
-            guard let img = CIImage(data: data, options: [.applyOrientationProperty: true]), let depth = DepthMaps(data: data) else { return nil }
-            let s = min(1, 2048 / max(img.extent.width, img.extent.height))
-            return SpatialLayers.make(image: img.transformed(by: CGAffineTransform(scaleX: s, y: s)), depth: depth)
-        }.value
-    }
+    func portraitData(_ id: String) -> Data? { depthData.first { $0.0 == id }?.1 }
 
     func load(_ id: String) async -> UIImage? {
         if let hit = cache.first(where: { $0.0 == id })?.1 { return hit }
@@ -707,6 +699,7 @@ private struct ZoomableImage: View {
     let fit: ViewerFit
     var live: LiveMode = .live
     var analysis: PhotoAnalysis? = nil
+    let spatial: SpatialState
     var onPinchClose: () -> Void = {}
     @State private var exposure: UIImage?
     @State private var scale: CGFloat = 1
@@ -714,8 +707,9 @@ private struct ZoomableImage: View {
     /// the preview below (loaded by ViewerStill) and the original above it (photos on this iPhone only)
     @State private var preview: UIImage?
     @State private var full: UIImage?
-    @State private var spatialAvailable = false
-    @State private var spatial: SpatialLayers?
+    /// Shown in place of the photo while spatial scenes are on
+    @State private var scene: SpatialScene?
+    @State private var finger = SpatialFinger()
     @Environment(AppModel.self) private var app
     /// Apples „Vitality“: beim Hinwischen bewegt sich ein Live Photo einmal kurz (stumm), dann steht das Foto
     /// Der Clip wird vorher geladen (sonst ist das feste Zeitfenster beim Streamen oft vorbei, bevor ein Bild kommt).
@@ -760,23 +754,25 @@ private struct ZoomableImage: View {
             guard analysis != nil, full == nil, app.alwaysOriginal || scale > 1.01, OriginalImages.canLoad(asset.id) else { return }
             try? await Task.sleep(for: .milliseconds(scale > 1.01 ? 0 : 300))
             guard !Task.isCancelled, let img = await OriginalImages.shared.load(asset.id) else { return }
-            withAnimation(.easeOut(duration: 0.2)) { full = img; spatialAvailable = asset.isImage && !asset.isLivePhoto || OriginalImages.shared.hasDepth(asset.id) }
+            withAnimation(.easeOut(duration: 0.2)) { full = img }
         }
-        .overlay(alignment: .topTrailing) {
-            // Apple: Knopf für die räumliche Szene oben rechts bei geeigneten Fotos
-            if spatialAvailable && chrome && scale <= 1.01 {
-                Button {
-                    Task { spatial = await OriginalImages.shared.spatialLayers(asset.id); if spatial == nil { app.toast(String(localized: "Räumliche Szene nicht möglich")) } }
-                } label: {
-                    Image(systemName: "cube.transparent").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).frame(width: 32, height: 32)
-                }
-                .buttonStyle(.glass).buttonBorderShape(.circle)
-                .padding(.trailing, 16).padding(.top, 120)
-                .accessibilityLabel(String(localized: "Räumliche Szene"))
-            }
+        .task(id: wantsScene) { await showScene() }
+    }
+
+    private var wantsScene: Bool { spatial.on && analysis != nil && spatial.offeredID == asset.id }
+
+    private func showScene() async {
+        guard wantsScene else {
+            if scene != nil { withAnimation(.easeOut(duration: 0.35)) { scene = nil } }
+            return
         }
-        .fullScreenCover(isPresented: Binding(get: { spatial != nil }, set: { if !$0 { spatial = nil } })) {
-            if let spatial { SpatialSceneView(layers: spatial) { self.spatial = nil } }
+        spatial.working = true
+        let made = await SpatialScenes.shared.scene(asset.id)
+        guard !Task.isCancelled, wantsScene else { return }   // swiped on: the next page takes over
+        spatial.working = false
+        if let made { Haptics.light(); scene = made } else {
+            withAnimation { spatial.on = false }
+            app.toast(String(localized: "Räumliche Szene nicht möglich"))
         }
     }
 
@@ -797,7 +793,7 @@ private struct ZoomableImage: View {
                     .transition(.opacity)
             }
             // (its view is only built once there is something to select in the photo)
-            if let analysis, let found = analysis.analysis(asset.id), !playLive, live != .loop, live != .bounce {
+            if let analysis, let found = analysis.analysis(asset.id), scene == nil, !playLive, live != .loop, live != .bounce {
                 AnalysisOverlay(analysis: found, chrome: chrome, lookUp: analysis.lookUp)
             }
             if let v = asset.livePhotoVideoId {
@@ -815,21 +811,34 @@ private struct ZoomableImage: View {
                 case .off: EmptyView()
                 }
             }
+            // its first frame is the photo itself, then the light runs over it and it gains depth; zoomed in, the
+            // original takes over (the scene is only as sharp as the screen)
+            if let scene {
+                SpatialPhotoView(scene: scene, finger: finger, paused: scale > 1.01)
+                    .id(ObjectIdentifier(scene))
+                    .opacity(scale > 1.01 ? 0 : 1)
+                    .animation(.easeInOut(duration: 0.2), value: scale > 1.01)
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity))
+            } else if wantsScene {
+                SpatialShimmer().transition(.opacity)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
         .contentShape(.rect)
     }
 
-    private var holds: Bool { asset.isLivePhoto && live == .live }
+    private var holds: Bool { scene != nil || asset.isLivePhoto && live == .live }
 
     /// Live Photo plays while it is held. (It used to start with the first touch – every swipe and tap on a Live Photo
     /// built a player and loaded its movie.)
+    /// With a spatial scene on, the finger moves the scene instead.
     private func held(_ h: ZoomHold) {
         switch h {
+        case .began where scene != nil: Haptics.soft(); finger.way = .zero
         case .began: if holds { Haptics.medium(); playLive = true }
-        case .moved: break
-        case .ended: playLive = false
+        case .moved(let way): if finger.way != nil { finger.way = way }
+        case .ended: finger.way = nil; playLive = false
         }
     }
 }

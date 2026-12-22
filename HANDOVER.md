@@ -164,3 +164,20 @@ simulator/device directly instead of waiting for CI.
 - **Info panel** (`App/Viewer/StorageCard.swift`): backup state and the sizes of original / large preview / small preview.
 - **Background backup**: background runs hand plain photos/videos to the background URLSession without waiting
   (`BackgroundUploader.HandedOff`), `adopt` records them and sets Drime metadata.
+
+## Viewer (22 Dec 2026, not run on a device or in the simulator by its author)
+
+- **Stage** (`App/Viewer/ViewerStage.swift`): pages, the flight from/to the grid tile, the info and the pull to close
+  are UIKit layers moved by transforms and render-server springs; `ViewerView` only draws the bars. Every movement can be
+  caught where it is (`layer.presentation()`). Original, analysis, neighbour pages and info wait for `stage.landed`. The
+  tile comes from `app.zoomRect`; without one (grids that call `app.open` without a rect) the viewer fades.
+  `CADisableMinimumFrameDurationOnPhone` lets our own animations run at 120 Hz.
+- **Video scrubbing** (`VideoState`, `SeekChaser` in `ViewerFit.swift`): one seek at a time, newest target next, exact when the
+  finger rests. The bar drags the playhead from where it is; only a quick tap jumps.
+- **Spatial scenes**: Apple's maker is not public on iOS (`Spatial3DImage` is visionOS only). `SpatialScene.swift` takes the
+  depth from a portrait's own map, else from Depth Anything V2 Small (`scripts/depth-model.sh`, 19 MB, Apache-2.0,
+  optional), else subject + ground; the subject mask is Vision's. `SpatialFill.swift` (pure Swift, `scripts/check-spatial.swift`)
+  splits the photo into subject and a background continued behind it; `SpatialShader.swift` is Metal source compiled on
+  the device (Xcode 26 needs an extra toolchain download for `.metal` files). On/off is one state for the whole viewer.
+- Pure geometry for all of this is in `ViewerFit.swift`, checked by `scripts/check-viewer.swift`.
+- Vision and Core ML only through `VisionWork.run`, never from `Task`/`Task.detached`.
