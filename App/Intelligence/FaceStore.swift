@@ -23,6 +23,10 @@ struct PersonRecord: Codable, Sendable, Equatable {
     /// Face shown as the person's picture (chosen with "Make Key Photo"), else the best one.
     var coverAsset: String?
     var created = Date()
+    /// The contact whose photo named this person automatically; nil once somebody confirmed or changed the name.
+    var autoContact: String?
+    /// Contacts this person is not ("Is this …?" answered with No, or an automatic name undone).
+    var notContacts: [String]?
 }
 
 /// Faces and people (SQLite next to the analysis, all in memory). Thread-safe.
@@ -73,36 +77,54 @@ final class FaceStore: @unchecked Sendable {
     var faceCount: Int { lock.withLock { faces.count } }
 
     /// Faces found in a photo by the analysis (replaces earlier ones). Who a face was – given by hand or grouped
-    /// automatically – stays with the face at the same place, so analyzing again (a newer analyzer, the face
-    /// model arriving later) never empties a named person.
+    /// automatically – stays with the face at the same place, and the face keeps its ID, so analyzing again (a newer
+    /// analyzer, a better model or picture) never empties a named person. A face with a person or a correction that
+    /// is not found this time is kept as it was.
     func put(asset: String, _ found: [DetectedFace]) {
-        let old = faces(of: asset)
-        var taken = Set<String>()
-        var new: [FaceRecord] = []
-        for (i, f) in found.enumerated() {
-            var r = FaceRecord(id: "\(asset)#\(i)", asset: asset, face: f)
-            let match = old.filter { !taken.contains($0.id) }
-                .map { ($0, Self.overlap($0.face, f)) }
-                .filter { $0.1 >= 0.5 }
-                .max { $0.1 < $1.1 }?.0
-            if let o = match {
-                taken.insert(o.id)
-                r.person = o.person; r.manual = o.manual; r.rejected = o.rejected
-                // a vector the model could not make this time (landmarks missed) is not thrown away
-                if r.face.embedding == nil, let e = o.face.embedding { r.face.embedding = e }
-            }
-            new.append(r)
-        }
         lock.withLock {
+            let old = (byAsset[asset] ?? []).compactMap { faces[$0] }
+            // best overlaps first, one to one
+            var pairs: [(old: Int, new: Int, overlap: Float)] = []
+            for (i, o) in old.enumerated() {
+                for (j, f) in found.enumerated() {
+                    let s = Self.overlap(o.face, f)
+                    if s >= 0.4 { pairs.append((i, j, s)) }
+                }
+            }
+            pairs.sort { $0.overlap != $1.overlap ? $0.overlap > $1.overlap : ($0.old, $0.new) < ($1.old, $1.new) }
+            var oldOf: [Int: Int] = [:], used = Set<Int>()
+            for p in pairs where oldOf[p.new] == nil && !used.contains(p.old) { oldOf[p.new] = p.old; used.insert(p.old) }
+
+            var new: [FaceRecord] = old.indices.filter { !used.contains($0) }.map { old[$0] }
+                .filter { $0.person != nil || $0.manual || !$0.rejected.isEmpty }
+            var ids = Set(new.map(\.id)).union(used.map { old[$0].id })
+            for (j, f) in found.enumerated() {
+                var r: FaceRecord
+                if let i = oldOf[j] {
+                    r = old[i]
+                    r.face = f
+                    // a vector the model could not make this time (landmarks missed) is not thrown away
+                    if f.embedding == nil, let e = old[i].face.embedding {
+                        r.face.embedding = e; r.face.model = old[i].face.model; r.face.strength = old[i].face.strength
+                        r.face.pixels = old[i].face.pixels
+                    }
+                } else {
+                    var n = j
+                    while ids.contains("\(asset)#\(n)") { n += 1 }
+                    r = FaceRecord(id: "\(asset)#\(n)", asset: asset, face: f)
+                    ids.insert(r.id)
+                }
+                new.append(r)
+            }
             for o in old { faces[o.id] = nil }
             byAsset[asset] = new.map(\.id)
             for r in new { faces[r.id] = r }
             byPerson = nil; revision += 1
+            exec("BEGIN")
+            delete("DELETE FROM face WHERE asset = ?", asset)
+            for r in new { write(face: r) }
+            exec("COMMIT")
         }
-        exec("BEGIN")
-        delete("DELETE FROM face WHERE asset = ?", asset)
-        for r in new { write(face: r) }
-        exec("COMMIT")
     }
 
     /// Only fill missing analysis. A local correction is authoritative even before the
@@ -126,8 +148,6 @@ final class FaceStore: @unchecked Sendable {
         return true
     }
 
-    /// Analyzed before the face model was there: the faces need their identity vectors. (Faces the model already
-    /// looked at without result – no landmarks found – are not tried again on every run.)
     /// Faces were aligned wrongly before (the model saw an eye, not a face), so their vectors and the automatic
     /// grouping are worthless: drop both and let the analysis run again for photos with faces. Kept: faces put
     /// to a person by hand, "Not this person", and every named person.
@@ -143,16 +163,22 @@ final class FaceStore: @unchecked Sendable {
         removePeople(allPeople().filter { $0.name.isEmpty && !used.contains($0.id) }.map(\.id))
     }
 
-    func needsEmbedding(_ asset: String) -> Bool {
-        lock.withLock {
-            (byAsset[asset] ?? []).compactMap { faces[$0] }.contains { $0.face.embedding == nil && $0.face.wantsEmbedding && $0.face.tried != true }
-        }
+    /// Analyzed before the face model (or this better one) was there: the faces need their identity vectors. (Faces
+    /// the model already looked at without result are not tried again on every run.)
+    func needsEmbedding(_ asset: String, model: FaceModel = .current) -> Bool {
+        lock.withLock { (byAsset[asset] ?? []).contains { faces[$0]?.face.outdated(for: model) ?? false } }
     }
 
     /// Photos with a face that still needs its identity vector (`needsEmbedding`), in one pass.
-    func assetsNeedingEmbedding() -> Set<String> {
+    func assetsNeedingEmbedding(model: FaceModel = .current) -> Set<String> {
+        lock.withLock { Set(faces.values.filter { $0.face.outdated(for: model) }.map(\.asset)) }
+    }
+
+    /// Photos of people somebody named, favorited or corrected (their faces get new vectors first).
+    func assetsOfKnownPeople() -> Set<String> {
         lock.withLock {
-            Set(faces.values.filter { $0.face.embedding == nil && $0.face.wantsEmbedding && $0.face.tried != true }.map(\.asset))
+            let known = Set(people.values.filter { !$0.name.isEmpty || $0.favorite }.map(\.id))
+            return Set(faces.values.filter { f in f.manual || (f.person.map(known.contains) ?? false) }.map(\.asset))
         }
     }
 
@@ -185,8 +211,9 @@ final class FaceStore: @unchecked Sendable {
         var changed: [FaceRecord] = []
         for var record in original where !record.manual {
             let matches = found.filter { Self.overlap(record.face, $0) >= 0.65 }
-            guard matches.count == 1, let match = matches.first, match.usable, match.embedding?.count == 128,
+            guard matches.count == 1, let match = matches.first, match.usable,
                   original.filter({ Self.overlap($0.face, match) >= 0.65 }).count == 1 else { continue }
+            guard FaceModel.rank(match.model) <= FaceModel.rank(record.face.model) else { continue }   // never a weaker model's
             record.face = match
             changed.append(record)
         }
@@ -194,14 +221,15 @@ final class FaceStore: @unchecked Sendable {
         return changed.count
     }
 
-    /// Ignore a stale clustering decision if a manual change or a new detection won the race.
+    /// Ignore a stale decision about a face that was changed by hand or detected again meanwhile.
     func updateAutomatic(_ changed: [FaceRecord], original: [FaceRecord]) {
         guard !changed.isEmpty else { return }
         let before = Dictionary(uniqueKeysWithValues: original.map { ($0.id, $0) })
         lock.withLock {
-            guard changed.allSatisfy({ faces[$0.id] == before[$0.id] && !$0.manual }) else { return }
+            let current = changed.filter { !$0.manual && faces[$0.id] != nil && faces[$0.id] == before[$0.id] }
+            guard !current.isEmpty else { return }
             exec("BEGIN")
-            for r in changed { faces[r.id] = r; write(face: r) }
+            for r in current { faces[r.id] = r; write(face: r) }
             exec("COMMIT")
             byPerson = nil
             revision += 1
@@ -285,7 +313,11 @@ final class FaceStore: @unchecked Sendable {
 
     func updatePerson(_ id: String, _ change: (inout PersonRecord) -> Void) {
         guard var p = person(id) else { return }
-        change(&p); save(p)
+        let old = p
+        change(&p)
+        // a name given by hand is no longer the automatic one
+        if p.name != old.name, p.autoContact == old.autoContact { p.autoContact = nil }
+        save(p)
     }
 
     func removePeople(_ ids: [String]) {
@@ -300,7 +332,10 @@ final class FaceStore: @unchecked Sendable {
         }
         update(moved)
         if let t = person(target), t.name.isEmpty, let named = others.compactMap({ person($0) }).first(where: { !$0.name.isEmpty }) {
-            updatePerson(target) { $0.name = named.name; $0.birthDate = $0.birthDate ?? named.birthDate }
+            updatePerson(target) {
+                $0.name = named.name; $0.birthDate = $0.birthDate ?? named.birthDate
+                if let c = named.autoContact { $0.autoContact = c }
+            }
         }
         removePeople(others.filter { $0 != target })
     }
