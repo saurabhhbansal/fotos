@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import UIKit.UIGestureRecognizerSubclass
 
 /// One player for the selected clip. Keep the sound preference across swipes.
 @MainActor @Observable
@@ -515,6 +516,7 @@ private struct PlaybackSlider: UIViewRepresentable {
     func makeUIView(context: Context) -> Track {
         let slider = Track()
         slider.video = video
+        slider.follow()
         slider.accessibilityIdentifier = "video.progress"
         slider.accessibilityLabel = String(localized: "Wiedergabe")
         slider.minimumTrackTintColor = .white
@@ -534,33 +536,41 @@ private struct PlaybackSlider: UIViewRepresentable {
     final class Track: UISlider {
         weak var video: VideoState?
         private var input: PlaybackInput?
-        private var touchedAt: TimeInterval = 0
 
         override func trackRect(forBounds bounds: CGRect) -> CGRect {
             let height: CGFloat = video?.scrubbing == true ? 15 : 7
             return CGRect(x: 0, y: bounds.midY - height / 2, width: bounds.width, height: height)
         }
 
-        override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
-            guard let video, video.player != nil, video.duration > 0 else { return false }
+        /// UISlider's own tracking can miss the end of a touch while the controls change their size around it; the
+        /// movie then stays in scrubbing mode. The finger is followed by a recognizer of its own instead.
+        override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool { false }
+
+        func follow() { addGestureRecognizer(Finger(target: self, action: #selector(finger(_:)))) }
+
+        @objc private func finger(_ g: Finger) {
+            if g.state != .changed { Log.note("video bar: \(g.state == .began ? "down" : g.state == .ended ? "up" : "lost")") }
+            switch g.state {
+            case .began: begin(at: g.point)
+            case .changed: move(to: g.point)
+            case .ended: end(at: g.point, held: g.held)
+            default: finish()
+            }
+        }
+
+        private func begin(at point: CGPoint) {
+            guard let video, video.player != nil, video.duration > 0 else { return }
             // The bar takes hold of the playhead where it is; it doesn't jump to the finger (only a tap does)
-            input = PlaybackInput(touch: touch.location(in: nil), track: convert(bounds, to: nil),
+            input = PlaybackInput(touch: point, track: convert(bounds, to: nil),
                                   reversed: effectiveUserInterfaceLayoutDirection == .rightToLeft,
                                   from: CGFloat(video.time / video.duration))
-            touchedAt = touch.timestamp
             video.beginScrub()
-            return true
         }
 
-        override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
-            move(to: touch)
-            return true
-        }
-
-        private func move(to touch: UITouch) {
+        private func move(to point: CGPoint) {
             guard var input else { return }
             let before = input.fraction
-            input.move(to: touch.location(in: nil))
+            input.move(to: point)
             self.input = input
             guard input.moved else { return }
             value = Float(input.fraction)
@@ -568,31 +578,69 @@ private struct PlaybackSlider: UIViewRepresentable {
             if input.fraction != before, input.fraction == 0 || input.fraction == 1 { Haptics.rigid() }
         }
 
-        override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
-            if let touch {
-                move(to: touch)
-                if let input, !input.moved, touch.timestamp - touchedAt < 0.35 {
-                    value = Float(input.tapped)
-                    video?.scrub(to: Double(input.tapped))
-                }
+        private func end(at point: CGPoint, held: TimeInterval) {
+            move(to: point)
+            if let input, !input.moved, held < 0.35 {
+                value = Float(input.tapped)
+                video?.scrub(to: Double(input.tapped))
             }
+            finish()
+        }
+
+        private func finish() {
+            guard input != nil else { return }
             input = nil
             video?.endScrub()
         }
 
-        override func cancelTracking(with event: UIEvent?) {
-            input = nil
-            video?.endScrub()
+        /// Taken off the screen under the finger: no end of the touch will come.
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil { finish() }
         }
 
         // VoiceOver changes the value without a touch sequence.
         @objc func adjusted() {
-            guard !isTracking, input == nil, let video else { return }
+            guard input == nil, let video else { return }
             video.beginScrub()
             video.scrub(to: Double(value))
             video.endScrub()
         }
     }
+}
+
+/// One finger from the first contact to the end, without a delay.
+private final class Finger: UIGestureRecognizer {
+    private var touch: UITouch?
+    private var start: TimeInterval = 0
+    /// In the window
+    private(set) var point = CGPoint.zero
+    /// Seconds since the first contact, by the touches' own clock
+    private(set) var held: TimeInterval = 0
+
+    private func note(_ t: UITouch) { point = t.location(in: nil); held = t.timestamp - start }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard touch == nil, let t = touches.first else { touches.forEach { ignore($0, for: event) }; return }
+        touch = t; start = t.timestamp
+        note(t)
+        state = .began
+    }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch, touches.contains(touch) else { return }
+        note(touch)
+        state = .changed
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch, touches.contains(touch) else { return }
+        note(touch)
+        state = .ended
+    }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch, touches.contains(touch) else { return }
+        state = .cancelled
+    }
+    override func reset() { super.reset(); touch = nil }
 }
 
 /// AirPlay-Knopf (Video auf Fernseher/Lautsprecher).
