@@ -1,5 +1,5 @@
 {
-  "sourceLanguage" : "de",
+  "sourceLanguage" : "en",
   "strings" : {
     "Automatisch" : {
       "localizations" : {
@@ -7,12 +7,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Automatic"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Автоматически"
           }
         }
       }
@@ -24,12 +18,6 @@
             "state" : "translated",
             "value" : "Dark"
           }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Тёмное"
-          }
         }
       }
     },
@@ -39,12 +27,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Settings"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Настройки"
           }
         }
       }
@@ -56,12 +38,6 @@
             "state" : "translated",
             "value" : "Appearance"
           }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Оформление"
-          }
         }
       }
     },
@@ -71,12 +47,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Done"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Готово"
           }
         }
       }
@@ -88,12 +58,6 @@
             "state" : "translated",
             "value" : "Currently: Dark"
           }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Сейчас: тёмное"
-          }
         }
       }
     },
@@ -103,12 +67,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Currently: Light"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Сейчас: светлое"
           }
         }
       }
@@ -120,12 +78,6 @@
             "state" : "translated",
             "value" : "Light"
           }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Светлое"
-          }
         }
       }
     },
@@ -135,12 +87,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "“Automatic” follows your iPhone’s setting and switches between Light and Dark with it. Light and Dark always apply, whatever your iPhone is set to."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "«Автоматически» следует настройке iPhone и переключается вместе с ней между светлым и тёмным. «Светлое» и «Тёмное» действуют всегда, независимо от настройки iPhone."
           }
         }
       }

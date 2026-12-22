@@ -20,7 +20,7 @@ struct SearchPhotosIntent: AppIntent {
 struct FotosShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: SearchPhotosIntent(),
-                    phrases: ["Suche in \(.applicationName)", "\(.applicationName) durchsuchen", "Fotos suchen in \(.applicationName)"],
+                    phrases: ["Search in \(.applicationName)", "Search \(.applicationName)", "Search photos in \(.applicationName)"],
                     shortTitle: "Fotos suchen", systemImageName: "magnifyingglass")
     }
 }

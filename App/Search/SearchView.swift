@@ -18,7 +18,7 @@ enum SearchToken: Hashable, Identifiable {
     var id: String { if case .folder(let p) = self { "folder:" + p } else { title } }
     var title: String {
         switch self {
-        case .person(_, let n): n; case .place(let p): p; case .album(_, let n): n; case .folder(let p): FolderStore.name(p); case .country(let c): CountryName.de(c); case .area(let n, _, _, _): n
+        case .person(_, let n): n; case .place(let p): p; case .album(_, let n): n; case .folder(let p): FolderStore.name(p); case .country(let c): c; case .area(let n, _, _, _): n
         case .category(let c): c.title; case .year(let y): String(y)
         }
     }
@@ -385,7 +385,7 @@ struct SearchView: View {
         var out: [SearchToken] = []
         out += people.filter { hit($0.name) }.prefix(3).map { .person(id: $0.id, name: $0.name) }
         out += Array(Set(cities.compactMap { $0.exifInfo?.city })).filter(hit).sorted().prefix(3).map { .place($0) }
-        out += countries.filter { hit(CountryName.de($0)) || hit($0) }.prefix(2).map { .country($0) }
+        out += countries.filter { hit($0) }.prefix(2).map { .country($0) }
         // Orte aus Apple Karten, für die es Fotos in der Nähe gibt
         // (nur Orte mit Fotos im Umkreis, jeder Name einmal)
         var names = Set(out.map { $0.title.lowercased() })
@@ -678,9 +678,9 @@ struct SearchPlan {
         }
         // Land, deutsch oder wie vom Server („Türkei“ / „Turkey“)
         if p.filter["city"] == nil,
-           let c = countries.first(where: { rest.range(of: CountryName.de($0), options: .caseInsensitive) != nil
+           let c = countries.first(where: { rest.range(of: $0, options: .caseInsensitive) != nil
                                             || rest.range(of: $0, options: .caseInsensitive) != nil }) {
-            p.filter["country"] = ["eq": c]; p.labels.append(CountryName.de(c)); take(CountryName.de(c)); take(c)
+            p.filter["country"] = ["eq": c]; p.labels.append(c); take(c)
         }
         // Personen
         let found = people.filter { rest.range(of: $0.name, options: .caseInsensitive) != nil }
@@ -795,24 +795,6 @@ struct FlowLayout: Layout {
         }
         return (pts, CGSize(width: maxX - spacing, height: y + rowH))
     }
-}
-
-
-/// Ländernamen vom Server (englisch) in der Sprache der App (Deutsch: feste Kurzformen wie „USA“).
-enum CountryName {
-    /// Sprache, in der die App gerade läuft (nicht die Systemsprache – die App kann nur Deutsch und Englisch)
-    static var german: Bool { Bundle.main.preferredLocalizations.first == "de" }
-    private static let fixed = ["Turkey": "Türkei", "Türkiye": "Türkei", "United Arab Emirates": "Vereinigte Arabische Emirate",
-                                "United States": "USA", "United Kingdom": "Großbritannien", "Czechia": "Tschechien"]
-    private static let byName: [String: String] = {
-        let en = Locale(identifier: "en_US"), de = Locale.autoupdatingCurrent
-        var m: [String: String] = [:]
-        for r in Locale.Region.isoRegions {
-            if let e = en.localizedString(forRegionCode: r.identifier), let d = de.localizedString(forRegionCode: r.identifier) { m[e] = d }
-        }
-        return m
-    }()
-    static func de(_ en: String) -> String { (german ? fixed[en] : nil) ?? byName[en] ?? en }
 }
 
 

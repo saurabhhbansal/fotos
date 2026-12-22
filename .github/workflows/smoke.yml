@@ -49,6 +49,7 @@ jobs:
         run: |
           swiftc App/Viewer/ViewerFit.swift App/Library/LibraryScrollState.swift App/Core/ShareProgress.swift scripts/check-viewer.swift -o /tmp/check-viewer
           /tmp/check-viewer
+          python3 scripts/check-english.py
           swiftc App/Sharing/SharedManifest.swift scripts/check-sharing.swift -o /tmp/check-sharing && /tmp/check-sharing
       - name: Check streaming in pieces (slow and broken connections, a real player)
         run: |

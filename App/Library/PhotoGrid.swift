@@ -832,7 +832,7 @@ struct PhotoGrid: UIViewRepresentable {
         func scrollViewWillBeginDragging(_ sv: UIScrollView) {
             dragStart = sv.contentOffset.y
             view?.visibleCells.forEach { ($0 as? AssetCell)?.stopPlayback() }
-            PerfLog.motionBegan("Scrollen \(columns) Spalten")
+            PerfLog.motionBegan("Scrolling, \(columns) columns")
             OfflineSync.shared.userBusy(true)
             MicroThumbs.shared.hold(true)
         }
@@ -1111,7 +1111,7 @@ struct PhotoGrid: UIViewRepresentable {
             GridZoom.tapsBlockedUntil = Date().addingTimeInterval(0.6)
             switch g.state {
             case .began:
-                PerfLog.motionBegan("Zoomen ab \(columns) Spalten")
+                PerfLog.motionBegan("Zooming from \(columns) columns")
                 // Wischen abbrechen: sonst läuft sein Schwung nach dem Zoomen weiter und schiebt das Raster weg
                 v.panGestureRecognizer.isEnabled = false; v.panGestureRecognizer.isEnabled = true
                 let p = g.location(in: v)

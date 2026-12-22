@@ -266,7 +266,7 @@ final class TimelineStore {
                 if self.bucket(k).missing > 0, refresh > 0 { refresh -= 1; Task { await self.load(k, force: true) } }
             }
             self?.restoring = false
-            PerfLog.mark("aus dem iPhone-Speicher: \(self?.allLoaded.count ?? 0) Objekte")
+            PerfLog.mark("from the iPhone's storage: \(self?.allLoaded.count ?? 0) items")
             OfflineSync.shared.kick()
         }
     }
@@ -364,7 +364,7 @@ final class TimelineStore {
         guard buckets.contains(where: { bucket($0.timeBucket).assets == nil }) else { return }
         let gen = generation
         let task = Task { @MainActor in
-            let t = Date(); defer { PerfLog.mark(String(format: "Alles geladen in %.1f s, %d Objekte", Date().timeIntervalSince(t), allLoaded.count)) }
+            let t = Date(); defer { PerfLog.mark(String(format: "Everything loaded in %.1f s, %d items", Date().timeIntervalSince(t), allLoaded.count)) }
             await withTaskGroup(of: Void.self) { g in
                 var running = 0
                 for b in buckets where bucket(b.timeBucket).assets == nil {
