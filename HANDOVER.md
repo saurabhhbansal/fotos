@@ -157,10 +157,25 @@ simulator/device directly instead of waiting for CI.
   album opens. Free Up and `StandIn.migrate` skip hidden items. Unhide = flag off, `PHAsset.isHidden` cleared; a freed
   item then follows Optimize (`OptimizeStorage.wouldFree`): freed → compressed copy now (`StandIn.migrate(only:)`), else
   the original is put back with its edit as a `PHContentEditingOutput` (record re-keyed to the new localID, same assetID).
-  Edited videos/Live Photos keep the copy. `HiddenSync` keeps the hidden list in `Camera uploads/drime-photos-hidden.json`
-  (entry IDs + SHA-256; the upload strips a leading dot, `HiddenListFile` accepts both names); read once per install after
-  the first listing (`hidden.listRead`, cleared by `Ledger.reset`), rewritten after each change, never before it was read;
-  older copies are trashed only after Drime verified the new one.
+  Edited videos/Live Photos keep the copy. An edit iOS refuses is kept in `hidden.missingEdits` and tried again when the
+  app is in front (`retryEdits`).
+  - **What may leave Photos** (Hide, Free Up, Optimize): only when Drime proved every file – original, motion and edit
+    (`BackupRecord.proven`) – and holds it now: Hide asks Drime again each time, trash included, `FreeUp.remove` right
+    before the removal. Gone from Drime → Hide uploads it again (`backUpAgain`) or it stays. Bursts and RAW + JPEG always
+    stay (`FreeUp.complete`): the backup has one of their files only. The snapshot is saved before iOS' prompt, so a photo
+    whose removal the app could not note is found again (`HiddenRules.leftUnnoted`).
+  - **Which photo is hidden**: `Ledger.isHidden` / `HiddenRules`, by its own ID or any of its files in Drime
+    (`drime-<entry>`). Set the flag only with `Ledger.setHidden`: it also keeps the time.
+  - **The list in Drime** (`HiddenSync`): `Camera uploads/drime-photos-hidden.json`, version 2 = what version 1 had
+    (entry IDs, SHA-256) plus `marks` with the time of each hide and unhide. Every write is a read first; all copies are
+    combined and per photo the later change counts, in doubt it stays hidden (`HiddenState`). Read before a listing is
+    shown (`hidden.listRead`, cleared by `Ledger.reset`; the first listing fails without it), at most every 10 minutes
+    when the app returns, and after each change. A copy that can't be read is never trashed.
+  - **Out of sight**: `PrivacyShield` covers the app while it is not in front and a protected album is unlocked; widget,
+    launch snapshot, memories, People and Optimize's review leave hidden photos out. What is made from a hidden photo is
+    hidden, too (`PrivateHide.inherit`).
+  - Tests: `scripts/check-backup.swift` (rules, two iPhones), `UITests/SyncedHiddenTests.swift` with `App/Testing`
+    (real Photos library of the simulator, a Drime inside the app).
 - **Offline**: OfflineSync now also stores large previews of Drime-only items (it skipped them before).
 - **Info panel** (`App/Viewer/StorageCard.swift`): backup state and the sizes of original / large preview / small preview.
 - **Background backup**: background runs hand plain photos/videos to the background URLSession without waiting
