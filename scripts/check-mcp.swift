@@ -406,7 +406,7 @@ func checkMCP(_ set: AgentToolSet) async {
 
     // current clients
     let d = body(await c.answer(modern("server/discover"), from: "x"))["result"]
-    check(d?["resultType"] == "complete" && d?["supportedVersions"] == .ids([MCPCore.modern]) && d?["cacheScope"] == "private" && d?["_meta"]?["io.modelcontextprotocol/serverInfo"]?["name"] == "homeroll-drime", "discover")
+    check(d?["resultType"] == "complete" && d?["supportedVersions"] == .ids([MCPCore.modern]) && d?["cacheScope"] == "private" && d?["_meta"]?["io.modelcontextprotocol/serverInfo"]?["name"] == "fotos", "discover")
     let bad = await c.answer(modern("tools/list", version: "2030-01-01"), from: "x")
     check(bad.status == 400 && code(bad) == -32022 && body(bad)["error"]?["data"]?["requested"] == "2030-01-01", "unsupported version")
     var wrong = modern("tools/list"); wrong.headers["mcp-method"] = "tools/call"
@@ -787,9 +787,9 @@ func checkCloudflareRequests(_ code: AgentServerCode) throws {
     check(AgentServerCode(Data("export default {}".utf8)) == nil, "other code is not taken for the server")
 
     let page = Cloudflare.tokenPage.absoluteString
-    check(page == "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=%2A&zoneId=all&name=HomeRoll", "the token form is filled in with one permission")
+    check(page == "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=%2A&zoneId=all&name=Fotos", "the token form is filled in with one permission")
     let u = Cloudflare.authorize(client: "id", redirect: "http://127.0.0.1:52741/oauth/callback", state: "st", challenge: "ch").absoluteString
-    check(u.hasPrefix("https://dash.cloudflare.com/oauth2/auth?") && u.contains("scope=workers-scripts.write&") && u.contains("code_challenge_method=S256") && u.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A52741%2Foauth%2Fcallback"), "the sign-in asks for one permission")
+    check(u.hasPrefix("https://dash.cloudflare.com/oauth2/auth?") && u.contains("scope=workers-scripts.admin&") && u.contains("code_challenge_method=S256") && u.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A52741%2Foauth%2Fcallback"), "the sign-in asks for one permission")
     let x = Cloudflare.exchange(client: "id", code: "c+d", verifier: "v", redirect: "r")
     check(x.url.host == "dash.cloudflare.com" && String(data: x.body!, encoding: .utf8) == "grant_type=authorization_code&code=c%2Bd&redirect_uri=r&client_id=id&code_verifier=v", "the code is exchanged without a client secret")
     check(Cloudflare.revoke(client: "id", token: "t").url == Cloudflare.revokeURL, "the access is given back to Cloudflare")
@@ -801,7 +801,7 @@ func checkCloudflareRequests(_ code: AgentServerCode) throws {
     }
     let long = String(repeating: "t", count: 40)
     check(Cloudflare.token(" \(long)\n") == long && Cloudflare.token("short") == nil && Cloudflare.token(long + " " + long) == nil && Cloudflare.token(long + "\r\nX: y") == nil, "only what can be a token is taken")
-    check((try? Cloudflare.accessToken(200, Data(#"{"access_token":"\#(long)","scope":"workers-scripts.write"}"#.utf8))) == long, "the access of a sign-in")
+    check((try? Cloudflare.accessToken(200, Data(#"{"access_token":"\#(long)","scope":"workers-scripts.admin"}"#.utf8))) == long, "the access of a sign-in")
     for (s, d) in [(200, #"{"access_token":"\#(long)","scope":"other"}"#), (400, #"{"error":"x \#(long)"}"#), (200, "{}")] {
         do { _ = try Cloudflare.accessToken(s, Data(d.utf8)); check(false, "a bad answer is refused") } catch { check(!error.localizedDescription.contains(long), "a refused sign-in says nothing secret") }
     }

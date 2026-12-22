@@ -100,7 +100,7 @@ struct AccountSheet: View {
                 } footer: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(String(localized: "\(timeline.totalCount.formatted()) Objekte auf deinem Server"))
-                        Text(verbatim: "HomeRoll \(AppInfo.version)")   // installierte Version (GitHub-Issue #12)
+                        Text(verbatim: "Fotos \(AppInfo.version)")   // installierte Version (GitHub-Issue #12)
                     }
                 }
                 SupportSection()
