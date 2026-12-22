@@ -8,6 +8,8 @@ struct AgentLink: Codable, Sendable, Equatable {
     var folder: Int64
     /// The Cloudflare account, if the app made the server itself. nil: made by hand
     var account: String?
+    /// The server has its own sign-in at Drime. nil or false: a token made by hand
+    var signIn: Bool?
     var host: String { base.host ?? "" }
 }
 
@@ -352,36 +354,76 @@ final class AgentCenter {
     }
     private(set) var keys: AgentKeys? = AgentKeys.load()
 
-    /// Steps after the owner confirmed the host: keys for the setup secret, then the token made for this server. The
-    /// token is not kept here.
-    func connect(_ w: AgentWorker, secret: String, token: String) async throws {
+    /// Steps after the owner confirmed the host: keys for the setup secret, then the way into Drime. Neither the
+    /// secret nor a token is kept here.
+    func connect(_ w: AgentWorker, secret: String, drime: AgentDrimeAccess) async throws {
         guard DrimeAPI.shared.isConnected else { throw AgentWorker.Failure(text: String(localized: "Connect Drime first.")) }
         adoptAccount()
         let k = try await w.setUp(secret)
         let keys = AgentKeys(access: k.access_key, manage: k.manage_key, url: k.mcp_url)
         guard AgentWorker.address(k.mcp_url)?.host == w.base.host else { throw AgentWorker.Failure(text: String(localized: "The server sent an unexpected reply.")) }
-        do { try await attach(w, keys: keys, token: token, account: nil) } catch {
+        do { try await attach(w, keys: keys, drime: drime, account: nil) } catch {
             _ = try? await w.disconnect(keys)
             throw error
         }
     }
 
-    /// Gives a server that has its keys the Drime token and the folder. Can be repeated: nothing is stored here before it worked.
-    func attach(_ w: AgentWorker, keys: AgentKeys, token: String, account: String?) async throws {
+    /// Gives a server that has its keys the folder and a way into Drime. Can be repeated: nothing is stored here before it worked.
+    func attach(_ w: AgentWorker, keys: AgentKeys, drime: AgentDrimeAccess, account: String?) async throws {
         guard DrimeAPI.shared.isConnected else { throw AgentWorker.Failure(text: String(localized: "Connect Drime first.")) }
         adoptAccount()
         let folder = try await AgentDrive.ownFolder()
         try await AgentDrive(folder: folder).prepare()
-        guard try await w.connect(token: token, folder: folder.id, keys).connected else {
-            throw AgentWorker.Failure(text: String(localized: "The server sent an unexpected reply."))
+        let done: AgentWorker.Connected, signIn: Bool
+        switch drime {
+        case .token(let t): done = try await w.connect(token: t, folder: folder.id, keys); signIn = false
+        case .allow(let ask):
+            let consent = try await ask()
+            // what Drime gave works once: iOS should let the app hear the answer
+            let time = BackgroundTime.begin("agent-connect")
+            defer { time.end() }
+            done = try await w.connect(consent: consent, folder: folder.id, keys); signIn = true
         }
+        guard done.connected else { throw AgentWorker.Failure(text: String(localized: "The server sent an unexpected reply.")) }
         keys.save()
         self.keys = keys
         Self.d.set(true, forKey: "agents.used")
-        Self.d.removeObject(forKey: "agents.fingerprint"); Self.d.removeObject(forKey: "agents.lastExport")
-        link = AgentLink(base: w.base, folder: folder.id, account: account)
+        if link?.base != w.base || link?.folder != folder.id { Self.d.removeObject(forKey: "agents.fingerprint"); Self.d.removeObject(forKey: "agents.lastExport") }
+        link = AgentLink(base: w.base, folder: folder.id, account: account, signIn: signIn)
+        serverSignedOut = false
+        Self.d.set(Date(), forKey: "agents.renewed")
         exportSoon(urgent: false, now: true)
         poll()
+    }
+
+    /// The connected server gets a (new) sign-in of its own at Drime. Its keys stay, and so do the assistants.
+    func allowServer() async throws {
+        guard let link, let k = keys else { return }
+        let w = AgentWorker(base: link.base)
+        guard try await w.info().drime_sign_in == true else {
+            throw AgentWorker.Failure(text: String(localized: "This server is too old for that. Update it first, or connect it with a Drime token."))
+        }
+        try await attach(w, keys: k, drime: .allow { try await ServerSignIn.run() }, account: link.account)
+    }
+
+    /// Drime has ended the server's sign-in: assistants get nothing until the user allows it again.
+    private(set) var serverSignedOut = UserDefaults.standard.bool(forKey: "agents.serverSignedOut") {
+        didSet { Self.d.set(serverSignedOut, forKey: "agents.serverSignedOut") }
+    }
+
+    private func note(_ s: AgentWorker.Status, _ asked: AgentLink) {
+        guard link == asked else { return }
+        let out = s.signed_out == true
+        if serverSignedOut != out { serverSignedOut = out }
+        if s.connected, (link?.signIn == true) != (s.sign_in == true) { link?.signIn = s.sign_in == true }
+    }
+
+    /// Once a day, when the app is open anyway.
+    private func keepSignIn() {
+        guard let link, link.signIn == true, !serverSignedOut, let k = keys,
+              AgentAccess.due(last: Self.d.object(forKey: "agents.renewed") as? Date, now: Date()) else { return }
+        Self.d.set(Date(), forKey: "agents.renewed")
+        Task { if let s = try? await AgentWorker(base: link.base).renew(k) { note(s, link) } }
     }
 
     /// A new key; the old one stops at once.
@@ -396,6 +438,7 @@ final class AgentCenter {
     /// When an assistant last asked the Worker. nil: never, or not reachable.
     func lastUsed() async -> Date? {
         guard let link, let k = keys, let s = try? await AgentWorker(base: link.base).status(k) else { return nil }
+        note(s, link)
         guard let t = s.last_used else { return nil }
         let f = ISO8601DateFormatter()
         if let d = f.date(from: t) { return d }
@@ -403,29 +446,32 @@ final class AgentCenter {
         return f.date(from: t)
     }
 
-    /// Ends the connection and moves the exported files to Drime's trash. Returns what could not be done.
-    /// `serverGone`: it was removed from Cloudflare, there is nothing left to tell it.
-    func disconnect(serverGone: Bool = false) async -> String? {
-        guard let link else { return nil }
+    /// Ends the connection and moves the exported files to Drime's trash. Returns what could not be done, and what is left for
+    /// the user to do in Drime. `serverGone`: it was removed from Cloudflare, there is nothing left to tell it; `revoked`: it
+    /// had ended its sign-in before.
+    func disconnect(serverGone: Bool = false, revoked: Bool? = nil) async -> (problem: String?, rest: String?) {
+        guard let link else { return (nil, nil) }
+        let signIn = link.signIn == true
+        var ended = revoked, told = true
         syncing?.cancel(); await syncing?.value
         var problems: [String] = []
         if !serverGone, let k = keys {
-            do { _ = try await AgentWorker(base: link.base).disconnect(k) }
-            catch { problems.append(String(localized: "The server could not be reached and still has its token. Delete the token in Drime under Settings, Developers.")) }
+            do { ended = try await AgentWorker(base: link.base).disconnect(k).revoked }
+            catch { told = false; problems.append(AgentAccess.unreachable(signIn: signIn)) }
         }
         do {
             let f = try await DrimeAPI.shared.entry(link.folder)
             try await AgentDrive(folder: f).removeAll()
         } catch { problems.append(String(localized: "The list in Drime could not be removed. Delete the folder “AI Assistants” there.")) }
         forget()
-        return problems.isEmpty ? nil : problems.joined(separator: " ")
+        return (problems.isEmpty ? nil : problems.joined(separator: " "), told ? AgentAccess.rest(signIn: signIn, revoked: ended) : nil)
     }
 
     private func forget() {
         polling?.cancel(); polling = nil
         AgentKeys.remove(); keys = nil; link = nil
-        for k in ["agents.fingerprint", "agents.lastExport", "agents.due", "agents.urgent", "agents.linksEnd"] { Self.d.removeObject(forKey: k) }
-        exported = nil
+        for k in ["agents.fingerprint", "agents.lastExport", "agents.due", "agents.urgent", "agents.linksEnd", "agents.renewed"] { Self.d.removeObject(forKey: k) }
+        exported = nil; serverSignedOut = false
         try? FileManager.default.removeItem(at: Self.exportedFile)
     }
 
@@ -503,6 +549,7 @@ final class AgentCenter {
     private func run(interval: TimeInterval) async {
         let net = Connectivity.shared
         guard let link, DrimeAPI.shared.isConnected, PhotoIndex.shared.ready, net.checked, !net.serverOffline else { return }
+        keepSignIn()
         do {
             let folder = try await DrimeAPI.shared.entry(link.folder)
             await endWorkerLinks()

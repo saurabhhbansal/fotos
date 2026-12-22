@@ -82,17 +82,31 @@ final class AgentCloudflare {
         work(String(localized: "Waiting for the server…")) { try await self.reach() }
     }
 
-    /// The last step: the Drime token made for this server. It is sent there and not kept.
+    /// Can the server that waits for its last step take Drime's "Allow"? Only one with older code cannot.
+    private(set) var canAllow = false
+    func look() async {
+        guard let s = setup, s.step == .drime else { return }
+        canAllow = (try? await AgentWorker(base: s.base).info())?.drime_sign_in == true
+    }
+
+    /// The last step, one way: Drime asks the user, and the server redeems the answer.
+    func allow() { finish(.allow { try await ServerSignIn.run() }) }
+
+    /// The other way: a Drime token made for this server. It is sent there and not kept.
     func finish(_ drimeToken: String) {
         let t = drimeToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let s = setup, s.step == .drime, !t.isEmpty else { return }
+        if !t.isEmpty { finish(.token(t)) }
+    }
+
+    private func finish(_ drime: AgentDrimeAccess) {
+        guard let s = setup, s.step == .drime else { return }
         guard let k = Keychain.get(Self.keysKey).flatMap({ try? JSONDecoder().decode(AgentKeys.self, from: Data($0.utf8)) }) else {
             setup?.step = .cloudflare
             said = String(localized: "The server’s keys are not on this iPhone. Make it again; nothing is lost.")
             return
         }
         work(String(localized: "Connecting…")) {
-            try await AgentCenter.shared.attach(AgentWorker(base: s.base), keys: k, token: t, account: s.account)
+            try await AgentCenter.shared.attach(AgentWorker(base: s.base), keys: k, drime: drime, account: s.account)
             self.clear()
             Haptics.success()
         }
@@ -105,10 +119,12 @@ final class AgentCloudflare {
         Keychain.set(nil, for: Self.secretKey); Keychain.set(nil, for: Self.keysKey)
     }
 
-    /// Is the server's code older or newer than the app's? Only for one the app made.
-    func differs(_ link: AgentLink) async -> Bool {
-        guard link.account != nil, let code = Self.code, let i = try? await AgentWorker(base: link.base).info(), let b = i.build else { return false }
-        return b != code.about.build
+    /// `update`: the server's code is older or newer than the app's (only for one the app made). `allow`: it can have its own
+    /// sign-in at Drime.
+    func about(_ link: AgentLink) async -> (update: Bool, allow: Bool) {
+        guard let i = try? await AgentWorker(base: link.base).info() else { return (false, false) }
+        let differs = link.account != nil && i.build != nil && Self.code != nil && i.build != Self.code?.about.build
+        return (differs, i.drime_sign_in == true)
     }
 
     // MARK: Steps
@@ -207,6 +223,7 @@ final class AgentCloudflare {
         guard AgentWorker.address(k.mcp_url)?.host == s.base.host else { throw CloudflareFailure(text: String(localized: "The server sent an unexpected reply.")) }
         let keys = AgentKeys(access: k.access_key, manage: k.manage_key, url: k.mcp_url)
         Keychain.set(String(data: try JSONEncoder().encode(keys), encoding: .utf8), for: Self.keysKey)
+        canAllow = (try? await server.info())?.drime_sign_in == true
         setup?.step = .drime
         Keychain.set(nil, for: Self.secretKey)
         Haptics.success()
@@ -242,15 +259,19 @@ final class AgentCloudflare {
     }
 
     private func remove(_ p: CloudflareInstaller.Place) async throws {
-        try await installer().api.delete(p.account, p.script)
-        await removed()
+        let i = try installer(), center = AgentCenter.shared
+        // while it is still there, it ends its own sign-in at Drime; if that fails, the user is told where to do it
+        var revoked: Bool?
+        if let link = center.link, link.signIn == true, let k = center.keys { revoked = (try? await AgentWorker(base: link.base).disconnect(k))?.revoked }
+        try await i.api.delete(p.account, p.script)
+        await removed(revoked)
     }
 
-    /// Its keys, its Drime token and all links went with the server.
-    private func removed() async {
+    /// Its keys, its access to Drime and all links went with the server.
+    private func removed(_ revoked: Bool? = nil) async {
         let hint = tokenHint
-        let problem = await AgentCenter.shared.disconnect(serverGone: true)
-        say(problem ?? String(localized: "The server is removed. Now delete the token you made for it in Drime under Settings, Developers."), hint)
+        let r = await AgentCenter.shared.disconnect(serverGone: true, revoked: revoked)
+        say(String(localized: "The server is removed."), r.problem, r.rest, hint)
         finished += 1
         Haptics.success()
     }
@@ -258,5 +279,5 @@ final class AgentCloudflare {
     private var tokenHint: String? {
         access?.pasted == true ? String(localized: "You can delete the Cloudflare token too, under My Profile, API Tokens.") : nil
     }
-    private func say(_ a: String, _ b: String?) { said = [a, b].compactMap { $0 }.joined(separator: " ") }
+    private func say(_ parts: String?...) { said = parts.compactMap { $0 }.joined(separator: " ") }
 }

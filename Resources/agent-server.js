@@ -2,7 +2,7 @@
 // Free software under the GNU General Public License, version 3 only, without any warranty: https://www.gnu.org/licenses/gpl-3.0
 // Source: https://github.com/saurabhhbansal/homeroll-drime/tree/main/worker
 // Made by worker/scripts/app-bundle.mjs from worker/src. Do not edit it here.
-// about: {"build":"bf96179ef729","compatibility_date":"2026-12-01","migrations":[{"tag":"v1","new_sqlite_classes":["Connection"]}],"sources":"72f5270bac24d0ad"}
+// about: {"build":"f42a34dcec06","compatibility_date":"2026-12-01","migrations":[{"tag":"v1","new_sqlite_classes":["Connection"]}],"sources":"3dd403ddbb74fa25"}
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
@@ -26,6 +26,7 @@ async function key(secret, salt, info) {
 __name(key, "key");
 var CREDENTIAL = "homeroll drime credential v1";
 var LINK = "homeroll link v1";
+var ACCESS = "homeroll drime access v1";
 async function seal(value, secret, info) {
   const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
   const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await key(secret, salt, info), utf8.encode(JSON.stringify(value)));
@@ -101,6 +102,7 @@ __name(parseRange, "parseRange");
 
 // src/drime.ts
 var BASE = "https://app.drime.cloud/api/v1/";
+var OAUTH = "https://app.drime.cloud/oauth/";
 var Spent = class extends Problem {
   static {
     __name(this, "Spent");
@@ -170,23 +172,100 @@ function said(status) {
   return `Drime has a problem at the moment (HTTP ${status}). Try again later.`;
 }
 __name(said, "said");
+async function oauth(path, fields, ms) {
+  const r = await fetch(OAUTH + path, {
+    method: "POST",
+    body: new URLSearchParams(fields),
+    headers: { accept: "application/json" },
+    redirect: "manual",
+    cache: "no-store",
+    signal: AbortSignal.timeout(ms)
+  });
+  return { status: r.status, body: await readAll(r.body, 64e3) };
+}
+__name(oauth, "oauth");
+async function grant(fields) {
+  let r;
+  try {
+    r = await oauth("token", fields, 2e4);
+  } catch {
+    return "unclear";
+  }
+  if (r.status === 429) return "busy";
+  let v;
+  try {
+    v = JSON.parse(new TextDecoder().decode(r.body ?? void 0));
+  } catch {
+  }
+  if (r.status >= 400 && r.status < 500 && r.status !== 408) return { refused: typeof v?.error === "string" ? v.error : "" };
+  const token = /* @__PURE__ */ __name((t) => typeof t === "string" && /^[\x21-\x7e]{8,4096}$/.test(t), "token");
+  if (r.status !== 200 || !token(v?.access_token) || !token(v.refresh_token)) return "unclear";
+  const seconds = Number(v.expires_in);
+  return {
+    access: v.access_token,
+    refresh: v.refresh_token,
+    until: Date.now() + ((seconds > 0 ? seconds : 3600) - 60) * 1e3,
+    scopes: typeof v.scope === "string" ? v.scope.split(/[\s,]+/).filter(Boolean) : []
+  };
+}
+__name(grant, "grant");
+async function revoke(token, client) {
+  for (let n = 0; n < 2; n++) {
+    try {
+      if ((await oauth("revoke", { token, client_id: client }, 8e3)).status === 200) return true;
+    } catch {
+    }
+  }
+  return false;
+}
+__name(revoke, "revoke");
+async function alive(token) {
+  try {
+    const r = await fetch(`${BASE}users/me`, { headers: { accept: "application/json", authorization: `Bearer ${token}` }, redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(2e4) });
+    await r.body?.cancel();
+    return r.status === 401 ? false : r.ok ? true : void 0;
+  } catch {
+    return void 0;
+  }
+}
+__name(alive, "alive");
 var Drime = class _Drime {
   static {
     __name(this, "Drime");
   }
-  /** Outgoing requests left. A download costs two: Drime and its storage. */
+  /** Outgoing requests left. A download costs two: Drime and its storage. Four of the 50 are kept for renewing the sign-in. */
   left = 46;
   token;
-  constructor(token) {
+  renew;
+  renewed;
+  swapped = false;
+  /** `renew`: another token for one that Drime does not accept any more. Asked once at most. */
+  constructor(token, renew) {
     this.token = token;
+    this.renew = renew;
+  }
+  /** The token of the moment */
+  get using() {
+    return this.token;
   }
   async ask(cost, make, again) {
+    const first = this.token, last = this.swapped;
+    const r = await this.tries(cost, make, again);
+    if (r.status !== 401 || !this.renew || last) return r;
+    await r.body?.cancel();
+    await (this.renewed ??= this.renew(first).then((t) => {
+      this.token = t;
+      this.swapped = true;
+    }));
+    return this.tries(cost, make, again);
+  }
+  async tries(cost, make, again) {
     for (let attempt = 1; ; attempt++) {
       if (this.left < cost) throw new Spent();
       this.left -= cost;
       let r;
       try {
-        r = await make(AbortSignal.timeout(2e4));
+        r = await make(AbortSignal.timeout(2e4), this.token);
       } catch (e) {
         if (e instanceof Problem) throw e;
         if (again && attempt < 2) continue;
@@ -205,12 +284,12 @@ var Drime = class _Drime {
   }
   /** The status when it is not 2xx, else the answer. */
   async json(path, init = {}) {
-    const r = await this.ask(1, (signal) => fetch(BASE + path, {
+    const r = await this.ask(1, (signal, token) => fetch(BASE + path, {
       ...init,
       signal,
       redirect: "manual",
       cache: "no-store",
-      headers: { ...init.headers, accept: "application/json", authorization: `Bearer ${this.token}` }
+      headers: { ...init.headers, accept: "application/json", authorization: `Bearer ${token}` }
     }), (init.method ?? "GET") === "GET");
     if (!r.ok) {
       await r.body?.cancel();
@@ -251,7 +330,7 @@ var Drime = class _Drime {
   }
   /** null: larger than `max` */
   async file(hash2, max) {
-    const r = await this.ask(2, (signal) => download(this.token, hash2, { signal }), true);
+    const r = await this.ask(2, (signal, token) => download(token, hash2, { signal }), true);
     if (r.status === 404 || r.status === 410) {
       await r.body?.cancel();
       throw new Gone();
@@ -2415,6 +2494,12 @@ var MINUTE = 6e4;
 var LIFE = 15 * MINUTE;
 var USES = 100;
 var MOST = 500;
+var DAY = 24 * 60 * MINUTE;
+var CHANGED = "The connection was changed meanwhile. Try again.";
+var SIGNED_OUT = "Drime has ended this server's access. Open the app and allow it again (AI Assistants \u2192 Your Own Cloudflare).";
+var REFUSED = "Drime does not hand out this file at the moment. Ask for a new link.";
+var LATER = "Drime could not be reached. Try again later.";
+var REST = 2e4;
 var DEAD = "This link is no longer valid. Ask for a new one.";
 var Limit = class {
   static {
@@ -2453,6 +2538,9 @@ var Connection = class extends DurableObject {
   client;
   turn = Promise.resolve();
   awake;
+  /** One at a time: everything that replaces the credential. Setup is the exception; whoever comes back checks the key's ID. */
+  door = Promise.resolve();
+  rest = 0;
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
@@ -2463,10 +2551,20 @@ var Connection = class extends DurableObject {
       CREATE TABLE IF NOT EXISTS connection (one INTEGER PRIMARY KEY CHECK (one = 1), id TEXT NOT NULL, access TEXT NOT NULL, manage TEXT NOT NULL,
         credential TEXT, last_used INTEGER, changes INTEGER NOT NULL DEFAULT 0, originals INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS links (hash TEXT PRIMARY KEY, ends INTEGER NOT NULL, uses INTEGER NOT NULL, record TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS attempts (address TEXT NOT NULL, at INTEGER NOT NULL);`);
+      CREATE TABLE IF NOT EXISTS attempts (address TEXT NOT NULL, at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS signin (one INTEGER PRIMARY KEY CHECK (one = 1), access TEXT, renewed INTEGER, trying INTEGER, ended INTEGER);`);
   }
   row() {
     return this.sql.exec("SELECT * FROM connection").toArray()[0];
+  }
+  signin() {
+    return this.sql.exec("SELECT access, renewed, trying, ended FROM signin").toArray()[0];
+  }
+  guarded(work) {
+    const mine = this.door.then(work);
+    this.door = mine.catch(() => {
+    });
+    return mine;
   }
   /** Drops what is in memory and all links. */
   end() {
@@ -2503,48 +2601,170 @@ var Connection = class extends DurableObject {
     const [a, m] = [await hash(access), await hash(manage)];
     this.end();
     this.sql.exec("INSERT OR REPLACE INTO connection (one, id, access, manage) VALUES (1, ?, ?, ?)", id, a, m);
+    this.sql.exec("DELETE FROM signin");
     return json2(200, { access_key: `hrk_${id}_${access}`, manage_key: manage, mcp_url: `${origin}/mcp` });
   }
-  async attach(key2, manage, address2, token, folder) {
+  /** `token`: made by hand. `consent`: this server's own sign-in, not redeemed yet. */
+  async attach(key2, manage, address2, token, folder, consent) {
     const row = await this.allowed(key2, address2, manage);
     if ("status" in row) return row;
-    if (typeof token !== "string" || !/^[\x21-\x7e]{8,4096}$/.test(token)) return refuse(400, "bad_token", "This is not a Drime token.");
     if (!Number.isSafeInteger(folder) || folder <= 0) return refuse(400, "bad_folder", "The folder is not valid.");
-    const epoch = this.epoch;
-    let hashOf;
+    if (consent !== void 0) {
+      if (token !== void 0 || !isConsent(consent)) return refuse(400, "bad_consent", "The permission from Drime could not be read.");
+      return this.guarded(() => this.redeem(key2, consent, folder));
+    }
+    if (typeof token !== "string" || !/^[\x21-\x7e]{8,4096}$/.test(token)) return refuse(400, "bad_token", "This is not a Drime token.");
+    return this.guarded(async () => {
+      const f = await this.folder(new Drime(token), folder, false);
+      if ("status" in f) return f;
+      const credential = await seal({ token, folder: f }, key2.secret, CREDENTIAL);
+      const old2 = await this.held(key2);
+      if (this.row()?.id !== key2.id) return refuse(409, "changed", CHANGED);
+      this.end();
+      this.sql.exec("UPDATE connection SET credential = ?", credential);
+      this.sql.exec("DELETE FROM signin");
+      if (old2?.signin) await revoke(old2.signin.refresh, old2.signin.client);
+      return json2(200, { connected: true });
+    });
+  }
+  /** Is the app's folder there and readable? It also shows that this is the app's Drime account. */
+  async folder(drime, id, signin) {
+    const other = signin ? "Drime was allowed with another account than the one the app uses, or the app's folder is gone. Try again with the account of the app." : `This token cannot read the app's folder. Make it in the same Drime account, with "Files: Write".`;
     try {
-      const drime = new Drime(token), r = await drime.model(folder);
-      if (r.status === 401) return refuse(400, "token_refused", "Drime does not accept this token.");
-      if (r.status === 403 || r.status === 404) {
-        return refuse(400, "folder_not_found", `This token cannot read the app's folder. Make it in the same Drime account, with "Files: Write".`);
-      }
+      const r = await drime.model(id);
+      if (r.status === 401) return refuse(400, "token_refused", signin ? "Drime does not accept the new sign-in. Try again." : "Drime does not accept this token.");
+      if (r.status === 403 || r.status === 404) return refuse(400, "folder_not_found", other);
       if (r.status !== 200) return refuse(502, "drime", said(r.status));
-      if (!r.entry?.folder || r.entry.id !== folder) return refuse(400, "folder_not_found", "The app's folder is not in this Drime account.");
-      hashOf = r.entry.hash;
+      if (!r.entry?.folder || r.entry.id !== id) return refuse(400, "folder_not_found", signin ? other : "The app's folder is not in this Drime account.");
       await drime.children(r.entry);
+      return { id, hash: r.entry.hash };
     } catch (e) {
       return refuse(502, "drime", e instanceof Problem ? e.message : "Drime could not be reached.");
     }
-    const credential = await seal({ token, folder: { id: folder, hash: hashOf } }, key2.secret, CREDENTIAL);
-    if (epoch !== this.epoch) return refuse(409, "changed", "The connection was changed meanwhile. Try again.");
+  }
+  async redeem(key2, c, folder) {
+    if (this.row()?.id !== key2.id) return refuse(409, "changed", CHANGED);
+    const t = await grant({ grant_type: "authorization_code", code: c.code, redirect_uri: c.redirect_uri, client_id: c.client_id, code_verifier: c.code_verifier });
+    if (typeof t === "string") return refuse(502, "drime", t === "busy" ? "Drime is busy. Try again in a minute." : "Drime could not be reached. Try again.");
+    if ("refused" in t) return refuse(400, "code_refused", "Drime did not accept the permission any more. It is good for one minute only. Try again.");
+    let problem2, f;
+    if (!t.scopes.includes("files.write")) problem2 = refuse(400, "missing_scope", "The server needs the permission to create and edit files. Try again and leave it switched on.");
+    else {
+      f = await this.folder(new Drime(t.access), folder, true);
+      if ("status" in f) problem2 = f;
+    }
+    const credential = { signin: { client: c.client_id, refresh: t.refresh, link: random(32) }, folder: f };
+    const sealed = problem2 ? void 0 : await this.sealed(credential, key2, t);
+    if (!problem2 && this.row()?.id !== key2.id) problem2 = refuse(409, "changed", CHANGED);
+    if (problem2) {
+      const earlier = !!this.row()?.credential && !!this.signin();
+      await revoke(earlier ? t.access : t.refresh, c.client_id);
+      return problem2;
+    }
     this.end();
-    this.sql.exec("UPDATE connection SET credential = ?", credential);
+    this.keep(sealed);
     return json2(200, { connected: true });
+  }
+  /** Both halves of a sign-in, ready to be stored at the same moment. */
+  async sealed(c, key2, t) {
+    return { credential: await seal(c, key2.secret, CREDENTIAL), access: await seal({ token: t.access, until: t.until }, c.signin.link, ACCESS) };
+  }
+  keep(s) {
+    this.sql.exec("UPDATE connection SET credential = ?", s.credential);
+    this.sql.exec("INSERT OR REPLACE INTO signin (one, access, renewed) VALUES (1, ?, ?)", s.access, Date.now());
+    this.rest = 0;
+  }
+  /** What is stored now. Not for a key that was replaced meanwhile. */
+  async held(key2) {
+    const row = this.row();
+    return row?.id === key2.id && row.credential ? unseal(row.credential, key2.secret, CREDENTIAL) : void 0;
+  }
+  // The server's own sign-in at Drime
+  /**
+   * An access token that is good for `need` more, renewed if necessary: one at a time, stored before it is used.
+   * `least`: without an answer from Drime, the old one will do if it is good for this long. `bad`: Drime refused this one.
+   *
+   * Drime takes a refresh token that comes twice for stolen and ends everything. So the attempt is noted before it is sent. If
+   * no usable answer came, the old access token tells whether Drime has carried it out (a renewal ends it). Only when that one
+   * has run out as well, the refresh token is sent again: then it is the only way, and nothing that still works can be lost.
+   */
+  access(key2, need, least, bad) {
+    return this.guarded(async () => {
+      const c = await this.held(key2), s = this.signin();
+      if (s?.ended) throw new Problem(SIGNED_OUT);
+      if (!c?.signin || !s?.access) throw new Problem(CHANGED);
+      const now = await unseal(s.access, c.signin.link, ACCESS), left = now.until - Date.now(), good = now.token !== bad;
+      if (good && left > need) return now;
+      const old2 = /* @__PURE__ */ __name(() => {
+        if (good && left > least) return now;
+        throw new Problem(LATER);
+      }, "old");
+      if (Date.now() < this.rest) return old2();
+      this.rest = Date.now() + REST;
+      if (s.trying && left > 0) {
+        const works = good ? await alive(now.token) : false;
+        if (works === void 0) return old2();
+        if (!works) return this.ended(key2);
+      }
+      if (this.row()?.id !== key2.id) throw new Problem(CHANGED);
+      this.sql.exec("UPDATE signin SET trying = ?", Date.now());
+      const t = await grant({ grant_type: "refresh_token", refresh_token: c.signin.refresh, client_id: c.signin.client });
+      if (t === "unclear") return old2();
+      if (t === "busy" || "refused" in t) {
+        if (t !== "busy" && t.refused === "invalid_grant") return this.ended(key2);
+        if (this.row()?.id === key2.id) this.sql.exec("UPDATE signin SET trying = NULL");
+        return old2();
+      }
+      const sealed = await this.sealed({ ...c, signin: { ...c.signin, refresh: t.refresh } }, key2, t);
+      if (this.row()?.id !== key2.id) throw new Problem(CHANGED);
+      this.keep(sealed);
+      return { token: t.access, until: t.until };
+    });
+  }
+  ended(key2) {
+    if (this.row()?.id !== key2.id) throw new Problem(CHANGED);
+    this.end();
+    this.sql.exec("UPDATE connection SET credential = NULL");
+    this.sql.exec("INSERT OR REPLACE INTO signin (one, ended) VALUES (1, ?)", Date.now());
+    throw new Problem(SIGNED_OUT);
+  }
+  /** The app calls this now and then, so that a sign-in nobody uses does not run out after 90 days. */
+  async renew(key2, address2) {
+    const row = await this.allowed(key2, address2);
+    if ("status" in row) return row;
+    const s = this.signin();
+    if (row.credential && s?.access && Date.now() - (s.renewed ?? 0) > 7 * DAY) {
+      try {
+        await this.access(key2, Infinity, 0);
+      } catch (e) {
+        if (!(e instanceof Problem)) throw e;
+      }
+    }
+    return this.status(key2, address2);
   }
   async status(key2, address2) {
     const row = await this.allowed(key2, address2);
     if ("status" in row) return row;
-    return json2(200, { connected: row.credential !== null, catalog_written: this.catalog?.written, last_used: row.last_used ? iso(row.last_used) : void 0 });
+    const s = this.signin();
+    return json2(200, {
+      connected: row.credential !== null,
+      sign_in: s?.access ? true : void 0,
+      signed_out: s?.ended ? true : void 0,
+      catalog_written: this.catalog?.written,
+      last_used: row.last_used ? iso(row.last_used) : void 0
+    });
   }
   async rotate(key2, manage, address2, origin) {
     const row = await this.allowed(key2, address2, manage);
     if ("status" in row) return row;
-    const epoch = this.epoch, id = random(12), access = random(32), h = await hash(access);
-    const credential = row.credential && await seal(await unseal(row.credential, key2.secret, CREDENTIAL), access, CREDENTIAL);
-    if (epoch !== this.epoch) return refuse(409, "changed", "The connection was changed meanwhile. Try again.");
-    this.end();
-    this.sql.exec("UPDATE connection SET id = ?, access = ?, credential = ?", id, h, credential);
-    return json2(200, { access_key: `hrk_${id}_${access}`, mcp_url: `${origin}/mcp` });
+    const id = random(12), access = random(32), h = await hash(access);
+    return this.guarded(async () => {
+      const c = await this.held(key2), credential = c ? await seal(c, access, CREDENTIAL) : null;
+      if (this.row()?.id !== key2.id) return refuse(409, "changed", CHANGED);
+      this.end();
+      this.sql.exec("UPDATE connection SET id = ?, access = ?, credential = ?", id, h, credential);
+      return json2(200, { access_key: `hrk_${id}_${access}`, mcp_url: `${origin}/mcp` });
+    });
   }
   async endLinks(key2, manage, address2) {
     const row = await this.allowed(key2, address2, manage);
@@ -2554,10 +2774,14 @@ var Connection = class extends DurableObject {
   async disconnect(key2, manage, address2) {
     const row = await this.allowed(key2, address2, manage);
     if ("status" in row) return row;
-    this.end();
-    await this.ctx.storage.deleteAll();
-    this.tables();
-    return json2(200, { deleted: true });
+    return this.guarded(async () => {
+      const c = await this.held(key2);
+      if (this.row()?.id !== key2.id) return refuse(409, "changed", CHANGED);
+      this.end();
+      await this.ctx.storage.deleteAll();
+      this.tables();
+      return json2(200, { deleted: true, revoked: c?.signin && await revoke(c.signin.refresh, c.signin.client) });
+    });
   }
   // MCP
   async mcp(key2, c) {
@@ -2573,6 +2797,7 @@ var Connection = class extends DurableObject {
     const epoch = this.epoch;
     let credential;
     const drime = /* @__PURE__ */ __name(async () => {
+      if (!row.credential && this.signin()?.ended) throw new Problem(SIGNED_OUT);
       if (!row.credential) throw new Problem("The server is not connected to Drime. Connect it in the app (AI Assistants \u2192 Your Own Cloudflare).");
       const x = await (credential ??= unseal(row.credential, key2.secret, CREDENTIAL));
       still();
@@ -2580,9 +2805,18 @@ var Connection = class extends DurableObject {
       return { ...x, catalog: this.catalog };
     }, "drime");
     const still = /* @__PURE__ */ __name(() => {
-      if (epoch !== this.epoch) throw new Problem("The key or the connection was changed meanwhile. Try again.");
+      if (epoch !== this.epoch) throw new Problem(this.signin()?.ended ? SIGNED_OUT : "The key or the connection was changed meanwhile. Try again.");
     }, "still");
-    let client;
+    let made;
+    const client = /* @__PURE__ */ __name(() => made ??= (async () => {
+      const { token } = await drime();
+      const now = /* @__PURE__ */ __name(async (bad) => {
+        const t = (await this.access(key2, 5 * MINUTE, MINUTE / 2, bad)).token;
+        still();
+        return t;
+      }, "now");
+      return token === void 0 ? new Drime(await now(), now) : new Drime(token);
+    })(), "client");
     const self = this;
     const reply = await handle(c.body, (n) => c.headers[n] ?? null, {
       get client() {
@@ -2594,7 +2828,7 @@ var Connection = class extends DurableObject {
       allowed: /* @__PURE__ */ __name(async () => {
         try {
           const d = await drime();
-          const v = await d.catalog.view(client ??= new Drime(d.token));
+          const v = await d.catalog.view(await client());
           return this.remember(row, { changes: !!v.index.allow_changes, originals: !!v.index.shares_originals });
         } catch (e) {
           if (!(e instanceof Problem)) throw e;
@@ -2605,10 +2839,13 @@ var Connection = class extends DurableObject {
         const d = await drime();
         const answer3 = await run(tool, args, {
           catalog: d.catalog,
-          drime: client ??= new Drime(d.token),
+          drime: await client(),
           client: who2,
           still,
-          links: /* @__PURE__ */ __name((wishes, entry) => this.link(wishes.map((w) => ({ ...w, token: d.token, folder: d.folder, entry })), row.id, c.origin, still), "links"),
+          links: /* @__PURE__ */ __name(async (wishes, entry) => {
+            if (d.signin) await this.access(key2, LIFE + MINUTE, LIFE + MINUTE);
+            return this.link(wishes.map((w) => ({ ...w, token: d.token, key: d.signin?.link, folder: d.folder, entry })), row.id, c.origin, still);
+          }, "links"),
           alone: /* @__PURE__ */ __name((work) => {
             const next = this.turn.then(work, work);
             this.turn = next.catch(() => {
@@ -2656,34 +2893,48 @@ var Connection = class extends DurableObject {
     const { next } = this.sql.exec("SELECT min(ends) AS next FROM links").one();
     if (next !== null) await this.ctx.storage.setAlarm(next + 1e3);
   }
-  /** Counts one use and says what to fetch. The Worker streams the file, so this object can sleep meanwhile. */
-  async open(id, secret, address2) {
+  /** The access token of the moment, for a link. After a renewal that is under way: that ends the one before. */
+  async opened(link, bad) {
+    await this.door;
+    const s = this.signin(), token = s?.access ? (await unseal(s.access, link, ACCESS)).token : bad;
+    if (token === void 0 || token === bad) throw new Problem(REFUSED);
+    return token;
+  }
+  /** Counts one use and says what to fetch. The Worker streams the file, so this object can sleep meanwhile. `bad`: Drime
+   *  refused this token, which came from here a moment ago; the same use goes on with a newer one. */
+  async open(id, secret, address2, bad) {
     if (this.badLinks.full(address2)) return { status: 429, text: "Too many requests.", retry: 60 };
     const dead = /* @__PURE__ */ __name(() => {
       this.badLinks.add(address2);
       return { status: 404, text: DEAD };
     }, "dead");
     const h = await hash(secret), epoch = this.epoch;
-    const l = this.sql.exec("UPDATE links SET uses = uses - 1 WHERE hash = ? AND ends > ? AND uses > 0 RETURNING record", h, Date.now()).toArray()[0];
+    const one = bad === void 0 ? 1 : 0;
+    const l = this.sql.exec("UPDATE links SET uses = uses - ? WHERE hash = ? AND ends > ? AND uses >= ? RETURNING record", one, h, Date.now(), one).toArray()[0];
     if (!l || this.row()?.id !== id) return dead();
     try {
       const r = await unseal(l.record, secret, LINK);
       if (epoch !== this.epoch) return dead();
+      if (bad !== void 0 && r.key === void 0) throw new Problem(REFUSED);
+      const token = r.key === void 0 ? r.token : await this.opened(r.key, bad);
+      if (epoch !== this.epoch) return dead();
+      if (bad !== void 0) return { token, hash: r.hash, name: r.name, mime: r.mime, bytes: r.bytes };
       this.catalog ??= new Catalog(r.folder);
-      const there = await this.shared(this.catalog, r);
+      const drime = new Drime(token, r.key === void 0 ? void 0 : (old2) => this.opened(r.key, old2));
+      const there = await this.shared(this.catalog, r, drime);
       if (epoch !== this.epoch) return dead();
       if (!there) {
         this.sql.exec("DELETE FROM links WHERE hash = ?", h);
         return dead();
       }
-      return { token: r.token, hash: r.hash, name: r.name, mime: r.mime, bytes: r.bytes };
+      return { token: drime.using, hash: r.hash, name: r.name, mime: r.mime, bytes: r.bytes };
     } catch (e) {
       return { status: 502, text: e instanceof Problem ? e.message : "That did not work. Try again later." };
     }
   }
   /** Is the item still in the newest index, with this file? Looked up at most once a minute. */
-  async shared(c, r) {
-    const drime = new Drime(r.token), v = await c.view(drime, MINUTE);
+  async shared(c, r, drime) {
+    const v = await c.view(drime, MINUTE);
     if (!v.index.shares_originals) return false;
     if (c.entry === r.entry) return true;
     const f = (await c.find(drime, v, [r.item])).get(r.item);
@@ -2694,15 +2945,19 @@ var Connection = class extends DurableObject {
 };
 var hash = /* @__PURE__ */ __name(async (s) => hex(await sha256(s)), "hash");
 var iso = /* @__PURE__ */ __name((t) => new Date(t).toISOString().replace(/\.\d+Z/, "Z"), "iso");
+function isConsent(v) {
+  return !!v && typeof v === "object" && typeof v.code === "string" && /^[\x21-\x7e]{1,2048}$/.test(v.code) && typeof v.code_verifier === "string" && /^[A-Za-z0-9._~-]{43,128}$/.test(v.code_verifier) && typeof v.redirect_uri === "string" && /^http:\/\/127\.0\.0\.1:\d{1,5}\/oauth\/callback$/.test(v.redirect_uri) && typeof v.client_id === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(v.client_id);
+}
+__name(isConsent, "isConsent");
 
 // src/index.ts
 var ALWAYS = { "cache-control": "no-store", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" };
 var DEAD2 = "This link is no longer valid. Ask for a new one.";
 var answer2 = /* @__PURE__ */ __name((r) => new Response(r.body ?? null, { status: r.status, headers: { ...r.headers, ...ALWAYS } }), "answer");
 var refuse2 = /* @__PURE__ */ __name((status, code, message, headers = {}) => answer2({ status, body: JSON.stringify({ error: { code, message } }), headers: { "content-type": "application/json", ...headers } }), "refuse");
-var ACCESS = /^hrk_([A-Za-z0-9_-]{16})_([A-Za-z0-9_-]{43})$/;
+var ACCESS2 = /^hrk_([A-Za-z0-9_-]{16})_([A-Za-z0-9_-]{43})$/;
 function accessKey(s) {
-  const m = ACCESS.exec(s ?? "");
+  const m = ACCESS2.exec(s ?? "");
   return m && { id: m[1], secret: m[2] };
 }
 __name(accessKey, "accessKey");
@@ -2729,7 +2984,7 @@ async function route(request, env) {
   if (url.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(url.hostname)) return refuse2(403, "https_only", "Use HTTPS.");
   const connection = /* @__PURE__ */ __name(() => env.CONNECTION.get(env.CONNECTION.idFromName("connection")), "connection");
   const link = /^\/f\/([^/]+)(?:\/[^/]*)?$/.exec(path);
-  if (link) return file2(request, link[1], (id, secret) => connection().open(id, secret, address(request)));
+  if (link) return file2(request, link[1], (id, secret, bad) => connection().open(id, secret, address(request), bad));
   const mcp = /^\/mcp(?:\/([^/]*))?\/?$/.exec(path);
   if (mcp) {
     const origin = request.headers.get("origin");
@@ -2782,17 +3037,19 @@ async function api(request, env, url, connection) {
   const bad = /* @__PURE__ */ __name(() => refuse2(400, "bad_request", "The request could not be read."), "bad");
   switch (call2) {
     case "GET /api/info":
-      return answer2({ status: 200, body: JSON.stringify({ service: "homeroll-agents", api: 1, setup_id: env.SETUP_ID, build: env.BUILD }), headers: { "content-type": "application/json" } });
+      return answer2({ status: 200, body: JSON.stringify({ service: "homeroll-agents", api: 1, drime_sign_in: true, setup_id: env.SETUP_ID, build: env.BUILD }), headers: { "content-type": "application/json" } });
     case "POST /api/setup": {
       const b = await body();
       return b ? answer2(await connection().setup(b.secret, who2, url.origin)) : bad();
     }
     case "POST /api/connect": {
       const b = await body();
-      return b ? answer2(await connection().attach(key2, manage, who2, b.token, b.folder_id)) : bad();
+      return b ? answer2(await connection().attach(key2, manage, who2, b.token, b.folder_id, b.consent)) : bad();
     }
     case "GET /api/status":
       return answer2(await connection().status(key2, who2));
+    case "POST /api/renew":
+      return answer2(await connection().renew(key2, who2));
     case "POST /api/rotate":
       return answer2(await connection().rotate(key2, manage, who2, url.origin));
     case "DELETE /api/links":
@@ -2831,6 +3088,13 @@ async function file2(request, token, open) {
   let r;
   try {
     r = await download(f.token, f.hash, { range });
+    if (r.status === 401) {
+      const g = await open(t[1], t[2], f.token);
+      if (!("status" in g)) {
+        await r.body?.cancel();
+        r = await download(g.token, g.hash, { range });
+      }
+    }
   } catch (e) {
     return text2(502, e instanceof Problem ? e.message : "Drime could not be reached. Try again later.");
   }
