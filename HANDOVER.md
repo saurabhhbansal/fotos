@@ -253,3 +253,23 @@ Albums shared between people who use this app, with Drime's own accounts and per
   (`Glass.clear.interactive()` plus enlarged words): iOS has no public API for the real one, and the system segmented
   control keeps a grey track. Tapping the selected item: `.scaleReselected`, `.scrollToNewest`, `.collectionsReselected`.
 - Check on a device: speed limit for `rushing`, look of the lens, return after hours in the background, time to first frame.
+
+## Editor (item 19, rewritten)
+
+- **Parts** (`App/Editor/`): `EditState` (settings, Foundation only), `CropMath` and `DialScale` (pure maths, undo history,
+  Auto), `EditRenderer` (Core Image, one shared context), `EditModel` = `EditSession` (load, preview, save), `EditorView`
+  (controls), `EditorStage` (picture), `CropCanvas`, `TickDial`, `MarkupEditor`, `VideoTrimView` (`EditVideo`: player, filmstrip,
+  export). Videos open in the same editor, on the Video tab.
+- **Preview**: one render at a time, always with the newest settings (`EditSession.render`). `interacting` = a finger is down:
+  smaller pictures, one undo step at the end. Rendering runs on `EditWork`'s own queue, Vision on `VisionWork`; never on
+  Swift's shared pool. Faces for Portrait are looked for once and kept in `DepthMaps`.
+- **Crop** is a frame over the turned photo (`CropSpace`: tilt, perspective, turns, fit). The crop view shows it as a layer
+  transform and `EditRenderer.place` calculates the same thing, so change both together. `scripts/check-editor.swift` tests the
+  maths; with `-D RENDER` on a Mac also real pixels (CI step "Check editor pictures", does not fail the run yet).
+- **Saved edits**: photo adjustment data is still format "1"; new fields are Optional. `geometryVersion == nil` = saved up to
+  2.0.11, drawn with `savedGeometry` until Crop is opened. `colorVersion == nil` = warmth/tint were the wrong way round; their
+  sign is changed while decoding so the photo keeps its look. Videos: "2" = all settings; "1" only noted a cut and opens
+  as rendered. Adjustment data we cannot decode is not claimed as ours, so an earlier edit is never lost.
+- **Limits**: an edited HDR photo is saved as SDR (Display P3), a filtered video as Rec. 709; only cut or muted videos are copied
+  without encoding. A new Live Photo key frame saves a still. Photographic Styles saved earlier that used warmth/tint look
+  different when saved again. No Clean Up.
