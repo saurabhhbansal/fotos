@@ -15,7 +15,6 @@ final class GridScrubber: UIView {
 
     private let bubble = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
     private let text = UILabel()
-    private let haptic = UISelectionFeedbackGenerator()
     private(set) var dragging = false
     private var hideWork: DispatchWorkItem?
     private var lastText = ""
@@ -69,7 +68,7 @@ final class GridScrubber: UIView {
         let grabbed = scrolling && sv.isTracking && !sv.isDragging && !sv.isDecelerating
         if grabbed != dragging, scrolling {
             dragging = grabbed
-            if grabbed { haptic.prepare() }
+            if grabbed { Haptics.light() }      // the indicator is in hand
             onDrag?(grabbed)
         }
         guard scrolling, grabbed || now < fastUntil else { return }
@@ -103,7 +102,7 @@ final class GridScrubber: UIView {
     private func layoutBubble(_ value: String) {
         guard let sv = scrollView else { return }
         if value != lastText {
-            if !lastText.isEmpty && dragging { haptic.selectionChanged() }
+            if !lastText.isEmpty && dragging { Haptics.selection() }
             lastText = value; text.text = value
             text.textAlignment = .center
         }

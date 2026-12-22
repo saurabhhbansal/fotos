@@ -140,6 +140,21 @@ final class SmokeTests: XCTestCase {
             }
         }
         shot("2-library")
+        // Every visible tile gets its picture, also after the app sat in the background.
+        let waitingTile = app.images["tile.loading"].firstMatch
+        XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 20), "The grid must show pictures")
+        XCTAssertTrue(waitingTile.waitForNonExistence(timeout: 20), "A visible tile has no picture")
+        XCUIDevice.shared.press(.home)
+        sleep(3)
+        // the workflow watches how long this takes and records what the app does if it is stuck
+        FileManager.default.createFile(atPath: "\(dir)/returning", contents: nil)
+        let back = Date()
+        app.activate()
+        try? FileManager.default.removeItem(atPath: "\(dir)/returning")
+        note(String(format: "back from the Home Screen after %.1f s", Date().timeIntervalSince(back)))
+        XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitingTile.waitForNonExistence(timeout: 10), "A visible tile has no picture after returning")
+        shot("2c-returned")
         let select = app.buttons["library.select"]
         XCTAssertTrue(tapFirst([select]))
         let cancel = app.buttons["library.cancel"]
@@ -241,6 +256,13 @@ final class SmokeTests: XCTestCase {
             shot("8b-newest")
             XCTAssertTrue(tapFirst([tab("tabs.library", "Library")]))
             XCTAssertTrue(collectionTab.exists)
+            // "All" tapped while it is selected goes back to the newest photos
+            app.swipeDown()
+            XCTAssertTrue(years.waitForExistence(timeout: 6))
+            sleep(1)
+            XCTAssertTrue(tapFirst([scale.buttons.element(boundBy: 2)]))
+            XCTAssertTrue(collectionTab.waitForExistence(timeout: 6), "Tapping All again should scroll to the newest photos")
+            XCTAssertFalse(scale.exists)
         }
 
         // On-device analysis of the sample photos (labels, Live Text, faces, picture vectors), then People
@@ -269,6 +291,7 @@ final class SmokeTests: XCTestCase {
         app.launchEnvironment["HR_TEST_ALBUM_AUTH"] = "manual"
         app.launchEnvironment["HR_TEST_TRASH"] = "sample"
         app.launch()
+        shot("9c-relaunched")   // the newest photos are there from the first frame (LaunchSnapshot)
         _ = tapFirst([app.buttons["Not now"], app.buttons["Not Now"]], timeout: 4)
         let collections = tapFirst([collectionTab], timeout: 8)
         XCTAssertTrue(collections)

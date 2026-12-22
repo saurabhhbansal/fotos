@@ -233,3 +233,23 @@ Albums shared between people who use this app, with Drime's own accounts and per
 - Limits on purpose: a copy matched by name only (no capture time) is folded on screen but neither linked in the ledger nor
   deleted with the item; a clip trimmed from a copy and a duplicate with its own edit stay items of their own; records are
   corrected for a missing original only with full access to Photos.
+
+## 22 Dec 2026: Library (grid, start, scale control)
+
+- **Pictures in the grid** (`App/Core/ImageLoader.swift`, `MicroThumbs.swift`, `TileFile.swift`): a tile shows a 64 px picture
+  in the frame it appears (`Application Support/microthumbs/`, 8 KB per item, at most 30 000 items, excluded from
+  backup), then Photos' small version, then the sharp one. All loading runs through `ImageLoader`: one shared, cancellable
+  job per picture on its own queues, each with a time limit. PhotoKit gives no callback for some cancelled or suspended
+  requests; waiting for one without a limit is what left the grid grey after a long time in the background. Never wait for
+  PhotoKit in a bare continuation again: `OneAnswer` (MediaSource). `restartAll` runs when the app returns, then
+  `.retryPictures` makes tiles that had given up ask again. Above 5000 pt/s (`rushing`) tiles show the 64 px picture only.
+- **First frame** (`App/Library/LaunchSnapshot.swift`): `Application Support/launch.plist` holds the month list, the newest
+  rows and the first screen as JPEGs; read synchronously in `TimelineStore.init`, replaced row by row once the index is
+  built. Written when the app leaves the front, 12 s after a start and after index changes. Hidden items are never
+  written; the first screen is checked against Photos before it is drawn (hidden or deleted meanwhile), the rest after.
+- Both files are derived data: deleting them loses nothing. They are cleared with `ImageCache.purge()` (Disconnect).
+- **Header text** is an own object (`GridCaption`): as `@State` of the Library it configured every visible tile per row.
+- **Years/Months/All** (`ScaleSegments` in RootView) lies above the bar's glass and is a drawn copy of the system lens
+  (`Glass.clear.interactive()` plus enlarged words): iOS has no public API for the real one, and the system segmented
+  control keeps a grey track. Tapping the selected item: `.scaleReselected`, `.scrollToNewest`, `.collectionsReselected`.
+- Check on a device: speed limit for `rushing`, look of the lens, return after hours in the background, time to first frame.

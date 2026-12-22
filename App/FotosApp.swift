@@ -192,6 +192,11 @@ final class AppModel {
         NotificationCenter.default.post(name: .scrollToNewest, object: nil)
     }
 
+    /// The selected scale tapped again: to its newest end, like Photos.
+    func reselect(_ s: LibraryScale) {
+        if s == .all { goToNewest() } else { NotificationCenter.default.post(name: .scaleReselected, object: s) }
+    }
+
     /// The grid keeps the full tabs through small drags near the newest end.
     var libraryShowsTabs = true
     /// Collections is being reordered in place: Photos hides the bottom tab bar meanwhile (RootView honours this).
