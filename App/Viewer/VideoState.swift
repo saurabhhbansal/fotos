@@ -66,6 +66,7 @@ final class VideoState {
     @ObservationIgnored private var watchers: [NSKeyValueObservation] = []
     @ObservationIgnored private var stallObserver: NSObjectProtocol?
     @ObservationIgnored private var source = ""
+    @ObservationIgnored private var wasReady = false
 
     /// Neues Video zeigen (alter Player wird angehalten und freigegeben).
     func attach(_ asset: Asset) {
@@ -73,7 +74,7 @@ final class VideoState {
         stop()
         id = asset.id
         duration = Double(asset.durationMs ?? 0) / 1000
-        started = Date(); log = []; source = ""
+        started = Date(); log = []; source = ""; wasReady = false
         note("open video, \(Int(duration)) s")
         // Liegt das Video auch auf diesem iPhone, spielt es von dort (wie die Immich-App und Apple): sofort da,
         // egal ob der Server es umwandeln kann
@@ -317,6 +318,23 @@ final class VideoState {
         if log.count > 200 { log.removeFirst() }
     }
 
+    /// The address of a stream runs out after about an hour (a video paused that long): get a new one and go on there.
+    /// Streams that never got ready have their own way out (`begin`).
+    private func renewStream() {
+        guard wasReady, streamed, DrimeAPI.shared.signedIn, let failed = player?.currentItem else { return }
+        wasReady = false   // once per working stream, never in a circle
+        let want = id, at = time
+        Task { [weak self] in
+            guard let av = await MediaSource.shared.playbackAsset(want), let self, self.id == want,
+                  let p = self.player, p.currentItem === failed else { return }
+            self.note("stream renewed at \(String(format: "%.1f", at)) s")
+            p.replaceCurrentItem(with: AVPlayerItem(asset: av))
+            self.observeEnd(p)
+            self.seek(to: at)
+            if self.playing && !self.scrubbing { p.play() }
+        }
+    }
+
     /// Mitschreiben, wann der Player bereit ist, wartet, spielt oder hängt.
     private func watch(_ p: AVPlayer) {
         watchers = [
@@ -346,8 +364,8 @@ final class VideoState {
             p.observe(\.currentItem?.status, options: [.new]) { [weak self] p, _ in
                 let st = p.currentItem?.status, err = p.currentItem?.error?.localizedDescription
                 MainActor.assumeIsolated {
-                    if st == .readyToPlay { self?.note("item: ready to play") }
-                    if st == .failed { self?.note("item: failed \(err ?? "")") }
+                    if st == .readyToPlay { self?.note("item: ready to play"); self?.wasReady = true }
+                    if st == .failed { self?.note("item: failed \(err ?? "")"); self?.renewStream() }
                 }
             },
         ]
