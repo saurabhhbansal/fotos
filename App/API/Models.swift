@@ -69,7 +69,6 @@ struct Asset: Identifiable, Hashable, Sendable, Codable {
     var addedAt: Date? = nil
     var ownerId: String? = nil
     var isHidden = false             // liegt in „Ausgeblendet“ (Immich „archive“; „hidden“ sind Live-Videoteile)
-    var isLocked = false             // liegt in Immichs „Gesperrtem Ordner“ (visibility „locked“, GitHub #68)
     var trashedAt: Date? = nil       // liegt in „Zuletzt gelöscht“ (seit ungefähr)
 
     var isVideo: Bool { !isImage }
@@ -113,7 +112,7 @@ struct AssetDTO: Decodable {
     let width: Double?               // nach Bearbeitung (Zuschnitt/Drehung) aktuell, EXIF nicht
     let height: Double?
     let stack: StackDTO?
-    let visibility: String?          // timeline | hidden | archive | locked
+    let visibility: String?          // timeline | archive
     let isTrashed: Bool?
     let people: [PersonDTO]?         // erkannte Personen auf dem Foto (GET /assets/{id})
     let updatedAt: String?           // bei Gelöschtem ≈ Zeitpunkt des Löschens (eigenes Feld gibt die API nicht her)
@@ -150,7 +149,7 @@ struct AssetDTO: Decodable {
                      livePhotoVideoId: livePhotoVideoId,
                      city: exifInfo?.city, country: exifInfo?.country,
                      addedAt: createdAt.flatMap(DateParsing.wallClock), ownerId: ownerId,
-                     isHidden: visibility == "archive", isLocked: visibility == "locked",
+                     isHidden: visibility == "archive",
                      trashedAt: isTrashed == true ? (updatedAt.flatMap(DateParsing.wallClock) ?? Date()) : nil)
     }
 }

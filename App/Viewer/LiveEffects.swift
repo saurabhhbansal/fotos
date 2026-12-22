@@ -58,7 +58,7 @@ enum LiveClip {
                 if let ref = reference {
                     // Verschiebung dieses Bildes gegenüber dem ersten bestimmen und ausgleichen
                     // (Vision only on its own queue: see VisionWork)
-                    let shift = await VisionWork.run { () -> CGAffineTransform? in
+                    let shift = await VisionWork.run(.userInitiated) { () -> CGAffineTransform? in
                         let req = VNTranslationalImageRegistrationRequest(targetedCGImage: cg)
                         guard (try? VNImageRequestHandler(cgImage: ref).perform([req])) != nil else { return nil }
                         return (req.results?.first as? VNImageTranslationAlignmentObservation)?.alignmentTransform
