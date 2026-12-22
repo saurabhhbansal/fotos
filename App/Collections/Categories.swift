@@ -14,7 +14,7 @@ enum Category: String, CaseIterable, Hashable, Identifiable {
 
     static let mediaTypes: [Category] = [.videos, .selfies, .livePhotos, .portrait, .panoramas, .timelapse,
                                          .slomo, .cinematic, .bursts, .screenshots, .screenRecordings, .animated, .raw, .prores]
-    static let others: [Category] = [.favorites, .pets, .hidden, .trash, .duplicates, .largeVideos, .receipts, .handwriting,
+    static let others: [Category] = [.favorites, .hidden, .trash, .duplicates, .largeVideos, .pets, .receipts, .handwriting,
                                      .illustrations, .qrCodes, .recentlySaved, .recentlyViewed, .recentlyEdited,
                                      .recentlyShared, .documents, .imports, .map]
 
@@ -164,32 +164,39 @@ enum CategoryLoader {
 }
 
 /// Kachel wie in Fotos: Symbol + Name, Schloss bei geschützten Alben.
+/// Measured (docs/apple-photos-ios26.md): 38 pt high, the icons centred 18 pt from the left, the names 38 pt from it.
 struct CategoryTile: View {
+    static let height: CGFloat = 38
     let category: Category
+    let width: CGFloat
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: category.icon).font(.system(size: 18)).frame(width: 24).foregroundStyle(.primary.opacity(0.85))
-            Text(category.title).font(.system(size: 19)).lineLimit(1).minimumScaleFactor(0.85)
+        HStack(spacing: 6) {
+            Image(systemName: category.icon).font(.system(size: 16)).foregroundStyle(.secondary).frame(width: 28)
+            Text(category.title).font(.system(size: 17)).lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength: 0)
             if category.locked {
-                Image(systemName: "lock.fill").font(.system(size: 13)).foregroundStyle(.secondary)
+                Image(systemName: "lock.fill").font(.system(size: 12)).foregroundStyle(.secondary)
             }
         }
         .foregroundStyle(.primary)
-        .padding(.horizontal, 12)
-        .frame(width: 256, height: 42)
-        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.appFill))
+        .padding(.leading, 4).padding(.trailing, 12)
+        .frame(width: width, height: Self.height)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.appFill))
+        .contentShape(.rect)
     }
 }
 
 /// Seitlich blätterndes Raster mit drei Reihen (Medienarten / Sonstige).
 struct CategoryRows: View {
     let items: [Category]
+    @Environment(\.cardSide) private var side
+    /// The columns line up with the cards of the other rows: two small cards wide, or one large
+    private var width: CGFloat { side < 160 ? side * 2 + 8 : side }
     var body: some View {
         ScrollView(.horizontal) {
-            LazyHGrid(rows: Array(repeating: GridItem(.fixed(38), spacing: 5), count: 3), spacing: 9) {
+            LazyHGrid(rows: Array(repeating: GridItem(.fixed(CategoryTile.height), spacing: 6), count: 3), spacing: 8) {
                 ForEach(items) { c in
-                    NavigationLink(value: CollectionRoute.category(c)) { CategoryTile(category: c) }
+                    NavigationLink(value: CollectionRoute.category(c)) { CategoryTile(category: c, width: width) }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("collection.\(c.rawValue)")
                 }
