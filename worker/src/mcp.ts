@@ -7,7 +7,7 @@ import type { Answer } from './tools.ts';
 export const VERSION = '1.0.0';
 const MODERN = '2026-07-28', LEGACY = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const META = 'io.modelcontextprotocol/';
-const SERVER = { name: 'homeroll-drime', title: 'HomeRoll for Drime', version: VERSION };
+const SERVER = { name: 'fotos', title: 'Fotos', version: VERSION };
 
 interface Tool { name: string; inputSchema: Schema; annotations: { readOnlyHint: boolean } }
 const TOOLS = data.tools as unknown as Tool[];

@@ -32,7 +32,7 @@ const about = {
   migrations: config.migrations,
   sources: sum.toString(16).padStart(16, '0'),
 };
-const file = `// HomeRoll agents: the server for AI assistants, in the user's own Cloudflare account.
+const file = `// Fotos agents: the server for AI assistants, in the user's own Cloudflare account.
 // Free software under the GNU General Public License, version 3 only, without any warranty: https://www.gnu.org/licenses/gpl-3.0
 // Source: https://github.com/saurabhhbansal/homeroll-drime/tree/main/worker
 // Made by worker/scripts/app-bundle.mjs from worker/src. Do not edit it here.

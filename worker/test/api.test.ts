@@ -165,7 +165,7 @@ describe('protocol', () => {
     for (const mode of ['modern', 'legacy'] as const) {
       const c = new Client({ name: 'real-client', version: '1' }, mode === 'modern' ? { versionNegotiation: { mode: { pin: '2026-07-28' } } } as any : undefined);
       await c.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: { authorization: `Bearer ${s.key}` } } }));
-      assert.equal(c.getServerVersion()?.name, 'homeroll-drime');
+      assert.equal(c.getServerVersion()?.name, 'fotos');
       assert.equal((await c.listTools()).tools.length, 21);
       const r: any = await c.callTool({ name: 'search_photos', arguments: { type: 'video' } });
       assert.equal(JSON.parse(r.content[0].text).items[0].id, 'v1~2024');
