@@ -147,10 +147,13 @@ Only for B and C. The app writes them into the **agent folder**, the server read
   The index names the exact files, so index + shards are one consistent snapshot. If a shard is gone (404), load the index again.
 - Drime may rename a file on a name clash and does not replace files: the current index (and results) file is the one with the **highest entry ID** whose
   name starts with `agent-index-v1` (`agent-results-v1`).
-- Replaced files go to Drime's trash after the new index is in place.
+- Replaced files go to Drime's trash after the new index is in place, and stay there until it is emptied (the app says so). So as little as possible is written:
+  a shard whose content did not change keeps its file, and a picture is uploaded again only when the photo itself changed.
 - Dates are ISO 8601. Unknown fields are ignored. Optional fields are left out, never null. A higher `version` than 1 → tell the agent to update the server.
-- The app writes at most every 3 hours while open and when it goes to the background (at most every 30 minutes), sooner after applied changes or when
-  an item was hidden, on the same network rules as the backup, and only when something changed.
+- The app writes at most every 3 hours while open and when it goes to the background (at most every 30 minutes), on the same network rules as the backup,
+  and only when something changed. Without waiting: after applied changes, after a sharing switch was turned off, and when an item was hidden or deleted. The last two go
+  out at the next moment the app has any network, mobile data included.
+- A hidden item leaves everything: item, text and picture lists, duplicate groups (a group of one goes too), album and people counts, totals and `largest`.
 
 ### 4.1 Index
 
@@ -314,8 +317,7 @@ The name must not contain "Drime".
 Stored under `id`: SHA-256 of the secret (to check it), and the Drime credential encrypted with AES-256-GCM under a key derived by HKDF-SHA-256 from the
 **secret** (`info = "homeroll drime credential v1"`, random salt and nonce). The secret itself is never stored. So the store alone, or a leaked backup of it, is useless.
 It does not protect against the operator of a running Worker, who can see the secret and the photos' data while a request passes. Say so (section 9).
-Access tokens may be kept the same way until they expire. Catalog data is not stored, only held in memory during a request (or in a cache under a
-key that includes the secret's hash, at most 10 minutes). Request bodies, answers, keys and URLs are not logged.
+Access tokens may be kept the same way until they expire. Catalog data is held in memory only. Request bodies, answers, keys and URLs are not logged.
 
 **Object downloads** (`file-entries/download/{hash}`) redirect to another host: the Drime token must not be sent there.
 
@@ -334,7 +336,10 @@ Two keys: the **access key** for MCP clients and the **manage key** only the app
 | `POST /api/rotate` | both keys | new access key, same credential → `{access_key, mcp_url}`; the old key stops at once |
 | `DELETE /api/connection` | both keys | revokes the OAuth tokens, wipes everything about the connection → `{deleted: true, revoked: true\|false}`. The code can be redeemed again. |
 | `POST /mcp` | access key | section 2 |
-| `POST /mcp/<access key>` | in the path | the same for clients that cannot send a header. Offered as a second choice: addresses end up in histories and logs. |
+| `POST /mcp/<access key>` | in the path | the same, for clients that only take an address. On claude.ai and in Claude for iPhone a normal user cannot add a header to a custom connector (only organisation admins can), so this is the way for them. |
+
+The app shows both, address with key and address + key, labelled "Treat this address like a password", with "New Key" (`rotate`) next to them. The Worker never logs the path of `/mcp/…`
+and answers with `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
 
 Connecting with OAuth, seen from the app: `redeem` → make `state` and a PKCE verifier → open Drime's page in the system sign-in sheet → Drime sends the browser to
 `https://<worker>/oauth/callback?code&state` → the Worker stores nothing and redirects to `homeroll://agent-connect?code=…&state=…` → the app checks `state` and
@@ -368,8 +373,9 @@ Not to be said: "end-to-end encrypted", "we cannot see your data", "anonymous", 
 
 1. Personal access tokens: is there an API to create or revoke one? Not documented; assumed no.
 2. Does `file-entries/{id}/model` or a folder listing work for the app's own token inside `Applications/<name>/` like in any other folder? Expected, not tried.
-3. Can a token still download a file that is in Drime's trash? If yes, replaced catalogs stay readable for its holder until the trash is emptied. The app moves replaced files to the
-   trash (project rule: nothing is deleted for good without asking). Whether it may delete its own `agent-…` files for good is the owner's decision.
+3. Can a token still download a file that is in Drime's trash? If yes, replaced catalogs stay readable for its holder until the trash is emptied. For now the app moves replaced files to the
+   trash and says so; whether it may delete its own `agent-…` files for good is the owner's decision (being asked).
 4. Rate limits of the data API are "much higher" but not given; both sides wait and retry on 429.
-5. Cloudflare's free plan allows 10 ms of CPU per request: reading several shards may need more. To be measured by the Worker's author; shard size is one constant (1500).
+5. (Settled) Cloudflare's free plan allows a Worker 10 ms of CPU per request, too little to unpack shards. Reading, unpacking and searching happen in a SQLite-backed Durable Object per
+   connection (free plan, 30 s of CPU by default), which also holds the refresh lock; the Worker itself only checks keys and routes. It keeps catalog data in memory only.
 6. Payment provider, website address, hosted address, Drime OAuth application: to be supplied by the owner.
