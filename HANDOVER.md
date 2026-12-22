@@ -336,7 +336,7 @@ Numbers, licences and limits: `docs/people-quality.md`. Photos' own People canno
 
 - **Contract first**: `docs/mcp-format.md` (tools, files in Drime, changes, the Worker's HTTP API, what may be said about privacy); user page
   `docs/mcp.md`; tool list `Resources/agent-tools.json`, shared by app and Worker. Two ways: server in the app (`AgentServer`, port 8765, only on screen)
-  and a Worker in the user's own Cloudflare account, which is not written yet. No hosted service, nothing is sold.
+  and a Worker in the user's own Cloudflare account (`worker/`, see below). No hosted service, nothing is sold.
 - **Rules without iOS** in `App/MCP`: `AgentModels`, `AgentApply`, `AgentDuplicates`, `AgentCatalog`, `AgentExport`, `AgentFiles`, `AgentTools`, `MCPJSON`,
   `MCPCore` – Foundation only, checked on Linux by `scripts/check-mcp.swift` (its file list is in `smoke.yml`; add new files there).
 - **App side**: `AgentCenter` (switches `agents.*`, sync, proposals, links), `AgentAdapter` (library), `AgentDrive` (folder `HomeRoll Drime/AI Assistants/`),
@@ -344,7 +344,7 @@ Numbers, licences and limits: `docs/people-quality.md`. Photos' own People canno
 - **Never weaken**: no tool deletes; hidden, deleted and shared-album items do not exist for agents, also behind an old link; `AgentLibraryAdapter.exists`
   is the one check for that. Without "Share Locations" the app hands out no file with a place in it; when in doubt it refuses.
 - Every way to narrow what is shared calls `endLinks()` and an urgent export. A new switch has to do the same.
-- To supply: `AgentConfig.deploy` (Cloudflare deploy link) and `AgentConfig.donate` (row "Support the Developer", hidden while empty).
+- To supply: `AgentConfig.donate` (row "Support the Developer", hidden while empty).
 - Simulator: `HR_AGENTS_DEMO=1` puts a proposal and two entries into the history.
 - Not tried on a device: local-network prompt, Wi-Fi server, `CGImageDestinationCopyImageSource` without GPS for HEIC, video export for sharing, anything with Drime.
 
@@ -378,3 +378,17 @@ review at most 25 people can sign in; the access token has no such limit.
 - Check: `scripts/check-oauth.swift` (fake server; on a Mac also the real listener).
 - Check on a device: the whole sign-in, also with a password manager and with Safari's "Not Secure Connection Warning" on; a night
   of background uploads; sharing from another app after an hour; a video paused for over an hour; Disconnect.
+
+## 22 Dec 2026: The Worker and the website
+
+- **`worker/`**: the server for the user's own Cloudflare account, TypeScript, no runtime dependency, made for the free plan. "Deploy to Cloudflare" copies **only this folder**,
+  as it is on `main`, into the user's GitHub and Cloudflare accounts: so it must stay complete in itself, and a push to `main` changes what new users get (not what others have).
+- `src/index.ts` only routes, limits and streams files (10 ms of CPU). `connection.ts` is the one Durable Object: keys, encrypted token, links, limits. `catalog.ts` reads
+  the files in Drime and lays queued changes over them; `tools.ts` has the tools, `mcp.ts` the protocol. Limits that shape it: 50 outgoing requests per call (a download costs two), 128 MB.
+- **Never weaken**: the Drime token goes to `app.drime.cloud` only, never to the address it redirects to; errors for agents are `Problem`s, anything else becomes one plain sentence;
+  nothing is logged; the token and links are only stored encrypted with the key that opens them. `Connection`'s tables: only additive changes, `migrations` in `wrangler.jsonc` never edited.
+- The tool list is a copy: change `Resources/agent-tools.json`, then copy it to `worker/src/`. `test/fixture` comes from the app's exporter
+  (`check-mcp export worker/test/fixture`); `smoke.yml` fails when it is out of date, `worker.yml` runs the Worker's tests. Neither deploys.
+- Not tried: a real Cloudflare account, the deploy page, a real Drime (paging, `Range` at its storage, trashed files).
+- **`site/`**: static website, three pages and a start page under `/homeroll-drime/`. `site.yml` runs only by hand. Switches in `site/site.js`: `DONATE`, and `CLOUDFLARE`
+  (the guide for the Worker; set it to `true` once `worker/` is on `main`).
