@@ -250,6 +250,7 @@ struct FolderTile: View {
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .tilePicture(radius: 18)
             Group {
                 if isFolder { Label(store.title(path), systemImage: "folder") } else { Text(store.title(path)) }
             }
@@ -301,10 +302,10 @@ struct FolderScreen: View {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], spacing: 18) {
                     if store.hasPhotos(path) {
-                        NavigationLink(value: CollectionRoute.folderPhotos(path)) { OwnPhotosTile(path: path) }.buttonStyle(.plain)
+                        CollectionTile(route: .folderPhotos(path), place: "folder") { OwnPhotosTile(path: path) }
                     }
                     ForEach(order.isEmpty ? subs : order, id: \.self) { s in
-                        NavigationLink(value: CollectionRoute.folder(s)) { FolderTile(path: s) }.buttonStyle(.plain)
+                        CollectionTile(route: .folder(s), place: "folder") { FolderTile(path: s) }
                     }
                 }
                 .padding(20)
@@ -338,6 +339,7 @@ private struct OwnPhotosTile: View {
                 .aspectRatio(1, contentMode: .fit)
                 .overlay { if let cover { AssetThumb(id: cover, size: .preview) } }
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .tilePicture(radius: 18)
             Text(String(localized: "Fotos in diesem Ordner")).font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
             Text(count == 1 ? String(localized: "1 Objekt") : String(localized: "\(count) Objekte")).font(.system(size: 14)).foregroundStyle(.secondary)
         }

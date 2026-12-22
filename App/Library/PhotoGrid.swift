@@ -687,6 +687,13 @@ struct PhotoGrid: UIViewRepresentable {
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool {
             g !== swipe && o !== swipe
         }
+        /// On a page that grew out of its tile (collections have a header) the system closes the page with a pinch and
+        /// a swipe back too: over the photos a pinch changes their size and a swipe selects – these come first.
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy o: UIGestureRecognizer) -> Bool {
+            guard headerHost != nil, let v = view, let other = o.view, other !== v, v.isDescendant(of: other) else { return false }
+            if g === swipe { return true }      // fails at once unless photos are being selected
+            return g is UIPinchGestureRecognizer && !(o is UIPanGestureRecognizer || o is UITapGestureRecognizer || o is UILongPressGestureRecognizer)
+        }
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
             guard g === swipe, let pan = swipe, let v = view else { return true }
             // nur in der Auswahl und nur, wenn der Finger eher waagerecht startet (senkrecht = scrollen)

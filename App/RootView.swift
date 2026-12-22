@@ -219,7 +219,10 @@ struct RootView: View {
         // Tippen aufs Widget: homeroll://memory/<id> bzw. homeroll://asset/<id>
         .onOpenURL { open($0) }
         .onReceive(NotificationCenter.default.publisher(for: .openFotosURL)) { n in if let u = n.object as? URL { open(u) } }
-        .fullScreenCover(item: $app.memory) { MemoryPlayer(memory: $0).preferredColorScheme(.dark) }
+        .fullScreenCover(item: $app.memory) { m in
+            // grows out of the card that was tapped
+            MemoryPlayer(memory: m).preferredColorScheme(.dark).grown(from: MemoryZoom.source(m), in: zoom)
+        }
     }
 
     /// The tiny pictures the grid shows in the first frame of a tile: draw those still missing, newest first.
