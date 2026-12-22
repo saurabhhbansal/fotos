@@ -22,11 +22,13 @@ final class FreeUp {
         let records = ledger.records.filter { !$0.value.freed }
         guard !records.isEmpty else { if !quiet { phase = .done(0, 0) }; return Plan(assets: [], bytes: 0) }
         let hidden = Set(ledger.extras.filter { $0.value.hidden == true }.keys)
+        // compressed copies are what Free Up leaves behind: never removed for another one
+        let copies = ledger.markedCopies.union(ledger.standIns.keys)
         let limit = Calendar.current.date(byAdding: .day, value: -days, to: Date()) ?? Date()
         let plan = await Task.detached(priority: .utility) { () -> Plan in
             var ok: [PHAsset] = []
             PHAsset.fetchAssets(withLocalIdentifiers: Array(records.keys), options: PhotoIndex.fetchOptions(hidden: true)).enumerateObjects { a, _, _ in
-                guard let r = records[a.localIdentifier] else { return }
+                guard let r = records[a.localIdentifier], !copies.contains(a.localIdentifier) else { return }
                 if days > 0, (a.creationDate ?? Date()) > limit { return }
                 if keepFavorites, a.isFavorite { return }
                 // hidden in this app: Hide removes it without a compressed copy (a copy would show it in Photos)
@@ -58,7 +60,7 @@ final class FreeUp {
     /// afterwards (Hide) – its previews are stored. Free Up Space stores them itself, right before it removes.
     /// false: not provable now (offline, missing in Drime) → stays on the iPhone.
     func prepare(_ a: PHAsset, storePreviews: Bool = true) async -> Bool {
-        guard var r = Ledger.shared.record(local: a.localIdentifier), !r.freed else { return false }
+        guard var r = Ledger.shared.record(local: a.localIdentifier), !r.freed, !Ledger.shared.isStandIn(a.localIdentifier) else { return false }
         do {
             if !r.verified {
                 guard try await Self.verify(a, r) else { return false }
@@ -88,6 +90,7 @@ final class FreeUp {
         var copies: [StandIn.Prepared] = []
         for (i, a) in assets.enumerated() {
             guard !Task.isCancelled else { break }
+            if Ledger.shared.isStandIn(a.localIdentifier) { continue }   // stays, like everything without a new copy
             progress = String(localized: "Making previews … \(i + 1) of \(assets.count)")
             guard let r = Ledger.shared.record(local: a.localIdentifier), await keepPreviews(a, r) else { continue }
             let s = Self.snapshot(a, r)

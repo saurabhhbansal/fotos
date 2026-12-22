@@ -1,0 +1,223 @@
+import Foundation
+
+/// What the library counts: every item once, hidden items, shared albums and the trash left out (like Photos).
+struct LibraryCounts: Equatable, Sendable {
+    var photos = 0
+    var videos = 0
+    /// Photo and video files of the library in Drime ("Camera uploads", motion and edits included) and their size
+    var drimeFiles = 0
+    var drimeBytes: Int64 = 0
+}
+
+/// The rules that decide which files are one item: Live Photo motion, compressed copies, other forms of a photo.
+/// Foundation only, no PhotoKit – scripts/check-catalog.swift tests them.
+enum CatalogRules {
+    // MARK: Names
+
+    /// Part of the name of every compressed copy this app puts into Photos ("IMG_1234 (Drime preview).heic").
+    static let marker = " (Drime preview)"
+
+    /// Name of the original (without extension) when the file is a compressed copy, else nil. Knows what other apps
+    /// make of the name: "… (Drime preview) (1).heic", "… (Drime preview) 2.heic", "…_(Drime_preview).heic".
+    static func copiedStem(_ filename: String) -> String? {
+        // cheap way out for nearly every file
+        guard filename.utf8.contains(0x28), filename.range(of: "drime", options: .caseInsensitive) != nil else { return nil }
+        for text in [marker, "_(Drime_preview)", "(Drime preview)"] {
+            if let r = filename.range(of: text, options: .caseInsensitive) { return String(filename[..<r.lowerBound]) }
+        }
+        return nil
+    }
+
+    static func isCopy(_ filename: String) -> Bool { copiedStem(filename) != nil }
+
+    /// "IMG_E1234.JPG" / "img_1234 (1).heic" → "img_1234"
+    static func stem(_ name: String) -> String {
+        var s = plainStem(name)
+        if s.hasPrefix("img_e"), s.dropFirst(5).allSatisfy(\.isNumber) { s = "img_" + s.dropFirst(5) }
+        return s
+    }
+
+    /// Lowercased name without extension and " (1)".
+    static func plainStem(_ name: String) -> String {
+        var s = (name as NSString).deletingPathExtension.lowercased()
+        if s.hasSuffix(")"), let open = s.range(of: " (", options: .backwards) {
+            let digits = s[open.upperBound...].dropLast()
+            if !digits.isEmpty, digits.allSatisfy(\.isNumber) { s.removeSubrange(open.lowerBound...) }
+        }
+        return s
+    }
+
+    /// Apple's name of an edited rendition ("IMG_E1234")
+    static func isEdited(_ name: String) -> Bool { plainStem(name) != stem(name) }
+
+    // MARK: Time
+
+    /// UTC offsets that are not whole hours (India, Nepal, Iran, central Australia, …), in seconds
+    private static let oddOffsets: [TimeInterval] = [2.5, 3.5, 4.5, 5.5, 5.75, 6.5, 8.75, 9.5, 10.5, 12.75, 13.75].map { $0 * 3600 }
+
+    /// Same capture moment within `slack` seconds. Some uploaders store local time as UTC, so a difference of a real
+    /// time-zone offset (whole hours up to 14, and the half- and quarter-hour ones) counts as the same moment.
+    static func sameMoment(_ a: Date, _ b: Date, slack: TimeInterval = 2) -> Bool {
+        let d = abs(a.timeIntervalSince(b))
+        guard d <= 14 * 3600 + slack else { return false }
+        let r = d.truncatingRemainder(dividingBy: 3600)
+        return r <= slack || r >= 3600 - slack || oddOffsets.contains { abs(d - $0) <= slack }
+    }
+
+    // MARK: Things that may be the same photo
+
+    enum Ref: Hashable, Sendable {
+        case local(String)     // iPhone item (localIdentifier)
+        case record(String)    // backup record whose original is not on the iPhone (ledger key)
+        case cloud(Int64)      // file in Drime no record claims
+    }
+
+    struct Thing: Sendable {
+        var ref: Ref
+        var name: String
+        var video: Bool
+        var date: Date?
+        /// `date` is the capture time; false: only a file date, which can be anything
+        var dated = true
+        var ratio: Double?
+        /// Lower = preferred when several match
+        var rank = 0
+        /// Only ever matched by name and time
+        var exactOnly = false
+        /// Videos: length in seconds
+        var length: Double?
+    }
+
+    /// A clip clearly shorter than the original was trimmed: a video of its own, whatever its name and date say.
+    static func trimmed(_ copy: Double?, of original: Double?) -> Bool {
+        guard let copy, let original, copy > 0, original > 0 else { return false }
+        return original - copy > 1.5
+    }
+
+    /// Things by name stem and kind, compared by capture time.
+    struct Moments: Sendable {
+        private var map: [String: [Thing]] = [:]
+        init(_ things: [Thing] = []) { for t in things { add(t) } }
+
+        private static func key(_ stem: String, _ video: Bool) -> String { stem + (video ? "|v" : "|p") }
+        /// `stem`: when the name is a copy's, the original's stem
+        mutating func add(_ t: Thing, stem: String? = nil) { map[Self.key(stem ?? CatalogRules.stem(t.name), t.video), default: []].append(t) }
+        func all(_ stem: String, video: Bool) -> [Thing] { map[Self.key(stem, video)] ?? [] }
+        func at(_ date: Date, _ stem: String, video: Bool, slack: TimeInterval = 2) -> [Thing] {
+            all(stem, video: video).filter { $0.date.map { sameMoment($0, date, slack: slack) } ?? false }
+        }
+    }
+
+    struct Match: Equatable, Sendable {
+        var ref: Ref
+        /// Same name stem and capture moment (false: the only possible original, by name)
+        var exact: Bool
+    }
+
+    /// The original each compressed copy belongs to; a copy missing in the result has none and shows on its own –
+    /// further copies of the same photo then belong to it. Copies are taken in the order given.
+    static func fold(_ copies: [Thing], into originals: [Thing]) -> [Ref: Match] {
+        guard !copies.isEmpty else { return [:] }
+        var index = Moments(originals)
+        var out: [Ref: Match] = [:]
+        for c in copies {
+            guard let name = copiedStem(c.name) else { continue }
+            let stem = CatalogRules.stem(name + ".x")   // ".x": a dot in the stem is not an extension
+            if let m = original(of: c, stem: stem, in: index) { out[c.ref] = m } else { index.add(c, stem: stem) }
+        }
+        return out
+    }
+
+    private static func original(of c: Thing, stem: String, in index: Moments) -> Match? {
+        if let date = c.date {
+            let exact = index.at(date, stem, video: c.video).filter { !trimmed(c.length, of: $0.length) }.min { a, b in
+                if a.rank != b.rank { return a.rank < b.rank }
+                return abs(a.date!.timeIntervalSince(date)) < abs(b.date!.timeIntervalSince(date))
+            }
+            if let exact { return Match(ref: exact.ref, exact: true) }
+        }
+        // Name counters start again after 9999, so without the time only a single candidate will do – one whose date is
+        // unknown or not far off – and never one with another shape. Everything known about it has to fit.
+        let all = index.all(stem, video: c.video).filter { !$0.exactOnly }
+        guard let only = all.first, all.allSatisfy({ $0.ref == only.ref && couldBe(c, $0) }) else { return nil }
+        return Match(ref: only.ref, exact: false)
+    }
+
+    private static func couldBe(_ c: Thing, _ o: Thing) -> Bool {
+        if trimmed(c.length, of: o.length) { return false }
+        if let a = o.ratio, let b = c.ratio, a > 0, b > 0, abs(a / b - 1) > 0.03 { return false }
+        if let a = o.date, let b = c.date, o.dated, c.dated, abs(a.timeIntervalSince(b)) > 36 * 3600 { return false }
+        return true
+    }
+
+    // MARK: Live Photo motion
+
+    struct CloudFile: Sendable {
+        var id: Int64
+        var folder: String
+        var name: String
+        var size: Int64
+        var date: Date?
+        var dated = true
+    }
+
+    /// The motion of a Live Photo is about 3 s: a larger video is a real one, whatever it is called.
+    static let motionLimit: Int64 = 30_000_000
+    /// Without a matching capture time only a clip this small counts as motion.
+    static let undatedMotionLimit: Int64 = 12_000_000
+    /// Still and motion are stamped up to a few seconds apart.
+    static let motionSlack: TimeInterval = 5
+
+    struct Motions: Equatable, Sendable {
+        /// video → the still it moves (not an item of its own)
+        var stillOf: [Int64: Int64] = [:]
+        /// still → the video to play
+        var motionOf: [Int64: Int64] = [:]
+    }
+
+    /// Pairs Live Photo stills with their motion, also across folders (album folder / phone folder) and for edited
+    /// files (IMG_E1234). A real video that only shares the name counter keeps its place in the library: it was taken
+    /// at another time or is too big.
+    static func pairMotions(videos: [CloudFile], stills: [CloudFile]) -> Motions {
+        var out = Motions()
+        guard !videos.isEmpty else { return out }
+        let wanted = Set(videos.map { stem($0.name) })
+        var byStem: [String: [CloudFile]] = [:]
+        for s in stills {
+            let k = stem(s.name)
+            if wanted.contains(k) { byStem[k, default: []].append(s) }
+        }
+        var best: [Int64: Int] = [:]   // still → score of its motion
+        for v in videos.sorted(by: { $0.id < $1.id }) {
+            var hit: (still: Int64, score: Int)?
+            for s in (byStem[stem(v.name)] ?? []).sorted(by: { $0.id < $1.id }) {
+                if let n = motionScore(v, s), n > (hit?.score ?? 0) { hit = (s.id, n) }
+            }
+            guard let hit else { continue }
+            out.stillOf[v.id] = hit.still
+            if hit.score > best[hit.still] ?? 0 { best[hit.still] = hit.score; out.motionOf[hit.still] = v.id }
+        }
+        return out
+    }
+
+    private static func motionScore(_ v: CloudFile, _ s: CloudFile) -> Int? {
+        guard v.size <= motionLimit else { return nil }
+        let sameName = (v.name as NSString).deletingPathExtension.lowercased() == (s.name as NSString).deletingPathExtension.lowercased()
+        let sameFolder = v.folder == s.folder
+        if let a = v.date, let b = s.date, sameMoment(a, b, slack: motionSlack) { return 10 + (sameName ? 4 : 0) + (sameFolder ? 2 : 0) }
+        // No capture time to compare (only a file date): side by side under one name, and small enough
+        let unknown = v.date == nil || s.date == nil || !v.dated || !s.dated
+        return unknown && sameName && sameFolder && v.size > 0 && v.size <= undatedMotionLimit ? 1 : nil
+    }
+
+    // MARK: Counting
+
+    /// Visible items (ID, is a video) and the library's files in Drime (entry ID → size).
+    static func count(_ items: [(id: String, video: Bool)], files: [Int64: Int64]) -> LibraryCounts {
+        var c = LibraryCounts(), seen = Set<String>()
+        for i in items where seen.insert(i.id).inserted { if i.video { c.videos += 1 } else { c.photos += 1 } }
+        c.drimeFiles = files.count
+        c.drimeBytes = files.values.reduce(0) { $0 + max(0, $1) }
+        return c
+    }
+}

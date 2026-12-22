@@ -335,7 +335,7 @@ final class BackupEngine {
     // MARK: What is left
 
     private func makePlan() async -> BackupPlan {
-        await BackupPlan.make(records: Ledger.shared.records, standIns: Set(Ledger.shared.standIns.keys),
+        await BackupPlan.make(records: Ledger.shared.records, standIns: Ledger.shared.markedCopies.union(Ledger.shared.standIns.keys),
                               cutoff: fullLibrary ? nil : importCutoff, plain: plain)
     }
 
@@ -715,7 +715,7 @@ final class BackupEngine {
         let items = try await DrimeLayout.shared.listLibrary()
         Ledger.shared.replaceCloud(items)
         lastListing = Date(); UserDefaults.standard.set(lastListing, forKey: "backup.lastListing")
-        await adoptStandIns(items)
+        await adoptStandIns()
         await matchByNameAndSize(items)
         await matchAlternates(items)
         await HiddenSync.afterListing(items)   // a fresh install finds its hidden photos hidden again
@@ -726,17 +726,18 @@ final class BackupEngine {
     /// Name + exact byte size, like Drime's app recognises its own uploads – no file reads, no uploads.
     /// The hash is still checked against Drime before "Free Up Space" removes anything.
     private func matchByNameAndSize(_ items: [CloudItem]) async {
-        let known = Set(Ledger.shared.records.keys).union(Ledger.shared.standIns.keys)
+        let known = Set(Ledger.shared.records.keys).union(Ledger.shared.standIns.keys).union(Ledger.shared.markedCopies)
         let found = await Task.detached(priority: .utility) { () -> [BackupRecord] in
             var byKey: [String: CloudItem] = [:]
-            for c in items { byKey["\(c.name.lowercased())|\(c.size)"] = c }
+            // Drime's own app may have uploaded compressed copies: never a photo's original
+            for c in items where !StandIn.isMarked(c.name) { byKey["\(c.name.lowercased())|\(c.size)"] = c }
             var out: [BackupRecord] = []
             PHAsset.fetchAssets(with: PhotoIndex.fetchOptions(hidden: true)).enumerateObjects { a, _, _ in
                 guard !known.contains(a.localIdentifier) else { return }
                 autoreleasepool {
                     let res = PHAssetResource.assetResources(for: a)
                     let mainType: PHAssetResourceType = a.mediaType == .video ? .video : .photo
-                    guard let main = res.first(where: { $0.type == mainType }),
+                    guard let main = res.first(where: { $0.type == mainType }), !StandIn.isMarked(main.originalFilename),
                           let size = (main.value(forKey: "fileSize") as? NSNumber)?.int64Value,
                           let c = byKey["\(main.originalFilename.lowercased())|\(size)"] else { return }
                     var r = BackupRecord(localID: a.localIdentifier, assetID: PhotoIndex.assetID(forLocal: a.localIdentifier),
@@ -760,62 +761,13 @@ final class BackupEngine {
         for r in found { Ledger.shared.save(r) }
     }
 
-    /// After a reinstall (empty ledger) the compressed copies Free Up Space left in Photos ("… (Drime preview)") are
-    /// still there: each becomes a freed item again, linked to its original in Drime by name stem and capture time –
-    /// so it shows once (not as a photo on the iPhone next to the Drime original), and opening or sharing loads the original.
-    private func adoptStandIns(_ items: [CloudItem]) async {
-        let claimed = Ledger.shared.claimedEntries
-        let known = Set(Ledger.shared.standIns.keys)
-        let loose = items.filter { !claimed.contains($0.entryID) && $0.captured != nil }
-        guard !loose.isEmpty else { return }
-        struct Found: Sendable { let lid: String; let main: CloudItem; let live: CloudItem?; let snapshot: ItemSnapshot; let size: Int64 }
-        let found = await Task.detached(priority: .utility) { () -> [Found] in
-            var byStem: [String: [CloudItem]] = [:]
-            for c in loose { byStem[Self.stem(c.name), default: []].append(c) }
-            var out: [Found] = []
-            var used = Set<Int64>()
-            PHAsset.fetchAssets(with: PhotoIndex.fetchOptions(hidden: true)).enumerateObjects { a, _, _ in
-                guard !known.contains(a.localIdentifier), let taken = a.creationDate else { return }
-                autoreleasepool {
-                    let res = PHAssetResource.assetResources(for: a)
-                    guard let name = res.first?.originalFilename, StandIn.isMarked(name) else { return }
-                    let stem = String((name as NSString).deletingPathExtension.dropLast(StandIn.marker.count))
-                    let video = a.mediaType == .video
-                    let candidates = (byStem[Self.stem(stem)] ?? []).filter { !used.contains($0.entryID) && Self.sameMoment(taken, $0.captured!) }
-                    guard let main = candidates.first(where: { $0.isVideo == video }) else { return }
-                    let live = video ? nil : candidates.first { $0.isVideo }
-                    used.insert(main.entryID); if let live { used.insert(live.entryID) }
-                    var albums: [String] = []
-                    PHAssetCollection.fetchAssetCollectionsContaining(a, with: .album, options: nil).enumerateObjects { c, _, _ in albums.append(c.localIdentifier) }
-                    let loc = a.location?.coordinate
-                    let snap = ItemSnapshot(date: taken, offset: TimeZone.current.secondsFromGMT(for: taken), isVideo: video,
-                                            width: a.pixelWidth, height: a.pixelHeight,
-                                            durationMs: video ? Int(a.duration * 1000) : nil, favorite: a.isFavorite,
-                                            latitude: loc?.latitude, longitude: loc?.longitude, filename: main.name,
-                                            live: live != nil, screenshot: false, albums: albums)
-                    let size = (res.first?.value(forKey: "fileSize") as? NSNumber)?.int64Value ?? 0
-                    out.append(Found(lid: a.localIdentifier, main: main, live: live, snapshot: snap, size: size))
-                }
-            }
-            return out
-        }.value
-        for f in found {
-            // the original's localIdentifier is gone with it: the record gets one of its own
-            let lid = "freed/" + f.lid
-            var r = BackupRecord(localID: lid, assetID: PhotoIndex.assetID(forLocal: lid),
-                                 modified: f.snapshot.date.timeIntervalSince1970, entryID: f.main.entryID, entryHash: f.main.hash,
-                                 sha256: f.main.fileHash, size: f.main.size, name: f.main.name)
-            r.liveEntryID = f.live?.entryID; r.liveEntryHash = f.live?.hash
-            r.verified = true; r.freed = true; r.snapshot = f.snapshot
-            r.standIn = f.lid
-            r.standInSize = f.size
-            Ledger.shared.save(r)
-        }
-        if !found.isEmpty { Log.note("stand-ins re-adopted: \(found.count)") }
-    }
+    /// The compressed copies Free Up Space left in Photos ("… (Drime preview)") that no record knows – after a
+    /// reinstall (empty ledger), or when the app ended before it saved the record – belong to their originals again:
+    /// the catalog build links them (`PhotoIndex.build`, `CatalogRules.fold`).
+    private func adoptStandIns() async { await PhotoIndex.shared.linkCopies() }
 
     /// Drime files that are an iPhone photo in another form – same name stem (IMG_E1234 → IMG_1234, any extension)
-    /// and taken at the same moment (whole-hour offsets allowed: some uploaders store local time as UTC) – belong to
+    /// and taken at the same moment (time-zone offsets allowed: some uploaders store local time as UTC) – belong to
     /// that photo. Without this they showed as a second item, and the photo's original was uploaded again.
     private func matchAlternates(_ items: [CloudItem]) async {
         let claimed = Ledger.shared.claimedEntries
@@ -862,21 +814,8 @@ final class BackupEngine {
         Log.note("reconcile: \(claimedNow) Drime files matched as another form of an iPhone photo (\(alternateOnly) without the original)")
     }
 
-    /// "IMG_E1234.JPG" / "img_1234 (1).heic" → "img_1234"
-    nonisolated static func stem(_ name: String) -> String {
-        var s = (name as NSString).deletingPathExtension.lowercased()
-        if let r = s.range(of: #" \(\d+\)$"#, options: .regularExpression) { s.removeSubrange(r) }
-        if s.hasPrefix("img_e"), s.dropFirst(5).allSatisfy(\.isNumber) { s = "img_" + s.dropFirst(5) }
-        return s
-    }
-
-    /// Same capture moment within 2 s, allowing a whole-hour time-zone shift of up to 14 h.
-    nonisolated static func sameMoment(_ a: Date, _ b: Date) -> Bool {
-        let d = abs(a.timeIntervalSince(b))
-        guard d <= 14 * 3600 + 2 else { return false }
-        let r = d.truncatingRemainder(dividingBy: 3600)
-        return r <= 2 || r >= 3598
-    }
+    nonisolated static func stem(_ name: String) -> String { CatalogRules.stem(name) }
+    nonisolated static func sameMoment(_ a: Date, _ b: Date) -> Bool { CatalogRules.sameMoment(a, b) }
 
     // MARK: For the screens
 
@@ -1057,7 +996,7 @@ final class DrimeLayout {
                 out.append(CloudItem(entryID: e.id, hash: e.hash, name: e.name, size: e.fileSize ?? 0, fileHash: e.fileHash,
                                      parentID: e.parentId, folder: path, mime: e.mime,
                                      captured: date(e.capturedAt) ?? modified, modified: modified ?? date(e.createdAt),
-                                     thumbnail: e.thumbnailURL))
+                                     thumbnail: e.thumbnailURL, dated: date(e.capturedAt) != nil))
             }
         }
         return out
