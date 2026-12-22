@@ -12,13 +12,26 @@ struct AgentWorker: Sendable {
         /// Only from a server the app uploaded: which upload, and which version of the code
         let setup_id: String?
         let build: String?
+        /// Can it redeem Drime's "Allow" itself?
+        let drime_sign_in: Bool?
     }
     struct Keys: Decodable, Sendable { let access_key: String; let manage_key: String; let mcp_url: String }
     struct Rotated: Decodable, Sendable { let access_key: String; let mcp_url: String }
     struct Connected: Decodable, Sendable { let connected: Bool }
-    struct Status: Decodable, Sendable { let connected: Bool; let last_used: String? }
+    struct Status: Decodable, Sendable {
+        let connected: Bool
+        let last_used: String?
+        /// It has a sign-in of its own (else a pasted token)
+        let sign_in: Bool?
+        /// Drime has ended that sign-in
+        let signed_out: Bool?
+    }
     struct Ended: Decodable, Sendable { let ended: Int }
-    struct Deleted: Decodable, Sendable { let deleted: Bool }
+    struct Deleted: Decodable, Sendable {
+        let deleted: Bool
+        /// Did Drime confirm the end of the server's sign-in? nil: it had none
+        let revoked: Bool?
+    }
 
     /// An HTTPS address without anything that does not belong there.
     static func address(_ s: String) -> URL? {
@@ -46,10 +59,11 @@ struct AgentWorker: Sendable {
     }()
 
     private struct Refusal: Decodable { struct Reason: Decodable { let message: String?; let code: String? }; let error: Reason? }
-    private func call<T: Decodable>(_ path: String, _ method: String = "GET", body: [String: Any]? = nil, access: String? = nil, manage: String? = nil) async throws -> T {
+    private func call<T: Decodable>(_ path: String, _ method: String = "GET", body: [String: Any]? = nil, access: String? = nil, manage: String? = nil, seconds: Double = 30) async throws -> T {
         guard base.scheme == "https" else { throw Failure(text: String(localized: "Only HTTPS addresses are allowed.")) }
         var r = URLRequest(url: base.appendingPathComponent(path))
         r.httpMethod = method
+        r.timeoutInterval = seconds
         r.setValue("application/json", forHTTPHeaderField: "Accept")
         if let access { r.setValue("Bearer \(access)", forHTTPHeaderField: "Authorization") }
         if let manage { r.setValue(manage, forHTTPHeaderField: "Homeroll-Manage-Key") }
@@ -77,12 +91,21 @@ struct AgentWorker: Sendable {
     /// `secret`: chosen when the Worker was deployed. An earlier connection ends.
     func setUp(_ secret: String) async throws -> Keys { try await call("api/setup", "POST", body: ["secret": secret]) }
     func connect(token: String, folder: Int64, _ k: AgentKeys) async throws -> Connected {
-        try await call("api/connect", "POST", body: ["token": token, "folder_id": folder], access: k.access, manage: k.manage)
+        try await call("api/connect", "POST", body: ["token": token, "folder_id": folder], access: k.access, manage: k.manage, seconds: 60)
+    }
+    func connect(consent: AgentConsent, folder: Int64, _ k: AgentKeys) async throws -> Connected {
+        do { return try await call("api/connect", "POST", body: ["consent": consent.body, "folder_id": folder], access: k.access, manage: k.manage, seconds: 60) } catch let e as URLError {
+            // only the answer was lost? The permission works once, so asking the server saves the user another round
+            guard let s = try? await status(k), s.connected, s.sign_in == true else { throw e }
+            return Connected(connected: true)
+        }
     }
     func status(_ k: AgentKeys) async throws -> Status { try await call("api/status", access: k.access) }
+    /// Lets the server renew its sign-in if it has been idle for long. Older servers do not know this.
+    func renew(_ k: AgentKeys) async throws -> Status { try await call("api/renew", "POST", body: [:], access: k.access, seconds: 60) }
     func rotate(_ k: AgentKeys) async throws -> Rotated { try await call("api/rotate", "POST", body: [:], access: k.access, manage: k.manage) }
     func endLinks(_ k: AgentKeys) async throws -> Ended { try await call("api/links", "DELETE", access: k.access, manage: k.manage) }
-    func disconnect(_ k: AgentKeys) async throws -> Deleted { try await call("api/connection", "DELETE", access: k.access, manage: k.manage) }
+    func disconnect(_ k: AgentKeys) async throws -> Deleted { try await call("api/connection", "DELETE", access: k.access, manage: k.manage, seconds: 60) }
 }
 
 /// Keys of the connection to a Worker, in the Keychain.

@@ -339,7 +339,7 @@ Numbers, licences and limits: `docs/people-quality.md`. Photos' own People canno
   `docs/mcp.md`; tool list `Resources/agent-tools.json`, shared by app and Worker. Two ways: server in the app (`AgentServer`, port 8765, only on screen)
   and a Worker in the user's own Cloudflare account (`worker/`, see below). No hosted service, nothing is sold.
 - **Rules without iOS** in `App/MCP`: `AgentModels`, `AgentApply`, `AgentDuplicates`, `AgentCatalog`, `AgentExport`, `AgentFiles`, `AgentTools`, `MCPJSON`,
-  `MCPCore`, `Cloudflare` – Foundation only, checked on Linux by `scripts/check-mcp.swift` (its file list is in `smoke.yml`; add new files there).
+  `MCPCore`, `Cloudflare`, `AgentConsent` – Foundation only, checked on Linux by `scripts/check-mcp.swift` (its file list is in `smoke.yml`; add new files there).
 - **App side**: `AgentCenter` (switches `agents.*`, sync, proposals, links), `AgentAdapter` (library), `AgentDrive` (folder `HomeRoll Drime/AI Assistants/`),
   `AgentOriginals` (files behind download links), `AgentWorker`, pages `AgentPage`, `AgentWorkerPage`, `AgentActivity`. State in `Application Support/Drime/agent/`.
 - **Never weaken**: no tool deletes; hidden, deleted and shared-album items do not exist for agents, also behind an old link; `AgentLibraryAdapter.exists`
@@ -389,17 +389,31 @@ review at most 25 people can sign in; the access token has no such limit.
   name `Fotos`; response type `code`; grant type `authorization_code`; token authentication method `none`; scope `workers-scripts.admin`; redirect URLs
   `http://127.0.0.1:52741/oauth/callback`, `http://127.0.0.1:52742/oauth/callback`, `http://127.0.0.1:52743/oauth/callback` (exactly these: `Cloudflare.ports`). A new client works only for members
   of the account it was made in. For everybody it must be made public, which needs a logo, a website and a TXT record on that website's domain (not possible with github.io) and cannot be undone.
-- `OAuthSheet` is the sign-in sheet for both Drime and Cloudflare.
+- `OAuthSheet` is the sign-in sheet for Drime, for Cloudflare and for the server's own access to Drime.
+- **The server's own sign-in at Drime** (docs/mcp-format.md, 7): a second Drime client, `AgentConfig.registeredDrimeServerClientID` = `foto_86a06ef1c60a99d5`. Registered as "Fotos AI Assistants",
+  desktop or mobile app (no secret), redirect `http://127.0.0.1/oauth/callback`, reach "The whole Drive" (originals lie outside the app's folder), scope `files.write` only. Empty = only a pasted token is
+  offered. Debug builds take `DRIME_SERVER_OAUTH_CLIENT_ID`. Drime's limit of 25 people before its review counts for this client too; pasting a token has none.
+  **Never use the app's own client for it**: Drime ends everything a client holds for a user when a refresh token comes twice, and that would sign the phone out.
+  App: `ServerSignIn` (asks, does not redeem), `AgentConsent` (rules), `AgentCenter.attach/allowServer/keepSignIn`. Worker: `Connection.access` is the only place that renews.
+- One Drime user, two servers or two iPhones with this client: ending one sign-in ends the other's, too. The other one then shows "Allow Again".
+- To try with real accounts: the button in the setup, by hand and on a server connected with a token; another Drime account (text, then again with the right one); an assistant after more than an hour, and a
+  download link made before that; "Disconnect" and "Remove Server" (is it gone under Devices & apps, and is the phone still signed in?); ending it in Drime → the notice and "Allow Again"; "Update Server"
+  from the version before, with its pasted token.
 - Not tried with a real account: everything against Cloudflare. To look at first: does `GET /accounts` answer with only this permission (else add `account-settings.read` / `account_settings` read),
   the redirect addresses with a port, how "no workers.dev subdomain yet" is answered, how long a new address takes.
 - **`worker/`**: the server for the user's own Cloudflare account, TypeScript, no runtime dependency, made for the free plan. "Deploy to Cloudflare" copies **only this folder**,
   as it is on `main`, into the user's GitHub and Cloudflare accounts: so it must stay complete in itself, and a push to `main` changes what new users get (not what others have).
-- `src/index.ts` only routes, limits and streams files (10 ms of CPU). `connection.ts` is the one Durable Object: keys, encrypted token, links, limits. `catalog.ts` reads
+- `src/index.ts` only routes, limits and streams files (10 ms of CPU). `connection.ts` is the one Durable Object: keys, encrypted access to Drime, renewal, links, limits. `catalog.ts` reads
   the files in Drime and lays queued changes over them; `tools.ts` has the tools, `mcp.ts` the protocol. Limits that shape it: 50 outgoing requests per call (a download costs two), 128 MB.
 - **Never weaken**: the Drime token goes to `app.drime.cloud` only, never to the address it redirects to; errors for agents are `Problem`s, anything else becomes one plain sentence;
-  nothing is logged; the token and links are only stored encrypted with the key that opens them. `Connection`'s tables: only additive changes, `migrations` in `wrangler.jsonc` never edited.
+  nothing is logged; tokens and links are only stored encrypted with the key that opens them. `Connection`'s tables: only additive changes, `migrations` in `wrangler.jsonc` never edited.
 - The tool list is a copy: change `Resources/agent-tools.json`, then copy it to `worker/src/`. `test/fixture` comes from the app's exporter
   (`check-mcp export worker/test/fixture`); `smoke.yml` fails when it is out of date, `worker.yml` runs the Worker's tests. Neither deploys.
 - Not tried: a real Cloudflare account, the deploy page, a real Drime (paging, `Range` at its storage, trashed files).
-- **`site/`**: static website, three pages and a start page; `site.yml` fits their links to the repository's name. `site.yml` runs only by hand. Switches in `site/site.js`: `DONATE`, and `CLOUDFLARE`
-  (the guide for the Worker; set it to `true` once `worker/` is on `main`).
+- **`site/`**: the static website as published: start page (3D, `fotos.js`), `drime/` (what each Drime permission is for;
+  linked from Drime's app registrations), guide, privacy, terms. `fotos.js` is built from **`site-src/`** (`npm ci && npm run build`)
+  and committed. `site.yml` runs only by hand on `main`: it fits the links to the repository's name and points Download at the
+  newest release with an `.ipa` – **run it after every release**. Switches in `site/site.js`: `DONATE` (also in `AgentConfig`),
+  `CLOUDFLARE` (shows the guide for the own server and hides "coming with version 2.1"; set it with release 2.1).
+  The petals and colours in `glass.js` are measured in `AppIcon.png`. Apple's product bezels must not be used: their licence
+  covers App Store apps only.

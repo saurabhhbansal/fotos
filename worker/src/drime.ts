@@ -3,6 +3,7 @@ import { hex, sha256 } from './crypto.ts';
 import { Problem } from './text.ts';
 
 const BASE = 'https://app.drime.cloud/api/v1/';
+const OAUTH = 'https://app.drime.cloud/oauth/';
 
 export interface Entry { id: number; name: string; folder: boolean; hash: string }
 
@@ -63,19 +64,85 @@ export function said(status: number): string {
   return `Drime has a problem at the moment (HTTP ${status}). Try again later.`;
 }
 
+// Drime's sign-in (https://docs.drime.cloud/oauth). Both addresses are fixed, no redirect is followed, and no answer of
+// Drime's gets into a text: it can hold tokens.
+
+export interface Tokens { access: string; refresh: string; until: number; scopes: string[] }
+/** `unclear`: Drime may have carried the request out, although no usable answer came. `busy`: it certainly did not. */
+export type Granted = Tokens | { refused: string } | 'unclear' | 'busy';
+
+async function oauth(path: string, fields: Record<string, string>, ms: number): Promise<{ status: number; body: Uint8Array | null }> {
+  const r = await fetch(OAUTH + path, {
+    method: 'POST', body: new URLSearchParams(fields), headers: { accept: 'application/json' }, redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(ms),
+  });
+  return { status: r.status, body: await readAll(r.body, 64_000) };
+}
+
+/** Exactly one request: a code and a refresh token work once. */
+export async function grant(fields: Record<string, string>): Promise<Granted> {
+  let r;
+  try { r = await oauth('token', fields, 20_000); } catch { return 'unclear'; }
+  if (r.status === 429) return 'busy';
+  let v: any;
+  try { v = JSON.parse(new TextDecoder().decode(r.body ?? undefined)); } catch { /* below */ }
+  if (r.status >= 400 && r.status < 500 && r.status !== 408) return { refused: typeof v?.error === 'string' ? v.error : '' };
+  const token = (t: unknown): t is string => typeof t === 'string' && /^[\x21-\x7e]{8,4096}$/.test(t);
+  if (r.status !== 200 || !token(v?.access_token) || !token(v.refresh_token)) return 'unclear';
+  // a minute less, for clocks and for the way
+  const seconds = Number(v.expires_in);
+  return {
+    access: v.access_token, refresh: v.refresh_token, until: Date.now() + ((seconds > 0 ? seconds : 3600) - 60) * 1000,
+    scopes: typeof v.scope === 'string' ? v.scope.split(/[\s,]+/).filter(Boolean) : [],
+  };
+}
+
+/** A refresh token ends the whole authorization, an access token only itself. false: Drime did not confirm it. */
+export async function revoke(token: string, client: string): Promise<boolean> {
+  for (let n = 0; n < 2; n++) {
+    try { if ((await oauth('revoke', { token, client_id: client }, 8_000)).status === 200) return true; } catch { /* once more */ }
+  }
+  return false;
+}
+
+/** Does Drime accept this access token? undefined: no answer to that */
+export async function alive(token: string): Promise<boolean | undefined> {
+  try {
+    const r = await fetch(`${BASE}users/me`, { headers: { accept: 'application/json', authorization: `Bearer ${token}` }, redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(20_000) });
+    await r.body?.cancel();
+    return r.status === 401 ? false : r.ok ? true : undefined;
+  } catch { return undefined; }
+}
+
 /** Requests of one call. */
 export class Drime {
-  /** Outgoing requests left. A download costs two: Drime and its storage. */
+  /** Outgoing requests left. A download costs two: Drime and its storage. Four of the 50 are kept for renewing the sign-in. */
   left = 46;
-  private readonly token: string;
-  constructor(token: string) { this.token = token; }
+  private token: string;
+  private readonly renew?: (bad: string) => Promise<string>;
+  private renewed?: Promise<void>;
+  private swapped = false;
+  /** `renew`: another token for one that Drime does not accept any more. Asked once at most. */
+  constructor(token: string, renew?: (bad: string) => Promise<string>) { this.token = token; this.renew = renew; }
 
-  private async ask(cost: number, make: (signal: AbortSignal) => Promise<Response>, again: boolean): Promise<Response> {
+  /** The token of the moment */
+  get using() { return this.token; }
+
+  private async ask(cost: number, make: (signal: AbortSignal, token: string) => Promise<Response>, again: boolean): Promise<Response> {
+    const first = this.token, last = this.swapped;
+    const r = await this.tries(cost, make, again);
+    if (r.status !== 401 || !this.renew || last) return r;
+    // Drime did nothing with the request, so any kind may be repeated
+    await r.body?.cancel();
+    await (this.renewed ??= this.renew(first).then((t) => { this.token = t; this.swapped = true; }));
+    return this.tries(cost, make, again);
+  }
+
+  private async tries(cost: number, make: (signal: AbortSignal, token: string) => Promise<Response>, again: boolean): Promise<Response> {
     for (let attempt = 1; ; attempt++) {
       if (this.left < cost) throw new Spent();
       this.left -= cost;
       let r: Response;
-      try { r = await make(AbortSignal.timeout(20_000)); } catch (e) {
+      try { r = await make(AbortSignal.timeout(20_000), this.token); } catch (e) {
         if (e instanceof Problem) throw e;
         if (again && attempt < 2) continue;
         throw new Problem('Drime could not be reached. Try again later.');
@@ -95,8 +162,8 @@ export class Drime {
 
   /** The status when it is not 2xx, else the answer. */
   async json(path: string, init: RequestInit = {}): Promise<{ status: number; data?: any }> {
-    const r = await this.ask(1, (signal) => fetch(BASE + path, {
-      ...init, signal, redirect: 'manual', cache: 'no-store', headers: { ...(init.headers as object), accept: 'application/json', authorization: `Bearer ${this.token}` },
+    const r = await this.ask(1, (signal, token) => fetch(BASE + path, {
+      ...init, signal, redirect: 'manual', cache: 'no-store', headers: { ...(init.headers as object), accept: 'application/json', authorization: `Bearer ${token}` },
     }), (init.method ?? 'GET') === 'GET');
     if (!r.ok) { await r.body?.cancel(); return { status: r.status }; }
     try {
@@ -138,7 +205,7 @@ export class Drime {
 
   /** null: larger than `max` */
   async file(hash: string, max: number): Promise<Uint8Array<ArrayBuffer> | null> {
-    const r = await this.ask(2, (signal) => download(this.token, hash, { signal }), true);
+    const r = await this.ask(2, (signal, token) => download(token, hash, { signal }), true);
     if (r.status === 404 || r.status === 410) { await r.body?.cancel(); throw new Gone(); }
     if (!r.ok) { await r.body?.cancel(); throw new Problem(said(r.status)); }
     if (Number(r.headers.get('content-length')) > max) { await r.body?.cancel(); return null; }

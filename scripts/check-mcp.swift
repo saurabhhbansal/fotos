@@ -1,6 +1,6 @@
 // Checks the AI assistants' rules without a simulator (docs/mcp-format.md): change files, applying, conflicts, replays,
 // export, HTTP and MCP handling, tools. Linux or macOS, from the repository's root:
-//   swiftc App/MCP/{AgentModels,AgentApply,AgentDuplicates,AgentCatalog,AgentExport,AgentFiles,AgentTools,Cloudflare,MCPJSON,MCPCore}.swift scripts/check-mcp.swift -o /tmp/check-mcp && /tmp/check-mcp
+//   swiftc App/MCP/{AgentModels,AgentApply,AgentDuplicates,AgentCatalog,AgentConsent,AgentExport,AgentFiles,AgentTools,Cloudflare,MCPJSON,MCPCore}.swift scripts/check-mcp.swift -o /tmp/check-mcp && /tmp/check-mcp
 import Foundation
 
 nonisolated(unsafe) var failed = 0, checks = 0
@@ -918,6 +918,20 @@ func checkCloudflare() async throws {
     check((try? JSONDecoder().decode(AgentSetup.self, from: Data(#"{"account":"a","script":"s","base":"https://x.example","setupID":"i","step":"drime","later":1}"#.utf8)))?.step == .drime, "a remembered setup is read again")
 }
 
+/// The server's own way into Drime
+func checkConsent() {
+    let c = AgentConsent(code: "c+1", verifier: "v", redirect: "http://127.0.0.1:5000/oauth/callback", client: "id")
+    check(c.body == ["code": "c+1", "code_verifier": "v", "redirect_uri": "http://127.0.0.1:5000/oauth/callback", "client_id": "id"], "the server gets the permission as it came")
+    check(AgentConsent.scopes == ["files.write"], "the server asks for files only")
+    let now = Date(timeIntervalSince1970: 1_000_000)
+    check(AgentAccess.due(last: nil, now: now) && AgentAccess.due(last: now.addingTimeInterval(-86_400), now: now), "the sign-in is looked after once a day")
+    check(!AgentAccess.due(last: now.addingTimeInterval(-86_000), now: now) && AgentAccess.due(last: now.addingTimeInterval(60), now: now), "not on every opening; a clock that was wrong does not stop it")
+    check(AgentAccess.rest(signIn: true, revoked: true) == nil, "nothing is left to do when the server ended its sign-in")
+    check([nil, false].allSatisfy { AgentAccess.rest(signIn: true, revoked: $0)?.contains("Devices & apps") == true }, "else the user is told where")
+    check([AgentAccess.rest(signIn: true, revoked: false)!, AgentAccess.unreachable(signIn: true)].allSatisfy { !$0.lowercased().contains("token") }, "no word of a token nobody made")
+    check(AgentAccess.rest(signIn: false, revoked: nil)?.contains("delete the token") == true && AgentAccess.unreachable(signIn: false).contains("Delete the token"), "a pasted token has to be deleted by hand")
+}
+
 @main struct Main {
     static func main() async {
         let a = CommandLine.arguments
@@ -929,6 +943,7 @@ func checkCloudflare() async throws {
             print("Resources/agent-tools.json could not be read (run this from the repository's root)"); exit(1)
         }
         checkFiles(); await checkApply(); checkCatalog(); checkExport(); checkDuplicates(); checkHTTP(); await checkMCP(set); checkFileRules(); await checkOriginals(set)
+        checkConsent()
         do { try await checkCloudflare() } catch { check(false, "Cloudflare: \(error)") }
         print(failed == 0 ? "MCP: \(checks) checks passed" : "MCP: \(failed) of \(checks) checks failed")
         exit(failed == 0 ? 0 : 1)

@@ -10,6 +10,16 @@ enum AgentConfig {
     /// Is that client open to everyone? Until Cloudflare has verified a domain for it, only members of the developer's own
     /// Cloudflare account can sign in; everybody else gets an error page there and uses a token.
     static let cloudflareForEveryone = false
+    /// "Allow Access to Drime" for the user's own server: the client ID of a second app registered at Drime (public client, no
+    /// secret; HANDOVER.md). Never the app's own (`DrimeOAuth.registeredClientID`): a fault on the server could end the app's
+    /// sign-in. Empty: only a pasted Drime token is offered.
+    static let registeredDrimeServerClientID = "foto_86a06ef1c60a99d5"
+    static var drimeServerClientID: String {
+        #if DEBUG
+        if let id = ProcessInfo.processInfo.environment["DRIME_SERVER_OAUTH_CLIENT_ID"] { return id }
+        #endif
+        return registeredDrimeServerClientID
+    }
     /// "Support the Developer" at the end of the settings
     static let donate = ""
 

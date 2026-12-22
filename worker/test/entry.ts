@@ -8,8 +8,9 @@ Date.now = () => now() + shift;
 export class Connection extends Real {
   crash() { this.ctx.abort('test'); }
   alarmNow() { return this.alarm(); }
+  sql(q: string) { return this.ctx.storage.sql.exec(q).toArray(); }
   dump() {
-    return JSON.stringify(['connection', 'links', 'attempts'].map((t) => this.ctx.storage.sql.exec(`SELECT * FROM ${t}`).toArray()));
+    return JSON.stringify(['connection', 'links', 'attempts', 'signin'].map((t) => this.ctx.storage.sql.exec(`SELECT * FROM ${t}`).toArray()));
   }
 }
 
@@ -22,6 +23,7 @@ export default {
       case '/__test/later': shift += Number(url.searchParams.get('ms')); break;
       case '/__test/crash': try { await o.crash(); } catch { /* that is the point */ } break;
       case '/__test/alarm': await o.alarmNow(); break;
+      case '/__test/sql': return Response.json(await o.sql(await r.text()));
       case '/__test/dump': return new Response(await o.dump());
     }
     return new Response('ok');

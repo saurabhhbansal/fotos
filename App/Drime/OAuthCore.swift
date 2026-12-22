@@ -40,7 +40,7 @@ enum DrimeOAuth {
         }
     }
 
-    static func authorize(client: String, redirect: String, state: String, challenge: String) -> URL {
+    static func authorize(client: String, redirect: String, state: String, challenge: String, scopes: [String] = DrimeOAuth.scopes) -> URL {
         form(authorizeURL, [("client_id", client), ("redirect_uri", redirect), ("response_type", "code"),
                             ("scope", scopes.joined(separator: " ")), ("state", state),
                             ("code_challenge", challenge), ("code_challenge_method", "S256")])
