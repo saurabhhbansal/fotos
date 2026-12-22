@@ -19,7 +19,11 @@ enum PinItem: Hashable {
     case album(String)
 
     static let defaults = "favorites,recentlySaved,map,videos,screenshots,trash"
-    static let sectionSuggestions: [Sec] = [.people, .albums, .trips, .memories, .featured, .mediaTypes, .others]
+    static let sectionSuggestions: [Sec] = [.people, .albums, .sharedAlbums, .trips, .memories, .featured, .mediaTypes, .others]
+    /// what may be pinned as a whole; Drime's folders only where there are any
+    @MainActor static var suggestions: [PinItem] {
+        (sectionSuggestions + (FolderStore.shared.paths.isEmpty ? [] : [.folders])).map(PinItem.section)
+    }
 
     var key: String {
         switch self { case .category(let c): c.rawValue; case .section(let s): "s." + s.rawValue; case .album(let id): "a." + id }
@@ -39,7 +43,7 @@ enum PinItem: Hashable {
         case .album: "rectangle.stack"
         case .section(let s):
             switch s {
-            case .people: "person.2"; case .albums: "rectangle.stack"; case .sharedAlbums: "person.2.crop.square.stack"; case .trips: "airplane"; case .memories: "clock.arrow.circlepath"
+            case .people: "person.2"; case .albums: "rectangle.stack"; case .sharedAlbums: "person.2.crop.square.stack"; case .folders: "folder"; case .trips: "airplane"; case .memories: "clock.arrow.circlepath"
             case .featured: "sparkles"; case .mediaTypes: "photo.on.rectangle"; case .others: "ellipsis.circle"; default: "square"
             }
         }
@@ -86,6 +90,7 @@ struct PinCard: View {
             case .people: return .allPeople
             case .albums: return .allAlbums
             case .sharedAlbums: return .allSharedAlbums
+            case .folders: return .folder(FolderStore.shared.root)
             case .trips: return .allTrips
             case .featured: return .assets(title: String(localized: "Empfohlene Fotos"), ids: model.featured.map(\.id))
             case .mediaTypes: return .allMediaTypes
@@ -101,6 +106,8 @@ struct PinCard: View {
             MosaicCard(ids: Array(timeline.allLoaded.suffix(4).reversed().map(\.id)), title: item.title)
         case .category(.map):
             MapCard(markers: model.markers)
+        case .section(.folders):
+            FolderCard(path: FolderStore.shared.root)
         case .category(let c) where c.locked:
             RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.appFill2)
                 .frame(width: side, height: side)
@@ -125,6 +132,7 @@ struct PinCard: View {
         switch item {
         case .album(let id): return model.albums.first { $0.id == id }?.albumThumbnailAssetId
         case .section(.albums): return model.albums.first?.albumThumbnailAssetId
+        case .section(.sharedAlbums): return AlbumSort.modified.apply(model.sharedAlbums).first?.albumThumbnailAssetId
         default: return cover
         }
     }
@@ -138,7 +146,7 @@ struct PinCard: View {
         case .category(let c):
             if c.locked || c == .map || c == .recentlySaved || c == .duplicates { return nil }
             return await CategoryLoader.load(c, timeline: timeline).last?.id
-        case .album, .section(.albums), .section(.people): return nil
+        case .album, .section(.albums), .section(.sharedAlbums), .section(.people), .section(.folders): return nil
         case .section(.featured): return model.featured.first?.id
         case .section(.memories): return MemoryCenter.shared.items.first?.key.id
         case .section: return all.last(where: \.isImage)?.id
@@ -154,7 +162,7 @@ struct PinnedEditor: View {
     var body: some View {
         let pinned = PinItem.parse(raw)
         let albums = AlbumNames.byID.sorted { $0.value.localizedStandardCompare($1.value) == .orderedAscending }.map { PinItem.album($0.key) }
-        let suggestions = PinItem.sectionSuggestions.map(PinItem.section) + albums + Category.allCases.map(PinItem.category)
+        let suggestions = PinItem.suggestions + albums + Category.allCases.map(PinItem.category)
         NavigationStack {
             List {
                 Section {

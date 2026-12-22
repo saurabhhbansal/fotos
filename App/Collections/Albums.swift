@@ -438,6 +438,11 @@ struct AlbumsListScreen: View {
                 if folderID == nil {
                     ForEach(folders.folders) { f in folderTile(f) }
                     ForEach(smart.albums) { s in smartTile(s) }
+                    // the folders of the Drime drive, as one tile
+                    if !FolderStore.shared.paths.isEmpty {
+                        let root = FolderStore.shared.root
+                        NavigationLink(value: CollectionRoute.folder(root)) { FolderTile(path: root) }.buttonStyle(.plain)
+                    }
                 }
                 ForEach(visible(sort)) { a in
                     NavigationLink(value: CollectionRoute.album(AlbumRef(id: a.id, name: a.albumName))) {

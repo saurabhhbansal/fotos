@@ -145,6 +145,9 @@ import SwiftUI
         }
     }
 
+    /// Name on a tile; the topmost level has none of its own.
+    func title(_ dir: String) -> String { dir == root ? String(localized: "Ordner") : Self.name(dir) }
+
     nonisolated static func name(_ dir: String) -> String { dir.split(separator: "/").last.map(String.init) ?? dir }
 
     /// Fotos direkt im Ordner. Nur Erfolge werden gemerkt: früher blieb ein Ordner nach einer abgebrochenen Anfrage
@@ -248,7 +251,7 @@ struct FolderTile: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             Group {
-                if isFolder { Label(FolderStore.name(path), systemImage: "folder") } else { Text(FolderStore.name(path)) }
+                if isFolder { Label(store.title(path), systemImage: "folder") } else { Text(store.title(path)) }
             }
             .font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
             Text(summary.isEmpty ? " " : summary).font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1)
@@ -268,9 +271,9 @@ struct FolderCard: View {
         let isFolder = !FolderStore.shared.children(of: path).isEmpty
         Group {
             if isFolder && covers.count > 1 {
-                MosaicCard(ids: covers, title: FolderStore.name(path))
+                MosaicCard(ids: covers, title: FolderStore.shared.title(path))
             } else {
-                SmallCard(assetID: covers.first, title: FolderStore.name(path), badge: isFolder ? "folder.fill" : nil)
+                SmallCard(assetID: covers.first, title: FolderStore.shared.title(path), badge: isFolder ? "folder.fill" : nil)
             }
         }
         .task(id: path) {
@@ -290,7 +293,7 @@ struct FolderScreen: View {
 
     var body: some View {
         let subs = store.children(of: path)
-        let title = path == store.root ? String(localized: "Ordner") : FolderStore.name(path)
+        let title = store.title(path)
         if subs.isEmpty {
             AssetGridScreen(title: title, assets: assets ?? [], loading: assets == nil)
                 .task { if assets == nil { assets = await store.assets(path) } }
