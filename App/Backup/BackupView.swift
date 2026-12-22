@@ -9,7 +9,8 @@ struct BackupView: View {
     @State private var optimize = OptimizeStorage.shared
     @State private var sync = OfflineSync.shared
     @State private var indexer = VisionIndexer.shared
-    @State private var connected = DrimeAPI.shared.isConnected
+    @State private var drime = DrimeConnection.shared
+    private var connected: Bool { drime.connected }
 
     var body: some View {
         NavigationStack {
@@ -25,6 +26,7 @@ struct BackupView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(String(localized: "Fertig")) { dismiss() } } }
         }
+        .onAppear { drime.refresh(); ShareInboxSender.shared.count() }
         .task { await engine.refreshPending(); sync.refreshStats(); indexer.refreshCounts() }
         .onChange(of: engine.enabled) { engine.schedule(); if engine.enabled { engine.start() } }
         .onChange(of: engine.chargingOnly) { if !engine.chargingOnly { engine.runIfDue() } }
@@ -32,10 +34,10 @@ struct BackupView: View {
     }
 
     private var connect: some View {
-        Section {
+        let again = drime.needsReconnect
+        return Section {
             DrimeConnectForm {
-                connected = true
-                if !engine.enabled { engine.enabled = true }
+                if !again, !engine.enabled { engine.enabled = true }   // signing in again keeps the switch as it was
                 engine.start()
             }
         } header: { HeaderWithInfo(title: "Drime", topic: .drime) }
@@ -88,7 +90,7 @@ struct BackupView: View {
 
     private var details: some View {
         Section {
-            if connected { NavigationLink("Drime") { DrimePage(connected: $connected) } }
+            if connected || drime.needsReconnect { NavigationLink("Drime") { DrimePage() } }
             NavigationLink { SearchAnalysisPage() } label: {
                 LabeledContent(String(localized: "On-Device Search"), value: searchState)
             }
@@ -357,10 +359,11 @@ private struct SearchAnalysisPage: View {
 
 /// Account and storage.
 private struct DrimePage: View {
-    @Binding var connected: Bool
-
     var body: some View {
-        List { DrimeSection(connected: $connected) }
+        List {
+            DrimeSection()
+            DrimeSignInSection()
+        }
             .navigationTitle("Drime")
             .navigationBarTitleDisplayMode(.inline)
     }
@@ -369,10 +372,16 @@ private struct DrimePage: View {
 /// The account, and the space the library's own files take in Drime (not everything stored there).
 private struct DrimeSection: View {
     @State private var engine = BackupEngine.shared
-    @Binding var connected: Bool
+    @State private var inbox = ShareInboxSender.shared
     @Environment(\.dismiss) private var dismiss
     @State private var confirmDisconnect = false
     @State private var index = PhotoIndex.shared
+
+    private var disconnectText: String {
+        let text = String(localized: "Your files stay in Drime. Photos that are only in Drime disappear from this app until you connect again.")
+        guard DrimeConnection.shared.signedIn else { return text }
+        return text + " " + String(localized: "This also ends the sign-in of this app on your other devices.")
+    }
 
     var body: some View {
         Section {
@@ -380,6 +389,7 @@ private struct DrimeSection: View {
                 Text(verbatim: email).textSelection(.enabled)
             }
             LabeledContent("Photos in Drime", value: PhotoStorage.text(index.counts))
+            if inbox.waiting > 0 { LabeledContent("Shared Items Waiting", value: inbox.waiting.formatted()) }
             Button(String(localized: "Disconnect Drime"), role: .destructive) { confirmDisconnect = true }
                 .confirmationDialog(String(localized: "Disconnect Drime?"), isPresented: $confirmDisconnect, titleVisibility: .visible) {
                     Button(String(localized: "Disconnect"), role: .destructive) {
@@ -387,10 +397,54 @@ private struct DrimeSection: View {
                         ImmichClient.shared.logout()
                         DrimeLayout.shared.reset()
                         dismiss()
-                        connected = false
+                        DrimeConnection.shared.refresh()
                     }
-                } message: { Text(String(localized: "Your files stay in Drime. Photos that are only in Drime disappear from this app until you connect again.")) }
+                } message: { Text(verbatim: disconnectText) }
         } header: { HeaderWithInfo(title: "Drime", topic: .drime) }
+    }
+}
+
+/// For who is connected with an access token: change to "Sign in with Drime". Everything stays as it is.
+private struct DrimeSignInSection: View {
+    @State private var drime = DrimeConnection.shared
+    @State private var busy = false
+    @State private var error: String?
+    @State private var replaced = false
+
+    var body: some View {
+        if replaced {
+            Section {
+                Label("Connected with Your Drime Account", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                Link("Delete the Old Access Token in Drime", destination: DrimeConnectForm.tokenPage)
+            } footer: { Text("Photos no longer uses the access token and has removed it from this iPhone. You can delete it in Drime under Settings → Developers.") }
+        } else if DrimeOAuth.available, drime.connected, !drime.signedIn {
+            Section {
+                Button { Task { await change() } } label: {
+                    HStack {
+                        Text("Sign In with Drime Instead")
+                        Spacer()
+                        if busy { LoadingIndicator() }
+                    }
+                }
+                .disabled(busy)
+                .accessibilityIdentifier("drime.change")
+                if let error { Text(error).font(.footnote).foregroundStyle(.red) }
+            } footer: {
+                Text("You are connected with an access token. Signing in to the same account replaces it. Your backup, previews and people stay as they are.")
+            }
+        }
+    }
+
+    private func change() async {
+        busy = true; error = nil; defer { busy = false }
+        do {
+            replaced = try await drime.signIn()
+            Haptics.success()
+        } catch DrimeSignIn.Failure.cancelled {
+        } catch {
+            Haptics.error()
+            self.error = error.localizedDescription
+        }
     }
 }
 
@@ -461,6 +515,9 @@ private struct BackupHeader: View {
     }
 
     private var status: Status {
+        if DrimeConnection.shared.needsReconnect {
+            return Status(state: .problem(""), title: "Reconnect Drime", detail: "Drime ended the sign-in. Sign in again below to go on with the backup. Nothing was lost.")
+        }
         if !connected { return Status(state: .waiting(""), title: "Connect Drime", detail: "Your photos are not backed up yet.") }
         if !engine.enabled { return Status(state: .off, title: "Backup Is Off") }
         if engine.paused, let until = engine.pausedUntil {

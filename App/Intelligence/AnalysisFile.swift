@@ -93,7 +93,7 @@ enum AnalysisFile {
             entry = try await api.multipartUpload(up) { _ in }
         } else {
             let req = try api.directUploadRequest(up, body: body)
-            let (d, resp) = try await URLSession.shared.upload(for: req, fromFile: body)
+            let (d, resp) = try await api.upload(req, body: body, on: .shared)
             entry = try DrimeAPI.uploadResult(d, resp)
         }
         let stale = old.map(\.id).filter { $0 != entry.id }

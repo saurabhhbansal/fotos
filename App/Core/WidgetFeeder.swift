@@ -82,8 +82,14 @@ enum WidgetFeeder {
     static func syncAccess() {
         let c = ImmichClient.shared
         let device = UserDefaults.standard.string(forKey: "backup.deviceFolder").flatMap { $0.isEmpty ? nil : $0 } ?? DrimeLayout.defaultDeviceName
+        let api = DrimeAPI.shared, folder = "\(BackupEngine.cameraUploads)/\(device)/Shared"
+        let account = DrimeAccountStore.account?.id
         if let u = c.baseURL, let t = c.token {
-            AppGroup.saveAccess(.init(server: u.absoluteString, token: t, folder: "\(BackupEngine.cameraUploads)/\(device)/Shared"))
+            AppGroup.saveAccess(.init(server: u.absoluteString, token: t, folder: folder,
+                                      expires: api.signedIn ? (api.oauth.expires ?? .distantPast).timeIntervalSince1970 : nil, account: account))
+        } else if api.needsReconnect {
+            // no token: what is shared now waits in the inbox until the user signed in again
+            AppGroup.saveAccess(.init(server: DrimeAPI.base.absoluteString, token: "", folder: folder, expires: 0, account: account))
         }
         else { AppGroup.saveAccess(nil) }
     }
