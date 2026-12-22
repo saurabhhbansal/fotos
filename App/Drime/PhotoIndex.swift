@@ -464,7 +464,8 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
                 let video = r.snapshot?.isVideo ?? c?.isVideo ?? false
                 let t = Thing(ref: .record(k), name: name, video: video, date: r.snapshot?.date ?? c?.captured,
                               ratio: r.snapshot.flatMap { ratio($0.width, $0.height) },
-                              rank: r.freed ? (hasCopy(r) ? 2 : 1) : 3, exactOnly: !r.freed)
+                              rank: r.freed ? (hasCopy(r) ? 2 : 1) : 3, exactOnly: !r.freed,
+                              length: r.snapshot?.durationMs.map { Double($0) / 1000 })
                 if StandIn.isMarked(name) { if r.freed { copiedRecords.append(t) } } else { things.append(t) }
             }
             var cloudCopies: [Thing] = []
@@ -495,7 +496,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
                 if let o = ownerOfCopy[lid], o != lid { linked.append((lid, o)); continue }
                 guard let a = copies[lid] else { continue }
                 loose.append(Thing(ref: .local(lid), name: name, video: a.mediaType == .video, date: a.creationDate,
-                                   ratio: ratio(a.pixelWidth, a.pixelHeight)))
+                                   ratio: ratio(a.pixelWidth, a.pixelHeight), length: a.duration))
             }
             copiedRecords.sort { a, b in "\(a.ref)" < "\(b.ref)" }
             cloudCopies.sort { a, b in "\(a.ref)" < "\(b.ref)" }
@@ -538,7 +539,8 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         }
 
         private mutating func attach(_ lid: String, to m: CatalogRules.Match, cloud: [Int64: CloudItem], full: Bool) {
-            guard let a = copies[lid] else { return }
+            // by name only: shown as one item, but neither linked in the ledger nor deleted with it
+            guard m.exact, let a = copies[lid] else { return }
             let ref = place(m.ref)
             switch ref {
             case .local:
@@ -554,7 +556,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
                 r.standIn = lid; r.standInSize = FreeUp.size(of: a)
                 change(r)
             case .cloud(let e):
-                guard m.exact, full, let c = cloud[e], let taken = a.creationDate else { extra[ref, default: []].append(lid); break }
+                guard full, let c = cloud[e], let taken = a.creationDate else { extra[ref, default: []].append(lid); break }
                 adopt(lid, a, c, taken: taken)
             }
         }
@@ -583,10 +585,15 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         }
 
         /// The original is on the iPhone again under a new identifier (imported again, put back by hand), or two records
-        /// have the same file in Drime: one item.
+        /// have the same files in Drime: one item. (A duplicate with an edit of its own has another edited file.)
         private mutating func foldReturned() {
-            var shown: [Int64: Ref] = [:]
-            for k in present.sorted() { if let r = records[k], shown[r.entryID] == nil { shown[r.entryID] = .local(k) } }
+            struct Files: Hashable { let original: Int64; let edited: Int64? }
+            var shown: [Files: Ref] = [:]
+            for k in present.sorted() {
+                guard let r = records[k] else { continue }
+                let files = Files(original: r.entryID, edited: r.editedEntryID)
+                if shown[files] == nil { shown[files] = .local(k) }
+            }
             let new = CatalogRules.Moments(originals.filter { t in
                 if case .local(let k) = t.ref { return records[k] == nil }
                 return false
@@ -596,9 +603,11 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             for r in freed {
                 let returned = r.snapshot.flatMap { s -> Ref? in
                     new.at(s.date, CatalogRules.stem(s.filename), video: s.isVideo)
-                        .first { t in ratio(s.width, s.height).map { a in t.ratio.map { abs($0 / a - 1) < 0.03 } ?? false } ?? false }?.ref
+                        .first { t in ratio(s.width, s.height).map { a in t.ratio.map { abs($0 / a - 1) < 0.03 } ?? false } ?? false
+                            && !CatalogRules.trimmed(t.length, of: s.durationMs.map { Double($0) / 1000 }) }?.ref
                 }
-                guard let same = shown[r.entryID] ?? returned else { shown[r.entryID] = .record(r.localID); continue }
+                let files = Files(original: r.entryID, edited: r.editedEntryID)
+                guard let same = shown[files] ?? returned else { shown[files] = .record(r.localID); continue }
                 let old = Ref.record(r.localID)
                 let itsTwins = twins.removeValue(forKey: old) ?? [], itsCopies = extra.removeValue(forKey: old) ?? []
                 let itsEntries = copyEntries.removeValue(forKey: old) ?? []
@@ -671,7 +680,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
                     for n in [rec?.name, rec == nil ? a.value(forKey: "filename") as? String : nil, original] {
                         guard let n, !n.isEmpty, stems.insert(CatalogRules.stem(n)).inserted else { continue }
                         links.originals.append(.init(ref: .local(lid), name: n, video: video, date: a.creationDate,
-                                                     ratio: ratio(a.pixelWidth, a.pixelHeight)))
+                                                     ratio: ratio(a.pixelWidth, a.pixelHeight), length: a.duration))
                     }
                     rows.append(row(a))
                 }

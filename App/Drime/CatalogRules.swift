@@ -84,6 +84,14 @@ enum CatalogRules {
         var rank = 0
         /// Only ever matched by name and time
         var exactOnly = false
+        /// Videos: length in seconds
+        var length: Double?
+    }
+
+    /// A clip clearly shorter than the original was trimmed: a video of its own, whatever its name and date say.
+    static func trimmed(_ copy: Double?, of original: Double?) -> Bool {
+        guard let copy, let original, copy > 0, original > 0 else { return false }
+        return original - copy > 1.5
     }
 
     /// Things by name stem and kind, compared by capture time.
@@ -122,19 +130,24 @@ enum CatalogRules {
 
     private static func original(of c: Thing, stem: String, in index: Moments) -> Match? {
         if let date = c.date {
-            let exact = index.at(date, stem, video: c.video).min { a, b in
+            let exact = index.at(date, stem, video: c.video).filter { !trimmed(c.length, of: $0.length) }.min { a, b in
                 if a.rank != b.rank { return a.rank < b.rank }
                 return abs(a.date!.timeIntervalSince(date)) < abs(b.date!.timeIntervalSince(date))
             }
             if let exact { return Match(ref: exact.ref, exact: true) }
         }
         // Name counters start again after 9999, so without the time only a single candidate will do – one whose date is
-        // unknown or not far off – and never one with another shape.
+        // unknown or not far off – and never one with another shape. Everything known about it has to fit.
         let all = index.all(stem, video: c.video).filter { !$0.exactOnly }
-        guard let only = all.first, all.allSatisfy({ $0.ref == only.ref }) else { return nil }
-        if let a = only.ratio, let b = c.ratio, a > 0, b > 0, abs(a / b - 1) > 0.03 { return nil }
-        if let a = only.date, let b = c.date, only.dated, c.dated, abs(a.timeIntervalSince(b)) > 36 * 3600 { return nil }
+        guard let only = all.first, all.allSatisfy({ $0.ref == only.ref && couldBe(c, $0) }) else { return nil }
         return Match(ref: only.ref, exact: false)
+    }
+
+    private static func couldBe(_ c: Thing, _ o: Thing) -> Bool {
+        if trimmed(c.length, of: o.length) { return false }
+        if let a = o.ratio, let b = c.ratio, a > 0, b > 0, abs(a / b - 1) > 0.03 { return false }
+        if let a = o.date, let b = c.date, o.dated, c.dated, abs(a.timeIntervalSince(b)) > 36 * 3600 { return false }
+        return true
     }
 
     // MARK: Live Photo motion

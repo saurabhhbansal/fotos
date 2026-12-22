@@ -82,6 +82,7 @@ final class FreeUp {
         var copies: [StandIn.Prepared] = []
         for (i, a) in assets.enumerated() {
             guard !Task.isCancelled else { break }
+            if Ledger.shared.isStandIn(a.localIdentifier) { continue }   // stays, like everything without a new copy
             progress = String(localized: "Making previews … \(i + 1) of \(assets.count)")
             let s = snapshots[a.localIdentifier]
             if let p = await StandIn.prepare(a, name: s?.filename ?? "", albums: s?.albums ?? []) { copies.append(p) }
