@@ -1,0 +1,17 @@
+import Foundation
+
+/// Addresses around AI Assistants and donations. Empty: what would need it is not shown. HTTPS only.
+enum AgentConfig {
+    /// "Deploy to Cloudflare" link: puts the Worker into the user's own account
+    static let deploy = ""
+    /// "Support the Developer" at the end of the settings
+    static let donate = ""
+
+    static let port: UInt16 = 8765
+
+    /// The link as it is, query included. nil: empty or not HTTPS.
+    static func url(_ s: String) -> URL? {
+        guard let u = URL(string: s), u.scheme == "https", u.host != nil else { return nil }
+        return u
+    }
+}
