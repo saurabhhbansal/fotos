@@ -18,19 +18,34 @@ enum PhotoEdits {
         var url: URL? { input.fullSizeImageURL }
     }
 
-    static func input(_ a: PHAsset) async -> Input? {
+    /// Our own settings inside Photos' adjustment data; nil = none, or made by another app or in a way we can't read.
+    private static func state(_ d: PHAdjustmentData?, _ format: String, _ version: String) -> EditState? {
+        guard let d, d.formatIdentifier == format, d.formatVersion == version else { return nil }
+        return try? JSONDecoder().decode(EditState.self, from: d.data)
+    }
+
+    /// Only what we can really read counts as ours: otherwise Photos would hand out the unedited original and
+    /// the earlier edit would silently be lost with the next save.
+    private static func request(_ a: PHAsset, format: String, version: String) async -> PHContentEditingInput? {
         let o = PHContentEditingInputRequestOptions()
         o.isNetworkAccessAllowed = true
-        o.canHandleAdjustmentData = { $0.formatIdentifier == format && $0.formatVersion == version }
-        let input: PHContentEditingInput? = await withCheckedContinuation { c in
+        o.canHandleAdjustmentData = { state($0, format, version) != nil }
+        return await withCheckedContinuation { c in
             a.requestContentEditingInput(with: o) { input, _ in c.resume(returning: input) }
         }
-        guard let input else { return nil }
-        var state: EditState?
-        if let adj = input.adjustmentData, adj.formatIdentifier == format {
-            state = try? JSONDecoder().decode(EditState.self, from: adj.data)
-        }
-        return Input(input: input, state: state)
+    }
+
+    static func input(_ a: PHAsset) async -> Input? {
+        guard let input = await request(a, format: format, version: version) else { return nil }
+        return Input(input: input, state: state(input.adjustmentData, format, version))
+    }
+
+    /// Videos: "2" carries all settings (`EditState`). "1" (up to 2.0.11) only noted the cut; those videos open as they are.
+    static let videoFormat = format + ".video"
+    static let videoVersion = "2"
+    static func videoInput(_ a: PHAsset) async -> Input? {
+        guard let input = await request(a, format: videoFormat, version: videoVersion) else { return nil }
+        return Input(input: input, state: state(input.adjustmentData, videoFormat, videoVersion))
     }
 
     /// Use the same oriented preview as the viewer, including an offline Drime preview. Only an explicit
@@ -43,14 +58,18 @@ enum PhotoEdits {
         return await preview(file.url)
     }
 
-    /// Screen-size preview of the editing input (CIImage, orientation applied), decoded off the main actor.
-    static func preview(_ url: URL, edge: CGFloat = 1440) async -> CIImage? {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: edge] as CFDictionary) else { return nil }
-        return CIImage(cgImage: cg)
+    /// Preview of the editing input, large enough to crop into (CIImage, orientation applied), decoded off the main actor.
+    static func preview(_ url: URL, edge: CGFloat = 2880) async -> CIImage? {
+        // a few hundred ms for a 48 MP photo
+        await EditWork.run { () -> CIImage? in
+            guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceShouldCacheImmediately: true,
+                    kCGImageSourceThumbnailMaxPixelSize: edge] as CFDictionary) else { return nil }
+            return CIImage(cgImage: cg)
+        }
     }
 
     /// Writes a still edit.
@@ -77,21 +96,27 @@ enum PhotoEdits {
         try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest(for: a).contentEditingOutput = output }
     }
 
-    /// Writes a trimmed/re-timed video (`movie` must be a .mov file).
-    static func saveVideo(_ a: PHAsset, movie: URL, note: [String: String]) async throws {
-        let o = PHContentEditingInputRequestOptions()
-        o.isNetworkAccessAllowed = true
-        o.canHandleAdjustmentData = { _ in false }
-        let input: PHContentEditingInput? = await withCheckedContinuation { c in
-            a.requestContentEditingInput(with: o) { input, _ in c.resume(returning: input) }
-        }
-        guard let input else { throw APIError.badURL }
-        let output = PHContentEditingOutput(contentEditingInput: input)
-        output.adjustmentData = PHAdjustmentData(formatIdentifier: format + ".video", formatVersion: version,
-                                                 data: try JSONEncoder().encode(note))
+    /// Writes an edited video (`movie` must be a .mov file).
+    static func saveVideo(_ a: PHAsset, _ input: Input, state: EditState, movie: URL) async throws {
+        let output = PHContentEditingOutput(contentEditingInput: input.input)
+        output.adjustmentData = PHAdjustmentData(formatIdentifier: videoFormat, formatVersion: videoVersion,
+                                                 data: try JSONEncoder().encode(state))
         try? FileManager.default.removeItem(at: output.renderedContentURL)
         try FileManager.default.copyItem(at: movie, to: output.renderedContentURL)
         try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest(for: a).contentEditingOutput = output }
+    }
+
+    /// "Don't Allow" in iOS' own question is an answer, not a failure.
+    static func declined(_ error: Error) -> Bool { (error as? PHPhotosError)?.code == .userCancelled }
+
+    /// The motion of a Live Photo that belongs to the picture being edited: below our own edit it is the unedited one.
+    static func liveVideo(_ a: PHAsset, unedited: Bool) async -> URL? {
+        let res = PHAssetResource.assetResources(for: a)
+        let want: [PHAssetResourceType] = unedited ? [.adjustmentBasePairedVideo, .pairedVideo] : [.fullSizePairedVideo, .pairedVideo]
+        guard let r = want.lazy.compactMap({ t in res.first { $0.type == t } }).first else { return nil }
+        let f = FileManager.default.temporaryDirectory.appendingPathComponent("original-edit-live-\(UUID().uuidString).mov")
+        do { try await MediaSource.write(r, to: f, network: true) } catch { return nil }
+        return f
     }
 
     static func revert(_ a: PHAsset) async throws {

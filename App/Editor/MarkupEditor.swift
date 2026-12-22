@@ -4,28 +4,36 @@ import PencilKit
 /// Markieren wie in Fotos: mit Stift, Marker, Radierer, Lineal und Farben auf das Foto zeichnen (PencilKit).
 /// Die Zeichnung wird in den Bearbeitungsstand übernommen und beim Sichern ins Bild gerechnet.
 struct MarkupEditor: View {
+    /// The edited photo without its drawing
     let image: UIImage
     let drawing: Data?
     let canvas: CGSize?
     let done: (Data?, CGSize) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var model = MarkupModel()
+    @State private var confirmDiscard = false
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Button(String(localized: "Abbrechen")) { dismiss() }
+            HStack(spacing: 8) {
+                button("xmark", String(localized: "Abbrechen")) { if model.changed { confirmDiscard = true } else { dismiss() } }
+                    .confirmationDialog(String(localized: "Möchtest du deine Änderungen wirklich verwerfen?"), isPresented: $confirmDiscard, titleVisibility: .visible) {
+                        Button(String(localized: "Änderungen verwerfen"), role: .destructive) { dismiss() }
+                    }
+                button("arrow.uturn.backward", String(localized: "Widerrufen")) { model.canvas.undoManager?.undo() }
+                button("arrow.uturn.forward", "Redo") { model.canvas.undoManager?.redo() }
                 Spacer()
-                Text(String(localized: "Markieren")).font(.headline)
-                Spacer()
-                Button(String(localized: "Fertig")) {
+                Button {
                     let d = model.canvas.drawing
                     done(d.strokes.isEmpty ? nil : d.dataRepresentation(), model.size)
                     dismiss()
+                } label: {
+                    Image(systemName: "checkmark").font(.system(size: 18, weight: .bold)).foregroundStyle(.black).frame(width: 34, height: 34)
                 }
-                .bold().foregroundStyle(.yellow)
+                .buttonStyle(.glassProminent).buttonBorderShape(.circle).tint(.yellow)
+                .accessibilityLabel(String(localized: "Fertig")).accessibilityIdentifier("markup.done")
             }
-            .padding(.horizontal, 20).frame(height: 52)
+            .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 8)
             GeometryReader { g in
                 let fit = fitted(image.size, in: g.size)
                 ZStack {
@@ -34,15 +42,22 @@ struct MarkupEditor: View {
                 }
                 .frame(width: g.size.width, height: g.size.height)
                 .onAppear { model.load(drawing, from: canvas, to: fit) }
+                .onChange(of: fit) { _, new in model.resize(to: new) }      // iPhone turned
             }
             .padding(.bottom, 90)       // Platz für die Werkzeugleiste
         }
-        .background(Color.black.ignoresSafeArea())
+        .background(Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255).ignoresSafeArea())
         .preferredColorScheme(.dark)
+        .onDisappear { model.close() }
+    }
+
+    private func button(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: icon).font(.system(size: 18, weight: .semibold)).frame(width: 34, height: 34) }
+            .foregroundStyle(.white).buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel(label)
     }
 
     private func fitted(_ img: CGSize, in box: CGSize) -> CGSize {
-        let s = min(box.width / img.width, box.height / img.height)
+        let s = max(0, min(box.width / max(1, img.width), box.height / max(1, img.height)))
         return CGSize(width: img.width * s, height: img.height * s)
     }
 }
@@ -52,13 +67,28 @@ final class MarkupModel {
     let canvas = PKCanvasView()
     let picker = PKToolPicker()
     private(set) var size: CGSize = .zero
+    private var start = PKDrawing()
+    var changed: Bool { canvas.drawing != start }
 
     /// Frühere Zeichnung auf die aktuelle Größe umrechnen (Zeichenfläche kann anders groß sein).
     func load(_ data: Data?, from old: CGSize?, to new: CGSize) {
+        guard size == .zero else { return }
         size = new
         guard let data, var d = try? PKDrawing(data: data) else { return }
-        if let old, old.width > 0 { d.transform(using: CGAffineTransform(scaleX: new.width / old.width, y: new.height / old.height)) }
-        canvas.drawing = d
+        if let old, old.width > 0, old.height > 0 { d.transform(using: CGAffineTransform(scaleX: new.width / old.width, y: new.height / old.height)) }
+        canvas.drawing = d; start = d
+    }
+    func resize(to new: CGSize) {
+        guard size.width > 0, size.height > 0, new.width > 0, new != size else { return }
+        let k = CGAffineTransform(scaleX: new.width / size.width, y: new.height / size.height)
+        size = new
+        start.transform(using: k)
+        canvas.drawing = canvas.drawing.transformed(using: k)
+    }
+    func close() {
+        picker.setVisible(false, forFirstResponder: canvas)
+        picker.removeObserver(canvas)
+        canvas.resignFirstResponder()
     }
 }
 
@@ -67,6 +97,9 @@ private struct CanvasView: UIViewRepresentable {
     func makeUIView(context: Context) -> PKCanvasView {
         let c = model.canvas
         c.backgroundColor = .clear; c.isOpaque = false
+        // The photo is no dark-mode page: otherwise PencilKit shows black ink white and white ink black
+        c.overrideUserInterfaceStyle = .light
+        model.picker.colorUserInterfaceStyle = .light
         c.drawingPolicy = .anyInput          // auch mit dem Finger
         c.tool = PKInkingTool(.pen, color: .systemRed, width: 6)
         model.picker.setVisible(true, forFirstResponder: c)
