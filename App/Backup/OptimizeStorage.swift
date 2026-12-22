@@ -93,10 +93,10 @@ final class OptimizeStorage {
         preparing = true
         defer { preparing = false }
         guard let plan = await FreeUp.shared.plan(olderThan: days, keepFavorites: keepFavorites, quiet: true) else { return }
-        let have = Set(ready)
         // drop what no longer qualifies (deleted, edited since, made a favorite …)
         let qualifying = Set(plan.assets.map(\.localIdentifier))
-        var list = ready.filter { qualifying.contains($0) }
+        var list = ready.filter { qualifying.contains($0) && Ledger.shared.record(local: $0)?.verified == true }
+        let have = Set(list)
         var done = 0
         for a in plan.assets where !have.contains(a.localIdentifier) {
             if done >= limit || Task.isCancelled { break }
@@ -142,7 +142,7 @@ final class OptimizeStorage {
             guard !protectFavorites || !a.isFavorite, age == 0 || (a.creationDate ?? Date()) <= cutoff else { return }
             // hidden since: Hide removes it without a copy (which would show it in Photos)
             guard BackupEngine.shared.currentVersionBackedUp(a), let r = Ledger.shared.record(local: a.localIdentifier), r.verified,
-                  !a.isHidden, Ledger.shared.extra(r.assetID).hidden != true, r.alternateOnly != true else { return }
+                  !a.isHidden, !Ledger.shared.isHidden(r), r.alternateOnly != true else { return }
             assets.append(a)
         }
         let removed = await FreeUp.shared.remove(assets, estimate: readyBytes)
@@ -157,8 +157,10 @@ final class OptimizeStorage {
         UserDefaults.standard.set(0, forKey: "optimize.notifiedBytes")
     }
 
-    /// Asset IDs for the review grid.
-    var readyIDs: [String] { ready.compactMap { PhotoIndex.shared.id(forLocal: $0) } }
+    /// Asset IDs for the review grid. Not those hidden since they were checked (they are not freed either).
+    var readyIDs: [String] {
+        ready.compactMap { PhotoIndex.shared.id(forLocal: $0) }.filter { PhotoIndex.shared.item($0)?.asset.isHidden == false }
+    }
 }
 
 /// Opens the review when the "ready to free up" notification is tapped.

@@ -28,6 +28,21 @@ enum BackupRules {
         hasOriginal && !hasRendition ? .noteOnly : .upload
     }
 
+    /// Free Up Space removes only an item whose every file is backed up anyway: not a burst or RAW + JPEG. (Hide uploads
+    /// all files of an item first, `PhotoFile`.)
+    static func mayLeavePhotos(burst: Bool, hasAlternatePhoto: Bool) -> Bool { !burst && !hasAlternatePhoto }
+
+    /// None of an item's files in Drime (nil: it has no such file) lies in Drime's trash.
+    static func stillInDrime(_ entries: [Int64?], trashed: Set<Int64>) -> Bool {
+        entries.compactMap { $0 }.allSatisfy { !trashed.contains($0) }
+    }
+
+    /// Every file of the item (nil: it has no such file) was proven, not only the original.
+    static func proven(_ entries: [Int64?], by proofs: [FileProof]?) -> Bool {
+        guard let proofs, !proofs.isEmpty else { return false }
+        return entries.compactMap { $0 }.allSatisfy { e in proofs.contains { $0.entry == e } }
+    }
+
     /// Automatic runs try a failing item again after 15 min, 1 h, 4 h, 16 h, then daily; a lost connection at once.
     /// "Back Up Now" tries everything.
     static func retryDelay(_ kind: BackupIssue.Kind, attempts: Int) -> TimeInterval {
@@ -102,3 +117,223 @@ enum HiddenListFile {
         files.max { ($0.modified ?? 0, $0.id) < ($1.modified ?? 0, $1.id) }?.id
     }
 }
+
+/// Which items count as hidden in this app (`PrivateHide`). The flag is kept under an item's ID, and the same photo can
+/// get another ID: a file in Drime ("drime-<entry>") that is backed up from Photos again later, or a freed photo that was
+/// deleted and recovered in Drime. So a photo is hidden when its own ID is flagged or one of its files in Drime is.
+enum HiddenRules {
+    static func cloudID(_ entry: Int64) -> String { "drime-\(entry)" }
+
+    static func isHidden(_ id: String, entries: [Int64], flagged: Set<String>) -> Bool {
+        flagged.contains(id) || (!flagged.isEmpty && entries.contains { flagged.contains(cloudID($0)) })
+    }
+
+    /// Every ID under which the photo may be flagged: all of them are cleared by Unhide.
+    static func ids(_ id: String, entries: [Int64]) -> Set<String> { Set([id] + entries.map(cloudID)) }
+
+    /// The app removed a hidden original from Photos, but ended before it noted that: the photo is not on the iPhone,
+    /// its record does not say "freed", and it would be shown nowhere. `full`: every photo on the iPhone is visible.
+    static func leftUnnoted(freed: Bool, present: Bool, snapshot: Bool, hidden: Bool, full: Bool) -> Bool {
+        full && hidden && snapshot && !freed && !present
+    }
+
+    /// Time of a new change: now, but always after the change it replaces (the other iPhone's clock may be ahead).
+    static func time(after last: Double?, now: Double) -> Double { max(now, (last ?? 0) + 0.001) }
+
+    /// A stored picture shows one of these photos: its file name starts with the photo's ID (`WidgetFeeder`).
+    static func shows(file: String, _ ids: Set<String>) -> Bool { ids.contains { file.hasPrefix($0 + "-") } }
+}
+
+/// One file in Drime was hidden or shown again, and when.
+struct HiddenMark: Codable, Equatable, Sendable {
+    /// Drime entry
+    var e: Int64
+    /// SHA-256 of its content
+    var s: String?
+    var h: Bool
+    /// Seconds since 1970
+    var t: Double
+}
+
+/// The hidden list as it is kept in Drime. `entries` and `hashes`: what is hidden now (all that version 1 had).
+/// `marks` (version 2) also says when, and what was shown again: so two iPhones can combine their lists.
+struct HiddenManifest: Codable, Equatable, Sendable {
+    var version = 2
+    var entries: [Int64] = []
+    var hashes: [String] = []
+    var marks: [HiddenMark]? = nil
+
+    static func read(_ d: Data) -> HiddenManifest? { try? JSONDecoder().decode(HiddenManifest.self, from: d) }
+}
+
+/// What is known about hidden files, from one iPhone or from the list in Drime. Combining two of them: for each file the
+/// later change counts; at the same time, or when a list does not say when, the photo stays hidden.
+struct HiddenState: Equatable, Sendable {
+    struct Flag: Equatable, Sendable {
+        var hidden: Bool
+        /// 0: before the app kept the time
+        var at: Double
+        /// From a list of version 1, dated by its file
+        var undated = false
+    }
+    var entries: [Int64: Flag] = [:]
+    var hashes: [String: Flag] = [:]
+    private var sha: [Int64: String] = [:]
+
+    static func later(_ a: Flag?, _ b: Flag) -> Flag {
+        guard let a else { return b }
+        if a.at != b.at { return a.at > b.at ? a : b }
+        return a.hidden ? a : b
+    }
+
+    mutating func add(_ entry: Int64, sha s: String?, _ f: Flag) {
+        entries[entry] = Self.later(entries[entry], f)
+        guard let s, !s.isEmpty else { return }
+        sha[entry] = s
+        hashes[s] = Self.later(hashes[s], f)
+    }
+
+    /// `files`: every readable copy of the list with the time it was written. Copies of version 2 are all combined (two
+    /// iPhones may have written at once). A copy of version 1 is a whole list by itself: only the newest counts, and only
+    /// when it is newer than every copy of version 2 – else it was combined when that one was written.
+    init(_ files: [(manifest: HiddenManifest, written: Double)] = []) {
+        var newest = 0.0
+        for f in files { if let m = f.manifest.marks {
+            newest = max(newest, f.written)
+            for x in m { add(x.e, sha: x.s, Flag(hidden: x.h, at: x.t)) }
+        } }
+        if let f = files.filter({ $0.manifest.marks == nil }).max(by: { $0.written < $1.written }), f.written > newest {
+            let flag = Flag(hidden: true, at: f.written, undated: true)
+            for e in f.manifest.entries { add(e, sha: nil, flag) }
+            for s in f.manifest.hashes { hashes[s] = Self.later(hashes[s], flag) }
+        }
+    }
+
+    /// `self` holds what is hidden, `shown` what was shown again on the same iPhone: a file in both stays hidden.
+    func keeping(_ shown: HiddenState) -> HiddenState {
+        var s = self
+        s.sha.merge(shown.sha) { mine, _ in mine }
+        for (e, f) in shown.entries { s.entries[e] = entries[e].map { Flag(hidden: true, at: max($0.at, f.at)) } ?? f }
+        for (h, f) in shown.hashes { s.hashes[h] = hashes[h].map { Flag(hidden: true, at: max($0.at, f.at)) } ?? f }
+        return s
+    }
+
+    /// `self` is this iPhone, `other` the list in Drime. `merged` is what Drime should hold, `changes` what is news here.
+    func combined(with other: HiddenState) -> (merged: HiddenState, changes: HiddenState) {
+        func pick(_ mine: Flag?, _ theirs: Flag) -> Flag {
+            // shown again here before the app kept the time: this iPhone's own old list does not hide it again
+            if let mine, theirs.undated, !mine.hidden, mine.at == 0 { return mine }
+            return Self.later(mine, theirs)
+        }
+        var merged = self, changes = HiddenState()
+        merged.sha.merge(other.sha) { mine, _ in mine }
+        for (e, f) in other.entries {
+            let p = pick(entries[e], f)
+            merged.entries[e] = Flag(hidden: p.hidden, at: p.at)
+            if p != entries[e] { changes.entries[e] = p }
+        }
+        for (s, f) in other.hashes {
+            let p = pick(hashes[s], f)
+            merged.hashes[s] = Flag(hidden: p.hidden, at: p.at)
+            if p != hashes[s] { changes.hashes[s] = p }
+        }
+        return (merged, changes)
+    }
+
+    var isEmpty: Bool { entries.isEmpty && hashes.isEmpty }
+
+    /// For a photo with these files: the latest of what is said about them. `sha` (only given after a reinstall, when
+    /// the same photo may be in Drime under another entry) hides what no entry speaks of; it never shows anything.
+    func flag(_ e: [Int64], sha s: [String] = []) -> Flag? {
+        var f: Flag?
+        for x in e.compactMap({ entries[$0] }) { f = Self.later(f, x) }
+        if f == nil { for x in s.compactMap({ hashes[$0] }) where x.hidden { f = Self.later(f, x) } }
+        return f
+    }
+
+    var manifest: HiddenManifest {
+        var m = HiddenManifest()
+        m.entries = entries.filter(\.value.hidden).keys.sorted()
+        m.hashes = hashes.filter(\.value.hidden).keys.sorted()
+        m.marks = entries.keys.sorted().map { HiddenMark(e: $0, s: sha[$0], h: entries[$0]!.hidden, t: entries[$0]!.at) }
+        return m
+    }
+}
+
+/// A file of a photo that the backup leaves out, and where Hide put it in Drime: the other frames of a burst, the RAW
+/// beside a JPEG, how an edit was made, the edited motion of a Live Photo … With them Unhide puts back the whole photo;
+/// then they leave Drime again (`PhotoParts`).
+struct PhotoFile: Codable, Sendable, Hashable {
+    /// 0: the photo itself, then the other frames of its burst (`PhotoFrame`)
+    var frame = 0
+    /// `PHAssetResourceType`
+    var type: Int
+    /// 0: on its way to Drime
+    var entry: Int64 = 0
+    /// Drime's download key
+    var hash = ""
+    var sha: String
+    /// File name in Photos
+    var name: String
+    /// Hide uploaded it. Else it was in Drime before and stays there.
+    var mine = true
+
+    enum Kind { static let photo = 1, video = 2, rawPhoto = 4, editedPhoto = 5, editedVideo = 6, edit = 7, motion = 9, proxy = 19 }
+    /// What an edited version is computed from: Photos can do without
+    static let bases: Set<Int> = [8, 11, 12]
+    /// An edit and everything made by it
+    static let edits: Set<Int> = [5, 6, 7, 8, 10, 11, 12]
+
+    /// Name in Drime: never that of another file there (Drime would keep it as a new version of that one).
+    static func nameInDrime(_ photo: String, _ file: String, sha: String) -> String {
+        let stem = (photo as NSString).deletingPathExtension, ext = (file as NSString).pathExtension
+        return "\(stem.isEmpty ? "IMG" : stem)-\(sha.prefix(8))" + (ext.isEmpty ? "" : ".\(ext)")
+    }
+
+    /// A file with such a name was sent by Hide.
+    static func isPart(_ name: String, sha: String) -> Bool {
+        sha.count >= 8 && (name as NSString).deletingPathExtension.hasSuffix("-\(sha.prefix(8))")
+    }
+
+    /// Which files to make the photo from, best first: all, all but the bases, the originals only (no edit).
+    static func attempts(_ types: [Int]) -> [[Int]] {
+        var out: [[Int]] = []
+        for t in [types, types.filter { !bases.contains($0) }, types.filter { !edits.contains($0) }] where !out.contains(t) && !t.isEmpty { out.append(t) }
+        return out
+    }
+
+    /// Listed in Drime by now: files that were on their way when the app ended.
+    static func found(_ files: [PhotoFile], in listed: [String: (entry: Int64, hash: String)]) -> [PhotoFile] {
+        files.map { f in
+            guard f.entry == 0, let c = listed[f.sha] else { return f }
+            var x = f; x.entry = c.entry; x.hash = c.hash; return x
+        }
+    }
+}
+
+/// Photos groups the frames of a burst by an ID in their files (Apple's maker note). Frames with the ID of a burst that lies
+/// in Recently Deleted can end up without one that stands for them: Photos shows none of them then, and nothing an app can
+/// do brings them back. So a burst comes back with an ID of its own. Only these 36 letters of each file differ.
+enum BurstID {
+    static func replaced(_ d: Data, _ olds: [String], with new: String) -> Data {
+        var out = d
+        for old in Set(olds) where old != new && old.utf8.count == new.utf8.count && old.utf8.count >= 16 {
+            let a = Data(old.utf8), b = Data(new.utf8)
+            var from = out.startIndex
+            while let r = out.range(of: a, in: from..<out.endIndex) { out.replaceSubrange(r, with: b); from = r.lowerBound + b.count }
+        }
+        return out
+    }
+}
+
+/// Another frame of a burst
+struct PhotoFrame: Codable, Sendable, Hashable {
+    var date: Date?
+    var latitude: Double?
+    var longitude: Double?
+    var favorite = false
+    var albums: [String] = []
+}
+
+/// A file Drime has proven to hold: entry and SHA-256 of its content.
+struct FileProof: Codable, Sendable, Hashable { var entry: Int64; var sha: String }

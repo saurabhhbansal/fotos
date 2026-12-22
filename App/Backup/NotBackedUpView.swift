@@ -74,17 +74,21 @@ private struct PendingRow: View {
     let detail: String?
     let retry: (() -> Void)?
 
+    private var hidden: Bool { PhotoIndex.shared.id(forLocal: localID).flatMap { PhotoIndex.shared.item($0)?.asset.isHidden } ?? false }
+
     var body: some View {
         HStack(spacing: 12) {
             Group {
-                if let id = PhotoIndex.shared.id(forLocal: localID) { AssetThumb(id: id) } else { Color(.tertiarySystemFill) }
+                // this page is not behind Face ID: hidden photos are listed without their picture and name
+                if hidden { Color(.tertiarySystemFill).overlay { Image(systemName: "eye.slash").foregroundStyle(.secondary) } }
+                else if let id = PhotoIndex.shared.id(forLocal: localID) { AssetThumb(id: id) } else { Color(.tertiarySystemFill) }
             }
             .frame(width: 52, height: 52)
             .clipShape(.rect(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 2) {
-                if !name.isEmpty { Text(verbatim: name).font(.subheadline).lineLimit(1).truncationMode(.middle) }
-                Text(verbatim: reason).font(name.isEmpty ? .subheadline : .footnote)
-                    .foregroundStyle(name.isEmpty ? Color.primary : Color.secondary)
+                if !name.isEmpty, !hidden { Text(verbatim: name).font(.subheadline).lineLimit(1).truncationMode(.middle) }
+                Text(verbatim: reason).font(name.isEmpty || hidden ? .subheadline : .footnote)
+                    .foregroundStyle(name.isEmpty || hidden ? Color.primary : Color.secondary)
                 if let detail { Text(verbatim: detail).font(.caption).foregroundStyle(.secondary) }
             }
             Spacer(minLength: 0)
