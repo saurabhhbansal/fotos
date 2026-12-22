@@ -129,13 +129,23 @@ struct CollectionsView: View {
     @State private var trips: [Trip] = []
     @State private var albumName = ""
 
+    /// Drime's folders are no section of Photos: they are found under Albums, and here only for who switches them on
+    /// in "Reorder" (or pins them).
+    @AppStorage("collections.showFolders") private var showFolders = false
+
+    /// The sections of the page, in order – the page and "Reorder" show exactly these.
     private var order: [Sec] {
-        var out = orderRaw.split(separator: ",").compactMap { Sec(rawValue: String($0)) }
-        // a section added in an update goes after its neighbour in the default order, not to the end
-        for (i, sec) in Sec.allCases.enumerated() where !out.contains(sec) {
-            if i > 0, let j = out.firstIndex(of: Sec.allCases[i - 1]) { out.insert(sec, at: j + 1) } else { out.append(sec) }
+        SectionOrder.all(orderRaw, known: Sec.allCases.map(\.rawValue)).compactMap(Sec.init(rawValue:)).filter(isShown)
+    }
+
+    private func isShown(_ s: Sec) -> Bool {
+        switch s {
+        case .folders: showFolders && !FolderStore.shared.paths.isEmpty
+        case .sharedAlbums: !model.sharedAlbums.isEmpty || DrimeAPI.shared.isConnected
+        case .featured: !model.featured.isEmpty
+        case .trips: !trips.isEmpty
+        default: true
         }
-        return out
     }
 
     var body: some View {
@@ -231,7 +241,16 @@ struct CollectionsView: View {
             }
             .onMove { from, to in
                 var l = order; l.move(fromOffsets: from, toOffset: to)
-                orderRaw = l.map(\.rawValue).joined(separator: ",")
+                let all = SectionOrder.all(orderRaw, known: Sec.allCases.map(\.rawValue))
+                orderRaw = SectionOrder.merge(all, shown: l.map(\.rawValue)).joined(separator: ",")
+            }
+            if !FolderStore.shared.paths.isEmpty {
+                Toggle(String(localized: "Show Drime Folders"), isOn: $showFolders.animation(.snappy))
+                    .font(.system(size: 17))
+                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                    .listRowBackground(Color.appBackground)
+                    .listRowSeparator(.hidden, edges: .bottom)
+                    .accessibilityIdentifier("collections.folders")
             }
         }
         .listStyle(.plain)
@@ -256,20 +275,16 @@ struct CollectionsView: View {
         switch sec {
         case .memories: section(String(localized: "Rückblicke"), route: .allMemories) { memoriesRow }
         case .pinned: section(String(localized: "Angepinnt"), route: .allPinned, edit: true) { pinnedRow }
-        case .albums: section(String(localized: "Alben"), route: model.albums.isEmpty ? nil : .allAlbums) { albumsRow }
+        case .albums: section(String(localized: "Alben"), route: model.albums.isEmpty && FolderStore.shared.paths.isEmpty ? nil : .allAlbums) { albumsRow }
         case .sharedAlbums:
-            if !model.sharedAlbums.isEmpty || DrimeAPI.shared.isConnected {
-                section(String(localized: "Shared Albums"), route: .allSharedAlbums) { sharedAlbumsRow }
-                    .task { await SharedAlbums.shared.refresh() }
-            }
+            section(String(localized: "Shared Albums"), route: .allSharedAlbums) { sharedAlbumsRow }
+                .task { await SharedAlbums.shared.refresh() }
         case .folders:
-            if !FolderStore.shared.paths.isEmpty {
-                section(String(localized: "Ordner"), route: .folder(FolderStore.shared.root)) { foldersRow }
-            }
+            section(String(localized: "Ordner"), route: .folder(FolderStore.shared.root)) { foldersRow }
         case .people: section(String(localized: "Personen"), route: model.people.isEmpty ? nil : .allPeople) { peopleRow }
-        case .featured: if !model.featured.isEmpty { section(String(localized: "Empfohlene Fotos")) { featuredRow } }
+        case .featured: section(String(localized: "Empfohlene Fotos")) { featuredRow }
         case .recentDays: section(String(localized: "Letzte Tage")) { recentDaysRow }
-        case .trips: if !trips.isEmpty { section(String(localized: "Reisen"), route: .allTrips) { tripsRow } }
+        case .trips: section(String(localized: "Reisen"), route: .allTrips) { tripsRow }
         case .mediaTypes: section(String(localized: "Medienarten"), route: .allMediaTypes) { CategoryRows(items: Category.mediaTypes) }
         case .others: section(String(localized: "Sonstige"), route: .allOthers) { CategoryRows(items: Category.others) }
         }
