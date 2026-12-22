@@ -151,7 +151,7 @@ final class SharedAlbums {
     var withMe: [Album] { visible.filter { !$0.mine } }
     /// Nothing of an account that is no longer connected
     private var visible: [Album] {
-        guard api.isConnected, let account, DrimeAccountStore.account.map({ $0.id == account }) ?? true else { return [] }
+        guard api.isConnected || api.needsReconnect, let account, DrimeAccountStore.account.map({ $0.id == account }) ?? true else { return [] }
         return albums
     }
 

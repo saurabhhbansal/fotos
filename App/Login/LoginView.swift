@@ -1,58 +1,121 @@
 import SwiftUI
 
-/// Connect Drime: one personal access token, kept in the iPhone's Keychain. There is no account or password in the
-/// app – your library works without it, backup needs it.
+/// Connect Drime: "Sign in with Drime" once the app is registered there (`DrimeOAuth.registeredClientID`), and a personal
+/// access token as the second way. Either is kept in the iPhone's Keychain; there is no account or password in the app –
+/// your library works without it, backup needs it.
 struct DrimeConnectForm: View {
+    static let tokenPage = URL(string: "https://app.drime.cloud/account-settings#developers")!
     var onConnected: () -> Void = {}
     @State private var token = ""
     @State private var busy = false
     @State private var error: String?
+    @State private var withToken = false
+    @State private var signing = false
     @Environment(\.openURL) private var openURL
 
     var body: some View {
         VStack(spacing: 12) {
-            HStack {
-                Image(systemName: "key.horizontal").frame(width: 24).foregroundStyle(.secondary)
-                SecureField(String(localized: "Drime access token"), text: $token)
-                    .textContentType(.password).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .submitLabel(.go).onSubmit { Task { await connect() } }
-                if token.isEmpty {
-                    Button { if let s = UIPasteboard.general.string { token = s } } label: {
-                        Image(systemName: "doc.on.clipboard")
-                    }
-                    .accessibilityLabel(String(localized: "Paste"))
-                }
+            if DrimeOAuth.available {
+                signIn
+                if withToken { tokenField }
+                message
+                if withToken { connectButton.buttonStyle(.glass); tokenHelp } else { tokenChoice }
+            } else {
+                tokenField
+                message
+                connectButton.buttonStyle(.glassProminent)
+                tokenHelp
             }
-            .padding(.horizontal, 18).frame(height: 54)
-            .glassEffect(.regular, in: .capsule)
-            if let error { Text(error).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center) }
-            Button { Task { await connect() } } label: {
-                Group { if busy { LoadingIndicator().tint(.white) } else { Text(String(localized: "Connect Drime")).font(.headline) } }
-                    .frame(maxWidth: .infinity, minHeight: 50)
-            }
-            .buttonStyle(.glassProminent)
-            .disabled(busy || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            Button(String(localized: "Create a token in Drime: Settings → Developers")) {
-                openURL(URL(string: "https://app.drime.cloud/account-settings#developers")!)
-            }
-            .font(.footnote)
         }
+    }
+
+    @ViewBuilder private var message: some View {
+        if let error { Text(error).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center) }
+    }
+
+    // MARK: Sign in with Drime
+
+    private var signIn: some View {
+        Button { Task { await signInNow() } } label: {
+            Group { if signing { LoadingIndicator().tint(.white) } else { Text("Sign in with Drime").font(.headline) } }
+                .frame(maxWidth: .infinity, minHeight: 50)
+        }
+        .buttonStyle(.glassProminent)
+        .disabled(busy)
+        .accessibilityIdentifier("drime.signin")
+    }
+
+    private func signInNow() async {
+        guard !busy else { return }
+        signing = true; defer { signing = false }
+        await attempt { _ = try await DrimeConnection.shared.signIn() }
+    }
+
+    private var tokenChoice: some View {
+        Button("Use an access token instead") { withAnimation(.smooth) { withToken = true } }
+            .font(.footnote)
+            .buttonStyle(.borderless)
+            .disabled(busy)
+            .accessibilityIdentifier("drime.token")
+    }
+
+    // MARK: Access token
+
+    private var tokenField: some View {
+        HStack {
+            Image(systemName: "key.horizontal").frame(width: 24).foregroundStyle(.secondary)
+            SecureField(String(localized: "Drime access token"), text: $token)
+                .textContentType(.password).textInputAutocapitalization(.never).autocorrectionDisabled()
+                .submitLabel(.go).onSubmit { Task { await connect() } }
+            if token.isEmpty {
+                Button { if let s = UIPasteboard.general.string { token = s } } label: {
+                    Image(systemName: "doc.on.clipboard")
+                }
+                .accessibilityLabel(String(localized: "Paste"))
+            }
+        }
+        .padding(.horizontal, 18).frame(height: 54)
+        .glassEffect(.regular, in: .capsule)
+    }
+
+    private var connectButton: some View {
+        Button { Task { await connect() } } label: {
+            Group { if busy, !signing { LoadingIndicator().tint(.white) } else { Text(String(localized: "Connect Drime")).font(.headline) } }
+                .frame(maxWidth: .infinity, minHeight: 50)
+        }
+        .disabled(busy || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    private var tokenHelp: some View {
+        Button(String(localized: "Create a token in Drime: Settings → Developers")) { openURL(Self.tokenPage) }
+            .font(.footnote)
     }
 
     private func connect() async {
         let t = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
+        await attempt {
+            do { try await DrimeConnection.shared.use(token: t) } catch DrimeError.http(401, _) { throw Refused() }
+        }
+    }
+
+    private struct Refused: LocalizedError {
+        var errorDescription: String? { String(localized: "Drime did not accept this token.") }
+    }
+
+    private func attempt(_ work: () async throws -> Void) async {
+        guard !busy else { return }
         busy = true; error = nil; defer { busy = false }
         do {
-            let account = try await DrimeAPI.shared.me(token: t)
-            DrimeAPI.shared.setToken(t)
-            DrimeAccountStore.account = account
-            DrimeLayout.shared.reset()
+            try await work()
             token = ""
+            Haptics.success()
             onConnected()
+        } catch DrimeSignIn.Failure.cancelled {
+            // closed by hand: nothing to say
         } catch {
-            self.error = (error as? DrimeError) == .http(401, "") || "\(error)".contains("401")
-                ? String(localized: "Drime did not accept this token.") : error.localizedDescription
+            Haptics.error()
+            self.error = error.localizedDescription
         }
     }
 }

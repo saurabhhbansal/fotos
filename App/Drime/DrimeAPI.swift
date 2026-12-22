@@ -79,6 +79,9 @@ enum DrimeError: LocalizedError, Equatable {
         case .notConnected: String(localized: "Connect Drime to back up.")
         case .invalidResponse: String(localized: "Drime sent an unexpected reply.")
         case .http(401, _): String(localized: "Drime rejected the access token.")
+        // a sign-in where something was left out
+        case .http(403, let m) where m.contains("missing the required scope"):
+            String(localized: "Photos may not do this in your Drime. Sign in with Drime again and allow everything on the page.")
         case .http(429, _): String(localized: "Drime is busy – continuing shortly.")
         case .http(let c, let m): "Drime \(c)" + (m.isEmpty ? "" : ": \(m)")
         case .integrity: String(localized: "The copy in Drime does not match the original.")
@@ -119,6 +122,43 @@ enum DrimeToken {
     static func remove() { SecItemDelete(base as CFDictionary) }
 }
 
+/// The tokens of "Sign in with Drime" (`OAuthTokens`), one Keychain item of its own next to the access token's, with the
+/// same accessibility.
+enum DrimeOAuthStore {
+    private static let service = "org.homeroll.drime"
+    /// `tokens`: this iPhone's sign-in; `revocation`: one that was disconnected and still has to be ended at Drime
+    enum Item: String { case tokens = "oauth-tokens", revocation = "oauth-revocation" }
+    private static func base(_ i: Item) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: i.rawValue]
+    }
+
+    static func load(_ i: Item = .tokens) -> OAuthKeeper.Loaded {
+        var q = base(i)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: CFTypeRef?
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        if status == errSecSuccess {
+            guard let d = out as? Data, let t = try? JSONDecoder().decode(OAuthTokens.self, from: d) else { return .none }
+            return .tokens(t)
+        }
+        return status == errSecItemNotFound ? .none : .locked
+    }
+
+    /// Replaces the item in one step, so there is never a moment without a refresh token.
+    static func save(_ t: OAuthTokens, _ i: Item = .tokens) -> Bool {
+        guard let data = try? JSONEncoder().encode(t) else { return false }
+        let update: [String: Any] = [kSecValueData as String: data,
+                                     kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        if SecItemUpdate(base(i) as CFDictionary, update as CFDictionary) == errSecSuccess { return true }
+        var add = base(i)
+        add.merge(update) { $1 }
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+    }
+
+    static func remove(_ i: Item = .tokens) { SecItemDelete(base(i) as CFDictionary) }
+}
+
 /// Drime Cloud REST API (https://docs.drime.cloud). Personal workspace 0 only.
 final class DrimeAPI: @unchecked Sendable {
     static let shared = DrimeAPI()
@@ -127,12 +167,16 @@ final class DrimeAPI: @unchecked Sendable {
     static let multipartCutoff: Int64 = 5 * 1024 * 1024
 
     private let lock = NSLock()
-    private var cachedToken: String? {
-        didSet { if oldValue != cachedToken { credentialGeneration = UUID() } }
-    }
+    /// The personal access token (read from the Keychain once), or the one given to `useToken`
+    private var cachedToken: String?
+    private var processToken = false
     private var credentialGeneration = UUID()
-    /// Binds a trash listing to its account without retaining the bearer token in SwiftUI.
+    /// Which account and connection this is, without holding a token. Stays the same when a sign-in's token is renewed.
     var accountSession: UUID { lock.withLock { credentialGeneration } }
+    /// "Sign in with Drime". Used before the access token when there is one.
+    let oauth = OAuthKeeper(store: .init(load: { DrimeOAuthStore.load() }, save: { DrimeOAuthStore.save($0) },
+                                         remove: { DrimeOAuthStore.remove() }),
+                            post: { try await DrimeAPI.form($0, $1) })
     /// Mobile data allowed for uploads (Wi-Fi only by default, like Drime's own app).
     var allowsCellular = false
     /// Set at launch (`SharedAlbums.install`): does this file lie in a shared album?
@@ -148,20 +192,150 @@ final class DrimeAPI: @unchecked Sendable {
         return URLSession(configuration: c)
     }()
 
+    /// The token to send now: of the sign-in, else the personal access token. A sign-in's token lasts an hour and may
+    /// just have run out: `send` and the other helpers here renew it, so requests go through them.
     var token: String? {
-        lock.withLock {
+        if let t = lock.withLock({ processToken ? cachedToken : nil }) { return t }
+        switch oauth.state {
+        case .usable(let t): return t
+        case .ended: return nil
+        case .none: break
+        }
+        return lock.withLock {
             if cachedToken == nil { cachedToken = DrimeToken.read() }
             return cachedToken
         }
     }
     var isConnected: Bool { token != nil }
+    /// Connected with "Sign in with Drime" (its tokens change; an access token does not).
+    var signedIn: Bool {
+        guard !lock.withLock({ processToken }) else { return false }
+        if case .usable = oauth.state { return true }
+        return false
+    }
+    /// Drime ended the sign-in. Everything on this iPhone stays; only signing in again helps.
+    var needsReconnect: Bool { !lock.withLock { processToken } && oauth.state == .ended }
 
     /// Token for this process only (tests, tools) – not stored.
-    func useToken(_ token: String) { lock.withLock { cachedToken = token } }
+    func useToken(_ token: String) {
+        lock.withLock {
+            if cachedToken != token { credentialGeneration = UUID() }
+            cachedToken = token; processToken = true
+        }
+    }
 
+    /// Connects with a personal access token, or disconnects (nil).
     func setToken(_ token: String?) {
-        lock.withLock { cachedToken = token }
         if let token { DrimeToken.save(token) } else { DrimeToken.remove() }
+        lock.withLock {
+            if cachedToken != token || token == nil { credentialGeneration = UUID() }
+            cachedToken = token; processToken = false
+        }
+        let old = oauth.remove(disconnecting: token == nil)
+        // Only Disconnect ends the sign-in at Drime: that ends it for all of the account's devices.
+        if token == nil, let old { endSignIn(old) }
+    }
+
+    /// Connects with a finished sign-in whose account was checked. The access token is let go only after the sign-in is
+    /// stored. false: the Keychain refused it and nothing changed.
+    func connect(_ t: OAuthTokens) -> Bool {
+        guard oauth.replace(t) else { return false }
+        DrimeToken.remove()
+        lock.withLock { cachedToken = nil; processToken = false; credentialGeneration = UUID() }
+        return true
+    }
+
+    /// Tells Drime that a sign-in is over. Kept in the Keychain until Drime heard it (`finishEnding` at the next start).
+    private func endSignIn(_ t: OAuthTokens) {
+        _ = DrimeOAuthStore.save(t, .revocation)
+        Task.detached { await self.finishEnding() }
+    }
+    func finishEnding() async {
+        guard case .tokens(let t) = DrimeOAuthStore.load(.revocation) else { return }
+        let r = try? await Self.form(DrimeOAuth.revokeURL, [("token", t.refresh), ("client_id", t.client)])
+        // 200, or refused for good (the app is not known there any more)
+        if let r, r.0 < 500, r.0 != 429, r.0 != 408 { DrimeOAuthStore.remove(.revocation) }
+    }
+
+    /// A form to Drime's sign-in endpoints, on a connection of its own: a reused one that broke could make iOS send a
+    /// refresh twice, and Drime takes that for a stolen token. Never retried here for the same reason.
+    static func form(_ url: URL, _ fields: [(String, String)]) async throws -> (Int, Data) {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 30
+        c.timeoutIntervalForResource = 60
+        c.httpShouldSetCookies = false
+        c.urlCache = nil
+        let s = URLSession(configuration: c)
+        defer { s.finishTasksAndInvalidate() }
+        var r = URLRequest(url: url)
+        r.httpMethod = "POST"
+        r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        r.setValue("application/json", forHTTPHeaderField: "Accept")
+        r.httpBody = Data(DrimeOAuth.encode(fields).utf8)
+        let (d, resp) = try await s.data(for: r)
+        return ((resp as? HTTPURLResponse)?.statusCode ?? 0, d)
+    }
+
+    /// In the terms of the callers here: a sign-in that ended is "not connected", never a failure of the item.
+    private static func plain(_ e: Error) -> Error {
+        guard let f = e as? OAuthFailure else { return e }
+        switch f {
+        case .ended, .client, .none: return DrimeError.notConnected
+        case .temporary(let s): return DrimeError.http(s >= 400 ? s : 503, "")
+        }
+    }
+
+    // MARK: Tokens that change
+
+    /// A token to use right away, for the few requests that must not be renewed and sent again by themselves.
+    func currentToken() async throws -> String {
+        guard let t = token else { throw DrimeError.notConnected }
+        guard signedIn else { return t }
+        do { return try await oauth.valid() } catch { throw Self.plain(error) }
+    }
+
+    /// Uploads a prepared body on `session`, renewing a sign-in's token as `send` does. No other retries.
+    func upload(_ request: URLRequest, body: URL, on session: URLSession) async throws -> (Data, URLResponse) {
+        let r = try await authorized(request)
+        let (d, resp) = try await session.upload(for: r, fromFile: body)
+        guard let again = try await renewed(r, (resp as? HTTPURLResponse)?.statusCode ?? 0) else { return (d, resp) }
+        return try await session.upload(for: again, fromFile: body)
+    }
+
+    /// Downloads to a temporary file the caller removes; renews a sign-in's token as `send` does. Any HTTP status.
+    func fetch(_ request: URLRequest, progress: (@Sendable (Double) -> Void)? = nil) async throws -> (URL, HTTPURLResponse) {
+        var r = try await authorized(request)
+        var again = false
+        while true {
+            #if canImport(Darwin)
+            let (tmp, resp) = try await session.download(for: r, delegate: progress.map(DownloadProgress.init))
+            #else
+            let (tmp, resp) = try await session.download(for: r)
+            #endif
+            guard let h = resp as? HTTPURLResponse else { try? FileManager.default.removeItem(at: tmp); throw DrimeError.invalidResponse }
+            var next: URLRequest?
+            if !again { do { next = try await renewed(r, h.statusCode) } catch { try? FileManager.default.removeItem(at: tmp); throw error } }
+            guard let next else { return (tmp, h) }
+            try? FileManager.default.removeItem(at: tmp)
+            r = next; again = true
+        }
+    }
+
+    /// The request with a token that lasts `life` seconds. Unchanged with an access token, and for addresses that need none.
+    func authorized(_ r: URLRequest, for life: TimeInterval = OAuthKeeper.margin) async throws -> URLRequest {
+        guard signedIn || needsReconnect, r.value(forHTTPHeaderField: "Authorization") != nil else { return r }
+        var r = r
+        do { r.setValue("Bearer \(try await oauth.valid(for: life))", forHTTPHeaderField: "Authorization") } catch { throw Self.plain(error) }
+        return r
+    }
+
+    /// Drime answered `status` to `r`: the request to send once more with a renewed token, nil if that is no use.
+    func renewed(_ r: URLRequest, _ status: Int) async throws -> URLRequest? {
+        guard status == 401, signedIn, let h = r.value(forHTTPHeaderField: "Authorization"), h.hasPrefix("Bearer ") else { return nil }
+        var again = r
+        do { again.setValue("Bearer \(try await oauth.after(failed: String(h.dropFirst(7))))", forHTTPHeaderField: "Authorization") }
+        catch { throw Self.plain(error) }
+        return again
     }
 
     // MARK: Requests
@@ -178,15 +352,19 @@ final class DrimeAPI: @unchecked Sendable {
     }
 
     /// Sends with retries for 429, 5xx and dropped connections (exponential back-off, honours Retry-After).
-    func send(_ r: URLRequest, retries: Int = 4) async throws -> (Data, HTTPURLResponse) {
-        var attempt = 0
+    /// A sign-in's token is renewed before it runs out, and once more if Drime no longer takes it (`renew`).
+    func send(_ request: URLRequest, retries: Int = 4, renew: Bool = true) async throws -> (Data, HTTPURLResponse) {
+        var r = request
+        var attempt = 0, renewedOnce = false
         while true {
             try Task.checkCancellation()
             var wait: Double?
             do {
+                if renew { r = try await authorized(r) }
                 let (d, resp) = try await session.data(for: r)
                 guard let h = resp as? HTTPURLResponse else { throw DrimeError.invalidResponse }
                 if (200..<300).contains(h.statusCode) { return (d, h) }
+                if renew, !renewedOnce, let again = try await renewed(r, h.statusCode) { renewedOnce = true; r = again; continue }
                 let retryable = h.statusCode == 429 || h.statusCode == 408 || (500..<600).contains(h.statusCode)
                 guard retryable, attempt < retries else { throw Self.failure(h.statusCode, d) }
                 wait = h.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init)
@@ -213,7 +391,7 @@ final class DrimeAPI: @unchecked Sendable {
             r.httpBody = try JSONSerialization.data(withJSONObject: body)
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        let (d, _) = try await send(r, retries: retries)
+        let (d, _) = try await send(r, retries: retries, renew: token == nil)
         do { return try JSONDecoder().decode(T.self, from: d) } catch { throw DrimeError.invalidResponse }
     }
 
@@ -367,11 +545,13 @@ final class DrimeAPI: @unchecked Sendable {
         let ids = items.map(\.id)
         guard !items.isEmpty, Set(ids).count == items.count,
               items.allSatisfy({ $0.id > 0 && !$0.hash.isEmpty && !$0.isFolder }),
-              let credential = token, account == accountSession, stillAuthorized() else {
+              isConnected, account == accountSession, stillAuthorized() else {
             throw DrimeError.invalidResponse
         }
         let trash = try await trashedMedia()
         let hashes = Dictionary(uniqueKeysWithValues: trash.map { ($0.id, $0.hash) })
+        // renewing a sign-in's token does not change which account it is; that is checked right after
+        let credential = try await currentToken()
         try Task.checkCancellation()
         guard items.allSatisfy({ hashes[$0.id] == $0.hash }),
               stillAuthorized(), account == accountSession, token == credential else {
@@ -398,15 +578,9 @@ final class DrimeAPI: @unchecked Sendable {
 
     func download(_ entryHash: String, to file: URL, progress: (@Sendable (Double) -> Void)? = nil) async throws {
         let r = try downloadRequest(entryHash)
-        #if canImport(Darwin)
-        let (tmp, resp) = try await session.download(for: r, delegate: progress.map(DownloadProgress.init))
-        #else
-        let (tmp, resp) = try await session.download(for: r)
-        #endif
+        let (tmp, h) = try await fetch(r, progress: progress)
         defer { try? FileManager.default.removeItem(at: tmp) }
-        guard let h = resp as? HTTPURLResponse, h.statusCode == 200 else {
-            throw DrimeError.http((resp as? HTTPURLResponse)?.statusCode ?? 0, "")
-        }
+        guard h.statusCode == 200 else { throw DrimeError.http(h.statusCode, "") }
         try? FileManager.default.removeItem(at: file)
         try FileManager.default.moveItem(at: tmp, to: file)
     }
@@ -468,6 +642,48 @@ final class DrimeAPI: @unchecked Sendable {
         r.allowsExpensiveNetworkAccess = allowsCellular
         r.allowsConstrainedNetworkAccess = false
         return r
+    }
+
+    /// Where a presigned upload has to be registered once the file is in Drime's storage. Travels with the task.
+    struct StorageRef: Codable, Sendable {
+        var key: String
+        var name: String
+        var mime: String
+        var parentID: Int64
+        var lastModified: Int64
+    }
+
+    /// Single file (< 5 MB) straight to Drime's storage: the request holds no token, only an address that is good for
+    /// an hour, so it survives a renewed sign-in. The file counts as uploaded only once `register` returned its entry.
+    func presignedUpload(_ u: Upload) async throws -> (URLRequest, StorageRef) {
+        struct Signed: Decodable { let url: URL; let key: String }
+        let s: Signed = try await json("s3/simple/presign", method: "POST", body: [
+            "filename": u.name, "mime": u.mime, "size": u.size, "extension": Self.ext(u.name),
+            "parentId": u.parentID, "workspaceId": 0])
+        guard s.url.scheme == "https", !s.key.isEmpty else { throw DrimeError.invalidResponse }
+        var r = URLRequest(url: s.url)
+        r.httpMethod = "PUT"
+        r.setValue(u.mime, forHTTPHeaderField: "Content-Type")
+        r.timeoutInterval = 600
+        r.allowsCellularAccess = allowsCellular
+        r.allowsExpensiveNetworkAccess = allowsCellular
+        r.allowsConstrainedNetworkAccess = false
+        return (r, StorageRef(key: s.key, name: u.name, mime: u.mime, parentID: u.parentID, lastModified: u.lastModified))
+    }
+
+    /// Makes the file in Drime's storage an entry in its folder.
+    func register(_ s: StorageRef, size: Int64, sha256: String) async throws -> DrimeEntry {
+        struct R: Decodable { let fileEntry: DrimeEntry }
+        let r: R = try await json("s3/entries", method: "POST", body: [
+            "filename": String(s.key.split(separator: "/").last ?? ""), "size": size,
+            "clientName": s.name, "clientMime": s.mime, "clientExtension": Self.ext(s.name),
+            "workspaceId": 0, "parentId": s.parentID, "lastModified": s.lastModified, "fileHash": sha256])
+        return r.fileEntry
+    }
+
+    private static func ext(_ name: String) -> String {
+        let e = (name as NSString).pathExtension.lowercased()
+        return e.isEmpty ? "bin" : e
     }
 
     static func uploadResult(_ d: Data, _ resp: URLResponse?) throws -> DrimeEntry {
@@ -599,6 +815,11 @@ private final class DownloadProgress: NSObject, URLSessionTaskDelegate, @uncheck
 #if canImport(AVFoundation)
 import AVFoundation
 
+private final class StopAtRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? { nil }
+}
+
 extension DrimeAPI {
     /// Drime serves downloads as application/octet-stream from an address without an extension, which
     /// AVFoundation cannot identify (live check: "format not recognized"). Name the container from the file name.
@@ -606,6 +827,36 @@ extension DrimeAPI {
         guard let (url, headers) = streamURL(entryHash) else { return nil }
         return AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers,
                                               AVURLAssetOverrideMIMETypeKey: Self.videoMIME(filename)])
+    }
+
+    /// `streamAsset` for a player that may stay open for a long time. The player sends the header it was given with
+    /// every range it asks for, and a sign-in's token dies with the next renewal: so it gets the address in Drime's
+    /// storage instead, which needs no token.
+    func lastingStream(_ entryHash: String, filename: String?) async -> AVURLAsset? {
+        guard signedIn else { return streamAsset(entryHash, filename: filename) }
+        guard var r = try? downloadRequest(entryHash) else { return nil }
+        r.setValue("bytes=0-1", forHTTPHeaderField: "Range")
+        r.timeoutInterval = 20
+        if let url = await storageAddress(r) {
+            return AVURLAsset(url: url, options: [AVURLAssetOverrideMIMETypeKey: Self.videoMIME(filename)])
+        }
+        // Drime answered by itself: a token with a good while left
+        _ = try? await authorized(r, for: 1800)
+        return streamAsset(entryHash, filename: filename)
+    }
+
+    private func storageAddress(_ request: URLRequest) async -> URL? {
+        /// The address of the redirect, not followed; the body is never read.
+        func ask(_ r: URLRequest) async throws -> HTTPURLResponse? {
+            let (bytes, resp) = try await session.bytes(for: r, delegate: StopAtRedirect())
+            bytes.task.cancel()
+            return resp as? HTTPURLResponse
+        }
+        guard let r = try? await authorized(request), var h = try? await ask(r) else { return nil }
+        if h.statusCode == 401, let again = try? await renewed(r, 401), let second = try? await ask(again) { h = second }
+        guard (300..<400).contains(h.statusCode), let to = h.value(forHTTPHeaderField: "Location"),
+              let url = URL(string: to), url.scheme == "https", url.host != Self.base.host else { return nil }
+        return url
     }
 
     static func videoMIME(_ filename: String?) -> String {
