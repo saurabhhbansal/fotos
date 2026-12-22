@@ -412,8 +412,22 @@ final class SmokeTests: XCTestCase {
             sleep(1)
             shot("10a-\(key)")
             if key == "hidden" {
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
-                    .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+                // at a finger's speed: a jump reaches a busy simulator as two or three touches only
+                func swipeBack() {
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+                        .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)),
+                               withVelocity: 500, thenHoldForDuration: 0)
+                }
+                swipeBack()
+                sleep(1)
+                if !(pin.waitForExistence(timeout: 5) && pin.isHittable) {
+                    XCTFail("hidden: the swipe from the edge must go back")
+                    shot("10a-hidden-swiped")
+                    // for the search: does a second swipe do it?
+                    swipeBack()
+                    note("hidden: second swipe back works: \(pin.waitForExistence(timeout: 5) && pin.isHittable)")
+                    if !pin.isHittable { _ = tapFirst(back) }
+                }
             } else {
                 XCTAssertTrue(tapFirst(back))
             }
