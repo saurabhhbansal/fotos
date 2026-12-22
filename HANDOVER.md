@@ -25,12 +25,10 @@ Requirements that were stated explicitly:
 ## Where things are
 
 - Branch `main` = everything (fast-forwarded from `claude/friendly-darwin-jc6ptg`, commit `f250ccc`).
-- **Release tag `v2.0.0` does not exist yet**: the cloud session could not create tags. Create it on GitHub
-  (Releases → new → tag `v2.0.0` on `main`, pre-release) or locally:
-  `git tag -a v2.0.0 -m "Photos for Drime 2.0.0" origin/main && git push origin v2.0.0`.
-  The `Build IPA` workflow attaches `Fotos.ipa` to a `v*` release.
-- Latest IPA without a release: Actions → *Build IPA* run on `main` (run 48839020760) → artifact
-  `HomeRollDrime-41` (≈ 115 MB, includes the three Core ML models).
+- Releases: tag `v*` on `main`, pre-release. *Build IPA* attaches `Fotos.ipa` to it (up to 2.0.11 the file was called `HomeRollDrime.ipa`).
+  Then run the *Website* workflow, which points the Download links at it.
+- **2.1.0 is in beta** (`v2.1.0-beta.1`). Before the final 2.1.0: make the Cloudflare client public and set `AgentConfig.cloudflareForEveryone` and
+  `CLOUDFLARE` in `site/site.js`, rename the repository to `fotos`, the donation address.
 
 ## Architecture (what was built)
 
