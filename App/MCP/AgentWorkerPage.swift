@@ -4,25 +4,27 @@ import SwiftUI
 /// in the user's Drime.
 struct AgentWorkerPage: View {
     @State private var agents = AgentCenter.shared
-    @State private var address = ""
-    @State private var secret = ""
-    @State private var token = ""
+    @State private var maker = AgentCloudflare.shared
     @State private var busy = false
     @State private var message: String?
-    /// The server answered; the owner has to confirm its name before anything is sent
-    @State private var found: AgentWorker?
+    @State private var updateFound = false
     @State private var question: Question?
     @State private var lastUsed: Date?
 
-    private enum Question { case send, disconnect, rotate }
+    private enum Question { case disconnect, rotate }
 
     var body: some View {
         List {
-            if agents.link != nil { connection } else { setup }
+            if agents.link != nil { connection } else { AgentServerSetup() }
         }
         .navigationTitle("Your Own Cloudflare")
         .navigationBarTitleDisplayMode(.inline)
-        .task { lastUsed = await agents.lastUsed() }
+        .task(id: agents.link) {
+            guard let l = agents.link else { return maker.resume() }   // a setup that was interrupted goes on
+            lastUsed = await agents.lastUsed()
+            updateFound = await maker.differs(l)
+        }
+        .onChange(of: maker.finished) { updateFound = false }
         .confirmationDialog(questionTitle, isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } }),
                             titleVisibility: .visible, presenting: question) { answers($0) } message: { questionText($0) }
         .alert("AI Assistants", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
@@ -32,49 +34,11 @@ struct AgentWorkerPage: View {
         .overlay { if busy { LoadingIndicator() } }
     }
 
-    // MARK: Not connected
-
-    @ViewBuilder private var setup: some View {
-        deploy
-        makeToken
-        enter
-    }
-
-    private var deploy: some View {
-        Section {
-            if let u = AgentConfig.url(AgentConfig.deploy) { Link("Deploy to Cloudflare", destination: u) }
-            else { Text("Not available yet").foregroundStyle(.secondary) }
-        } header: { Text("1. Make the Server") } footer: {
-            Text("The app keeps a list of your photos, without hidden ones, in your Drime. A server in your own Cloudflare account reads it for your assistant, also while your iPhone is off. Choose a long setup secret there.")
-        }
-    }
-
-    private var makeToken: some View {
-        Section {
-            if let u = URL(string: "https://app.drime.cloud/account-settings#developers") { Link("Open Drime Settings", destination: u) }
-        } header: { Text("2. Make a Drime Token") } footer: {
-            Text("Under Developers, only for this server: Restricted, Files: Write, everything else No Access. It can technically reach all files in your Drime. The server stores it encrypted with your access key; this app does not keep it.")
-        }
-    }
-
-    private var enter: some View {
-        Section {
-            TextField("https://…workers.dev", text: $address)
-                .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-            SecureField("Setup Secret", text: $secret)
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
-            SecureField("Drime Token", text: $token)
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
-            Button("Connect") { look() }
-                .disabled(trimmed(secret).isEmpty || trimmed(token).isEmpty || AgentWorker.address(address) == nil)
-        } header: { Text("3. Connect It") }
-    }
-    private func trimmed(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
-
     // MARK: Connected
 
     @ViewBuilder private var connection: some View {
         if let l = agents.link, let k = agents.keys {
+            if let s = maker.said { Section { Text(verbatim: s) } }
             Section {
                 LabeledContent("Server", value: l.host)
                 LabeledContent("Last Updated", value: agents.lastExport?.formatted(date: .abbreviated, time: .shortened) ?? String(localized: "Not yet"))
@@ -82,24 +46,33 @@ struct AgentWorkerPage: View {
                 if let e = agents.syncError { Text(verbatim: e).foregroundStyle(.red) }
             }
             Section {
-                AgentCopyRow(title: "Address with Key", value: k.addressWithKey, secret: true)
-            } header: { Text("For claude.ai and the Claude App") } footer: {
-                Text("Add it as a custom connector. Treat this address like a password: whoever has it can read your library.")
-            }
-            Section {
                 AgentCopyRow(title: "Address", value: k.url)
                 AgentCopyRow(title: "Access Key", value: k.access, secret: true)
-            } header: { Text("For Claude Code and Other Apps") } footer: {
-                Text("For apps that can send a key (as “Authorization: Bearer”).")
+            } header: { Text("For Your Assistant") } footer: {
+                Text("On claude.ai, add a custom connector with this address, choose API key as the sign-in and enter the key. It is then in the Claude app too. Other apps send the key as “Authorization: Bearer”.")
+            }
+            Section {
+                AgentCopyRow(title: "Address with Key", value: k.addressWithKey, secret: true)
+            } header: { Text("If an App Only Takes an Address") } footer: {
+                Text("Treat this address like a password: whoever has it can read your library.")
             }
             Section {
                 Button("New Key") { question = .rotate }
             } footer: { Text("If the address or key got into the wrong hands. The old one stops at once.") }
             pictures
+            if l.account != nil { ownServer }
             Section {
                 Button("Disconnect", role: .destructive) { question = .disconnect }
             }
         }
+    }
+
+    /// Only for a server the app made
+    private var ownServer: some View {
+        Section {
+            if updateFound { NavigationLink("Update Server") { AgentServerPage(purpose: .update) } }
+            NavigationLink("Remove Server") { AgentServerPage(purpose: .remove) }
+        } footer: { Text("Disconnect leaves the empty server in your Cloudflare account; Remove Server deletes it there as well.") }
     }
 
     private var pictures: some View {
@@ -116,11 +89,10 @@ struct AgentWorkerPage: View {
 
     // MARK: Questions
 
-    private var host: String { found?.base.host ?? agents.link?.host ?? "" }
+    private var host: String { agents.link?.host ?? "" }
 
     private var questionTitle: Text {
         switch question {
-        case .send: Text("Connect to \(host)?")
         case .disconnect: Text("Disconnect \(host)?")
         case .rotate: Text("Make a new key?")
         case nil: Text(verbatim: "")
@@ -129,7 +101,6 @@ struct AgentWorkerPage: View {
 
     private func questionText(_ q: Question) -> Text {
         switch q {
-        case .send: Text("The setup secret and your Drime token are sent to this server. With the token it can reach all files in your Drime.")
         case .disconnect:
             Text("Assistants lose access, the server deletes your Drime token, and the list and pictures in Drime are moved to its trash. Then delete the token in Drime under Settings, Developers.")
         case .rotate: Text("Assistants with the old key can no longer connect.")
@@ -138,7 +109,6 @@ struct AgentWorkerPage: View {
 
     @ViewBuilder private func answers(_ q: Question) -> some View {
         switch q {
-        case .send: Button("Connect") { connect() }
         case .disconnect: Button("Disconnect", role: .destructive) { disconnect() }
         case .rotate: Button("New Key", role: .destructive) { work { try await agents.rotate(); Haptics.success() } }
         }
@@ -151,29 +121,6 @@ struct AgentWorkerPage: View {
         Task {
             do { try await job() } catch { message = error.localizedDescription; Haptics.error() }
             busy = false
-        }
-    }
-
-    // MARK: Connecting
-
-    /// Asks the server what it is. Nothing secret is sent before the owner has confirmed its name.
-    private func look() {
-        guard let base = AgentWorker.address(address) else { return }
-        work {
-            let w = AgentWorker(base: base)
-            _ = try await w.info()
-            found = w
-            question = .send
-        }
-    }
-
-    private func connect() {
-        guard let w = found else { return }
-        let s = trimmed(secret), t = trimmed(token)
-        work {
-            try await agents.connect(w, secret: s, token: t)
-            secret = ""; token = ""; found = nil
-            Haptics.success()
         }
     }
 

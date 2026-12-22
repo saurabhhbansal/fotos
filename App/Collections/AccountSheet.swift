@@ -94,6 +94,7 @@ struct AccountSheet: View {
                         }
                         .contentShape(.rect)
                     }
+                    .tint(.primary)
                     // Abmelden löscht Offline-Vorschauen und Zwischenspeicher → vorher nachfragen
                     Button(String(localized: "Abmelden"), role: .destructive) { confirmSignOut = true }
                 } footer: {
@@ -144,7 +145,9 @@ struct AccountSheet: View {
                 .padding(.top, 14)
             Group {
                 if index.ready {
-                    Text(String(localized: "\(index.counts.photos.formatted()) Photos, \(index.counts.videos.formatted()) Videos"))
+                    let photos = index.counts.photos, videos = index.counts.videos
+                    Text(verbatim: (photos == 1 ? String(localized: "1 Photo") : String(localized: "\(photos.formatted()) Photos")) + ", "
+                         + (videos == 1 ? String(localized: "1 Video") : String(localized: "\(videos.formatted()) Videos")))
                 } else {
                     Text(String(localized: "\(timeline.totalCount.formatted()) Objekte auf deinem Server"))
                 }
@@ -168,5 +171,6 @@ struct AccountSheet: View {
             }
             .contentShape(.rect)
         }
+        .tint(.primary)   // `.primary` inside a button is the tint's first level: blue
     }
 }
