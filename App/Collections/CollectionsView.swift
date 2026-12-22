@@ -181,6 +181,7 @@ struct CollectionsView: View {
             AlbumFolders.shared.use(app.userID)
             SmartAlbums.shared.use(app.userID)
         }
+        .onChange(of: path.count) { _, n in Log.note("collections: depth \(n)") }
         // Spotlight / Deep-Link: Album oder Person direkt öffnen
         .onChange(of: app.pendingRoute) { _, r in
             guard let r else { return }
