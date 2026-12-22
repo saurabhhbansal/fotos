@@ -45,7 +45,7 @@ export async function start(canvas, { onReady }) {
     fragmentShader: /* glsl */`uniform float a; varying vec2 p;
       float sq(vec2 p, float r) { vec2 q = abs(p) / r; return (pow(pow(q.x, 5.) + pow(q.y, 5.), .2) - 1.) * r; }
       void main() { float d = sq(p, 1.13), s = exp(-max(0., sq(p + vec2(0., .11), 1.10)) * 5.5);
-        float in_ = clamp(.5 - d / fwidth(d), 0., 1.); vec3 face = mix(vec3(.945, .957, .95), vec3(1.), smoothstep(-1.1, 1., p.y));
+        float in_ = clamp(.5 - d / fwidth(d), 0., 1.); vec3 face = mix(vec3(.905, .907, .92), vec3(1.), smoothstep(-1.25, .8, p.y));
         face = mix(face, vec3(1.), smoothstep(.03, .0, -d));
         gl_FragColor = vec4(mix(vec3(.10, .30, .16), face, in_), mix(s * .20, 1., in_) * a); }` }));
   plate.renderOrder = -1; world.add(plate);
@@ -142,7 +142,7 @@ export async function start(canvas, { onReady }) {
       o.rotation.set(s[6] + (1 - b) * 1.35 + breath - hot[i] * .16 + my * .07 * calm, mx * .09 * calm, a);
       o.scale.setScalar(Math.max(size, 1e-4)); o.visible = s[2] < 6.2;
       front ||= o.visible;
-      p.pale.value = s[7]; p.glow.value = hot[i];
+      p.pale.value = s[7]; p.closed.value = (1 - smooth(.01, .07, s[5])) * b; p.glow.value = hot[i];
       const m = flower.shadows[i];
       m.position.set(o.position.x * 1.0 + .03, o.position.y - .13 * s[3], s[2] - .5); m.rotation.set(0, 0, a); m.scale.setScalar(size * 1.13);
       m.visible = Math.abs(s[2]) < 1.5; m.material.uniforms.amount.value = (.26 * b) * (1 - s[7]) * (1 - ease(.1, .4, t) + ease(2.8, 3, t) * (1 - ease(3.5, 3.7, t)));
@@ -262,7 +262,7 @@ export async function start(canvas, { onReady }) {
     petals(now); phoneNow(now / 1000); photos(now, dt);
     gl.setRenderTarget(back); gl.setClearColor(0xffffff, 1); gl.clear(); gl.render(world, camera);
     if (flower.group.visible) {
-      flower.bend.uniforms.strength.value = 1 - .72 * ease(2.85, 3.05, t) * (1 - ease(3.5, 3.6, t)); // calm glass while the photos are in it
+      flower.bend.uniforms.strength.value = 1 - .72 * ease(2.85, 3.05, t) * (1 - ease(3.5, 3.6, t)) - .9 * ease(5.6, 5.9, t); // calm glass while the photos are in it
       flower.use('bend'); gl.setRenderTarget(bend); gl.setClearColor(0x000000, 0); gl.clear(); gl.render(flower.scene, camera);
       flower.use('colour'); gl.setRenderTarget(tint); gl.setClearColor(0xffffff, 1); gl.clear(); gl.render(flower.scene, camera);
     }
