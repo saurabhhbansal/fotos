@@ -540,6 +540,7 @@ final class EditSession {
         let id = try await api.upload(jpeg, filename: name, created: orig.fileCreatedAt)
         Self.keepCaptureTime(id, of: orig)
         try? await api.tag([id], with: "Kategorie/Bearbeitet")
+        await PrivateHide.inherit(from: asset.id, to: id)
         return try await api.asset(id).asset
     }
 
@@ -641,6 +642,7 @@ final class EditSession {
         // Aufnahmezeit des Originals setzen, mit Zeitzone wie im Original
         api.setCaptureTime(r.id, dto.captureTimeWithZone ?? dto.exifInfo?.dateTimeOriginal ?? dto.fileCreatedAt)
         try? await api.tag([r.id], with: "Kategorie/Bearbeitet")
+        await PrivateHide.inherit(from: asset.id, to: r.id)
         return edited(id: r.id)
     }
 

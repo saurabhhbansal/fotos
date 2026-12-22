@@ -190,10 +190,13 @@ struct RootView: View {
         .onChange(of: app.tab) { app.endSelection() }
         .onChange(of: perfScreen, initial: true) { _, s in PerfLog.setScreen(s) }
         .onChange(of: phase) { _, p in
+            // before iOS takes the picture for the app switcher; stays until the app is in front again
+            if p == .active { PrivacyShield.hide() } else if app.privateUnlocked { PrivacyShield.show() }
             // erst nachladen, wenn das Konto feststeht (beim Start erledigt das .task)
             if p == .active { PhotoIndex.shared.start(); VisionIndexer.shared.kick(); fillSmallPictures() }
             if p == .active, !app.userID.isEmpty {
                 LibraryWatcher.shared.start(); LocalPending.shared.refresh()
+                HiddenSync.refresh(); Task { await PrivateHide.retryEdits() }
                 BackupEngine.shared.runIfDue(); Task { await timeline.reload(); OfflineSync.shared.kick() }
             }
             // wie Fotos: geschützte Alben sperren sich wieder, sobald die App in den Hintergrund geht
@@ -204,6 +207,8 @@ struct RootView: View {
             OfflineSync.shared.stop()
             Task { await timeline.saveLaunchSnapshot(columns: app.columns) }
             Task { await MemoryNotifications.schedule(timeline: timeline); await WidgetFeeder.update(timeline: timeline) }
+            // Locked again: whatever was opened from a protected album goes too (slideshow, sheets, a memory made of it)
+            if app.privateUnlocked { app.sheet = nil; app.memory = nil; app.endSelection() }
             app.privateUnlocked = false
             Task { await LockedFolder.lock() }   // Immich-Sitzung wieder sperren (GitHub #68)
             if app.viewer?.assets.contains(where: { $0.isHidden || $0.isLocked || $0.trashedAt != nil }) == true { app.viewer = nil }

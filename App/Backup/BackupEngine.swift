@@ -405,6 +405,23 @@ final class BackupEngine {
         return Set(lids.filter { lid in fetch(lid).map { self.currentVersionBackedUp($0) } ?? false })
     }
 
+    /// The record says "backed up", but Drime could not prove its file: sent again unless Drime still has these bytes.
+    func backUpAgain(_ a: PHAsset) async -> Bool {
+        let old = Ledger.shared.record(local: a.localIdentifier)
+        do {
+            _ = try await backup(a, PHAssetResource.assetResources(for: a), handOffAllowed: false)
+            if let old, var r = Ledger.shared.record(local: a.localIdentifier) {
+                // the photo's other forms in Drime stay part of it (they would show as items of their own)
+                let others = Set(old.entries).subtracting(r.entries)
+                if !others.isEmpty { r.alternates = others.sorted(); Ledger.shared.save(r) }
+            }
+            return true
+        } catch {
+            Log.note("backup again: not backed up – \(error.localizedDescription)")
+            return false
+        }
+    }
+
     /// Not about this item: every other one would fail too
     nonisolated static func stops(_ e: Error) -> Bool {
         guard let d = e as? DrimeError else { return false }
@@ -710,15 +727,16 @@ final class BackupEngine {
 
     /// List "Camera uploads" (every phone's folder) at most every 6 hours and link iPhone items to the files there.
     func reconcileIfDue(force: Bool = false) async throws {
-        if !force, let l = lastListing, Date().timeIntervalSince(l) < 6 * 3600 { return }
+        if !force, !HiddenSync.due, let l = lastListing, Date().timeIntervalSince(l) < 6 * 3600 { return }
         current = String(localized: "Checking what is already in Drime …")
         let items = try await DrimeLayout.shared.listLibrary()
+        try await HiddenSync.beforeListing(items)   // hidden photos are known before anything of it is shown
         Ledger.shared.replaceCloud(items)
         lastListing = Date(); UserDefaults.standard.set(lastListing, forKey: "backup.lastListing")
         await adoptStandIns()
         await matchByNameAndSize(items)
         await matchAlternates(items)
-        await HiddenSync.afterListing(items)   // a fresh install finds its hidden photos hidden again
+        await HiddenSync.sync()   // with the records matched above
         PhotoIndex.shared.ledgerChanged()
         current = ""
     }

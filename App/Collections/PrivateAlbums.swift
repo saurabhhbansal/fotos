@@ -39,8 +39,10 @@ struct HiddenAlbum: View {
         }
         .task {
             // hidden here but still in Photos (Drime was out of reach, or iOS' prompt was declined): try again
+            if HiddenSync.unreadable { app.toast(String(localized: "The list of hidden photos in Drime can’t be read. Photos hidden before the app was installed again may show in the library.")) }
             let r = await PrivateHide.finishPending()
-            if r.waiting > 0 { app.toast(String(localized: "\(r.waiting) hidden items stay in iPhone Photos until they are backed up to Drime.")) }
+            if r.incomplete > 0 { app.toast(PrivateHide.incompleteText(r.incomplete)) }
+            else if r.waiting > 0 { app.toast(String(localized: "\(r.waiting) hidden items stay in iPhone Photos until they are backed up to Drime.")) }
         }
     }
 }

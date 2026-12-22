@@ -414,6 +414,8 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         var copyNames: [(lid: String, name: String)] = []
         /// Names and times of the iPhone's originals
         var originals: [Thing] = []
+        /// IDs hidden in this app
+        var flagged: Set<String> = []
 
         private(set) var records: [String: BackupRecord]
         private let before: [String: BackupRecord]
@@ -456,6 +458,11 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             for r in records.values { claim(r) }
             // Originals back on the iPhone (Recently Deleted): no longer freed; the copy stays part of the item
             for (k, r) in records where r.freed && present.contains(k) { var x = r; x.freed = false; change(x) }
+            // Hide removed the original, but the app ended before it noted that
+            for (k, r) in records where HiddenRules.leftUnnoted(freed: r.freed, present: present.contains(k), snapshot: r.snapshot != nil,
+                                                                hidden: flagged.contains(r.assetID), full: full) {
+                var x = r; x.freed = true; change(x)
+            }
 
             // 1. everything that can be an original; records of copies (made by earlier versions) are matched themselves
             var things = originals
@@ -629,6 +636,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
                                   ratios: [String: Double], favorites: [String: Bool], hidden: Set<String>) -> Built {
         var b = Built()
         var links = CopyLinks(records)
+        links.flagged = hidden
         func add(_ item: CatalogItem, _ ref: CatalogRules.Ref) {
             var it = item
             it.copies = links.extra[ref] ?? []; it.twins = links.twins[ref] ?? []; it.copyEntries = links.copyEntries[ref] ?? []
@@ -636,8 +644,16 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             if !it.isLocal, it.standIn == nil { it.asset.isHidden = hidden.contains(it.asset.id) }
             // hidden in this app and waiting to leave Photos (see PrivateHide): hidden here already
             else if hidden.contains(it.asset.id) { it.asset.isHidden = true }
-            // hidden under the other record of the same photo
-            if it.twins.contains(where: { k in links.records[k].map { hidden.contains($0.assetID) } ?? false }) { it.asset.isHidden = true }
+            // hidden under another ID of the same photo: another record, or one of its files in Drime
+            if !it.asset.isHidden, !hidden.isEmpty {
+                var own: [String] = it.twins
+                switch ref { case .local(let k), .record(let k): own.append(k); case .cloud: break }
+                let known = own.compactMap { links.records[$0] }
+                let entries = known.flatMap(\.entries) + it.copyEntries + [it.entryID].compactMap { $0 }
+                if known.contains(where: { hidden.contains($0.assetID) }) || HiddenRules.isHidden(it.asset.id, entries: entries, flagged: hidden) {
+                    it.asset.isHidden = true
+                }
+            }
             b.items[it.asset.id] = it
             if it.asset.isHidden { b.hidden.append(it.asset.id); return }
             b.months[monthKey(it.asset.date), default: []].append(it.asset.id)

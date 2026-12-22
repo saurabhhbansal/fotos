@@ -109,6 +109,7 @@ enum AssetActions {
             let base = ((dto.originalFileName ?? "VIDEO") as NSString).deletingPathExtension
             let id = try await api.upload(jpeg, filename: base + "_bild.jpg", created: dto.fileCreatedAt)
             await copyPlace(from: dto, to: id)
+            await PrivateHide.inherit(from: a.id, to: id)
             app.toast(String(localized: "Videobild als Foto gesichert"))
             await timeline.reload()
         } catch { app.toast(String(localized: "Videobild konnte nicht gesichert werden")) }
@@ -124,6 +125,7 @@ enum AssetActions {
             let base = ((dto.originalFileName ?? "LIVE") as NSString).deletingPathExtension
             let id = try await api.upload(data, filename: base + "_video.mov", created: dto.fileCreatedAt, mime: "video/quicktime")
             await copyPlace(from: dto, to: id)
+            await PrivateHide.inherit(from: a.id, to: id)
             app.toast(String(localized: "Als Video gesichert"))
             await timeline.reload()
         } catch { app.toast(String(localized: "Video konnte nicht gesichert werden")) }
@@ -187,6 +189,7 @@ enum AssetActions {
             if let id = try? await api.upload(copy, filename: name, created: dto.fileCreatedAt) {
                 try? await api.raw("assets/copy", method: "PUT",
                                    body: api.json(["sourceId": a.id, "targetId": id, "albums": true, "favorite": true] as [String: Any]))
+                await PrivateHide.inherit(from: a.id, to: id)
                 n += 1
             }
         }
@@ -223,14 +226,18 @@ enum AssetActions {
             if hidden {
                 ids.forEach(timeline.remove)
                 let r = await PrivateHide.hide(ids)
-                if r.waiting > 0 {
+                if r.incomplete > 0 {
+                    app.toast(PrivateHide.incompleteText(r.incomplete))
+                } else if r.waiting > 0 {
                     app.toast(String(localized: "Hidden here. \(r.waiting) stay in iPhone Photos until they are backed up to Drime."))
                 } else {
                     app.toast(ids.count == 1 ? String(localized: "Ausgeblendet") : String(localized: "\(ids.count) ausgeblendet"))
                 }
             } else {
                 let r = await PrivateHide.unhide(ids)
-                if r.notRestored > 0 {
+                if r.unedited > 0 {
+                    app.toast(String(localized: "Shown again. \(r.unedited) came back without the edit, which is safe in Drime and will be added later."))
+                } else if r.notRestored > 0 {
                     app.toast(String(localized: "Shown again. \(r.notRestored) go back into iPhone Photos when Drime can be reached."))
                 } else {
                     app.toast(ids.count == 1 ? String(localized: "Eingeblendet") : String(localized: "\(ids.count) eingeblendet"))
@@ -696,7 +703,8 @@ struct AssetMenu: View {
     /// spielt gleich ab und lässt sich im Rückblick umbenennen.
     @ViewBuilder private var memoryButton: some View {
         let photos = assets.filter(\.isImage)
-        if photos.count >= 3 {
+        // memories are shown in Collections and on the widget: never made of hidden photos
+        if photos.count >= 3, !photos.contains(where: \.isHidden) {
             Button(String(localized: "Rückblick erstellen"), systemImage: "sparkles") {
                 let cities = Dictionary(grouping: photos.compactMap(\.city), by: { $0 })
                 let title = cities.max { $0.value.count < $1.value.count }?.key ?? String(localized: "Mein Rückblick")

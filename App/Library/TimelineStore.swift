@@ -152,7 +152,7 @@ final class TimelineStore {
         let look = h.finalize()
         guard look != savedLook else { return }
         let first = tiles.prefix(shown).map(\.asset.id)
-        let snapshot = LaunchSnapshot(user: user, months: buckets.map { .init(key: $0.timeBucket, count: $0.count) }, tiles: tiles.reversed())
+        var snapshot = LaunchSnapshot(user: user, months: buckets.map { .init(key: $0.timeBucket, count: $0.count) }, tiles: tiles.reversed())
         let keep = UIApplication.shared.beginBackgroundTask(withName: "launch snapshot")
         var pictures: [String: UIImage] = [:]
         await withTaskGroup(of: (String, UIImage?).self) { g in
@@ -168,6 +168,8 @@ final class TimelineStore {
             }
             g.cancelAll()
         }
+        // hidden or deleted while the pictures were loaded
+        snapshot.tiles.removeAll { index.item($0.asset.id)?.asset.isHidden != false || Ledger.shared.extra($0.asset.id).hidden == true }
         snapshot.save(pictures: pictures, edge: edge)
         savedLook = look
         UIApplication.shared.endBackgroundTask(keep)
