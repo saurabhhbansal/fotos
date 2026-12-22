@@ -19,14 +19,16 @@ extension EnvironmentValues {
 struct ViewerView: View {
     @State var assets: [Asset]
     let start: Int
+    /// Tile the photo flies out of (nil: fade in)
+    private let from: CGRect?
     @State private var selection: String = ""
     @State private var chrome = true
-    /// Info below the photo like Photos (swipe up or ⓘ): 0 closed … 1 open; follows the finger while swiping
-    @State private var info: CGFloat = 0
-    /// The info stays in the tree until it has slid all the way down
-    @State private var infoMounted = false
-    /// Current vertical pan: info (with the progress it started from) or close
-    @State private var panMode: PanMode?
+    /// Pages, flight, info and pull to close (UIKit, see ViewerStage)
+    @State private var stage = ViewerStage()
+    /// The photo that has come to rest: only its page loads the original, plays or is analysed
+    @State private var settledID = ""
+    /// The bars are built one turn after the flight has started, so building them can't hold it up
+    @State private var barsReady = false
     @State private var confirmTrash = false
     @State private var editing: Asset?
     /// Edits keep the item's ID (saved into Photos) – a new revision rebuilds its page with the new pixels
@@ -34,16 +36,12 @@ struct ViewerView: View {
     @State private var sheet: ActionSheet?
     @State private var video = VideoState()
     @State private var analysis = PhotoAnalysis()
+    /// Spatial scene on/off; stays on while one swipes on, like Photos
+    @State private var spatial = SpatialState()
     /// Live-Photo-Effekt je Foto (gemerkt, siehe LiveMode)
     @State private var liveModes: [String: LiveMode] = [:]
     /// Wischen durch die Vorschau-Leiste: Fotos wechseln im Takt, Video und Analyse erst beim Loslassen
     @State private var stripScrubbing = false
-    /// Wischen nach unten zum Schließen: Versatz des Fotos (eigene Geste, siehe ViewerDismissGesture)
-    @State private var drag: CGSize = .zero
-    private var dragProgress: CGFloat { min(1, max(0, drag.height / 400)) }
-    /// Eigener Rückflug in die Kachel (GitHub #63): Rahmen des fliegenden Fotos auf dem Bildschirm
-    @State private var flyRect: CGRect?
-    @State private var flyImage: UIImage?
     @State private var screen: CGSize = .zero
     @State private var safe = EdgeInsets()
     /// Top edge of the top bar = the safe area's top (measured; the proxy's insets are only the fallback)
@@ -51,140 +49,146 @@ struct ViewerView: View {
     @State private var barHeight: CGFloat = 44
     @State private var toolbarHeight: CGFloat = 42
     private var safeTop: CGFloat { barTop > 0 ? barTop : safe.top }
-    /// Closing via back: the bars go at once (Photos: in one frame)
-    @State private var closing = false
     /// Albums for "Add To" in the "…" menu (most recently changed first)
     @State private var albums: [AlbumDTO] = []
-    /// Deckkraft des schwarzen Grunds (Hin- und Rückflug blenden ihn mit, Wischen zusätzlich über dragProgress)
-    @State private var blackLevel: Double = 1
-    /// Hinflug aus der Kachel startet, sobald die Bildschirmgröße bekannt ist
-    @State private var flyInPending = false
-    /// Deckkraft von Foto und Leisten (ohne Kachel: Ein-/Ausblenden statt Flug)
-    @State private var shown: Double = 0
     @Environment(\.dismiss) private var dismiss
     @Environment(TimelineStore.self) private var timeline
     @Environment(AppModel.self) private var app
 
-    private enum PanMode: Equatable { case info(CGFloat), close }
-
     init(assets: [Asset], start: Int, from: CGRect? = nil) {
         _assets = State(initialValue: assets)
         self.start = start
+        self.from = from
         _selection = State(initialValue: assets.indices.contains(start) ? assets[start].id : "")
-        // wie in Fotos: das Foto fliegt aus seiner Kachel, das Raster dahinter bleibt unverändert (GitHub #63)
-        if let from, assets.indices.contains(start),
-           let img = ImageCache.shared.get("\(assets[start].id)-preview") ?? ImageCache.shared.get("\(assets[start].id)-thumbnail") {
-            _flyRect = State(initialValue: from)
-            _flyImage = State(initialValue: img)
-            _flyInPending = State(initialValue: true)
-        }
-        _blackLevel = State(initialValue: 0)
     }
 
     private var current: Asset? { assets.first { $0.id == selection } }
     /// Info exists for items in the library (not for unsaved or deleted ones)
     private func hasInfo(_ a: Asset) -> Bool { !a.isLocalOnly && a.trashedAt == nil }
 
+    private var showsBars: Bool {
+        barsReady && (chrome || stage.infoVisible) && !stage.dragging && !stage.closing && editing == nil
+    }
+
     var body: some View {
         ZStack {
-            Color.black.opacity(blackLevel * Double(max(0, 1 - dragProgress * 2.5)))   // Raster scheint schnell durch (#63)
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-                    screen = size
-                    if flyInPending {
-                        flyInPending = false
-                        // one turn later: the bars have been measured, so the photo flies to its final place
-                        DispatchQueue.main.async { flyIn() }
-                    }
-                    else if shown == 0 { withAnimation(.easeOut(duration: 0.22)) { shown = 1; blackLevel = 1 } }
-                }
-                .ignoresSafeArea()  // measure the same full canvas as the pager, including the safe areas
-            TabView(selection: $selection) {
-                ForEach(assets) { a in
-                    let t = infoTransform(a)
-                    Page(asset: a, isCurrent: a.id == selection, chrome: $chrome, video: video, fit: fit(a),
-                         live: liveModes[a.id] ?? LiveMode.get(a.id), analysis: analysis, dragging: drag != .zero)
-                        // info: full width, slid up above the info
-                        .scaleEffect(t.scale)
-                        .offset(t.offset)
-                        // wie in Fotos: nur das aktuelle Foto folgt dem Finger und wird kleiner (GitHub #63)
-                        .scaleEffect(a.id == selection ? CGFloat(1) - dragProgress * 0.3 : CGFloat(1))
-                        .offset(a.id == selection ? drag : .zero)
-                        .id("\(a.id)#\(revisions[a.id] ?? 0)")
-                        .tag(a.id)
-                }
-            }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .ignoresSafeArea()
-            .opacity(flyRect == nil ? shown : 0)
-            .background(ViewerDismissGesture(changed: { panChanged($0) }, ended: { t, v in panEnded(t, v) },
-                                             begin: { p, v in panMayBegin(p, v) }))
-
-            if infoMounted || info > 0, let a = current {
-                infoLayer(a)
-            }
-
-            if let r = flyRect, let img = flyImage {
-                Image(uiImage: img).resizable().scaledToFill()
-                    .frame(width: r.width, height: r.height)
-                    .clipped()
-                    .position(x: r.midX, y: r.midY)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-            }
-
+            ViewerStageView(stage: stage, config: config)
+                .ignoresSafeArea()
             // Photos: the bars cross-fade in while the photo is still flying out of its tile
-            if chrome || infoMounted || info > 0, drag == .zero, !closing, editing == nil, let a = current {
+            if showsBars, let a = current {
                 chromeLayer(a)
             }
-
             // Edit in place like Photos: the bars fade out, the editor fades in (no slide-up cover)
             if let a = editing {
                 editorLayer(a)
             }
         }
+        .background {
+            Color.clear.onGeometryChange(for: CGSize.self) { $0.size } action: { screen = $0 }
+                .ignoresSafeArea()  // the same full canvas as the pages, including the safe areas
+        }
         .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safe = $0 }
         .statusBarHidden(!chrome || video.scrubbing)
-        .onChange(of: selection, initial: true) { _, id in
-            app.zoomID = id   // beim Schließen zur gerade gezeigten Kachel zurückzoomen
+        .onChange(of: selection) { _, id in
             if stripScrubbing { video.stop(); return }
-            settled(id)
+            // a page turn reports when it has come to rest
+            if !stage.paging { settled(id) }
         }
-        .onDisappear { video.stop(); Orientation.set(.portrait) }
+        .onDisappear { spatial.on = false; SpatialScenes.shared.clear(); video.stop(); Orientation.set(.portrait); ViewerZoom.zoomed = false; ViewerZoom.holding = false }
+        .onAppear { ViewerZoom.zoomed = false }
         // Quer drehen nur in der Einzelansicht selbst – Bearbeiten, Info und Teilen bleiben im Hochformat
-        .onAppear { Orientation.set(.allButUpsideDown); ViewerZoom.zoomed = false }
-        .onChange(of: editing != nil || info > 0 || sheet != nil, initial: true) { _, busy in
+        .onChange(of: !stage.landed || editing != nil || stage.infoOpen || sheet != nil) { _, busy in
             Orientation.set(busy ? .portrait : .allButUpsideDown)
         }
         // Text/Objekte im Foto erkennen, sobald es gezeigt wird (VisionKit, auf dem iPhone)
-        .task(id: "\(selection)\(stripScrubbing)") {
+        .task(id: settledID) {
             analysis.lookUp = false
-            if !stripScrubbing, let a = current { await analysis.analyze(a) }
+            guard !settledID.isEmpty, let a = current, a.id == settledID else { return }
+            // not while someone leafs through, and not in the same moment as the original is decoded
+            try? await Task.sleep(for: .milliseconds(700))
+            if !Task.isCancelled { await analysis.analyze(a) }
         }
         .task {
             // after the opening flight: albums for "Add To" in the "…" menu
-            try? await Task.sleep(for: .milliseconds(600))
+            try? await Task.sleep(for: .milliseconds(900))
             albums = AlbumSort.modified.apply((try? await ImmichClient.shared.albums()) ?? [])
         }
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .actionSheets($sheet)
     }
 
+    // MARK: Stage
+
+    private var config: StageConfig {
+        StageConfig(assets: assets, selection: selection, revisions: revisions, geometry: geometry,
+                    hasInfo: current.map(hasInfo) ?? false, locked: editing != nil, scrubbing: stripScrubbing, opening: from,
+                    page: { page($0) }, info: { infoPanel }, tile: { tile },
+                    onOpening: { opened() },
+                    onSelect: { id in if selection != id { selection = id } },
+                    onSettle: { settled($0) },
+                    // the grid behind shows (and leaves empty) the tile of the photo that is pulled away
+                    onPull: { if app.viewer != nil, app.zoomID != selection { app.zoomID = selection } },
+                    onClosing: { video.stop() },
+                    onClosed: { finish() })
+    }
+
+    private var geometry: InfoGeometry {
+        guard let a = current else {
+            return InfoGeometry(screen: screen, safeTop: safeTop, rest: CGRect(origin: .zero, size: screen), ratio: 1)
+        }
+        let r = ratio(a)
+        return InfoGeometry(screen: screen, safeTop: safeTop, rest: fit(a).frame(ratio: r), ratio: r)
+    }
+
+    /// Frame of the tile to fly back to: only the grid that opened this viewer knows it
+    private var tile: CGRect? { app.viewer != nil && app.zoomID == selection ? app.zoomRect : nil }
+
+    private func page(_ a: Asset) -> AnyView {
+        AnyView(Page(asset: a, isCurrent: a.id == settledID, chrome: $chrome, video: video, fit: fit(a),
+                     live: liveModes[a.id] ?? LiveMode.get(a.id), analysis: analysis, spatial: spatial, onPinchClose: { stage.close() })
+            .environment(app).environment(timeline).environment(\.colorScheme, .dark))
+    }
+
+    @ViewBuilder private var infoContent: some View {
+        if let a = current {
+            InfoPanel(asset: a, active: stage.infoOpen,
+                      lookUp: analysis.hasLookUp(a.id) ? { stage.setInfo(false); analysis.lookUp = true } : nil)
+                .id(a.id)
+        }
+    }
+    private var infoPanel: AnyView {
+        AnyView(infoContent.environment(app).environment(timeline).environment(\.colorScheme, .dark))
+    }
+
+    /// The flight has started
+    private func opened() {
+        if let a = current, a.isVideo, !Connectivity.shared.serverOffline { video.attach(a) }   // ready on landing
+        DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.2)) { barsReady = true } }
+    }
+
+    private func finish() {
+        var t = Transaction(); t.disablesAnimations = true
+        // opened by RootView, or by a memory in a cover of its own
+        withTransaction(t) { if app.viewer != nil { app.viewer = nil } else { dismiss() } }
+    }
+
     // MARK: Layers
 
     /// Top bar, filmstrip and toolbar; Photos cross-fades them in while the photo is still flying out of its tile
     private func chromeLayer(_ a: Asset) -> some View {
-        VStack(spacing: 0) {
+        let open = stage.infoVisible
+        return VStack(spacing: 0) {
             VStack(spacing: 8) {
                 topBar(a)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { barTop = $0.minY; barHeight = $0.height }
-                if a.isLivePhoto && a.isImage { liveMenu(a).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 18) }
+                pills(a)
             }
-            .opacity(chrome && !video.scrubbing ? Double(1 - info) : 0)
-            .allowsHitTesting(chrome && info == 0 && !video.scrubbing)
+            .opacity(chrome && !video.scrubbing && !open ? 1 : 0)
+            .allowsHitTesting(chrome && !open && !video.scrubbing)
             Spacer(minLength: 0)
             if a.isVideo, !video.unplayable {
                 VideoControls(video: video).id(a.id).padding(.bottom, 20)
-                    .opacity(Double(1 - info)).allowsHitTesting(info == 0)
+                    .opacity(open ? 0 : 1).allowsHitTesting(!open)
             }
             VStack(spacing: 0) {
                 if assets.count > 1 || a.isVideo {
@@ -194,7 +198,7 @@ struct ViewerView: View {
                         if !on { settled(selection) }
                     }
                     .frame(height: 30).padding(.bottom, 20)
-                    .opacity(Double(1 - info)).allowsHitTesting(info == 0)
+                    .opacity(open ? 0 : 1).allowsHitTesting(!open)
                 }
                 bottomBar(a)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { toolbarHeight = $0 }
@@ -203,9 +207,26 @@ struct ViewerView: View {
             .allowsHitTesting(!video.scrubbing)
         }
         .animation(.easeInOut(duration: 0.18), value: video.scrubbing)
+        // one short fade when the info starts to move – glass that changes with every point of the finger stutters
+        .animation(.easeOut(duration: 0.18), value: open)
         .ignoresSafeArea(.keyboard)   // the caption field in the info must not lift the toolbar
         .transition(.opacity)
-        .opacity(shown)
+    }
+
+    /// Second row of the top bar: LIVE on the left, spatial scene on the right
+    @ViewBuilder private func pills(_ a: Asset) -> some View {
+        let live = a.isLivePhoto && a.isImage, offered = spatial.offeredID == a.id
+        if live || offered {
+            HStack(spacing: 0) {
+                if live { liveMenu(a).padding(.leading, 18) }
+                Spacer(minLength: 0)
+                if offered { SpatialPill(state: spatial) { toggleSpatial() }.padding(.trailing, 16).transition(.opacity) }
+            }
+        }
+    }
+    private func toggleSpatial() {
+        Haptics.soft()
+        spatial.on.toggle()
     }
 
     @ViewBuilder private func editorLayer(_ a: Asset) -> some View {
@@ -216,92 +237,6 @@ struct ViewerView: View {
         .environment(\.editorDismiss, EditorDismissAction { withAnimation(.easeInOut(duration: 0.25)) { editing = nil } })
         .transition(.opacity)
         .zIndex(3)
-    }
-
-    // MARK: Info (inline below the photo, like Photos)
-
-    /// Where the photo and the info sit when the info is open: the photo full width, the info from about
-    /// the middle of the screen; short photos sit centred above it, tall ones slide up behind the top edge.
-    private func infoLayout(_ a: Asset) -> (photo: CGRect, panel: CGFloat) {
-        let w = screen.width, h = screen.width / ratio(a)
-        let panel = (screen.height * 0.5).rounded()
-        let y: CGFloat = safeTop + h <= panel
-            ? safeTop + (panel - safeTop - h) / 2
-            : max(panel - h, min(safeTop, panel - h * 0.6))
-        return (CGRect(x: 0, y: y, width: w, height: h), panel)
-    }
-
-    /// Top edge of the info on the screen right now (it rises with `info`)
-    private func panelY(_ a: Asset) -> CGFloat {
-        let p = infoLayout(a).panel
-        return p + (1 - info) * (screen.height - p)
-    }
-
-    @ViewBuilder private func infoLayer(_ a: Asset) -> some View {
-        let panel = infoLayout(a).panel
-        // a tap on the photo closes the info (and keeps zoom/paging away while it is open)
-        Color.clear.contentShape(.rect)
-            .frame(height: max(0, panelY(a)))
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .ignoresSafeArea()
-            .onTapGesture { setInfo(false) }
-        InfoPanel(asset: a,
-                  lookUp: analysis.hasLookUp(a.id) ? { setInfo(false); analysis.lookUp = true } : nil,
-                  onPullDown: { setInfo(false) })
-            .id(a.id)
-            .frame(width: screen.width, height: max(0, screen.height - panel))
-            .background(Color.black)
-            .offset(y: (1 - info) * (screen.height - panel))
-            .position(x: screen.width / 2, y: panel + (screen.height - panel) / 2)
-            .ignoresSafeArea()
-    }
-
-    private func setInfo(_ open: Bool) {
-        if open { infoMounted = true }
-        // Photos: ≈ 300–350 ms up, ≈ 250 ms down, no overshoot
-        withAnimation(.spring(duration: open ? 0.32 : 0.25, bounce: 0)) { info = open ? 1 : 0 } completion: {
-            if info == 0 { infoMounted = false }
-        }
-    }
-
-    /// Distance the finger travels for the whole way to the info
-    private var infoTravel: CGFloat { max(200, screen.height * 0.38) }
-
-    private func panMayBegin(_ p: CGPoint, _ v: CGPoint) -> Bool {
-        guard editing == nil, flyRect == nil, !closing, abs(v.y) > abs(v.x) * 1.2, let a = current else { return false }
-        // info open: only on the photo above it (the info scrolls itself)
-        if info > 0.01 { return p.y < panelY(a) }
-        // down closes; up opens the info (portrait, library items)
-        return v.y > 0 || (hasInfo(a) && screen.height > screen.width)
-    }
-
-    private func panChanged(_ t: CGSize) {
-        if panMode == nil {
-            let canInfo = current.map(hasInfo) ?? false
-            panMode = info > 0.01 || (t.height < 0 && canInfo) ? .info(info) : .close
-        }
-        switch panMode {
-        case .info(let base)?:
-            infoMounted = true
-            info = min(1, max(0, base - t.height / infoTravel))
-        default: drag = t
-        }
-    }
-
-    private func panEnded(_ t: CGSize, _ v: CGPoint) {
-        let mode = panMode
-        panMode = nil
-        switch mode {
-        case .info(let base)?:
-            let open: Bool
-            if v.y < -300 { open = true }
-            else if v.y > 300 { open = false }
-            else { open = base > 0.5 ? info > 0.75 : info > 0.25 }
-            setInfo(open)
-        default:
-            if t.height > 110 || (t.height > 40 && v.y > 900) { flyBack() }
-            else { withAnimation(.spring(duration: 0.3)) { drag = .zero } }
-        }
     }
 
     // MARK: Geometry
@@ -327,77 +262,18 @@ struct ViewerView: View {
                          videoToolbarInset: a.isVideo ? actions : nil)
     }
 
-    private func baseRect(_ a: Asset) -> CGRect { fit(a).frame(ratio: ratio(a)) }
-
-    /// Page transform from the resting place towards the info layout (by `info`)
-    private func infoTransform(_ a: Asset) -> PageFit {
-        guard info > 0, screen.width > 0 else { return PageFit() }
-        let b = baseRect(a), i = infoLayout(a).photo
-        guard b.width > 0 else { return PageFit() }
-        let w = b.width + (i.width - b.width) * info
-        let mid = CGPoint(x: b.midX + (i.midX - b.midX) * info, y: b.midY + (i.midY - b.midY) * info)
-        let s = w / b.width
-        let c = CGPoint(x: screen.width / 2, y: screen.height / 2)
-        return PageFit(scale: s, offset: CGSize(width: mid.x - c.x - s * (b.midX - c.x), height: mid.y - c.y - s * (b.midY - c.y)))
-    }
-
-    /// Bildschirm-Rahmen des ruhenden Fotos, verkleinert/verschoben wie beim Wischen (Skalierung um die Bildschirmmitte).
-    private func photoRect(_ a: Asset, scale k: CGFloat, offset: CGSize) -> CGRect {
-        let b = baseRect(a)
-        let c = CGPoint(x: screen.width / 2, y: screen.height / 2)
-        let w = b.width * k, h = b.height * k
-        let mid = CGPoint(x: c.x + (b.midX - c.x) * k + offset.width, y: c.y + (b.midY - c.y) * k + offset.height)
-        return CGRect(x: mid.x - w / 2, y: mid.y - h / 2, width: w, height: h)
-    }
-
-    // MARK: Opening and closing
-
-    /// Wie in Fotos: das Foto gleitet von der Fingerposition in seine Kachel, das Raster dahinter bleibt unverändert;
-    /// die Kachel bleibt leer, bis es angekommen ist. Ohne bekannte Kachel (andere Raster) Apples Zoom-Übergang.
-    /// Photos (back): the bars go in one frame, black fades in ≈ 100 ms, the photo flies back in ≈ 230 ms.
-    private func flyBack() {
-        guard flyRect == nil, info == 0, let target = app.zoomRect, let a = current, a.id == app.zoomID, !ViewerZoom.zoomed,
-              screen.width > 0, screen.height > 0, screen.height > screen.width,
-              let img = OriginalImages.shared.cached(a.id) ?? ImageCache.shared.get("\(a.id)-preview")
-                ?? ImageCache.shared.get("\(a.id)-thumbnail") else { fadeOut(); return }
-        closing = true
-        flyImage = img
-        flyRect = photoRect(a, scale: 1 - dragProgress * 0.3, offset: drag)
-        video.stop()
-        withAnimation(.easeOut(duration: 0.1)) { blackLevel = 0 }
-        withAnimation(.spring(duration: 0.23, bounce: 0)) { flyRect = target } completion: {
-            var t = Transaction(); t.disablesAnimations = true
-            withTransaction(t) { app.viewer = nil }
-        }
-    }
-
-    /// Ohne bekannte Kachel: ausblenden, dann ohne System-Animation schließen.
-    private func fadeOut() {
-        video.stop()
-        withAnimation(.easeIn(duration: 0.2)) { shown = 0; blackLevel = 0 } completion: {
-            var t = Transaction(); t.disablesAnimations = true
-            withTransaction(t) { app.viewer = nil }
-        }
-    }
-
-    /// Hinflug: von der Kachel auf den Ruheplatz, ≈ 270 ms ohne Überschwingen; Schwarz in ≈ 170 ms, die Leisten
-    /// blenden von Anfang an mit ein. Danach übernimmt die Seite.
-    private func flyIn() {
-        guard let a = current, screen.width > 0, screen.height > 0 else {
-            flyRect = nil; flyImage = nil; blackLevel = 1; shown = 1; return
-        }
-        withAnimation(.easeOut(duration: 0.17)) { blackLevel = 1 }
-        withAnimation(.easeOut(duration: 0.2)) { shown = 1 }
-        withAnimation(.spring(duration: 0.27, bounce: 0)) { flyRect = photoRect(a, scale: 1, offset: .zero) } completion: {
-            flyRect = nil; flyImage = nil
-        }
-    }
-
     /// Foto steht (nicht nur vorbeigewischt): merken, Video starten (wie Apple sofort), sonst anhalten.
     private func settled(_ id: String) {
-        guard !id.isEmpty else { return }
+        guard !id.isEmpty, stage.landed, !stage.closing else { return }
+        let first = settledID != id || video.id != id   // not again after a pull or a page turn that went back
+        if settledID != id { settledID = id }
+        // the grid behind scrolls to this tile; once per rested photo, not for every one that passes by
+        if app.viewer != nil, app.zoomID != id { app.zoomID = id }
         RecentStore.add(id, to: .recentlyViewed)
-        if let a = current, a.isVideo, !Connectivity.shared.serverOffline { video.attach(a); video.play() } else { video.stop() }
+        withAnimation(.easeOut(duration: 0.2)) { spatial.offer(assets.first { $0.id == id }) }
+        if let a = assets.first(where: { $0.id == id }), a.isVideo, !Connectivity.shared.serverOffline {
+            if first { video.attach(a); video.play() }
+        } else { video.stop() }
     }
 
     /// Photos edits in place: the bars fade out and the editor fades in over the photo.
@@ -405,15 +281,15 @@ struct ViewerView: View {
         // shared-album photos can't be edited in place (Save to Library first)
         guard !PhotoIndex.shared.isShared(a.id) else { app.toast(String(localized: "Save to Library to edit this photo")); return }
         if a.isVideo { video.pause() }
-        infoMounted = false
-        withAnimation(.easeInOut(duration: 0.3)) { editing = a; info = 0 }
+        if stage.infoVisible { stage.setInfo(false) }
+        withAnimation(.easeInOut(duration: 0.3)) { editing = a }
     }
 
     // MARK: Bars
 
     private func topBar(_ a: Asset) -> some View {
         HStack(spacing: 6) {
-            Button { flyBack() } label: {
+            Button { stage.close() } label: {
                 Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold))
                     .foregroundStyle(.white).frame(width: 32, height: 32).contentShape(.rect)
             }
@@ -521,8 +397,8 @@ struct ViewerView: View {
             HStack(spacing: 12) {
                 shareButton(a)
                 Spacer()
-                Button { setInfo(info < 0.5) } label: {
-                    Image(systemName: info > 0.5 ? "info.circle.fill" : "info.circle").frame(width: 36, height: 36)
+                Button { stage.setInfo(!stage.infoOpen) } label: {
+                    Image(systemName: stage.infoOpen ? "info.circle.fill" : "info.circle").frame(width: 36, height: 36)
                 }
                 .buttonStyle(.glass).buttonBorderShape(.capsule)
                 .accessibilityLabel(String(localized: "Info"))
@@ -602,9 +478,9 @@ struct ViewerView: View {
                     Button { toggleFavorite(a) } label: {
                         Image(systemName: a.isFavorite ? "heart.fill" : "heart").frame(width: 44, height: 48).contentShape(.rect)
                     }
-                    Button { setInfo(info < 0.5) } label: {
+                    Button { stage.setInfo(!stage.infoOpen) } label: {
                         // wie Apple: Sterne am „i“, wenn sich etwas im Foto nachschlagen lässt; gefüllt, solange die Info offen ist
-                        Image(systemName: info > 0.5 ? "info.circle.fill" : "info.circle")
+                        Image(systemName: stage.infoOpen ? "info.circle.fill" : "info.circle")
                             .overlay(alignment: .topTrailing) {
                                 if analysis.hasLookUp(a.id) {
                                     Image(systemName: "sparkle").font(.system(size: 9, weight: .bold)).offset(x: 5, y: -4)
@@ -628,7 +504,7 @@ struct ViewerView: View {
                 }
                 .buttonStyle(.glass).buttonBorderShape(.circle)   // the system glass button
                 .confirmationDialog("", isPresented: $confirmTrash, titleVisibility: .hidden) {
-                    Button(a.isVideo ? String(localized: "Delete Video") : String(localized: "Delete Photo"), role: .destructive) { trash(a) }
+                    Button(a.isVideo ? String(localized: "Delete Video") : String(localized: "Delete Photo"), role: .destructive) { Haptics.medium(); trash(a) }
                 } message: {
                     Text(a.isVideo ? String(localized: "This video will be moved to the Drime trash.")
                                    : String(localized: "This photo will be moved to the Drime trash."))
@@ -646,6 +522,7 @@ struct ViewerView: View {
     private func toggleFavorite(_ a: Asset) {
         guard !PhotoIndex.shared.isShared(a.id) else { return }
         guard let i = assets.firstIndex(of: a) else { return }
+        Haptics.light()
         var b = a; b.isFavorite.toggle()
         assets[i] = b; timeline.update(b)
         Task { try? await ImmichClient.shared.setFavorite(a.id, b.isFavorite) }
@@ -670,7 +547,7 @@ struct ViewerView: View {
     private func removeLocal(_ a: Asset) {
         guard let i = assets.firstIndex(where: { $0.id == a.id }) else { return }
         assets.remove(at: i)
-        if assets.isEmpty { fadeOut(); return }
+        if assets.isEmpty { stage.fadeOut(); return }
         selection = assets[min(i, assets.count - 1)].id
     }
 }
@@ -683,17 +560,20 @@ private struct Page: View {
     let fit: ViewerFit
     let live: LiveMode
     let analysis: PhotoAnalysis
-    var dragging = false
+    let spatial: SpatialState
+    var onPinchClose: () -> Void = {}
 
     var body: some View {
         Group {
             if asset.isVideo {
-                VideoPage(asset: asset, video: video, chrome: $chrome, fit: fit, isCurrent: isCurrent)
+                VideoPage(asset: asset, video: video, chrome: $chrome, fit: fit, isCurrent: isCurrent, onPinchClose: onPinchClose)
             } else {
                 ZoomableImage(asset: asset, chrome: $chrome, fit: fit, live: isCurrent ? live : .live,
-                              analysis: isCurrent ? analysis : nil, dragging: dragging)
+                              analysis: isCurrent ? analysis : nil, spatial: spatial, onPinchClose: onPinchClose)
             }
         }
+        // the bars come and go: the photo glides between its two places
+        .animation(.easeInOut(duration: 0.2), value: chrome)
     }
 }
 
@@ -705,6 +585,8 @@ enum ViewerRatio {
     static func of(_ a: Asset) -> CGFloat {
         if let img = OriginalImages.shared.cached(a.id) ?? ImageCache.shared.get("\(a.id)-preview"),
            let r = of(img) { return r }
+        // a placeholder ratio: the tile's picture knows better
+        if a.ratio == 1, let r = of(ImageCache.shared.get("\(a.id)-thumbnail")) { return r }
         return max(0.05, CGFloat(a.ratio))
     }
     static func of(_ img: UIImage?) -> CGFloat? {
@@ -729,7 +611,8 @@ private struct ViewerStill: View {
             if let shown {
                 Image(uiImage: shown).resizable().scaledToFit()
                     .transition(.opacity)
-            } else if let low {
+            // at once from memory, so there is something to see in the very first frame
+            } else if let low = low ?? ImageCache.shared.get("\(id)-thumbnail") {
                 Image(uiImage: low).resizable().interpolation(.medium).scaledToFill()
             }
         }
@@ -742,7 +625,8 @@ private struct ViewerStill: View {
             let cache = ImageCache.shared
             if let hit = cache.get("\(id)-preview") { image = hit; return }
             if low == nil {
-                if let t = await cache.loadStored(id, .thumbnail) { low = t } else { low = cache.placeholder(id) }
+                if let t = cache.get("\(id)-thumbnail") { low = t }
+                else if let t = await cache.loadStored(id, .thumbnail) { low = t } else { low = cache.placeholder(id) }
             }
             // no preview yet (Drime is still making it) → `.thumbChanged` reports when it is there
             if !cache.canLoad(id) { return }
@@ -769,6 +653,7 @@ final class OriginalImages {
     /// After an edit (same ID, new pixels): forget the cached original so the viewer shows the new version
     func forget(_ id: String) {
         cache.removeAll { $0.0 == id }; depthData.removeAll { $0.0 == id }; running[id]?.cancel(); running[id] = nil
+        SpatialScenes.shared.forget(id)
     }
     private var cache: [(String, UIImage)] = []
     /// schon geladenes Original (ohne Laden) – für den Rückflug in die Kachel
@@ -776,36 +661,7 @@ final class OriginalImages {
     private var running: [String: Task<UIImage?, Never>] = [:]
     /// Originaldaten von Fotos mit Tiefenkarte (für die räumliche Szene)
     private var depthData: [(String, Data)] = []
-    func hasDepth(_ id: String) -> Bool { depthData.contains { $0.0 == id } }
-
-    /// Vorder-/Hintergrund für die räumliche Szene (auf 2048 px verkleinert).
-    /// Ohne Tiefenkarte (alle Fotos außer Porträts) wie Apple in iOS 26 eine Tiefe schätzen (GitHub #61):
-    /// das freigestellte Motiv vorne, der Hintergrund von unten (nah) nach oben (fern).
-    func spatialLayers(_ id: String) async -> SpatialLayers? {
-        guard let data = depthData.first(where: { $0.0 == id })?.1 else {
-            guard let ui = cache.first(where: { $0.0 == id })?.1,
-                  let src = CIImage(image: ui, options: [.applyOrientationProperty: true]) else { return nil }
-            return await Task.detached(priority: .userInitiated) { () -> SpatialLayers? in
-                let s = min(1, 2048 / max(src.extent.width, src.extent.height))
-                let img = src.transformed(by: CGAffineTransform(scaleX: s, y: s))
-                let img0 = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
-                guard let subject = SpatialLayers.subjectMask(img0) else { return nil }
-                let e = img0.extent
-                let mask = EditRenderer.fit(subject, to: e)
-                // Boden-Verlauf: unten nah (0,6) → oben fern (0); Core Image zählt y von unten
-                let ground = CIImage(color: .black).cropped(to: e).applyingFilter("CILinearGradient", parameters: [
-                    "inputPoint0": CIVector(x: 0, y: e.minY), "inputColor0": CIColor(red: 0.6, green: 0.6, blue: 0.6),
-                    "inputPoint1": CIVector(x: 0, y: e.maxY), "inputColor1": CIColor(red: 0, green: 0, blue: 0)]).cropped(to: e)
-                let disparity = mask.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: ground]).cropped(to: e)
-                return SpatialLayers.make(image: img0, depth: DepthMaps(disparity: disparity, matte: nil))
-            }.value
-        }
-        return await Task.detached(priority: .userInitiated) { () -> SpatialLayers? in
-            guard let img = CIImage(data: data, options: [.applyOrientationProperty: true]), let depth = DepthMaps(data: data) else { return nil }
-            let s = min(1, 2048 / max(img.extent.width, img.extent.height))
-            return SpatialLayers.make(image: img.transformed(by: CGAffineTransform(scaleX: s, y: s)), depth: depth)
-        }.value
-    }
+    func portraitData(_ id: String) -> Data? { depthData.first { $0.0 == id }?.1 }
 
     func load(_ id: String) async -> UIImage? {
         if let hit = cache.first(where: { $0.0 == id })?.1 { return hit }
@@ -843,16 +699,17 @@ private struct ZoomableImage: View {
     let fit: ViewerFit
     var live: LiveMode = .live
     var analysis: PhotoAnalysis? = nil
-    /// Wischen nach unten läuft: 3D-Knopf weg (GitHub #63)
-    var dragging = false
+    let spatial: SpatialState
+    var onPinchClose: () -> Void = {}
     @State private var exposure: UIImage?
     @State private var scale: CGFloat = 1
     @State private var playLive = false
     /// the preview below (loaded by ViewerStill) and the original above it (photos on this iPhone only)
     @State private var preview: UIImage?
     @State private var full: UIImage?
-    @State private var spatialAvailable = false
-    @State private var spatial: SpatialLayers?
+    /// Shown in place of the photo while spatial scenes are on
+    @State private var scene: SpatialScene?
+    @State private var finger = SpatialFinger()
     @Environment(AppModel.self) private var app
     /// Apples „Vitality“: beim Hinwischen bewegt sich ein Live Photo einmal kurz (stumm), dann steht das Foto
     /// Der Clip wird vorher geladen (sonst ist das feste Zeitfenster beim Streamen oft vorbei, bevor ein Bild kommt).
@@ -864,7 +721,8 @@ private struct ZoomableImage: View {
         // Schwung und Abfedern am Rand, Doppeltipp zoomt an die getippte Stelle. Ungezoomt ist das Schieben aus,
         // damit Blättern (TabView) und Wischen zum Schließen wie bisher gehen.
         let ratio = shownRatio
-        ZoomScroll(ratio: ratio, pixelWidth: full.map { $0.size.width * $0.scale } ?? 0, scale: $scale, active: analysis != nil,
+        ZoomScroll(ratio: ratio, pixelWidth: full.map { $0.size.width * $0.scale } ?? 0, scale: $scale,
+                   onHold: holds ? { held($0) } : nil, onPinchClose: onPinchClose, active: analysis != nil,
                    onTap: { withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() } }) {
             layers.environment(app)
         }
@@ -894,25 +752,27 @@ private struct ZoomableImage: View {
             // „Original immer anzeigen“ aus → erst beim Hineinzoomen (Immichs Vorschau ist ohne HDR)
             // only photos on this iPhone: an item only in Drime keeps its preview (no download for viewing)
             guard analysis != nil, full == nil, app.alwaysOriginal || scale > 1.01, OriginalImages.canLoad(asset.id) else { return }
-            try? await Task.sleep(for: .milliseconds(app.alwaysOriginal ? 200 : 0))
+            try? await Task.sleep(for: .milliseconds(scale > 1.01 ? 0 : 300))
             guard !Task.isCancelled, let img = await OriginalImages.shared.load(asset.id) else { return }
-            withAnimation(.easeOut(duration: 0.2)) { full = img; spatialAvailable = asset.isImage && !asset.isLivePhoto || OriginalImages.shared.hasDepth(asset.id) }
+            withAnimation(.easeOut(duration: 0.2)) { full = img }
         }
-        .overlay(alignment: .topTrailing) {
-            // Apple: Knopf für die räumliche Szene oben rechts bei geeigneten Fotos
-            if spatialAvailable && chrome && scale <= 1.01 && !dragging {
-                Button {
-                    Task { spatial = await OriginalImages.shared.spatialLayers(asset.id); if spatial == nil { app.toast(String(localized: "Räumliche Szene nicht möglich")) } }
-                } label: {
-                    Image(systemName: "cube.transparent").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).frame(width: 32, height: 32)
-                }
-                .buttonStyle(.glass).buttonBorderShape(.circle)
-                .padding(.trailing, 16).padding(.top, 120)
-                .accessibilityLabel(String(localized: "Räumliche Szene"))
-            }
+        .task(id: wantsScene) { await showScene() }
+    }
+
+    private var wantsScene: Bool { spatial.on && analysis != nil && spatial.offeredID == asset.id }
+
+    private func showScene() async {
+        guard wantsScene else {
+            if scene != nil { withAnimation(.easeOut(duration: 0.35)) { scene = nil } }
+            return
         }
-        .fullScreenCover(isPresented: Binding(get: { spatial != nil }, set: { if !$0 { spatial = nil } })) {
-            if let spatial { SpatialSceneView(layers: spatial) { self.spatial = nil } }
+        spatial.working = true
+        let made = await SpatialScenes.shared.scene(asset.id)
+        guard !Task.isCancelled, wantsScene else { return }   // swiped on: the next page takes over
+        spatial.working = false
+        if let made { Haptics.light(); scene = made } else {
+            withAnimation { spatial.on = false }
+            app.toast(String(localized: "Räumliche Szene nicht möglich"))
         }
     }
 
@@ -932,8 +792,9 @@ private struct ZoomableImage: View {
                     .scaledToFit()
                     .transition(.opacity)
             }
-            if let analysis, PhotoAnalysis.supported, !playLive, live != .loop, live != .bounce {
-                AnalysisOverlay(analysis: analysis.analysis(asset.id), chrome: chrome, lookUp: analysis.lookUp)
+            // (its view is only built once there is something to select in the photo)
+            if let analysis, let found = analysis.analysis(asset.id), scene == nil, !playLive, live != .loop, live != .bounce {
+                AnalysisOverlay(analysis: found, chrome: chrome, lookUp: analysis.lookUp)
             }
             if let v = asset.livePhotoVideoId {
                 switch live {
@@ -950,13 +811,35 @@ private struct ZoomableImage: View {
                 case .off: EmptyView()
                 }
             }
+            // its first frame is the photo itself, then the light runs over it and it gains depth; zoomed in, the
+            // original takes over (the scene is only as sharp as the screen)
+            if let scene {
+                SpatialPhotoView(scene: scene, finger: finger, paused: scale > 1.01)
+                    .id(ObjectIdentifier(scene))
+                    .opacity(scale > 1.01 ? 0 : 1)
+                    .animation(.easeInOut(duration: 0.2), value: scale > 1.01)
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity))
+            } else if wantsScene {
+                SpatialShimmer().transition(.opacity)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
         .contentShape(.rect)
-        .onLongPressGesture(minimumDuration: 0.3, perform: {}, onPressingChanged: { p in
-            if asset.isLivePhoto, live == .live, scale <= 1.01 { playLive = p }
-        })
+    }
+
+    private var holds: Bool { scene != nil || asset.isLivePhoto && live == .live }
+
+    /// Live Photo plays while it is held. (It used to start with the first touch – every swipe and tap on a Live Photo
+    /// built a player and loaded its movie.)
+    /// With a spatial scene on, the finger moves the scene instead.
+    private func held(_ h: ZoomHold) {
+        switch h {
+        case .began where scene != nil: Haptics.soft(); finger.way = .zero
+        case .began: if holds { Haptics.medium(); playLive = true }
+        case .moved(let way): if finger.way != nil { finger.way = way }
+        case .ended: finger.way = nil; playLive = false
+        }
     }
 }
 
@@ -966,13 +849,14 @@ private struct VideoPage: View {
     @Binding var chrome: Bool
     let fit: ViewerFit
     let isCurrent: Bool
+    var onPinchClose: () -> Void = {}
     @State private var scale: CGFloat = 1
     @State private var preview: UIImage?
 
     var body: some View {
         // Videos zoomen wie Fotos (GitHub #64): dieselbe Zoom-Ansicht, Hinweise bleiben ungezoomt obenauf
         let ratio = (video.id == asset.id ? video.presentationRatio : nil) ?? ViewerRatio.of(preview) ?? ViewerRatio.of(asset)
-        ZoomScroll(ratio: ratio, scale: $scale, active: isCurrent,
+        ZoomScroll(ratio: ratio, scale: $scale, onPinchClose: onPinchClose, active: isCurrent,
                    onTap: { withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() } }) {
             ZStack {
                 ViewerStill(id: asset.id, image: $preview)
@@ -1171,15 +1055,16 @@ private struct AlbumActivityView: View {
 /// und Größe, dann der Ort; danach Personen, Alben und Kommentare.
 private struct InfoPanel: View {
     let asset: Asset
+    /// The info is open or opening. Before that the panel is only laid out (date, caption), so the first swipe finds
+    /// it ready; map, people, albums and sizes are loaded once it is up.
+    let active: Bool
     /// nil = nichts zum Nachschlagen im Foto
     var lookUp: (() -> Void)? = nil
-    /// pulled down at the top of the info: close it (like Photos)
-    var onPullDown: () -> Void = {}
+    /// The spring has come to rest: now the expensive cards
+    @State private var full = false
     @Environment(AppModel.self) private var app
     @State private var dto: AssetDTO?
     @State private var storedPreview: String?
-    @State private var atTop = true
-    @State private var startedAtTop: Bool?
     @State private var nearby: [MapMarkerDTO] = []
     /// „Mit Bereinigen bearbeitet“: alle so bearbeiteten Fotos (für den Tipp auf den Hinweis)
     @State private var cleanedIDs: [String]?
@@ -1225,10 +1110,12 @@ private struct InfoPanel: View {
                     .padding(.horizontal, 14).padding(.vertical, 13)
                     .background(Self.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 metaCard
-                StorageCard(asset: asset)
-                mapCard
-                peopleRow
-                albumsRow
+                if full {
+                    StorageCard(asset: asset)
+                    mapCard
+                    peopleRow
+                    albumsRow
+                }
                 ForEach(albums.filter { sharedAlbums.contains($0.id) }) { AlbumActivityView(album: $0, assetId: asset.id) }
             }
             .padding(.horizontal, 16).padding(.top, 16)
@@ -1236,32 +1123,24 @@ private struct InfoPanel: View {
         }
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.immediately)
-        // ScrollView rubber-banding compresses contentOffset. Measure the actual finger travel.
-        .onScrollGeometryChange(for: Bool.self) { g in
-            g.contentOffset.y + g.contentInsets.top <= 1
-        } action: { _, top in atTop = top }
-        .simultaneousGesture(DragGesture(minimumDistance: 6, coordinateSpace: .global)
-            .onChanged { _ in
-                if startedAtTop == nil { startedAtTop = atTop && !editingCaption }
+        .task(id: active) {
+            guard active else { return }
+            // the text can come while the panel is still moving; everything that lays out anew waits for its rest
+            if dto == nil {
+                let d = try? await ImmichClient.shared.asset(asset.id)
+                dto = d
+                if caption.isEmpty { caption = d?.exifInfo?.description ?? "" }
             }
-            .onEnded { value in
-                defer { startedAtTop = nil }
-                let dy = value.translation.height
-                guard startedAtTop == true, atTop, dy > abs(value.translation.width) * 1.2 else { return }
-                if dy >= 45 || (dy >= 16 && value.predictedEndTranslation.height >= 100) { onPullDown() }
-            })
-        .task(id: asset.id) {
+            if !full {
+                try? await Task.sleep(for: .milliseconds(380))
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.2)) { full = true }
+            }
             let id = asset.id
-            let bytes = await Task.detached(priority: .utility) {
-                OfflineStore.shared.storedBytes(.preview, id)
-            }.value
+            let bytes = await Task.detached(priority: .utility) { OfflineStore.shared.storedBytes(.preview, id) }.value
             guard !Task.isCancelled else { return }
             storedPreview = bytes.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }
                 ?? String(localized: "Not stored")
-        }
-        .task {
-            dto = try? await ImmichClient.shared.asset(asset.id)
-            caption = dto?.exifInfo?.description ?? ""
             await loadCleaned()
             albums = (try? await ImmichClient.shared.albums(containing: asset.id)) ?? []
             if !albums.isEmpty { sharedAlbums = await ImmichClient.shared.sharedAlbumIDs() }

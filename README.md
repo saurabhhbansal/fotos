@@ -53,7 +53,7 @@ brew install xcodegen
 ./build-ipa.sh            # → build-ipa/HomeRollDrime.ipa
 ```
 
-Or open the project in Xcode after `xcodegen generate` and run the `HomeRoll` scheme. The on-device models are not in the repository: `scripts/face-model.sh` converts SFace to Core ML and `scripts/clip-model.sh` fetches MobileCLIP-S0 (both run in CI; without them the app builds and People / sentence search stay off). Every push builds an unsigned IPA in GitHub Actions; pushing a `v*` tag attaches it to a release.
+Or open the project in Xcode after `xcodegen generate` and run the `HomeRoll` scheme. The on-device models are not in the repository: `scripts/face-model.sh` converts SFace to Core ML, `scripts/clip-model.sh` fetches MobileCLIP-S0 and `scripts/depth-model.sh` Depth Anything V2 Small (all run in CI; without them the app builds, People / sentence search stay off and spatial scenes are simpler). Every push builds an unsigned IPA in GitHub Actions; pushing a `v*` tag attaches it to a release.
 
 ## Project layout
 
@@ -67,4 +67,4 @@ Widget/       Memories and featured photo widgets
 
 ## License
 
-[GPL-3.0](LICENSE), like HomeRoll. Models: SFace (OpenCV Zoo, Apache-2.0), MobileCLIP (Apple, Apple Sample Code License), CLIP tokenizer merges (OpenAI, MIT). Not affiliated with Apple, Immich or Drime.
+[GPL-3.0](LICENSE), like HomeRoll. Models: SFace (OpenCV Zoo, Apache-2.0), MobileCLIP (Apple, Apple Sample Code License), Depth Anything V2 Small (Apache-2.0, Core ML version by Apple), CLIP tokenizer merges (OpenAI, MIT). Not affiliated with Apple, Immich or Drime.
