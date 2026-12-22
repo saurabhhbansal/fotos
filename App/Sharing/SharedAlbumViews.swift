@@ -235,9 +235,8 @@ struct NewSharedAlbumSheet: View {
     private var trimmed: String { name.trimmingCharacters(in: .whitespaces) }
 
     var body: some View {
-        NavigationStack {
-            if let created { SharedPeopleView(id: created) } else { form }
-        }
+        // two pages of their own: nothing of the first one's bar stays on the second
+        if let created { NavigationStack { SharedPeopleView(id: created) } } else { NavigationStack { form } }
     }
 
     private var form: some View {
@@ -272,7 +271,7 @@ struct NewSharedAlbumSheet: View {
             do {
                 let id = try await SharedAlbums.shared.create(trimmed)
                 Haptics.success()
-                withAnimation(.snappy) { created = id }
+                created = id
             } catch {
                 Haptics.error()
                 problem = SharingError.text(error)
@@ -287,6 +286,8 @@ struct NewSharedAlbumSheet: View {
 /// Who can see an album. The owner invites, changes and removes people; members only see the list.
 struct SharedPeopleView: View {
     let id: String
+    /// Pushed inside a sheet that has its own "Done"
+    var embedded = false
     @Environment(\.dismiss) private var dismiss
     @State private var address = ""
     @State private var canEdit = false
@@ -307,7 +308,7 @@ struct SharedPeopleView: View {
         }
         .navigationTitle(album?.name ?? String(localized: "People"))
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(String(localized: "Fertig")) { dismiss() }.bold() } }
+        .toolbar { if !embedded { ToolbarItem(placement: .topBarTrailing) { Button(String(localized: "Fertig")) { dismiss() }.bold() } } }
         .disabled(working)
         .alert(String(localized: "Send this invitation?"), isPresented: $confirmInvite) {
             Button(String(localized: "Abbrechen"), role: .cancel) {}

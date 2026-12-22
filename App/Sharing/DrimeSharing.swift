@@ -7,6 +7,8 @@ import Foundation
 //   POST file-entries/duplicate {entryIds, destinationId}         → {status, entries}
 //   PUT  file-entries/{id} {name}                                 → {status, fileEntry}
 //   GET  drive/file-entries?sharedOnly=true                       → entries shared with you
+//   GET / POST / PUT / DELETE file-entries/{id}/shareable-link    → {status, link: {hash, allow_download, expires_at}};
+//        POST takes snake_case, PUT camelCase and replaces everything (live check, 22 Dec 2026); page: https://dri.me/<hash>
 // Not documented, so every use is optional: `users` and `permissions` on a listed entry, who of `users` owns it, and
 // whether a member may duplicate into somebody else's folder.
 
@@ -58,7 +60,52 @@ struct DrimeSharedFolder: Decodable, Sendable {
     var canAdd: Bool? { permissions.flatMap { $0["files.create"] ?? $0["files.update"] ?? $0["edit"] } }
 }
 
+/// A public link to a file or folder: whoever has the address can open it in a browser.
+struct DrimeLink: Codable, Hashable, Sendable {
+    var hash: String
+    var download: Bool?
+    var expires: Date?
+    var locked: Bool?
+
+    var url: URL? { hash.isEmpty || hash.contains("/") ? nil : URL(string: "https://dri.me/\(hash)") }
+
+    fileprivate struct Reply: Decodable {
+        struct Link: Decodable {
+            let hash: String?; let allow_download: Bool?; let expires_at: String?; let password: String?
+        }
+        let link: Link?
+        var value: DrimeLink? {
+            guard let l = link, let h = l.hash, !h.isEmpty else { return nil }
+            let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            return DrimeLink(hash: h, download: l.allow_download,
+                             expires: l.expires_at.flatMap { f.date(from: $0) ?? ISO8601DateFormatter().date(from: $0) },
+                             locked: l.password.map { !$0.isEmpty })
+        }
+    }
+}
+
 extension DrimeAPI {
+    /// The entry's public link; nil: it has none.
+    func link(of entry: Int64) async throws -> DrimeLink? {
+        do { let r: DrimeLink.Reply = try await json("file-entries/\(entry)/shareable-link"); return r.value } catch DrimeError.http(404, _) { return nil }
+    }
+
+    /// Makes the public link of an entry, or changes the one it has (its address stays). `password` nil: none.
+    func setLink(of entry: Int64, exists: Bool, password: String?, expires: Date?, download: Bool) async throws -> DrimeLink {
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let until: Any = expires.map { f.string(from: $0) as Any } ?? NSNull(), word: Any = password.map { $0 as Any } ?? NSNull()
+        let body: [String: Any] = exists ? ["password": word, "expiresAt": until, "allowDownload": download, "allowEdit": false]
+                                         : ["password": word, "expires_at": until, "allow_download": download, "allow_edit": false]
+        let r: DrimeLink.Reply = try await json("file-entries/\(entry)/shareable-link", method: exists ? "PUT" : "POST", body: body, retries: 0)
+        guard var l = r.value else { throw DrimeError.invalidResponse }
+        l.download = download; l.expires = expires; l.locked = password != nil
+        return l
+    }
+
+    func removeLink(of entry: Int64) async throws {
+        do { let _: AnyDecodable = try await json("file-entries/\(entry)/shareable-link", method: "DELETE") } catch DrimeError.http(404, _) {}
+    }
+
     private struct Users: Decodable { let status: String?; let users: [DrimeUser]? }
 
     private static func rights(_ canEdit: Bool) -> [String] {
