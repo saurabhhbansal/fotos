@@ -1,0 +1,38 @@
+{
+  "name": "homeroll-agents",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Lets your AI assistant work with your HomeRoll for Drime photo library, from your own Cloudflare account.",
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev",
+    "types": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "measure": "node test/measure.ts",
+    "check-tools": "node scripts/check-tools.mjs"
+  },
+  "cloudflare": {
+    "label": "HomeRoll agents",
+    "products": ["Workers", "Durable Objects"],
+    "bindings": {
+      "SETUP_SECRET": {
+        "description": "**Replace this** with a long random password of your own, at least 16 characters. You type it into the app once, under *AI Assistants → Your Own Cloudflare*. Whoever knows it can take over this server's connection."
+      },
+      "CONNECTION": {
+        "description": "Keeps the connection to your Drime: the encrypted token and short-lived download links. Leave it as it is."
+      }
+    }
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261217.1",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@types/node": "22.19.1",
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261217.1",
+    "typescript": "7.1.2",
+    "wrangler": "4.176.2"
+  }
+}
