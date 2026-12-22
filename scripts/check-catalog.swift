@@ -5,7 +5,7 @@ import Foundation
 enum CheckCatalog {
     typealias R = CatalogRules
     static func main() {
-        names(); moments(); copies(); motion(); counts()
+        names(); moments(); copies(); motion(); clips(); counts()
         print("Passed catalog checks")
     }
 
@@ -115,6 +115,30 @@ enum CheckCatalog {
         // the right year among two stills
         expect(of(file(9, "IMG_1234.MOV", 1), [file(1, "IMG_1234.HEIC", 400 * 86400), file(2, "IMG_1234.HEIC", 0, folder: "Album")]) == 2, "right still")
         expect(R.pairMotions(videos: [], stills: [still]) == R.Motions(), "empty")
+    }
+
+    /// The end of a movie file as far as it matters: its header (duration and scale) and the names of its metadata.
+    static func movie(_ seconds: Double, _ marks: [String], long: Bool = false) -> Data {
+        func b(_ v: UInt64, _ n: Int) -> [UInt8] { (0..<n).reversed().map { UInt8(v >> (UInt64($0) * 8) & 255) } }
+        var d = Data([9, 9, 9]) + Data("mvhd".utf8) + Data([long ? 1 : 0, 0, 0, 0])
+        d += Data(count: long ? 16 : 8) + Data(b(600, 4)) + Data(b(UInt64(seconds * 600), long ? 8 : 4)) + Data(count: 80)
+        for m in marks { d += Data(m.utf8) + Data(count: 5) }
+        return d
+    }
+
+    static func clips() {
+        let id = "com.apple.quicktime.content.identifier", still = "com.apple.quicktime.still-image-time"
+        let none = Data(count: 500)
+        expect(R.isLiveClip(head: none, tail: movie(2.9, [id, still])), "clip")
+        expect(R.isLiveClip(head: movie(1.5, [still]), tail: none), "index at the start")
+        expect(R.isLiveClip(head: none, tail: movie(2.9, [id], long: true)), "long header")
+        expect(!R.isLiveClip(head: none, tail: movie(2.9, ["com.apple.quicktime.make"])), "short video")
+        expect(!R.isLiveClip(head: none, tail: movie(40, [id])), "long video")
+        expect(!R.isLiveClip(head: none, tail: movie(0, [id])), "no length")
+        expect(!R.isLiveClip(head: none, tail: Data(id.utf8)) && !R.isLiveClip(head: Data(), tail: Data()), "no header")
+        expect(!R.isLiveClip(head: none, tail: movie(2.9, [id]).prefix(30)), "cut off")
+        let slice = (Data(count: 77) + movie(2.9, [id])).dropFirst(50)
+        expect(R.isLiveClip(head: none, tail: slice), "part of a larger piece")
     }
 
     static func counts() {

@@ -85,6 +85,11 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
     /// Items of iCloud Shared Albums – looked up by ID only (viewer, album grid), never listed with the library.
     @ObservationIgnored private(set) var sharedItems: [String: CatalogItem] = [:]
     @ObservationIgnored private(set) var sharedAlbums: [SharedAlbum] = []
+    /// Clips of Live Photos whose photo is not in the library (left over from shared albums, say): not videos anybody
+    /// made, so they are listed under Backup & Offline → Drime only. Nothing deletes them on its own.
+    private(set) var clips: [String: CatalogItem] = [:]
+    /// Videos that could be such clips, not looked into yet (`ClipCheck`)
+    @ObservationIgnored private(set) var unsureClips: [CatalogItem] = []
     /// Bumped on every finished build (observed by RootView → timeline reload).
     private(set) var version = 0
     private(set) var ready = false
@@ -139,6 +144,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         let ratios = ledger.extras.compactMapValues(\.ratio)
         let favorites = ledger.extras.compactMapValues(\.favorite)
         let hidden = Set(ledger.extras.compactMap { $0.value.hidden == true ? $0.key : nil })
+        let motion = ledger.extras.compactMapValues(\.motion)
         let revision = ledger.revision
         let canRead = authorized
         // "Limited Access" shows some photos only: an original that is not visible may still be on the iPhone
@@ -149,12 +155,12 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             await previous?.value
             let built = await Task.detached(priority: .userInitiated) {
                 Self.build(canRead: canRead, full: full, records: records, cloud: cloud, names: names,
-                           ratios: ratios, favorites: favorites, hidden: hidden)
+                           ratios: ratios, favorites: favorites, hidden: hidden, motion: motion)
             }.value
             // albums shared through Drime: apart from the library like the iCloud ones
             let drime = SharedAlbums.shared.catalog()
             let shared = built.shared.merging(drime.items) { icloud, _ in icloud }
-            MediaSource.shared.update(built.items, shared: shared, sharedAssets: built.sharedAssets)
+            MediaSource.shared.update(built.items, shared: shared.merging(built.clips) { s, _ in s }, sharedAssets: built.sharedAssets)
             let own: [(Int64, String)] = cloud.values.compactMap { c in c.thumbnail.map { (c.entryID, $0) } }
             CloudThumbs.shared.set(drime.thumbs.merging(own) { _, library in library })
             self.items = built.items
@@ -165,6 +171,8 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             self.tagged = built.tags
             self.sharedItems = shared
             self.sharedAlbums = built.sharedAlbums + drime.albums
+            if !self.clips.isEmpty || !built.clips.isEmpty { self.clips = built.clips }
+            self.unsureClips = built.unsureClips
             self.foldedCopies = built.folded
             if self.counts != built.counts { self.counts = built.counts }
             ledger.saveNames(built.names)
@@ -178,6 +186,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             Log.note("index built: auth=\(PHPhotoLibrary.authorizationStatus(for: .readWrite).rawValue) canRead=\(canRead) items=\(built.items.count) months=\(built.months.count) hidden=\(built.hidden.count) sharedAlbums=\(built.sharedAlbums.count) sharedItems=\(built.shared.count)")
             self.version += 1
             self.readNames(built.unread)
+            ClipCheck.shared.kick()
         }
     }
 
@@ -215,9 +224,11 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
     }
 
     func item(_ id: String) -> CatalogItem? { items[id] }
+    /// Library item or a clip without its photo: what can be deleted or made a favourite.
+    func ownItem(_ id: String) -> CatalogItem? { items[id] ?? clips[id] }
     func id(forLocal lid: String) -> String? { byLocal[lid] }
     /// Library item or, failing that, an item of a shared album (screens that show one photo or one album).
-    func anyItem(_ id: String) -> CatalogItem? { items[id] ?? sharedItems[id] }
+    func anyItem(_ id: String) -> CatalogItem? { ownItem(id) ?? sharedItems[id] }
     /// In an iCloud Shared Album (read-only: PhotoKit cannot change or delete it).
     func isShared(_ id: String) -> Bool { items[id] == nil && sharedItems[id] != nil }
     func sharedAlbum(_ id: String) -> SharedAlbum? { sharedAlbums.first { $0.id == id } }
@@ -239,6 +250,8 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         var shared: [String: CatalogItem] = [:]
         var sharedAlbums: [SharedAlbum] = []
         var sharedAssets = SharedAssets()
+        var clips: [String: CatalogItem] = [:]
+        var unsureClips: [CatalogItem] = []
         var folded: Set<String> = []
         var counts = LibraryCounts()
         /// Original names read in this build, and the items whose name is still to be read
@@ -656,7 +669,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
     // MARK: Build
 
     nonisolated static func build(canRead: Bool, full: Bool, records: [String: BackupRecord], cloud: [Int64: CloudItem], names: [String: String],
-                                  ratios: [String: Double], favorites: [String: Bool], hidden: Set<String>) -> Built {
+                                  ratios: [String: Double], favorites: [String: Bool], hidden: Set<String>, motion: [String: Bool] = [:]) -> Built {
         var b = Built()
         var links = CopyLinks(records)
         links.flagged = hidden
@@ -788,6 +801,9 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
                                        size: Int64(data.count), folder: "", mime: "image/png"))
             }
         }
+        if ProcessInfo.processInfo.environment["HR_ALBUM_SHARE"] == "clips" {
+            loose.append(CloudItem(entryID: -2, hash: "hr-clip", name: "IMG_0001.mov", size: 2_000_000, folder: "", mime: "video/quicktime"))
+        }
         #endif
         // Live Photos: the motion belongs to its still – one in Drime only, or one that is on the iPhone or freed
         func file(_ c: CloudItem) -> CatalogRules.CloudFile {
@@ -812,9 +828,15 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             var t: [String] = []
             if liveVideo != nil { t.append(tagPrefix + "Live Photos") }
             if c.name.lowercased().hasPrefix("screenshot") || c.name.hasPrefix("Bildschirmfoto") { t.append(tagPrefix + "Bildschirmfotos") }
-            add(CatalogItem(asset: asset, source: .cloud(c.entryID), token: "~c\(c.entryID)", taken: taken, offset: offset,
+            let item = CatalogItem(asset: asset, source: .cloud(c.entryID), token: "~c\(c.entryID)", taken: taken, offset: offset,
                             width: 0, height: 0, latitude: nil, longitude: nil, filename: c.name, size: c.size, mime: c.mime,
-                            entryID: c.entryID, entryHash: c.hash, liveHash: liveVideo?.hash, tags: t), .cloud(c.entryID))
+                            entryID: c.entryID, entryHash: c.hash, liveHash: liveVideo?.hash, tags: t)
+            // a clip without its photo; one that was hidden stays hidden, a favourite stays in the library
+            if c.isVideo, !hidden.contains(id), favorites[id] != true {
+                if motion[id] == true { b.clips[id] = item; continue }
+                if motion[id] == nil, c.ext == "mov", c.size > 0, c.size <= CatalogRules.motionLimit { b.unsureClips.append(item) }
+            }
+            add(item, .cloud(c.entryID))
         }
         b.repairs = links.repairs
         if canRead {

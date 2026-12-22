@@ -3,6 +3,7 @@ import SwiftUI
 struct RootView: View {
     #if DEBUG && targetEnvironment(simulator)
     @State private var sampleAlbum = false
+    @State private var sampleClips = false
     #endif
     @State private var backupConsent = false
     @State private var index = PhotoIndex.shared
@@ -132,6 +133,7 @@ struct RootView: View {
         .sheet(isPresented: $app.showSettings) { SettingsView() }
         #if DEBUG && targetEnvironment(simulator)
         .sheet(isPresented: $sampleAlbum) { NewSharedAlbumSheet() }
+        .sheet(isPresented: $sampleClips) { NavigationStack { ClipsPage() } }
         #endif
         .sheet(isPresented: Binding(get: { backupConsent }, set: { if !$0 { backupConsent = false } })) { BackupConsentView() }
         .task {
@@ -155,6 +157,16 @@ struct RootView: View {
                 await index.settled()
                 SharedAlbums.shared.sample(linked: page == "linked")
                 if page == "new" { sampleAlbum = true }
+                else if page == "clips" {
+                    // a video first; found to be a clip it leaves the library for its own page
+                    let id = PhotoIndex.cloudID(-2)
+                    Ledger.shared.updateExtra(id) { $0.motion = nil }
+                    index.rebuild(); await index.settled()
+                    let before = index.item(id) != nil && index.clips[id] == nil
+                    Ledger.shared.updateExtra(id) { $0.motion = true }
+                    index.rebuild(); await index.settled()
+                    if before, index.item(id) == nil { sampleClips = true }
+                }
                 else { app.sheet = .shareAlbum(AlbumRef(id: "sample-album", name: "Summer"), Array(index.items.keys.prefix(6))) }
             }
             #endif
@@ -251,11 +263,11 @@ struct RootView: View {
     /// The tiny pictures the grid shows in the first frame of a tile: draw those still missing, newest first.
     private func fillSmallPictures() {
         guard index.ready else { return }
-        let months = index.months, items = index.items, shared = index.sharedItems
+        let months = index.months, items = index.items, shared = index.sharedItems, clips = index.clips
         MicroThumbs.shared.fill {
             var ids: [String] = []
             for m in months.keys.sorted(by: >) { ids += (months[m] ?? []).reversed() }
-            return (ids, Set(items.keys).union(shared.keys))
+            return (ids, Set(items.keys).union(shared.keys).union(clips.keys))
         }
     }
 
