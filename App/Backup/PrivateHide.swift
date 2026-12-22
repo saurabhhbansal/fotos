@@ -11,9 +11,11 @@ import UniformTypeIdentifiers
 /// (if it was not yet), Drime proves it holds the same bytes, its previews stay in the app, and only then is it
 /// removed from Photos (iOS asks; "Recently Deleted" keeps it 30 days). From then on it is a Drime item with the
 /// app's own hidden flag, shown only in the app's Hidden album (behind Face ID). No compressed copy is put back.
+/// That goes for every kind of photo: of a burst, a RAW + JPEG or an edited photo Drime first gets all files (`PhotoParts`).
 /// Unhiding makes it a photo like any other: the Optimize setting decides whether its original goes back onto the
-/// iPhone (with its edit) or stays in Drime with a compressed copy in Photos. The hidden list is also kept in Drime
-/// (`HiddenSync`), so a reinstall finds it hidden again.
+/// iPhone (with all its files) or stays in Drime with a compressed copy in Photos. Nothing of having been hidden is left,
+/// so it can be hidden and shown again any number of times. The hidden list is also kept in Drime (`HiddenSync`), so a
+/// reinstall finds it hidden again.
 ///
 /// Nothing is removed that is not proven in Drime: an item that cannot be backed up or proven now is hidden in this
 /// app right away and stays in Photos until a later try (`finishPending`) succeeds.
@@ -21,15 +23,9 @@ import UniformTypeIdentifiers
 enum PrivateHide {
     struct Report {
         var removed = 0, waiting = 0
-        /// Bursts and RAW + JPEG: hidden here, but they stay in Photos, because the backup does not hold all their files
-        var incomplete = 0
         var restored = 0, notRestored = 0
         /// Back in Photos, but iOS did not take the edit yet (`retryEdits`)
         var unedited = 0
-    }
-
-    static func incompleteText(_ n: Int) -> String {
-        String(localized: "Hidden here. \(n) bursts or RAW photos stay in iPhone Photos: Drime does not hold all their files.")
     }
 
     // MARK: Hide
@@ -38,8 +34,8 @@ enum PrivateHide {
         let index = PhotoIndex.shared
         let items = ids.compactMap { index.item($0) }
         // hidden in this app at once, whatever happens to the Photos copy below
-        for it in items { Ledger.shared.setHidden(it.asset.id, true) }
-        let gone = Set(items.map(\.asset.id))
+        let gone = Set(items.map(\.asset.id)).union(burstMates(of: items))
+        for id in gone { Ledger.shared.setHidden(id, true) }
         LaunchSnapshot.forget(gone)
         WidgetFeeder.remove(gone)
         index.rebuild()
@@ -58,41 +54,66 @@ enum PrivateHide {
         await index.settled()
         let pending = index.hiddenIDs.compactMap { index.item($0) }.filter { $0.isLocal || $0.standIn != nil }
         guard !pending.isEmpty else { return Report() }
-        for it in pending { Ledger.shared.setHidden(it.asset.id, true) }
+        for id in Set(pending.map(\.asset.id)).union(burstMates(of: pending)) { Ledger.shared.setHidden(id, true) }
         let report = await finish(pending)
         HiddenSync.changed()   // items backed up just now can be listed in Drime's hidden list
         if report.removed > 0 { index.rebuild(); await index.settled() }
         return report
     }
 
+    /// Photos can show several frames of one burst (the ones picked by hand), and other ones later. A burst is hidden, shown
+    /// and removed as one: these are the IDs any of its frames has or would have.
+    private static func burstMates(of items: [CatalogItem]) -> Set<String> {
+        let bursts = Set(photos(items.compactMap(\.localID)).compactMap(\.burstIdentifier))
+        return Set(bursts.flatMap(PhotoParts.burst).map { PhotoIndex.shared.id(forLocal: $0.localIdentifier) ?? PhotoIndex.assetID(forLocal: $0.localIdentifier) })
+    }
+
     private static func finish(_ items: [CatalogItem]) async -> Report {
+        let report = await finishAll(items)
+        await PhotoParts.tidy()   // shown again while its files were on their way
+        return report
+    }
+
+    /// What a burst was made of when its files went to Drime
+    private struct Whole {
+        var others: [PHAsset] = []
+        var state: [String: Date?] { Dictionary(uniqueKeysWithValues: others.map { ($0.localIdentifier, $0.modificationDate) }) }
+    }
+
+    private static func finishAll(_ items: [CatalogItem]) async -> Report {
         // one at a time: Hidden opened while a hide is still uploading would ask iOS for the same photos twice
         while finishing { try? await Task.sleep(for: .milliseconds(200)); if Task.isCancelled { return Report(waiting: items.count) } }
         finishing = true
         defer { finishing = false }
         var report = Report()
         let ledger = Ledger.shared
-        let local = items.compactMap(\.localID)
+        // a burst is one photo, whichever of its frames were chosen
+        var wholes: [String: Whole] = [:]
+        for a in photos(items.compactMap(\.localID)) {
+            guard let w = PhotoParts.whole(a) else { report.waiting += 1; continue }
+            wholes[w.photo.localIdentifier] = Whole(others: w.others)
+        }
+        let local = Array(wholes.keys)
+        if local.contains(where: { PhotoIndex.shared.id(forLocal: $0) == nil }) { PhotoIndex.shared.rebuild(); await PhotoIndex.shared.settled() }
         let freed = items.filter { !$0.isLocal && $0.standIn != nil }
         guard !local.isEmpty || !freed.isEmpty else { return report }
         // uploads need a moment; what Drime's trash holds is asked after them
         let backedUp = local.isEmpty ? [] : await BackupEngine.shared.backUpNow(local)
         // what lies in Drime's trash is no backup: it is deleted there after a while
-        guard let trash = try? await DrimeAPI.shared.trashedMedia() else {
-            report.waiting = local.count + freed.count
+        guard var trashed = await inTrash() else {
+            report.waiting += local.count + freed.count
             return report
         }
-        let trashed = Set(trash.map(\.id))
 
-        // 1. originals in Photos: in Drime (now, if needed) and proven there, previews kept
+        // 1. originals in Photos: in Drime (now, if needed) and proven there with every file, previews kept
         var originals: [PHAsset] = []
         for a in photos(local) {
-            guard FreeUp.complete(a, PHAssetResource.assetResources(for: a)) else { report.incomplete += 1; continue }
             guard backedUp.contains(a.localIdentifier) else { report.waiting += 1; continue }
             var proven = await FreeUp.shared.prepare(a, trashed: trashed)
             // the file is gone from Drime although it was backed up once, or Drime has it in another form only:
             // upload the original, then prove it
             if !proven, await BackupEngine.shared.backUpAgain(a) { proven = await FreeUp.shared.prepare(a, trashed: trashed) }
+            if proven { proven = await sendParts(a, wholes[a.localIdentifier]?.others ?? [], &trashed) }
             if proven { originals.append(a) } else { report.waiting += 1 }
         }
         // 2. freed items' compressed copies: Drime still holds the original, and the previews move back into the app
@@ -107,7 +128,8 @@ enum PrivateHide {
         let checked = Set(originals.map(\.localIdentifier))
         originals = photos(Array(checked)).filter { a in
             guard let r = ledger.record(local: a.localIdentifier), ledger.isHidden(r) || a.isHidden else { return false }
-            guard BackupEngine.shared.currentVersionBackedUp(a) else { report.waiting += 1; return false }
+            guard BackupEngine.shared.currentVersionBackedUp(a), let was = wholes[a.localIdentifier], let w = PhotoParts.whole(a),
+                  w.photo.localIdentifier == a.localIdentifier, Whole(others: w.others).state == was.state else { report.waiting += 1; return false }
             return true
         }
         copies.removeAll { !(ledger.isHidden($0.record) || $0.copy.isHidden) }
@@ -125,11 +147,18 @@ enum PrivateHide {
             // noted before the removal: if iOS ends the app right after it, the next start still knows the photo
             // (`HiddenRules.leftUnnoted`); as long as it is in Photos this changes nothing
             r.snapshot = FreeUp.snapshot(a, r)
+            r.nameInPhotos = PhotoIndex.originalName(a)
+            if let b = a.burstIdentifier { r.burstIDs = [r.burstIDs?.first ?? b] + (r.burstIDs?.first ?? b == b ? [] : [b]) }
             ledger.save(r)
+            // while it was in Photos, Photos had the say; from here on the app keeps it
+            if ledger.extra(r.assetID).favorite != nil { ledger.updateExtra(r.assetID) { $0.favorite = nil } }
         }
+        let frames = originals.flatMap { wholes[$0.localIdentifier]?.others ?? [] }
+        // other iPhones must not take the frames and the RAW for photos of their own
+        if originals.contains(where: { ledger.record(local: $0.localIdentifier)?.files != nil }) { HiddenSync.changed() }
         // one prompt from iOS for all of them
         do {
-            try await FreeUp.deleteFromLibrary(originals + copies.map(\.copy) + extra)
+            try await FreeUp.deleteFromLibrary(originals + frames + copies.map(\.copy) + extra)
         } catch {
             report.waiting += originals.count + copies.count   // "Don't Allow": hidden here, still in Photos
             return report
@@ -138,6 +167,15 @@ enum PrivateHide {
             guard var r = ledger.record(local: a.localIdentifier) else { continue }
             r.freed = true
             r.standIn = nil; r.standInSize = nil
+            // frames that Photos showed as photos of their own were backed up, too: part of this one now
+            for f in wholes[a.localIdentifier]?.others ?? [] {
+                let own = ledger.record(local: f.localIdentifier), id = own?.assetID ?? PhotoIndex.assetID(forLocal: f.localIdentifier)
+                if id != r.assetID, ledger.extras[id] != nil { ledger.updateExtra(id) { $0 = ItemExtra() } }
+                guard let own else { continue }
+                r.alternates = Array(Set((r.alternates ?? []) + own.entries).subtracting([r.entryID])).sorted()
+                OfflineStore.shared.remove(own.assetID)
+                ledger.remove(local: own.localID)
+            }
             ledger.save(r)
             report.removed += 1
         }
@@ -151,10 +189,35 @@ enum PrivateHide {
     }
     private static var finishing = false
 
+    /// Everything in Drime's trash. nil: Drime can't be reached.
+    private static func inTrash() async -> Set<Int64>? {
+        (try? await DrimeAPI.shared.trashedMedia(all: true)).map { Set($0.map(\.id)) }
+    }
+
+    /// The files of this photo that the backup leaves out go to Drime. true: Drime has proven to hold every one of them.
+    private static func sendParts(_ a: PHAsset, _ others: [PHAsset], _ trashed: inout Set<Int64>) async -> Bool {
+        var bad = Set<Int64>()
+        for _ in 0..<2 {
+            do { try await BackupEngine.shared.backUpParts(a, others: others, trashed: trashed.union(bad)) } catch {
+                Log.note("hide: not all files in Drime – \(error.localizedDescription)")
+                return false
+            }
+            guard let r = Ledger.shared.record(local: a.localIdentifier) else { return false }
+            guard r.files != nil else { return true }   // the backup has everything
+            guard let now = await inTrash(), let missing = await PhotoParts.unproven(r, trashed: now) else { return false }
+            trashed = now
+            if missing.isEmpty { return true }
+            bad = missing   // gone from Drime, though it said it has them: sent again
+        }
+        return false
+    }
+
     private static func photos(_ lids: [String]) -> [PHAsset] {
         guard !lids.isEmpty else { return [] }
         var out: [PHAsset] = []
-        PHAsset.fetchAssets(withLocalIdentifiers: lids, options: PhotoIndex.fetchOptions(hidden: true)).enumerateObjects { a, _, _ in out.append(a) }
+        let o = PhotoIndex.fetchOptions(hidden: true)
+        o.includeAllBurstAssets = true   // Photos may show another frame of the burst by now
+        PHAsset.fetchAssets(withLocalIdentifiers: lids, options: o).enumerateObjects { a, _, _ in out.append(a) }
         return out
     }
 
@@ -189,13 +252,15 @@ enum PrivateHide {
 
     /// The flag goes and the item behaves like any other photo again. Items hidden in Apple's Photos are shown there
     /// again. Originals that left Photos when hidden: where Optimize would free them, the original stays in Drime and
-    /// a compressed copy (edits included) goes into Photos now; otherwise the original goes back onto the iPhone with
-    /// its edit. Edited videos and Live Photos keep the compressed copy (their edit can't be rebuilt in Photos).
+    /// a compressed copy (edits included) goes into Photos now; otherwise the photo goes back onto the iPhone with all
+    /// its files. Bursts and RAW + JPEG always do (Optimize leaves them alone). Edited videos and Live Photos hidden by an
+    /// earlier version keep the compressed copy (Drime does not have what their edit is made of).
     /// What Drime can't deliver now gets its compressed copy with the next offline sync, as for Free Up Space.
     static func unhide(_ ids: [String]) async -> Report {
         var report = Report()
         let index = PhotoIndex.shared
         let items = ids.compactMap { index.item($0) }
+        for id in burstMates(of: items) where Ledger.shared.extra(id).hidden == true { Ledger.shared.setHidden(id, false) }
         for it in items {
             // also under the photo's other IDs (it came back to the iPhone under a new identifier, or was listed as a
             // file in Drime before); only where there is a flag, so the ledger does not fill with rows
@@ -212,9 +277,19 @@ enum PrivateHide {
         }
         var copies: Set<String> = []   // record localIDs that get a compressed copy in Photos
         for it in items where !it.isLocal {
-            guard let r = Ledger.shared.record(asset: it.asset.id), r.freed, r.standIn == nil, let s = r.snapshot else { continue }
-            let editKeepsCopy = r.editedEntryHash != nil && (s.live || s.isVideo)
-            if editKeepsCopy || OptimizeStorage.shared.wouldFree(taken: s.date, favorite: s.favorite) {
+            // (asked for twice in a row: it is on its way)
+            guard var r = Ledger.shared.record(asset: it.asset.id), r.freed, r.standIn == nil, r.snapshot != nil,
+                  returning.insert(r.localID).inserted else { continue }
+            defer { returning.remove(r.localID) }
+            // it may have been made a favorite, or none, while it was hidden
+            r.snapshot?.favorite = it.asset.isFavorite
+            Ledger.shared.save(r)
+            Ledger.shared.updateExtra(r.assetID) { $0.favorite = nil }
+            guard let s = r.snapshot else { continue }
+            let types = Set((r.files ?? []).map(\.type))
+            let editKeepsCopy = r.editedEntryHash != nil && (s.live || s.isVideo) && !types.contains(PhotoFile.Kind.edit)
+            let always = r.frames != nil || types.contains(PhotoFile.Kind.rawPhoto)
+            if editKeepsCopy || (!always && OptimizeStorage.shared.wouldFree(taken: s.date, favorite: s.favorite)) {
                 copies.insert(r.localID)
             } else if let edited = await putBack(r) {
                 report.restored += 1
@@ -223,6 +298,13 @@ enum PrivateHide {
                 copies.insert(r.localID)
             }
         }
+        // never left Photos ("Don't Allow", Drime out of reach): what was noted for the removal goes, too
+        for it in items {
+            guard it.isLocal, var r = Ledger.shared.record(asset: it.asset.id), !r.freed, r.snapshot != nil || r.nameInPhotos != nil else { continue }
+            r.snapshot = nil; r.nameInPhotos = nil
+            Ledger.shared.save(r)
+        }
+        if !finishing { await PhotoParts.tidy() }
         if !copies.isEmpty {
             await StandIn.migrate(limit: copies.count, videos: true, only: copies)
             report.notRestored = copies.filter { Ledger.shared.record(local: $0)?.standIn == nil }.count
@@ -233,77 +315,88 @@ enum PrivateHide {
         return report
     }
 
-    /// The original (and a Live Photo's motion) back into Photos, with date, place, favorite and albums as before,
-    /// and its edit applied on top (revertible in Photos). The record then points at the new Photos item; it keeps
-    /// its ID, so analysis, people and albums stay.
+    private static var returning: Set<String> = []
+
+    /// The photo back into Photos, made from all its files, with date, place, favorite and albums as before; a burst with
+    /// all its frames. An edit that Drime only has the result of is applied on top (revertible in Photos). The record then
+    /// points at the new Photos item; it keeps its ID, so analysis, people, caption and albums stay.
     /// nil: not put back. false: put back, but iOS did not take the edit; it is tried again (`retryEdits`).
     private static func putBack(_ r: BackupRecord) async -> Bool? {
-        guard let s = r.snapshot,
-              let original = try? await MediaSource.shared.namedOriginal(r.assetID, edited: false) else { return nil }
-        // the edit first: without it the photo would come back unedited
+        guard let s = r.snapshot else { return nil }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("original-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func sha(_ e: Int64?) -> String? { r.proven?.first { $0.entry == e }?.sha ?? (e == r.entryID && r.alternateOnly != true ? r.sha256 : nil) }
+        let name = r.nameInPhotos.flatMap { $0.isEmpty ? nil : $0 } ?? r.name
+        let files = r.files ?? []
+
+        // everything from Drime first: nothing is made of half a photo
+        guard case .file(let main) = await PhotoParts.fetch(r.entryHash, sha: sha(r.entryID), name: name, in: dir) else { return nil }
+        var photo = PhotoParts.Made(files: [(s.isVideo ? PhotoFile.Kind.video : PhotoFile.Kind.photo, main, name)],
+                                    about: PhotoFrame(date: s.date, latitude: s.latitude, longitude: s.longitude, favorite: s.favorite, albums: s.albums))
+        if s.live, let hash = r.liveEntryHash {
+            let n = (name as NSString).deletingPathExtension + ".MOV"
+            guard case .file(let f) = await PhotoParts.fetch(hash, sha: sha(r.liveEntryID), name: n, in: dir) else { return nil }
+            photo.files.append((PhotoFile.Kind.motion, f, n))
+        } else if s.live { return nil }
         var rendition: URL?
-        if r.editedEntryHash != nil {
-            guard let e = try? await MediaSource.shared.namedOriginal(r.assetID, edited: true) else { return nil }
-            rendition = e.url
+        if let hash = r.editedEntryHash {
+            let n = s.isVideo ? "FullSizeRender.mov" : "FullSizeRender." + (Ledger.shared.cloud[r.editedEntryID ?? 0]?.ext ?? "jpg")
+            guard case .file(let f) = await PhotoParts.fetch(hash, sha: sha(r.editedEntryID), name: n, in: dir) else { return nil }
+            rendition = f
         }
-        var motion: URL?
-        if s.live {
-            guard let m = await MediaSource.shared.liveFile("live-\(r.assetID)") else { return nil }
-            motion = m
-        }
-        let box = NewAsset()
-        let motionFile = motion, file = original.url
-        do {
-            try await PHPhotoLibrary.shared().performChanges {
-                let req = PHAssetCreationRequest.forAsset()
-                let o = PHAssetResourceCreationOptions()
-                o.originalFilename = r.name
-                req.addResource(with: s.isVideo ? .video : .photo, fileURL: file, options: o)
-                if let motion = motionFile {
-                    let mo = PHAssetResourceCreationOptions()
-                    mo.originalFilename = ((r.name as NSString).deletingPathExtension) + ".MOV"
-                    req.addResource(with: .pairedVideo, fileURL: motion, options: mo)
-                }
-                req.creationDate = s.date
-                req.location = s.latitude.flatMap { la in s.longitude.map { CLLocation(latitude: la, longitude: $0) } }
-                req.isFavorite = s.favorite
-                guard let ph = req.placeholderForCreatedAsset else { return }
-                box.lid = ph.localIdentifier
-                if !s.albums.isEmpty {
-                    PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: s.albums, options: nil).enumerateObjects { c, _, _ in
-                        PHAssetCollectionChangeRequest(for: c)?.addAssets([ph] as NSArray)
-                    }
-                }
+        var made = [photo] + (r.frames ?? []).map { PhotoParts.Made(about: $0) }
+        for f in files where f.entry != 0 && made.indices.contains(f.frame) {
+            switch await PhotoParts.fetch(f.hash, sha: f.sha, name: f.name, in: dir) {
+            case .file(let u): made[f.frame].files.append((f.type, u, f.name))
+            case .missing: Log.note("unhide: a file of type \(f.type) is gone from Drime")   // deleted there for good: without it
+            case .notNow: return nil
             }
-        } catch {
-            Log.note("unhide: not put back – \(error.localizedDescription)")
-            return nil
         }
-        if original.temporary { try? FileManager.default.removeItem(at: original.url) }
-        guard let lid = box.lid else { return nil }
+        // how the edit was made, and its result: as it was. Else the result is applied to the photo below.
+        if let rendition {
+            if made[0].files.contains(where: { $0.type == PhotoFile.Kind.edit }) {
+                made[0].files.append((s.isVideo ? PhotoFile.Kind.editedVideo : PhotoFile.Kind.editedPhoto, rendition, rendition.lastPathComponent))
+            } else if s.isVideo || s.live { return nil }
+            else { made[0].files.removeAll { PhotoFile.edits.contains($0.type) } }
+        }
+        if let ids = r.burstIDs { await PhotoParts.renew(made, from: ids) }
+        let numbers = made.indices.filter { n in made[n].files.contains { $0.type == PhotoFile.Kind.photo || $0.type == PhotoFile.Kind.video } }
+        guard numbers.first == 0, let (lids, withEdit) = await PhotoParts.make(numbers.map { made[$0] }, edit: rendition != nil && (s.isVideo || s.live))
+        else { return nil }
+
         // Photos may need a moment before it lists the new item. Without it here no record would know the photo, and the
         // caller would add a compressed copy beside it.
-        var found = photos([lid]).first
-        for _ in 0..<10 where found == nil { try? await Task.sleep(for: .milliseconds(300)); found = photos([lid]).first }
+        var frame = 0, lid = lids[0]
+        var found = PhotoParts.photo(lid)
+        for _ in 0..<10 where found == nil || (lids.count > 1 && !lids.contains { PhotoParts.photo($0)?.representsBurst == true }) {
+            try? await Task.sleep(for: .milliseconds(300)); found = PhotoParts.photo(lid)
+        }
+        // Photos chose another frame to stand for the burst: that is the photo it shows
+        if lids.count > 1, let n = lids.firstIndex(where: { PhotoParts.photo($0)?.representsBurst == true }), n > 0 {
+            frame = numbers[n]; lid = lids[n]; found = PhotoParts.photo(lid)
+        }
         var editDone = true
-        if let rendition {
+        if let rendition, !withEdit {
             editDone = false
             for attempt in 0..<3 where !editDone {
                 if attempt > 0 { try? await Task.sleep(for: .seconds(1)) }
-                if let a = found { editDone = await applyEdit(rendition, to: a) }
+                if let a = photos([lids[0]]).first ?? found { editDone = await applyEdit(rendition, to: a) }
             }
-            found = photos([lid]).first ?? found
+            found = PhotoParts.photo(lid) ?? found
             if !editDone, let hash = r.editedEntryHash {
                 Log.note("unhide: edit not applied, tried again later")
-                var list = missingEdits; list[lid] = hash; missingEdits = list
+                var list = missingEdits; list[lids[0]] = hash; missingEdits = list
             }
         }
         // the same bytes as in Drime: backed up and proven, nothing to upload again
-        var back = r
+        var back = r.shown(frame)
         back.localID = lid
+        if frame > 0, let found, let x = PHAssetResource.assetResources(for: found).first(where: { $0.type == .photo }) { back.size = FreeUp.size(of: [x]) }
         back.freed = false
         back.snapshot = nil
         back.standIn = nil; back.standInSize = nil
+        if back.files == nil { back.nameInPhotos = nil }
         back.modified = (found?.modificationDate ?? Date()).timeIntervalSince1970
         if back.editedEntryHash != nil { back.editedModified = back.modified }   // the edit in Photos is the one in Drime
         Ledger.shared.remove(local: r.localID)
@@ -358,6 +451,11 @@ enum PrivateHide {
         let out = PHContentEditingOutput(contentEditingInput: input)
         out.adjustmentData = PHAdjustmentData(formatIdentifier: "org.homeroll.drime.edit", formatVersion: "1",
                                               data: Data("Edit restored from Drime".utf8))
+        // the very file, if Photos takes its format: encoded anew, it would lose a little each time
+        let type = CGImageSourceCreateWithURL(rendition as CFURL, nil).flatMap(CGImageSourceGetType).flatMap { UTType($0 as String) }
+        if let type, out.supportedRenderedContentTypes.contains(type), let to = try? out.renderedContentURL(for: type),
+           (try? Data(contentsOf: rendition).write(to: to)) != nil,
+           (try? await PHPhotoLibrary.shared().performChanges({ PHAssetChangeRequest(for: a).contentEditingOutput = out })) != nil { return true }
         guard let src = CGImageSourceCreateWithURL(rendition as CFURL, nil),
               let dst = CGImageDestinationCreateWithURL(out.renderedContentURL as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
         else { return false }
@@ -371,6 +469,5 @@ enum PrivateHide {
         }
     }
 
-    private final class NewAsset: @unchecked Sendable { var lid: String? }
     private final class EditInput: @unchecked Sendable { var input: PHContentEditingInput? }
 }

@@ -266,7 +266,7 @@ enum Actions {
         var entries: [Int64] = []
         var records: [BackupRecord] = []
         func take(_ r: BackupRecord) {
-            entries += [r.entryID] + [r.liveEntryID, r.editedEntryID].compactMap { $0 }
+            entries += [r.entryID] + [r.liveEntryID, r.editedEntryID].compactMap { $0 } + r.hideEntries
             records.append(r)
         }
         for it in items {
@@ -288,7 +288,7 @@ enum Actions {
         let going = Set(records.map(\.localID))
         var needed = Set<Int64>()
         for r in Ledger.shared.records.values where !going.contains(r.localID) && (r.freed || PhotoIndex.shared.id(forLocal: r.localID) != nil) {
-            needed.formUnion([r.entryID] + [r.liveEntryID, r.editedEntryID].compactMap { $0 } + (r.alternates ?? []))
+            needed.formUnion(r.entries)
         }
         entries = Array(Set(entries).subtracting(needed)).sorted()
         guard entries.isEmpty || DrimeAPI.shared.isConnected else { throw DeleteFailure.disconnected }

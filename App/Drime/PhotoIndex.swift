@@ -257,6 +257,28 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         return o
     }
 
+    /// Those of these items that Photos shows (not the other frames of a burst)
+    nonisolated static func visible(_ lids: [String]) -> Set<String> {
+        var out = Set<String>()
+        PHAsset.fetchAssets(withLocalIdentifiers: lids, options: fetchOptions(hidden: true)).enumerateObjects { a, _, _ in
+            if a.burstIdentifier == nil || a.representsBurst || a.burstSelectionTypes.contains(.userPick) { out.insert(a.localIdentifier) }
+        }
+        return out
+    }
+
+    /// Photos chose another frame to stand for a burst: the record that belongs to it, by the burst (`PhotoParts.predecessor`).
+    nonisolated static func movedBursts(_ records: [String: BackupRecord], present: Set<String>) -> [String: BackupRecord] {
+        let lost = records.values.filter { !$0.freed && !present.contains($0.localID) }.map(\.localID)
+        guard !lost.isEmpty else { return [:] }
+        let o = fetchOptions(hidden: true)
+        o.includeAllBurstAssets = true
+        var out: [String: BackupRecord] = [:]
+        PHAsset.fetchAssets(withLocalIdentifiers: lost, options: o).enumerateObjects { a, _, _ in
+            if let b = a.burstIdentifier, out[b] == nil { out[b] = records[a.localIdentifier] }
+        }
+        return out
+    }
+
     /// Stable ID for an iPhone asset: the UUID part of its local identifier ("…UUID…/L0/001").
     nonisolated static func assetID(forLocal lid: String) -> String {
         let head = String(lid.split(separator: "/").first ?? Substring(lid))
@@ -445,7 +467,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
 
         private mutating func claim(_ r: BackupRecord) {
             func weight(_ k: String) -> Int { present.contains(k) ? 2 : records[k]?.freed == true ? 1 : 0 }
-            for e in [r.entryID] + [r.liveEntryID, r.editedEntryID].compactMap({ $0 }) + (r.alternates ?? []) {
+            for e in r.entries {
                 if let o = owner[e], o != r.localID, (weight(o), r.localID) >= (weight(r.localID), o) { continue }
                 owner[e] = r.localID
             }
@@ -482,6 +504,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             for c in cloud.values {
                 let marked = StandIn.isMarked(c.name)
                 if let k = owner[c.entryID], let r = records[k] {
+                    if r.files != nil, r.partEntries.contains(c.entryID) { continue }   // a frame, the RAW …: no name of its own
                     // Drime's name and time of an original, as another way to recognise it
                     let live = r.liveEntryID == c.entryID || c.isVideo != (r.snapshot?.isVideo ?? cloud[r.entryID]?.isVideo ?? c.isVideo)
                     guard !marked, !live, copies[k] == nil, !StandIn.isMarked(r.snapshot?.filename ?? r.name) else { continue }
@@ -666,9 +689,10 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         let selfies = canRead ? smartAlbum(.smartAlbumSelfPortraits) : []
         let animated = canRead ? smartAlbum(.smartAlbumAnimated) : []
         let raw = canRead ? smartAlbum(.smartAlbumRAW) : []
+        var bursts: [PHAsset] = [], moved: [String: BackupRecord] = [:]
         func row(_ a: PHAsset) -> CatalogItem {
             let rec = records[a.localIdentifier]
-            return localItem(a, id: rec?.assetID ?? assetID(forLocal: a.localIdentifier), record: rec,
+            return localItem(a, id: rec?.assetID ?? a.burstIdentifier.flatMap { moved[$0]?.assetID } ?? assetID(forLocal: a.localIdentifier), record: rec,
                              tags: tags(a, selfies: selfies, animated: animated, raw: raw))
         }
         if canRead {
@@ -701,8 +725,17 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
                         links.originals.append(.init(ref: .local(lid), name: n, video: video, date: a.creationDate,
                                                      ratio: ratio(a.pixelWidth, a.pixelHeight), length: a.duration))
                     }
-                    rows.append(row(a))
+                    if rec == nil, a.burstIdentifier != nil { bursts.append(a) } else { rows.append(row(a)) }
                 }
+            }
+            // the photo of a burst keeps its place in the app, also hidden, whichever frame Photos shows for it
+            if !bursts.isEmpty, full {
+                moved = movedBursts(records, present: links.present)
+                for r in moved.values { links.present.insert(r.localID) }   // it is on the iPhone
+            }
+            for a in bursts {
+                rows.append(row(a))
+                if let b = a.burstIdentifier { moved[b] = nil }   // of several frames picked by hand, one
             }
         }
 

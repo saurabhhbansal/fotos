@@ -28,7 +28,8 @@ enum BackupRules {
         hasOriginal && !hasRendition ? .noteOnly : .upload
     }
 
-    /// Only an item whose every file is backed up may be removed from Photos.
+    /// Free Up Space removes only an item whose every file is backed up anyway: not a burst or RAW + JPEG. (Hide uploads
+    /// all files of an item first, `PhotoFile`.)
     static func mayLeavePhotos(burst: Bool, hasAlternatePhoto: Bool) -> Bool { !burst && !hasAlternatePhoto }
 
     /// None of an item's files in Drime (nil: it has no such file) lies in Drime's trash.
@@ -257,6 +258,81 @@ struct HiddenState: Equatable, Sendable {
         m.marks = entries.keys.sorted().map { HiddenMark(e: $0, s: sha[$0], h: entries[$0]!.hidden, t: entries[$0]!.at) }
         return m
     }
+}
+
+/// A file of a photo that the backup leaves out, and where Hide put it in Drime: the other frames of a burst, the RAW
+/// beside a JPEG, how an edit was made, the edited motion of a Live Photo … With them Unhide puts back the whole photo;
+/// then they leave Drime again (`PhotoParts`).
+struct PhotoFile: Codable, Sendable, Hashable {
+    /// 0: the photo itself, then the other frames of its burst (`PhotoFrame`)
+    var frame = 0
+    /// `PHAssetResourceType`
+    var type: Int
+    /// 0: on its way to Drime
+    var entry: Int64 = 0
+    /// Drime's download key
+    var hash = ""
+    var sha: String
+    /// File name in Photos
+    var name: String
+    /// Hide uploaded it. Else it was in Drime before and stays there.
+    var mine = true
+
+    enum Kind { static let photo = 1, video = 2, rawPhoto = 4, editedPhoto = 5, editedVideo = 6, edit = 7, motion = 9, proxy = 19 }
+    /// What an edited version is computed from: Photos can do without
+    static let bases: Set<Int> = [8, 11, 12]
+    /// An edit and everything made by it
+    static let edits: Set<Int> = [5, 6, 7, 8, 10, 11, 12]
+
+    /// Name in Drime: never that of another file there (Drime would keep it as a new version of that one).
+    static func nameInDrime(_ photo: String, _ file: String, sha: String) -> String {
+        let stem = (photo as NSString).deletingPathExtension, ext = (file as NSString).pathExtension
+        return "\(stem.isEmpty ? "IMG" : stem)-\(sha.prefix(8))" + (ext.isEmpty ? "" : ".\(ext)")
+    }
+
+    /// A file with such a name was sent by Hide.
+    static func isPart(_ name: String, sha: String) -> Bool {
+        sha.count >= 8 && (name as NSString).deletingPathExtension.hasSuffix("-\(sha.prefix(8))")
+    }
+
+    /// Which files to make the photo from, best first: all, all but the bases, the originals only (no edit).
+    static func attempts(_ types: [Int]) -> [[Int]] {
+        var out: [[Int]] = []
+        for t in [types, types.filter { !bases.contains($0) }, types.filter { !edits.contains($0) }] where !out.contains(t) && !t.isEmpty { out.append(t) }
+        return out
+    }
+
+    /// Listed in Drime by now: files that were on their way when the app ended.
+    static func found(_ files: [PhotoFile], in listed: [String: (entry: Int64, hash: String)]) -> [PhotoFile] {
+        files.map { f in
+            guard f.entry == 0, let c = listed[f.sha] else { return f }
+            var x = f; x.entry = c.entry; x.hash = c.hash; return x
+        }
+    }
+}
+
+/// Photos groups the frames of a burst by an ID in their files (Apple's maker note). Frames with the ID of a burst that lies
+/// in Recently Deleted can end up without one that stands for them: Photos shows none of them then, and nothing an app can
+/// do brings them back. So a burst comes back with an ID of its own. Only these 36 letters of each file differ.
+enum BurstID {
+    static func replaced(_ d: Data, _ olds: [String], with new: String) -> Data {
+        var out = d
+        for old in Set(olds) where old != new && old.utf8.count == new.utf8.count && old.utf8.count >= 16 {
+            let a = Data(old.utf8), b = Data(new.utf8)
+            var from = out.startIndex
+            while let r = out.range(of: a, in: from..<out.endIndex) { out.replaceSubrange(r, with: b); from = r.lowerBound + b.count }
+        }
+        return out
+    }
+}
+
+/// Another frame of a burst
+struct PhotoFrame: Codable, Sendable, Hashable {
+    var date: Date?
+    var latitude: Double?
+    var longitude: Double?
+    var favorite = false
+    var albums: [String] = []
 }
 
 /// A file Drime has proven to hold: entry and SHA-256 of its content.

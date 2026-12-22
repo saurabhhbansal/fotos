@@ -226,9 +226,7 @@ enum AssetActions {
             if hidden {
                 ids.forEach(timeline.remove)
                 let r = await PrivateHide.hide(ids)
-                if r.incomplete > 0 {
-                    app.toast(PrivateHide.incompleteText(r.incomplete))
-                } else if r.waiting > 0 {
+                if r.waiting > 0 {
                     app.toast(String(localized: "Hidden here. \(r.waiting) stay in iPhone Photos until they are backed up to Drime."))
                 } else {
                     app.toast(ids.count == 1 ? String(localized: "Ausgeblendet") : String(localized: "\(ids.count) ausgeblendet"))

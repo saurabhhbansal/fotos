@@ -107,7 +107,7 @@ enum HiddenSync {
             func add(_ e: Int64, _ sha: String?) { if on { hidden.add(e, sha: sha, f) } else { shown.add(e, sha: sha, f) } }
             if let r = ledger.record(asset: id) {
                 // with every other form of the photo: after a reinstall they are files of their own
-                for e in r.entries + (PhotoIndex.shared.item(id)?.copyEntries ?? []) { add(e, e == r.entryID ? r.sha256 : ledger.cloud[e]?.fileHash) }
+                for e in r.entries + (PhotoIndex.shared.item(id)?.copyEntries ?? []) { add(e, e == r.entryID ? r.sha256 : r.files?.first { $0.entry == e }?.sha ?? ledger.cloud[e]?.fileHash) }
             } else if id.hasPrefix("drime-"), let e = Int64(id.dropFirst(6)) {
                 add(e, ledger.cloud[e]?.fileHash)
             }
