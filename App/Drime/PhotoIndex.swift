@@ -139,17 +139,20 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
                 Self.build(canRead: canRead, records: records, cloud: cloud, claimed: claimed,
                            ratios: ratios, favorites: favorites, hidden: hidden)
             }.value
-            MediaSource.shared.update(built.items, shared: built.shared, sharedAssets: built.sharedAssets)
-            CloudThumbs.shared.set(Dictionary(cloud.values.compactMap { c in c.thumbnail.map { (c.entryID, $0) } },
-                                              uniquingKeysWith: { a, _ in a }))
+            // albums shared through Drime: apart from the library like the iCloud ones
+            let drime = SharedAlbums.shared.catalog()
+            let shared = built.shared.merging(drime.items) { icloud, _ in icloud }
+            MediaSource.shared.update(built.items, shared: shared, sharedAssets: built.sharedAssets)
+            let own: [(Int64, String)] = cloud.values.compactMap { c in c.thumbnail.map { (c.entryID, $0) } }
+            CloudThumbs.shared.set(drime.thumbs.merging(own) { _, library in library })
             self.items = built.items
             self.months = built.months
             self.signatures = built.signatures
             self.byLocal = built.byLocal
             self.hiddenIDs = built.hidden
             self.tagged = built.tags
-            self.sharedItems = built.shared
-            self.sharedAlbums = built.sharedAlbums
+            self.sharedItems = shared
+            self.sharedAlbums = built.sharedAlbums + drime.albums
             self.builtLedger = revision
             self.ready = true
             Log.note("index built: auth=\(PHPhotoLibrary.authorizationStatus(for: .readWrite).rawValue) canRead=\(canRead) items=\(built.items.count) months=\(built.months.count) hidden=\(built.hidden.count) sharedAlbums=\(built.sharedAlbums.count) sharedItems=\(built.shared.count)")

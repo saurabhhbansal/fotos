@@ -147,7 +147,7 @@ final class VisionIndexer {
             let id = it.asset.id
             guard let picture = await Self.picture(it) else { failed.insert(id); continue }
             let (image, orientation) = picture
-            let found = await Task.detached(priority: .utility) { try? VisionAnalyzer.faces(image, orientation: orientation) }.value
+            let found = await VisionWork.run { try? VisionAnalyzer.faces(image, orientation: orientation) }
             guard let found else { failed.insert(id); continue }
             if found.isEmpty {
                 // no face this time (a smaller picture than before?): keep the faces and who they are, not again
@@ -175,9 +175,8 @@ final class VisionIndexer {
             let id = it.asset.id
             guard let picture = await Self.picture(it) else { failed.insert(id); continue }
             let (image, orientation) = picture
-            let priority: TaskPriority = everything ? .utility : .background
             let started = Date()
-            let result = await Task.detached(priority: priority) { try? VisionAnalyzer.analyze(image, orientation: orientation) }.value
+            let result = await VisionWork.run(everything ? .utility : .background) { try? VisionAnalyzer.analyze(image, orientation: orientation) }
             guard let result else { failed.insert(id); continue }
             // the picture model gave no vector for this one: not again in this session (it would stay due)
             if result.clip == nil, CLIPEncoder.shared != nil { failed.insert(id) }
@@ -205,6 +204,12 @@ final class VisionIndexer {
     /// Not analyzed yet, newest first. Hidden items are left alone.
     private func candidates() -> [CatalogItem] {
         let hidden = Set(PhotoIndex.shared.hiddenIDs)
+        #if DEBUG
+        // Test: the analysis is busy while other screens open (it once froze the app together with Collections)
+        if ProcessInfo.processInfo.environment["HR_TEST_ANALYSIS"] == "busy", VisionStore.shared.count > 0 {
+            return Array(PhotoIndex.shared.items.values.filter { !hidden.contains($0.asset.id) && !failed.contains($0.asset.id) }.prefix(6))
+        }
+        #endif
         return PhotoIndex.shared.items.values
             .filter { !hidden.contains($0.asset.id) && !failed.contains($0.asset.id) && Self.due($0.asset.id) }
             .sorted { $0.taken > $1.taken }
@@ -249,10 +254,10 @@ final class VisionIndexer {
                 let found = await Task.detached(priority: .utility) { () -> [DetectedFace]? in
                     if item.isLocal {
                         guard let (image, orientation) = await Self.picture(item) else { return nil }
-                        return try? VisionAnalyzer.faces(image, orientation: orientation)
+                        return await VisionWork.run { try? VisionAnalyzer.faces(image, orientation: orientation) }
                     }
                     guard let data = OfflineStore.shared.data(.preview, id), let image = Self.decode(data) else { return nil }
-                    return try? VisionAnalyzer.faces(image)
+                    return await VisionWork.run { try? VisionAnalyzer.faces(image) }
                 }.value
                 guard !Task.isCancelled, let found, PhotoIndex.shared.item(id)?.token == item.token,
                       PhotoIndex.shared.item(id)?.asset.isHidden == false else { continue }

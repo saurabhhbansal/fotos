@@ -164,3 +164,27 @@ simulator/device directly instead of waiting for CI.
 - **Info panel** (`App/Viewer/StorageCard.swift`): backup state and the sizes of original / large preview / small preview.
 - **Background backup**: background runs hand plain photos/videos to the background URLSession without waiting
   (`BackgroundUploader.HandedOff`), `adopt` records them and sets Drime metadata.
+
+## Shared albums through Drime (21 Dec 2026, `App/Sharing/`)
+
+Albums shared between people who use this app, with Drime's own accounts and permissions (no extra server).
+
+- **Where**: an album is a folder `HomeRoll Drime/Shared/<name>` in the owner's Drime, shared by e-mail with
+  `file-entries/{id}/share` (view = view+download, add = view+edit+download). It is outside "Camera uploads", so the
+  backup's listing never sees it. Members find it with `drive/file-entries?sharedOnly=true`.
+- **Photos are copies**: `file-entries/duplicate` with `destinationId`, one file per call; the backup is never moved or
+  shared. An item not in Drime yet goes through `BackupEngine.backUpNow` first. A copy that lands elsewhere is trashed
+  again. If Drime refuses a member's copy into the owner's folder, the file is uploaded into it instead.
+- **A shared copy is never a backup**: it has the same SHA-256, so `DrimeAPI.existing` asks `SharedAlbums.holds` (hook
+  `isSharedCopy`, set in `FotosApp.init`) and ignores matches inside shared folders. Without this, deleting an album
+  could take a photo's only "backup" with it. Do not remove it.
+- **Notes** (`SharedManifest`): each person writes only `drime-photos-album-<user id>.json`; readers merge all of them
+  (order-independent). They carry capture time, length and Live Photo pairs. Folder name = album name, folder content =
+  album content; notes are optional and untrusted (size limits, ranges, odd entries skipped).
+- **In the app**: `SharedAlbums.catalog()` is merged into `PhotoIndex.sharedItems/sharedAlbums` (IDs `sharedfile-…`,
+  `drimeshare-…`), so the rules of the iCloud Shared Albums apply (not in timeline, counts, backup, analysis, Free Up).
+  `AlbumScreen` shows them; `sharedAlbumSteps` adds the sheets. Cache: `Application Support/Drime/shared-albums.json`
+  (per account, removed on Disconnect).
+- **Checks**: `scripts/check-sharing.swift` (smoke workflow) and read-only/temp-folder steps in `LiveCheck`. Nothing in
+  CI invites anybody. **Not yet tried with two real accounts**: invitation mail, a member adding (copy or upload),
+  the `users`/`permissions` fields of a listed folder (undocumented; the app says so when they are missing).
