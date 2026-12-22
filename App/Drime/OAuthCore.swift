@@ -74,7 +74,7 @@ enum DrimeOAuth {
 
 // MARK: - The callback
 
-/// What Drime sent back through the browser.
+/// What the provider sent back through the browser.
 enum OAuthCallback: Equatable, Sendable {
     case code(String)
     /// `error` and `error_description`
@@ -113,7 +113,7 @@ struct OAuthGate {
         var q: [String: String] = [:]
         for i in c.percentEncodedQueryItems ?? [] {
             // a repeated field is no answer of Drime's
-            guard q[i.name] == nil else { return (Self.page(400, "Bad Request", "This is not a valid answer from Drime."), nil) }
+            guard q[i.name] == nil else { return (Self.page(400, "Bad Request", "This is not a valid answer."), nil) }
             q[i.name] = i.value ?? ""
         }
         func value(_ k: String) -> String? {
@@ -127,7 +127,7 @@ struct OAuthGate {
         if let e = value("error") { result = .refused(e, value("error_description") ?? "") }
         // the code itself: a "+" in it would be a plus sign, not a space
         else if let code = q["code"]?.removingPercentEncoding, !code.isEmpty { result = .code(code) }
-        else { return (Self.page(400, "Bad Request", "This is not a valid answer from Drime."), nil) }
+        else { return (Self.page(400, "Bad Request", "This is not a valid answer."), nil) }
         answered = true
         return (Self.page(302, "Found", "Done. You can close this page and return to the app.", location: DrimeOAuth.doneURL), result)
     }

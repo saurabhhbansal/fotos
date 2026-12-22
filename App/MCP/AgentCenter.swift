@@ -6,6 +6,8 @@ struct AgentLink: Codable, Sendable, Equatable {
     var base: URL
     /// The agent folder in Drime
     var folder: Int64
+    /// The Cloudflare account, if the app made the server itself. nil: made by hand
+    var account: String?
     var host: String { base.host ?? "" }
 }
 
@@ -358,21 +360,26 @@ final class AgentCenter {
         let k = try await w.setUp(secret)
         let keys = AgentKeys(access: k.access_key, manage: k.manage_key, url: k.mcp_url)
         guard AgentWorker.address(k.mcp_url)?.host == w.base.host else { throw AgentWorker.Failure(text: String(localized: "The server sent an unexpected reply.")) }
-        do {
-            let folder = try await AgentDrive.ownFolder()
-            try await AgentDrive(folder: folder).prepare()
-            guard try await w.connect(token: token, folder: folder.id, keys).connected else {
-                throw AgentWorker.Failure(text: String(localized: "The server sent an unexpected reply."))
-            }
-            keys.save()
-            self.keys = keys
-            Self.d.set(true, forKey: "agents.used")
-            Self.d.removeObject(forKey: "agents.fingerprint"); Self.d.removeObject(forKey: "agents.lastExport")
-            link = AgentLink(base: w.base, folder: folder.id)
-        } catch {
+        do { try await attach(w, keys: keys, token: token, account: nil) } catch {
             _ = try? await w.disconnect(keys)
             throw error
         }
+    }
+
+    /// Gives a server that has its keys the Drime token and the folder. Can be repeated: nothing is stored here before it worked.
+    func attach(_ w: AgentWorker, keys: AgentKeys, token: String, account: String?) async throws {
+        guard DrimeAPI.shared.isConnected else { throw AgentWorker.Failure(text: String(localized: "Connect Drime first.")) }
+        adoptAccount()
+        let folder = try await AgentDrive.ownFolder()
+        try await AgentDrive(folder: folder).prepare()
+        guard try await w.connect(token: token, folder: folder.id, keys).connected else {
+            throw AgentWorker.Failure(text: String(localized: "The server sent an unexpected reply."))
+        }
+        keys.save()
+        self.keys = keys
+        Self.d.set(true, forKey: "agents.used")
+        Self.d.removeObject(forKey: "agents.fingerprint"); Self.d.removeObject(forKey: "agents.lastExport")
+        link = AgentLink(base: w.base, folder: folder.id, account: account)
         exportSoon(urgent: false, now: true)
         poll()
     }
@@ -397,11 +404,12 @@ final class AgentCenter {
     }
 
     /// Ends the connection and moves the exported files to Drime's trash. Returns what could not be done.
-    func disconnect() async -> String? {
+    /// `serverGone`: it was removed from Cloudflare, there is nothing left to tell it.
+    func disconnect(serverGone: Bool = false) async -> String? {
         guard let link else { return nil }
         syncing?.cancel(); await syncing?.value
         var problems: [String] = []
-        if let k = keys {
+        if !serverGone, let k = keys {
             do { _ = try await AgentWorker(base: link.base).disconnect(k) }
             catch { problems.append(String(localized: "The server could not be reached and still has its token. Delete the token in Drime under Settings, Developers.")) }
         }

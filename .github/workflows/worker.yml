@@ -5,9 +5,9 @@ name: Worker
 on:
   push:
     branches: [main]
-    paths: ["worker/**", "Resources/agent-tools.json", ".github/workflows/worker.yml"]
+    paths: ["worker/**", "Resources/agent-tools.json", "Resources/agent-server.js", ".github/workflows/worker.yml"]
   pull_request:
-    paths: ["worker/**", "Resources/agent-tools.json", ".github/workflows/worker.yml"]
+    paths: ["worker/**", "Resources/agent-tools.json", "Resources/agent-server.js", ".github/workflows/worker.yml"]
 
 permissions:
   contents: read
@@ -32,6 +32,8 @@ jobs:
           cache-dependency-path: worker/package-lock.json
       - run: npm ci
       - run: npm run check-tools
+      # what the app uploads into the user's account is this server, freshly built
+      - run: npm run check-app-bundle
       - run: npm run types
       - run: npm test
       - name: Builds as it would be deployed
