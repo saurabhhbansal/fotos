@@ -392,6 +392,8 @@ review at most 25 people can sign in; the access token has no such limit.
   name `Fotos`; response type `code`; grant type `authorization_code`; token authentication method `none`; scope `workers-scripts.admin`; redirect URLs
   `http://127.0.0.1:52741/oauth/callback`, `http://127.0.0.1:52742/oauth/callback`, `http://127.0.0.1:52743/oauth/callback` (exactly these: `Cloudflare.ports`). A new client works only for members
   of the account it was made in. For everybody it must be made public, which needs a logo, a website and a TXT record on that website's domain (not possible with github.io) and cannot be undone.
+  Website: `https://fotos.cc.cd` (GitHub Pages; its DNS is at Cloudflare and also holds the TXT records for Cloudflare and GitHub; the name is renewed yearly at DNSHE). `scripts/site-address.sh` fits the
+  pages to the address they are published at. Make the client public only after the owner has done the whole set-up on an iPhone.
 - `OAuthSheet` is the sign-in sheet for Drime, for Cloudflare and for the server's own access to Drime.
 - **The server's own sign-in at Drime** (docs/mcp-format.md, 7): a second Drime client, `AgentConfig.registeredDrimeServerClientID` = `foto_86a06ef1c60a99d5`. Registered as "Fotos AI Assistants",
   desktop or mobile app (no secret), redirect `http://127.0.0.1/oauth/callback`, reach "The whole Drive" (originals lie outside the app's folder), scope `files.write` only. Empty = only a pasted token is
@@ -402,7 +404,9 @@ review at most 25 people can sign in; the access token has no such limit.
 - To try with real accounts: the button in the setup, by hand and on a server connected with a token; another Drime account (text, then again with the right one); an assistant after more than an hour, and a
   download link made before that; "Disconnect" and "Remove Server" (is it gone under Devices & apps, and is the phone still signed in?); ending it in Drime → the notice and "Allow Again"; "Update Server"
   from the version before, with its pasted token.
-- Not tried with a real account: everything against Cloudflare. To look at first: does `GET /accounts` answer with only this permission (else add `account-settings.read` / `account_settings` read),
+- **A new `workers.dev` address reaches Cloudflare's places one after the other**: after a first good answer the next question can still get a 404 that is not ours. `AgentWorker.unheard` tells
+  the two apart (our refusals carry a code); such answers are asked again (`Cloudflare.pauses`, `lagging`, `AgentWorker.reached`). The owner's first set-up failed on this on 22 Dec 2026, "try again" worked.
+- Not looked at closely on a real account: does `GET /accounts` answer with only this permission (else add `account-settings.read` / `account_settings` read),
   the redirect addresses with a port, how "no workers.dev subdomain yet" is answered, how long a new address takes.
 - **`worker/`**: the server for the user's own Cloudflare account, TypeScript, no runtime dependency, made for the free plan. "Deploy to Cloudflare" copies **only this folder**,
   as it is on `main`, into the user's GitHub and Cloudflare accounts: so it must stay complete in itself, and a push to `main` changes what new users get (not what others have).
