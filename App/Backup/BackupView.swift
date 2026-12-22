@@ -98,7 +98,7 @@ struct BackupView: View {
             NavigationLink(String(localized: "Help")) { HelpPage() }
         } footer: {
             // installierte Version, zum Vergleich mit dem neuesten Release (GitHub-Issue #12)
-            Text(verbatim: "HomeRoll \(AppInfo.version)").frame(maxWidth: .infinity).padding(.top, 8)
+            Text(verbatim: "Fotos \(AppInfo.version)").frame(maxWidth: .infinity).padding(.top, 8)
         }
     }
 

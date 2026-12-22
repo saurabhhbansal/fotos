@@ -1,6 +1,6 @@
-# HomeRoll agents
+# Fotos agents
 
-A small server for [HomeRoll for Drime](https://github.com/saurabhhbansal/homeroll-drime). It lets an AI assistant, such as Claude, work with
+A small server for [Fotos](https://github.com/saurabhhbansal/homeroll-drime). It lets an AI assistant, such as Claude, work with
 your photo library, also while the iPhone is off. It runs in **your own** Cloudflare account; nobody else runs anything for you.
 
 The easy way is in the app: **AI Assistants → Your Own Cloudflare**. It makes the server in your account for you, from `Resources/agent-server.js`, which is

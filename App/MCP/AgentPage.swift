@@ -131,7 +131,7 @@ struct AgentLocalPage: View {
     @State private var confirmKey = false
 
     private var url: String { "http://\(address ?? "—"):\(AgentConfig.port)/mcp" }
-    private var command: String { "claude mcp add --transport http homeroll \(url) --header \"Authorization: Bearer \(agents.serverKey)\"" }
+    private var command: String { "claude mcp add --transport http fotos \(url) --header \"Authorization: Bearer \(agents.serverKey)\"" }
 
     var body: some View {
         List {

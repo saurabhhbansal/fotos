@@ -1,4 +1,4 @@
-# Handover – Photos for Drime (HomeRoll Drime)
+# Handover – Fotos
 
 State on 11 Dec 2026, for continuing in a new (local) Claude Code session. Read this first, then `README.md`
 and `docs/apple-photos-ios26.md`.
@@ -14,7 +14,8 @@ Requirements that were stated explicitly:
 - Battery-friendly background backup that is still fast.
 - Uploads organised like the existing Drime library; **never re-upload** what Drime's own app already uploaded
   (match by SHA-256 / name+size) – must also work for other people switching over.
-- Home-screen name **Photos**; project name HomeRoll Drime.
+- Home-screen name **Photos**; the project is called **Fotos** (before: HomeRoll Drime). Internal names keep "homeroll": bundle IDs, app group,
+  URL scheme, Keychain, Drime folder `HomeRoll Drime`, file formats, the Worker's name. Data and connections depend on them.
 - On-device intelligence (in this order): text/object search (Vision) ✅, People ✅, natural-language search
   (MobileCLIP) ✅. Clean Up: **not needed** (owner said so).
 - Free Up Space with a deferred, in-app/notification confirmation, then iOS' own delete prompt ✅.
@@ -27,7 +28,7 @@ Requirements that were stated explicitly:
 - **Release tag `v2.0.0` does not exist yet**: the cloud session could not create tags. Create it on GitHub
   (Releases → new → tag `v2.0.0` on `main`, pre-release) or locally:
   `git tag -a v2.0.0 -m "Photos for Drime 2.0.0" origin/main && git push origin v2.0.0`.
-  The `Build IPA` workflow attaches `HomeRollDrime.ipa` to a `v*` release.
+  The `Build IPA` workflow attaches `Fotos.ipa` to a `v*` release.
 - Latest IPA without a release: Actions → *Build IPA* run on `main` (run 48839020760) → artifact
   `HomeRollDrime-41` (≈ 115 MB, includes the three Core ML models).
 
@@ -385,7 +386,7 @@ review at most 25 people can sign in; the access token has no such limit.
   `Resources/agent-server.js` into the user's account. **After every change in `worker/src` or `wrangler.jsonc`: `npm run app-bundle` there and commit the file**; CI and check-mcp refuse a stale one.
   Never weaken: the access to Cloudflare stays in memory and is never in a text or a log; no Worker without our tag is overwritten or removed; a migration already applied is never sent again.
 - **"Set Up with Cloudflare" needs an OAuth client.** Until `AgentConfig.cloudflareClientID` is set, the page offers the token way only. Cloudflare dashboard → Manage Account → OAuth clients → Create client:
-  name `HomeRoll`; response type `code`; grant type `authorization_code`; token authentication method `none`; scope `workers-scripts.write`; redirect URLs
+  name `Fotos`; response type `code`; grant type `authorization_code`; token authentication method `none`; scope `workers-scripts.admin`; redirect URLs
   `http://127.0.0.1:52741/oauth/callback`, `http://127.0.0.1:52742/oauth/callback`, `http://127.0.0.1:52743/oauth/callback` (exactly these: `Cloudflare.ports`). A new client works only for members
   of the account it was made in. For everybody it must be made public, which needs a logo, a website and a TXT record on that website's domain (not possible with github.io) and cannot be undone.
 - `OAuthSheet` is the sign-in sheet for both Drime and Cloudflare.
@@ -400,5 +401,5 @@ review at most 25 people can sign in; the access token has no such limit.
 - The tool list is a copy: change `Resources/agent-tools.json`, then copy it to `worker/src/`. `test/fixture` comes from the app's exporter
   (`check-mcp export worker/test/fixture`); `smoke.yml` fails when it is out of date, `worker.yml` runs the Worker's tests. Neither deploys.
 - Not tried: a real Cloudflare account, the deploy page, a real Drime (paging, `Range` at its storage, trashed files).
-- **`site/`**: static website, three pages and a start page under `/homeroll-drime/`. `site.yml` runs only by hand. Switches in `site/site.js`: `DONATE`, and `CLOUDFLARE`
+- **`site/`**: static website, three pages and a start page; `site.yml` fits their links to the repository's name. `site.yml` runs only by hand. Switches in `site/site.js`: `DONATE`, and `CLOUDFLARE`
   (the guide for the Worker; set it to `true` once `worker/` is on `main`).

@@ -22,7 +22,7 @@ struct HiddenAlbum: View {
                         ContentUnavailableView {
                             Label(String(localized: "No Hidden Photos"), systemImage: "eye.slash")
                         } description: {
-                            Text(String(localized: "Photos hidden in Apple’s Photos stay locked there, out of reach of other apps. To keep them here instead, unhide them once in Apple’s Photos, then hide them in Drime Photos."))
+                            Text(String(localized: "Photos hidden in Apple’s Photos stay locked there, out of reach of other apps. To keep them here instead, unhide them once in Apple’s Photos, then hide them in this app."))
                         }
                         .accessibilityIdentifier("hidden.status")
                     }

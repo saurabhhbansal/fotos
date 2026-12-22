@@ -70,7 +70,7 @@ struct AgentWorker: Sendable {
 
     func info() async throws -> Info {
         let i: Info = try await call("api/info")
-        guard i.service == "homeroll-agents" else { throw Failure(text: String(localized: "There is no HomeRoll server at this address.")) }
+        guard i.service == "homeroll-agents" else { throw Failure(text: String(localized: "There is no Fotos server at this address.")) }
         guard i.api == 1 else { throw Failure(text: String(localized: "This server needs another version of the app.")) }
         return i
     }

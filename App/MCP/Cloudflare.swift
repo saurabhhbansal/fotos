@@ -40,8 +40,9 @@ enum Cloudflare {
     static let authorizeURL = URL(string: "https://dash.cloudflare.com/oauth2/auth")!
     static let tokenURL = URL(string: "https://dash.cloudflare.com/oauth2/token")!
     static let revokeURL = URL(string: "https://dash.cloudflare.com/oauth2/revoke")!
-    /// Enough for everything here, reading the names of the accounts included
-    static let scope = "workers-scripts.write"
+    /// "Workers: Admin" in the dashboard. "Edit" may not upload or delete a Worker nor make the workers.dev address
+    /// (`x-forge-oauth-scopes` in Cloudflare's API description); "write" is not offered to clients.
+    static let scope = "workers-scripts.admin"
 
     /// Registered with the client, each as http://127.0.0.1:<port>/oauth/callback. Whether Cloudflare ignores the port of
     /// 127.0.0.1 is not documented, so the sign-in uses exactly these. Three, in case another app holds one.
@@ -61,7 +62,7 @@ enum Cloudflare {
 
     /// Cloudflare's form for an API token, filled in: the user only confirms and copies.
     static let tokenPage: URL = {
-        let q = [("permissionGroupKeys", #"[{"key":"workers_scripts","type":"edit"}]"#), ("accountId", "*"), ("zoneId", "all"), ("name", "HomeRoll")]
+        let q = [("permissionGroupKeys", #"[{"key":"workers_scripts","type":"edit"}]"#), ("accountId", "*"), ("zoneId", "all"), ("name", "Fotos")]
         return URL(string: "https://dash.cloudflare.com/profile/api-tokens?" + form(q))!
     }()
 
@@ -293,7 +294,7 @@ struct AgentSetup: Codable, Sendable, Equatable {
 struct CloudflareInstaller: Sendable {
     let api: CloudflareAPI
     let code: AgentServerCode
-    /// Is a HomeRoll server at this address (`/api/info`)?
+    /// Is a server of this app at this address (`/api/info`)?
     let probe: @Sendable (URL) async -> Bool
 
     struct Place: Sendable, Equatable {

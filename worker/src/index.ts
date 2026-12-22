@@ -1,4 +1,4 @@
-// HomeRoll agents: lets an AI assistant work with the photo library that the app HomeRoll for Drime describes in Drime.
+// Fotos agents: lets an AI assistant work with the photo library that the app Fotos describes in Drime.
 // Runs in the user's own Cloudflare account. Contract: docs/mcp-format.md in https://github.com/saurabhhbansal/homeroll-drime
 //
 // This part only sorts requests, limits their size and passes files through; everything else is in the Durable Object.
@@ -69,7 +69,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (path.startsWith('/api/')) return api(request, env, url, connection);
   if (path === '/' && request.method === 'GET') {
     return answer({ status: 200, headers: { 'content-type': 'text/plain; charset=utf-8' },
-      body: `This is your server for AI assistants in HomeRoll for Drime. It works.\n\nEnter this address in the app, under AI Assistants → Your Own Cloudflare:\n${url.origin}\n` });
+      body: `This is your server for AI assistants in Fotos. It works.\n\nEnter this address in the app, under AI Assistants → Your Own Cloudflare:\n${url.origin}\n` });
   }
   return refuse(404, 'not_found', 'There is nothing here.');
 }

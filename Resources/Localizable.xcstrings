@@ -13113,13 +13113,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Face ID is turned off for HomeRoll. You can allow it in Settings."
+            "value": "Face ID is turned off for this app. You can allow it in Settings."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Face ID для HomeRoll выключен. Его можно разрешить в настройках."
+            "value": "Face ID для этого приложения выключен. Его можно разрешить в настройках."
           }
         }
       }

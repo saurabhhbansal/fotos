@@ -58,7 +58,7 @@ enum CloudflareWeb {
         var r = URLRequest(url: c.url)
         r.httpMethod = c.method
         r.httpBody = c.body
-        r.setValue("HomeRoll", forHTTPHeaderField: "User-Agent")
+        r.setValue("Fotos", forHTTPHeaderField: "User-Agent")
         for (k, v) in c.headers { r.setValue(v, forHTTPHeaderField: k) }
         let (d, resp) = try await session.data(for: r)
         return ((resp as? HTTPURLResponse)?.statusCode ?? 0, d)
