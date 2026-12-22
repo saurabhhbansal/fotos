@@ -10,6 +10,8 @@ final class VideoState {
     /// The player's oriented size supersedes a missing or approximate poster.
     private(set) var presentationRatio: CGFloat?
     private(set) var playing = false
+    /// It should play and has nothing to show yet: the viewer turns a wheel
+    private(set) var buffering = false
     var muted = true { didSet { updateAudio() } }
     private(set) var hasAudio = false { didSet { updateAudio() } }
     private(set) var routesAvailable = false
@@ -98,7 +100,7 @@ final class VideoState {
     private func beginServer(_ asset: Asset) {
         let want = asset.id
         Task { [weak self] in
-            guard let av = await MediaSource.shared.playbackAsset(want), let self, self.id == want else { return }
+            guard let av = await MediaSource.shared.viewingAsset(want), let self, self.id == want else { return }
             let file = av.url.isFileURL
             self.source = file ? "local copy on this iPhone" : "Drime stream"
             self.note("source: \(self.source)")
@@ -127,9 +129,14 @@ final class VideoState {
             guard !local else { return }
             if playable != false {
                 // A stream can report playable and still never deliver a frame. Give it a moment to get ready.
+                // One that loads in pieces goes on by itself after a bad connection; only a real failure counts there.
                 guard let item = self?.player?.currentItem else { return }
-                for _ in 0..<40 where item.status == .unknown {
+                let patient = av.url.scheme == RemoteFile.scheme
+                var n = 0
+                while item.status == .unknown, patient || n < 40 {
                     try? await Task.sleep(for: .milliseconds(250))
+                    guard self?.player?.currentItem === item else { return }
+                    n += 1
                 }
                 guard let self, self.id == want, self.player?.currentItem === item, item.status != .readyToPlay else { return }
                 self.note("stream not ready (status \(item.status.rawValue)), using the downloaded original")
@@ -203,6 +210,7 @@ final class VideoState {
         pendingPlay = false
         playing = false
         stalled = false
+        buffering = false
         player?.pause()
         updateAudio()
     }
@@ -215,6 +223,7 @@ final class VideoState {
     @ObservationIgnored private var seekStarted = Date.distantPast
     private var seeking: Bool { chaser.busy }
     @ObservationIgnored private var stalled = false
+    @ObservationIgnored private var waiting: Task<Void, Never>?
 
     private var streamed: Bool { (player?.currentItem?.asset as? AVURLAsset)?.url.isFileURL == false }
     /// While dragging, a stream may show the nearest picture it can get quickly; files are decoded close to the finger.
@@ -305,6 +314,7 @@ final class VideoState {
         routesAvailable = false
         hasAudio = false
         presentationRatio = nil
+        buffering = false
         player = nil; playing = false; time = 0; duration = 0; id = ""; slowMo = nil; unplayable = false; pendingPlay = false
         scrubbing = false
         watchers = []
@@ -326,13 +336,38 @@ final class VideoState {
         wasReady = false   // once per working stream, never in a circle
         let want = id, at = time
         Task { [weak self] in
-            guard let av = await MediaSource.shared.playbackAsset(want), let self, self.id == want,
+            guard let av = await MediaSource.shared.viewingAsset(want), let self, self.id == want,
                   let p = self.player, p.currentItem === failed else { return }
             self.note("stream renewed at \(String(format: "%.1f", at)) s")
             p.replaceCurrentItem(with: AVPlayerItem(asset: av))
             self.observeEnd(p)
             self.seek(to: at)
             if self.playing && !self.scrubbing { p.play() }
+        }
+    }
+
+    /// Only a wait somebody notices shows the wheel.
+    private func waits(_ on: Bool) {
+        waiting?.cancel()
+        guard on, playing else { if buffering { buffering = false }; return }
+        waiting = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard let self, !Task.isCancelled, self.playing, self.player?.timeControlStatus == .waitingToPlayAtSpecifiedRate else { return }
+            self.buffering = true
+        }
+    }
+
+    /// Another screen fetches the video itself and does not know the pieces on this iPhone.
+    private func playsElsewhere() {
+        guard let p = player, p.isExternalPlaybackActive, let old = p.currentItem,
+              (old.asset as? AVURLAsset)?.url.scheme == RemoteFile.scheme else { return }
+        let want = id, at = time
+        Task { [weak self] in
+            guard let av = await MediaSource.shared.directAsset(want), let self, self.id == want, p.currentItem === old else { return }
+            self.note("other screen, straight from the storage")
+            p.replaceCurrentItem(with: AVPlayerItem(asset: av))
+            self.observeEnd(p)
+            self.seek(to: at)
         }
     }
 
@@ -349,8 +384,12 @@ final class VideoState {
             p.observe(\.timeControlStatus, options: [.new]) { [weak self] p, _ in
                 let s = p.timeControlStatus, why = p.reasonForWaitingToPlay?.rawValue ?? "-"
                 MainActor.assumeIsolated {
+                    self?.waits(s == .waitingToPlayAtSpecifiedRate)
                     self?.note(s == .playing ? "player: playing" : s == .paused ? "player: paused" : "player: waiting (\(why))")
                 }
+            },
+            p.observe(\.isExternalPlaybackActive, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor in self?.playsElsewhere() }
             },
             p.observe(\.currentItem?.isPlaybackLikelyToKeepUp, options: [.new]) { [weak self] p, _ in
                 Task { @MainActor in

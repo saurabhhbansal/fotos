@@ -369,7 +369,10 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Background uploads** with a sign-in carry no token: file to Drime's storage (`presignedUpload`, an hour), then `register` when the
   app hears of it. Only then does the ledger know the item. Too late: new address, up to three times, else the item stays
   due without a failure noted. With an access token everything is sent as before.
-- **Video streams** get the storage address (`lastingStream`); `VideoState.renewStream` fetches a new one if it ran out.
+- **Videos in the viewer** that are only in Drime load through `App/Drime/RemoteFile.swift`: 512 KB pieces, six at a time, into
+  `Caches/streams/<hash>.part` (+ `.map`), ahead of the picture (256 MB, 64 on mobile data, 16 in Low Data Mode); complete files move to the
+  originals cache. A lost connection pauses it, a storage address that ran out (24 h) is asked for again. `scripts/check-stream.swift` plays
+  one from a slow and broken server. Other places (stills, AirPlay, private albums) use the storage address (`lastingStream`).
 - **Share extension** never renews. It uses the app's token while that is good, else the file goes to `share-inbox` in the app group
   (`ShareInbox`), and `ShareInboxSender` sends it when the app opens or iOS wakes it. Files for another account stay there.
 - **Accounts** (`DrimeConnection.signIn`): same `users/me` id → everything is kept, the access token leaves the Keychain last. Another
