@@ -1,6 +1,6 @@
 import Foundation
 
-/// The agent folder in Drime (docs/mcp-format.md, sections 4 and 5): reads change files, writes the catalogue. Only
+/// The agent folder in Drime (docs/mcp-format.md, sections 5 and 6): reads change files, writes the catalogue. Only
 /// what differs is written, and only files of this folder are ever moved to the trash.
 struct AgentDrive: Sendable {
     let folder: DrimeEntry
@@ -8,7 +8,7 @@ struct AgentDrive: Sendable {
     var anyNetwork = false
     private var api: DrimeAPI { .shared }
 
-    /// "HomeRoll Drime/AI Assistants" for a server that uses a Drime token. Beside "Shared", outside "Camera uploads".
+    /// "HomeRoll Drime/AI Assistants". Beside "Shared", outside "Camera uploads".
     static let folderName = "AI Assistants"
     static func ownFolder() async throws -> DrimeEntry {
         let api = DrimeAPI.shared
@@ -113,10 +113,11 @@ struct AgentDrive: Sendable {
         }
         for slice in slices {
             try Task.checkCancellation()
-            let d = try AgentExport.draft(slice, pictures: pictures)
+            let d = try AgentExport.draft(slice, pictures: pictures, stored: s.stored)
             guard let items = try await store(d.items) else { continue }
             index.shards.append(.init(key: slice.key, from: slice.items.first?.taken ?? "", to: slice.items.last?.taken ?? "", count: slice.items.count,
-                                      items: items, text: try await store(d.text), pictures: try await store(d.pictures)))
+                                      items: items, text: try await store(d.text), pictures: try await store(d.pictures),
+                                      files: try await store(d.files)))
         }
         if !s.duplicates.isEmpty {
             index.duplicates = try await store(.init(prefix: "agent-duplicates-v1-", json: try AgentCoding.encode(AgentDuplicatesFile(groups: s.duplicates))))

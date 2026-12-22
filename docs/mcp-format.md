@@ -82,8 +82,7 @@ Error texts never contain keys, tokens, URLs with keys, or a stack trace.
 
 `instructions` joined with newlines is the server's `instructions`. `tools` is what `tools/list` answers, in that order. While changes are not
 allowed, tools with `annotations.readOnlyHint == false` are left out, and calling one gives a tool error. `needs` (beside `tools`, never sent to clients)
-names tools that depend on another switch: `{"get_photo_files": "originals"}` is left out in the same way while "Original Photos & Videos" is off, or
-while the server has no access to the files (section 4).
+names tools that depend on another switch: `{"get_photo_files": "originals"}` is left out in the same way while "Original Photos & Videos" is off.
 
 The schemas use only: `type`, `enum`, `properties`, `required`, `additionalProperties: false`, `items`, `minItems`, `maxItems`, `minLength`,
 `maxLength`, `minimum`, `maximum`, `pattern`, `description`. Arguments are checked against them before anything else happens.
@@ -175,7 +174,7 @@ compressed again at high quality), videos re-wrapped without encoding again. Whe
 `may_contain_location` is `true` only while locations are shared.
 
 **B.** The Worker streams the stored file, it does not buffer it: `GET file-entries/download/{hash}` with `redirect: "manual"`, then the storage address **without** the
-`Authorization` header, HTTPS only, `Range` passed on. HEAD is answered from the known size.
+`Authorization` header, HTTPS only (the app sees hosts ending in `.r2.cloudflarestorage.com`), `Range` passed on. HEAD is answered from the known size.
 *Location:* these are the owner's own files; they keep the place they were taken, whatever "Share Locations" says. So `may_contain_location: true`, a sentence in `note`, and the app says it next to the switch.
 
 `agent-files` (5.2) says which stored files belong to an item. It exists only while the switch is on.
@@ -267,7 +266,7 @@ Items are sorted by capture time and ID and cut per year of `taken`, at most 150
 
 `agent-files`: `{ "format": "homeroll-agent-files", "version": 1, "files": { "<id>": { "original": STORED, "current": STORED, "live": STORED, "stale": true } } }`,
 STORED = `{ "hash": "<for GET file-entries/download/{hash}>", "name": "IMG_0001.HEIC", "bytes": 1, "mime": "image/heic" }`.
-`current`: only if it is another file than `original` (edited). `live`: video of a Live Photo. `stale`: edited since the last backup, so `current` cannot be given. Items without a backup are not in it.
+`bytes` is left out when unknown. `current`: only if it is another file than `original` (edited). `live`: video of a Live Photo. `stale`: edited since the last backup, so `current` cannot be given. Items without a backup are not in it.
 
 `agent-duplicates`: `{ "format": "homeroll-agent-duplicates", "version": 1, "groups": [ { "kind": "identical|similar", "keep": "<id>", "reason": "is a favourite", "items": ["<id>"], "bytes": 0 } ] }`
 (`bytes`: size of all but the kept one)

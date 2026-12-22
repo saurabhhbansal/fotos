@@ -13,7 +13,7 @@ final class AgentServer: @unchecked Sendable {
     // on `queue`
     private var listener: NWListener?
     private var open: [ObjectIdentifier: Peer] = [:]
-    static let maxConnections = 8
+    static let maxConnections = 16
     /// To send a whole request
     static let readTime: TimeInterval = 20
 
@@ -70,6 +70,8 @@ final class AgentServer: @unchecked Sendable {
         let address: String
         var data = Data()
         var answered = false
+        /// Ended then, unless something moves
+        var until = Date().addingTimeInterval(180)
         init(_ c: NWConnection) {
             connection = c
             if case .hostPort(let host, _) = c.endpoint { address = "\(host)" } else { address = "?" }
@@ -92,8 +94,15 @@ final class AgentServer: @unchecked Sendable {
             guard let self, let p, !p.answered else { return }
             self.send(HTTPReply(status: 408), p)
         }
-        // no answer takes this long
-        queue.asyncAfter(deadline: .now() + 180) { [weak p] in p?.connection.cancel() }
+        watch(p)
+    }
+
+    /// Ends a connection on which nothing moves any more.
+    private func watch(_ p: Peer) {
+        queue.asyncAfter(deadline: .now() + 30) { [weak self, weak p] in
+            guard let self, let p, self.open[ObjectIdentifier(p)] != nil else { return }
+            if Date() > p.until { p.connection.cancel() } else { self.watch(p) }
+        }
     }
 
     private func read(_ p: Peer) {
@@ -105,6 +114,8 @@ final class AgentServer: @unchecked Sendable {
             case .request(let r):
                 p.answered = true
                 p.data = Data()
+                // a file may first have to come out of iCloud or Drime
+                if r.path.hasPrefix("/f/") { p.until = Date().addingTimeInterval(900) }
                 let core = self.core, from = p.address
                 Task {
                     let reply = await core.answer(r, from: from)
@@ -119,8 +130,31 @@ final class AgentServer: @unchecked Sendable {
     private func send(_ r: HTTPReply, _ p: Peer) { p.answered = true; write(r, p) }
 
     private func write(_ r: HTTPReply, _ p: Peer) {
+        if let piece = r.piece {
+            guard let h = try? FileHandle(forReadingFrom: piece.url), (try? h.seek(toOffset: UInt64(piece.start))) != nil else { p.connection.cancel(); return }
+            p.until = Date().addingTimeInterval(60)
+            p.connection.send(content: r.data, completion: .contentProcessed { [weak self] error in
+                if error == nil, let self { self.stream(h, piece.length, p) } else { try? h.close(); p.connection.cancel() }
+            })
+            return
+        }
         p.connection.send(content: r.data, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
             p.connection.cancel()
+        })
+    }
+
+    /// Piece by piece: the next one is read when the one before has gone out.
+    private func stream(_ h: FileHandle, _ left: Int64, _ p: Peer) {
+        guard left > 0 else {
+            try? h.close()
+            p.connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in p.connection.cancel() })
+            return
+        }
+        // cut short (the file is gone): the client sees that bytes are missing
+        guard let d = (try? h.read(upToCount: Int(min(left, 262_144)))) ?? nil, !d.isEmpty else { try? h.close(); p.connection.cancel(); return }
+        p.until = Date().addingTimeInterval(60)
+        p.connection.send(content: d, completion: .contentProcessed { [weak self] error in
+            if error == nil, let self { self.stream(h, left - Int64(d.count), p) } else { try? h.close(); p.connection.cancel() }
         })
     }
 

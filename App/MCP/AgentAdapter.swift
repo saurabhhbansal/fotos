@@ -114,8 +114,10 @@ enum AgentCatalogReader {
         return await Task.detached(priority: .utility) {
             let seen = VisionStore.shared.snapshot()
             let rows = items.values.map { it in
-                Self.row(it, record: byAsset[it.asset.id].flatMap { records[$0] }, extra: extras[it.asset.id], cloud: it.entryID.flatMap { cloud[$0] },
-                    seen: seen[it.asset.id])
+                let record = byAsset[it.asset.id].flatMap { records[$0] }
+                var x = Self.row(it, record: record, extra: extras[it.asset.id], cloud: it.entryID.flatMap { cloud[$0] }, seen: seen[it.asset.id])
+                if sharing.originals { x.stored = Self.stored(it, record, cloud, fresh: x.backedUp) }
+                return x
             }
             let visible = Set(rows.lazy.filter { !$0.hidden }.map(\.id))
             let albums = canRead ? Self.albums(byLocal, records) : []
@@ -163,6 +165,31 @@ enum AgentCatalogReader {
         x.text = seen?.text ?? ""
         return x
     }
+
+    /// Which files in Drime are this item. nil: none.
+    nonisolated static func stored(_ it: CatalogItem, _ r: BackupRecord?, _ cloud: [Int64: CloudItem], fresh: Bool) -> AgentStored? {
+        func file(_ hash: String?, _ c: CloudItem?, _ name: String?, _ size: Int64?) -> AgentStored.File? {
+            guard let hash, !hash.isEmpty else { return nil }
+            let n = AgentFileName.clean(name ?? c?.name ?? "", fallback: it.asset.isVideo ? "video" : "photo")
+            return .init(hash: hash, name: n, bytes: c?.size ?? size, mime: c?.mime ?? AgentFileName.mime(n))
+        }
+        guard let r else {
+            let c = it.entryID.flatMap { cloud[$0] }
+            return file(it.entryHash, c, it.filename, it.size).map { AgentStored(original: $0, live: file(it.liveHash, nil, live(it.filename), nil)) }
+        }
+        let c = cloud[r.entryID]
+        // another form of the photo in Drime: its own name and size, not those of the photo
+        guard var x = file(r.entryHash, c, r.alternateOnly == true ? c?.name : r.name, r.alternateOnly == true ? nil : r.size).map({ AgentStored(original: $0) }) else { return nil }
+        if let hash = r.editedEntryHash {
+            let e = r.editedEntryID.flatMap { cloud[$0] }
+            let ext = e?.ext ?? ""
+            x.current = file(hash, e, ext.isEmpty ? r.name : AgentFileName.with(r.name, ext: ext), nil)
+        }
+        x.live = file(r.liveEntryHash, r.liveEntryID.flatMap { cloud[$0] }, live(r.name), nil)
+        if !fresh { x.stale = true }
+        return x
+    }
+    nonisolated private static func live(_ name: String?) -> String { AgentFileName.with(name ?? "live", ext: "MOV") }
 
     nonisolated private static func albums(_ byLocal: [String: String], _ records: [String: BackupRecord]) -> [AgentCatalog.Album] {
         var freed: [String: [String]] = [:]

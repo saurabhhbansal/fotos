@@ -9,7 +9,7 @@ struct AgentRow: View {
     }
 }
 
-/// AI assistants (Claude and others that speak MCP): three ways to connect, what they may do, what they did.
+/// AI assistants (Claude and others that speak MCP): two ways to connect, what they may do, what they did.
 /// Dialogs and tasks hang on the list, never on a `Section`.
 struct AgentPage: View {
     @State private var agents = AgentCenter.shared
@@ -19,6 +19,7 @@ struct AgentPage: View {
             if !agents.requests.isEmpty { waiting }
             ways
             allowed
+            files
             Section {
                 NavigationLink("Activity") { AgentActivityPage() }
                     .accessibilityIdentifier("agents.activity")
@@ -40,23 +41,29 @@ struct AgentPage: View {
 
     private var ways: some View {
         Section {
-            NavigationLink { AgentLocalPage() } label: { LabeledContent("On This iPhone", value: agents.serverWanted ? on : off) }
-                .accessibilityIdentifier("agents.local")
-            NavigationLink { AgentWorkerPage(hosted: false) } label: {
-                LabeledContent("Your Own Cloudflare", value: agents.link?.hosted == false ? on : off)
+            NavigationLink { AgentLocalPage() } label: {
+                way("On This iPhone", "Works while this app is open, in the same Wi-Fi", agents.serverWanted)
+            }
+            .accessibilityIdentifier("agents.local")
+            NavigationLink { AgentWorkerPage() } label: {
+                way("Your Own Cloudflare", "Also works while your iPhone is off", agents.link != nil)
             }
             .accessibilityIdentifier("agents.own")
-            NavigationLink { AgentWorkerPage(hosted: true) } label: { LabeledContent("Hosted for You", value: hostedValue) }
-                .accessibilityIdentifier("agents.hosted")
         } header: { Text("Connect") } footer: {
-            Text("Let an assistant such as Claude search your library, make albums or find duplicates. Hidden and deleted photos are never visible to it.")
+            Text("Let an assistant such as Claude search your library, make albums or find duplicates. Hidden and deleted photos are never visible to it. The assistant passes what it reads on to the company that runs it.")
         }
     }
-    private var on: String { String(localized: "On") }
-    private var off: String { String(localized: "Off") }
-    private var hostedValue: String {
-        if agents.link?.hosted == true { return on }
-        return AgentConfig.url(AgentConfig.hosted) == nil ? String(localized: "Coming Soon") : off
+
+    private func way(_ name: LocalizedStringKey, _ what: LocalizedStringKey, _ on: Bool) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                Text(what).font(.footnote).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text(on ? "On" : "Off").foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private var allowed: some View {
@@ -67,8 +74,21 @@ struct AgentPage: View {
             Toggle("Share People", isOn: $agents.sharePeople)
             Toggle("Share Locations", isOn: $agents.shareLocations)
         } header: { Text("What Assistants May Do") } footer: {
-            Text("Changes are favourites, captions, albums and names of people. You can undo them under Activity. The assistant passes what it reads on to the company that runs it.")
+            Text("Changes are favourites, captions, albums and names of people. You can undo them under Activity.")
         }
+    }
+
+    private var files: some View {
+        @Bindable var agents = agents
+        return Section {
+            Toggle("Original Photos & Videos", isOn: $agents.shareOriginals)
+                .accessibilityIdentifier("agents.shareOriginals")
+        } footer: { filesText }
+    }
+    private var filesText: Text {
+        let first = Text("Assistants can download the files themselves, for example to use them in a project. They cannot change or delete them. A download link works for 15 minutes, for anyone who has it.")
+        guard agents.link != nil else { return first }
+        return Text("\(first) Through your Cloudflare server, files always contain the place where they were taken.")
     }
 }
 

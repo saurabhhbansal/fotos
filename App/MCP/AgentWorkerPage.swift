@@ -1,30 +1,28 @@
 import SwiftUI
 
-/// Ways B and C: a Worker that answers while the iPhone is off, from a list the app keeps in the user's Drime.
+/// Way B: a Worker in the user's own Cloudflare account. It answers while the iPhone is off, from a list the app keeps
+/// in the user's Drime.
 struct AgentWorkerPage: View {
-    let hosted: Bool
     @State private var agents = AgentCenter.shared
     @State private var address = ""
-    @State private var code = ""
+    @State private var secret = ""
     @State private var token = ""
     @State private var busy = false
     @State private var message: String?
     /// The server answered; the owner has to confirm its name before anything is sent
-    @State private var found: Found?
+    @State private var found: AgentWorker?
     @State private var question: Question?
+    @State private var lastUsed: Date?
 
-    private struct Found { let worker: AgentWorker; let info: AgentWorker.Info }
     private enum Question { case send, disconnect, rotate }
-
-    private var connected: Bool { agents.link?.hosted == hosted }
 
     var body: some View {
         List {
-            if connected { connection } else if let other = agents.link { taken(other) } else { setup }
+            if agents.link != nil { connection } else { setup }
         }
-        .navigationTitle(hosted ? Text("Hosted for You") : Text("Your Own Cloudflare"))
+        .navigationTitle("Your Own Cloudflare")
         .navigationBarTitleDisplayMode(.inline)
-        .task { if connected { await agents.refreshStatus() } }
+        .task { lastUsed = await agents.lastUsed() }
         .confirmationDialog(questionTitle, isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } }),
                             titleVisibility: .visible, presenting: question) { answers($0) } message: { questionText($0) }
         .alert("AI Assistants", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
@@ -36,60 +34,42 @@ struct AgentWorkerPage: View {
 
     // MARK: Not connected
 
-    private func taken(_ l: AgentLink) -> some View {
-        Section { Text("The app is connected to \(l.host). Disconnect it first.").foregroundStyle(.secondary) }
-    }
-
     @ViewBuilder private var setup: some View {
-        if hosted, AgentConfig.url(AgentConfig.hosted) == nil {
-            Section {
-                Text("Coming Soon").foregroundStyle(.secondary)
-            } footer: { privacy }
-        } else {
-            if hosted { getCode } else { deploy }
-            enter
-        }
-    }
-
-    private var getCode: some View {
-        Section {
-            if let u = AgentConfig.url(AgentConfig.website) { Link("Get a Code", destination: u) }
-        } footer: { privacy }
+        deploy
+        makeToken
+        enter
     }
 
     private var deploy: some View {
         Section {
             if let u = AgentConfig.url(AgentConfig.deploy) { Link("Deploy to Cloudflare", destination: u) }
-            else { Text("The Deploy button is coming soon.").foregroundStyle(.secondary) }
-        } header: { Text("1. Make the Server") } footer: { privacy }
+            else { Text("Not available yet").foregroundStyle(.secondary) }
+        } header: { Text("1. Make the Server") } footer: {
+            Text("The app keeps a list of your photos, without hidden ones, in your Drime. A server in your own Cloudflare account reads it for your assistant, also while your iPhone is off. Choose a long setup secret there.")
+        }
     }
 
-    private var privacy: Text {
-        hosted
-        ? Text("Works while your iPhone is off. The app keeps a list of your photos (without hidden ones) in your Drime, and a server run by the maker of this app reads it for your assistant. Your Drime access is stored encrypted with your key and only reaches that folder. While it answers, the server handles what it reads, and whoever runs it could technically see it. The code is good as long as the service is operated.")
-        : Text("Works while your iPhone is off. The app keeps a list of your photos (without hidden ones) in your Drime, and a server in your own Cloudflare account reads it for your assistant.")
+    private var makeToken: some View {
+        Section {
+            if let u = URL(string: "https://app.drime.cloud/account-settings#developers") { Link("Open Drime Settings", destination: u) }
+        } header: { Text("2. Make a Drime Token") } footer: {
+            Text("Under Developers, only for this server: Restricted, Files: Write, everything else No Access. It can technically reach all files in your Drime. The server stores it encrypted with your access key; this app does not keep it.")
+        }
     }
 
     private var enter: some View {
         Section {
-            if !hosted {
-                TextField("https://…workers.dev", text: $address)
-                    .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-            }
-            SecureField(hosted ? LocalizedStringKey("Code") : LocalizedStringKey("Setup Secret"), text: $code)
+            TextField("https://…workers.dev", text: $address)
+                .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+            SecureField("Setup Secret", text: $secret)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
-            if !hosted {
-                SecureField("Drime Token (if the server asks for one)", text: $token)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-            }
+            SecureField("Drime Token", text: $token)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("Connect") { look() }
-                .disabled(code.trimmingCharacters(in: .whitespaces).isEmpty || (!hosted && AgentWorker.address(address) == nil))
-        } header: { hosted ? Text("Enter Your Code") : Text("2. Connect It") } footer: {
-            if !hosted {
-                Text("A server with its own Drime sign-in only reaches one folder. A token reaches all files in your Drime: make one just for this (Restricted, Files: Write), and delete it in Drime when you stop.")
-            }
-        }
+                .disabled(trimmed(secret).isEmpty || trimmed(token).isEmpty || AgentWorker.address(address) == nil)
+        } header: { Text("3. Connect It") }
     }
+    private func trimmed(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     // MARK: Connected
 
@@ -98,7 +78,7 @@ struct AgentWorkerPage: View {
             Section {
                 LabeledContent("Server", value: l.host)
                 LabeledContent("Last Updated", value: agents.lastExport?.formatted(date: .abbreviated, time: .shortened) ?? String(localized: "Not yet"))
-                if let n = agents.notice { Text(verbatim: n) }
+                if let d = lastUsed { LabeledContent("Last Used", value: d.formatted(date: .abbreviated, time: .shortened)) }
                 if let e = agents.syncError { Text(verbatim: e).foregroundStyle(.red) }
             }
             Section {
@@ -136,7 +116,7 @@ struct AgentWorkerPage: View {
 
     // MARK: Questions
 
-    private var host: String { found?.worker.base.host ?? agents.link?.host ?? "" }
+    private var host: String { found?.base.host ?? agents.link?.host ?? "" }
 
     private var questionTitle: Text {
         switch question {
@@ -149,13 +129,9 @@ struct AgentWorkerPage: View {
 
     private func questionText(_ q: Question) -> Text {
         switch q {
-        case .send:
-            usesToken ? Text("Your code and your Drime token are sent to this server. With the token it can reach all files in your Drime.")
-                : Text("Your code is sent to this server, and Drime asks you to give it access to one folder.")
+        case .send: Text("The setup secret and your Drime token are sent to this server. With the token it can reach all files in your Drime.")
         case .disconnect:
-            agents.link?.token == true
-                ? Text("Assistants lose access, and the list and pictures in Drime are moved to its trash. Then delete the token in Drime under Settings, Developers.")
-                : Text("Assistants lose access, and the list and pictures in Drime are moved to its trash.")
+            Text("Assistants lose access, the server deletes your Drime token, and the list and pictures in Drime are moved to its trash. Then delete the token in Drime under Settings, Developers.")
         case .rotate: Text("Assistants with the old key can no longer connect.")
         }
     }
@@ -163,7 +139,7 @@ struct AgentWorkerPage: View {
     @ViewBuilder private func answers(_ q: Question) -> some View {
         switch q {
         case .send: Button("Connect") { connect() }
-        case .disconnect: Button("Disconnect", role: .destructive) { work { message = await agents.disconnect(); Haptics.success() } }
+        case .disconnect: Button("Disconnect", role: .destructive) { disconnect() }
         case .rotate: Button("New Key", role: .destructive) { work { try await agents.rotate(); Haptics.success() } }
         }
         Button("Cancel", role: .cancel) {}
@@ -180,33 +156,30 @@ struct AgentWorkerPage: View {
 
     // MARK: Connecting
 
-    /// Drime's sign-in reaches one folder only: used whenever the server offers it.
-    private var usesToken: Bool { !hosted && found?.info.oauth == nil }
-
     /// Asks the server what it is. Nothing secret is sent before the owner has confirmed its name.
     private func look() {
-        guard let base = AgentWorker.address(hosted ? AgentConfig.hosted : address) else { return }
+        guard let base = AgentWorker.address(address) else { return }
         work {
             let w = AgentWorker(base: base)
-            let i = try await w.info()
-            let oauth = i.oauth != nil && i.credentials.contains("oauth")
-            if hosted, !oauth { throw AgentWorker.Failure(text: String(localized: "The server sent an unexpected reply.")) }
-            if !oauth, !i.credentials.contains("token") { throw AgentWorker.Failure(text: String(localized: "This server is not set up completely.")) }
-            if !oauth, token.trimmingCharacters(in: .whitespaces).isEmpty {
-                throw AgentWorker.Failure(text: String(localized: "This server needs a Drime token. Make one in Drime under Settings, Developers."))
-            }
-            found = Found(worker: w, info: i)
+            _ = try await w.info()
+            found = w
             question = .send
         }
     }
 
     private func connect() {
-        guard let f = found else { return }
-        let how: AgentCenter.Credential = usesToken ? .token(token.trimmingCharacters(in: .whitespacesAndNewlines)) : .drimeSignIn
-        let c = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let w = found else { return }
+        let s = trimmed(secret), t = trimmed(token)
         work {
-            guard try await agents.connect(f.worker, info: f.info, code: c, hosted: hosted, how) else { return }
-            code = ""; token = ""; found = nil
+            try await agents.connect(w, secret: s, token: t)
+            secret = ""; token = ""; found = nil
+            Haptics.success()
+        }
+    }
+
+    private func disconnect() {
+        work {
+            message = await agents.disconnect() ?? String(localized: "Disconnected. Now delete the token you made for this server in Drime under Settings, Developers.")
             Haptics.success()
         }
     }

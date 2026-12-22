@@ -25,6 +25,7 @@ enum AgentCatalog {
         var kinds: [String] = []
         var labels: [String: Float] = [:]
         var text = ""
+        var stored: AgentStored?
     }
     struct Album: Sendable { var id: String; var name: String; var members: [String] }
     struct Person: Sendable { var id: String; var name: String; var items: Set<String> }
@@ -70,6 +71,9 @@ enum AgentCatalog {
                 text: text.isEmpty ? nil : String(text.prefix(AgentFormat.maxText)),
                 albums: inAlbums[r.id], people: inPictures[r.id], where: r.place, backedUp: r.backedUp, verified: r.verified,
                 lat: sharing.locations ? r.latitude : nil, lon: sharing.locations ? r.longitude : nil)
+        }
+        if sharing.originals {
+            for r in shown { s.stored[r.id] = r.stored }
         }
         s.duplicates = AgentDuplicates.groups(shown.map { r in
             .init(id: r.id, taken: r.taken, video: r.video, sha: r.sha, pixels: r.width * r.height, bytes: r.size ?? 0, favorite: r.favorite,
