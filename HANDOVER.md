@@ -165,3 +165,22 @@ simulator/device directly instead of waiting for CI.
 - **Info panel** (`App/Viewer/StorageCard.swift`): backup state and the sizes of original / large preview / small preview.
 - **Background backup**: background runs hand plain photos/videos to the background URLSession without waiting
   (`BackgroundUploader.HandedOff`), `adopt` records them and sets Drime metadata.
+
+## Backup & Offline (items 13, 15, 16, 26, 29)
+
+- **What is pending** comes from one place: `BackupPlan.make` (PhotoKit, off the main thread) applies `BackupRules.need`.
+  The run uploads that list and `BackupEngine.pending` counts it. Left out: compressed copies (also ones the ledger does
+  not know), shared albums, freed items. A changed modification date without a rendered edit is only noted.
+- **Failures** keep their reason in `Application Support/Drime/backup-issues.json` (`BackupIssues`), shown in
+  `NotBackedUpPage`. Automatic runs retry after 15 min, 1 h, 4 h, 16 h, then daily; `startNow()` (Back Up Now, Retry All)
+  tries everything. Four network/server/storage failures in a row end the run. `BackupEngine.export` gives up when PhotoKit
+  delivers nothing for 5 minutes. With the app open, `BackgroundUploader.takeBack` reclaims uploads iOS has not begun.
+- **Page**: `BackupView` = header, backup, storage, offline, details; the rest is one level down (`OfflinePage`, `FreeUpPage`,
+  `SearchAnalysisPage`, `DrimePage`, `AdvancedPage`). Never hang `.sheet`, `.task` or dialogs on a `Section` in a `List`: they
+  run once per row. That is the likely cause of the "Review Verified Items" crash (no crash log, not reproduced); the review
+  is now pushed (`OptimizeReviewPage`) and shows a snapshot of the batch.
+- **Large previews**: `PreviewPolicy` decides, `OfflineStore.tidy` removes, `OfflineSync.tidy` triggers (at most every 6 h).
+  Optimize no longer makes previews for waiting items, only right before they are removed.
+- **Temp files**: `TempFiles.sweep`, by age, so files still in use stay.
+- `scripts/check-backup.swift` checks `BackupRules` and `PreviewPolicy` without a simulator (also in smoke.yml).
+- To check on a device: the review from Backup & Offline, a backup with items only in iCloud, haptics after Back Up Now.
