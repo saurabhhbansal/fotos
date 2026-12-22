@@ -32,6 +32,8 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
         var size: Int64
         var folder: String
         var modified: Double
+        /// The Drime account it was meant for (`users/me` id)
+        var account: Int64? = nil
         /// Set when the file goes straight to Drime's storage
         var storage: DrimeAPI.StorageRef? = nil
         /// How often iOS was given it before
@@ -87,7 +89,7 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
             } else { req = try api.directUploadRequest(u, body: body) }
         } catch { try? FileManager.default.removeItem(at: body); throw error }
         if active { return try await uploadNow(req, body: body, meta: meta) }
-        let task = task(req, meta)
+        let task = transfer(req, meta)
         if handOff { task.resume(); throw HandedOff() }
         let key = meta.body
         return try await withTaskCancellationHandler {
@@ -101,7 +103,7 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
         }
     }
 
-    private func task(_ req: URLRequest, _ meta: Meta) -> URLSessionUploadTask {
+    private func transfer(_ req: URLRequest, _ meta: Meta) -> URLSessionUploadTask {
         let t = session.uploadTask(with: req, fromFile: URL(fileURLWithPath: meta.body))
         t.taskDescription = (try? String(data: JSONEncoder().encode(meta), encoding: .utf8)) ?? nil
         lock.withLock { eventsDelivered = false }
@@ -201,6 +203,12 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let outcome = error != nil ? OAuthRules.Outcome.failed
             : OAuthRules.outcome(status: status, presigned: meta.storage != nil, oauth: api.signedIn || api.needsReconnect, tries: meta.tries ?? 0)
+        // disconnected, or another account by now: nothing about it may get into this account's ledger
+        if let was = meta.account, DrimeAccountStore.account?.id != was {
+            try? FileManager.default.removeItem(atPath: meta.body)
+            lock.withLock { waiting.removeValue(forKey: meta.body) }?.resume(throwing: CancellationError())
+            return
+        }
         if outcome == .again, await sendAgain(meta) { return }
         try? FileManager.default.removeItem(atPath: meta.body)
         var result: Result<DrimeEntry, Error>
@@ -237,7 +245,7 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
         guard let (req, ref) = try? await DrimeAPI.shared.presignedUpload(u) else { return false }
         var next = meta
         next.storage = ref; next.tries = (meta.tries ?? 0) + 1
-        task(req, next).resume()
+        transfer(req, next).resume()
         return true
     }
 
