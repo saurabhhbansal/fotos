@@ -63,6 +63,7 @@ jobs:
           swiftc -O App/Viewer/SpatialFill.swift scripts/check-spatial.swift -o /tmp/check-spatial
           /tmp/check-spatial
           swiftc App/Collections/SectionOrder.swift scripts/check-collections.swift -o /tmp/check-collections && /tmp/check-collections
+          swiftc -parse-as-library App/MCP/{AgentModels,AgentApply,AgentDuplicates,AgentCatalog,AgentExport,AgentFiles,AgentTools,MCPJSON,MCPCore}.swift scripts/check-mcp.swift -o /tmp/check-mcp && /tmp/check-mcp
       - name: Generate project
         run: |
           brew install xcodegen
