@@ -441,7 +441,7 @@ private struct TrashMedia: View {
                 // the length needs a stream of its own: only for tiles that stay on screen, after the pictures
                 do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
             }
-            guard !Task.isCancelled, let asset = MediaSource.shared.stream(entry.hash, filename: entry.name) else { return }
+            guard !Task.isCancelled, let asset = await MediaSource.shared.stream(entry.hash, filename: entry.name) else { return }
             if preview {
                 guard (try? await asset.load(.isPlayable)) == true, !Task.isCancelled else {
                     image = await thumbnail()
