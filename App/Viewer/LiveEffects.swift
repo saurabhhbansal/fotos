@@ -57,9 +57,13 @@ enum LiveClip {
                 var img = CIImage(cgImage: cg)
                 if let ref = reference {
                     // Verschiebung dieses Bildes gegenüber dem ersten bestimmen und ausgleichen
-                    let req = VNTranslationalImageRegistrationRequest(targetedCGImage: cg)
-                    if (try? VNImageRequestHandler(cgImage: ref).perform([req])) != nil,
-                       let t = (req.results?.first as? VNImageTranslationAlignmentObservation)?.alignmentTransform {
+                    // (Vision only on its own queue: see VisionWork)
+                    let shift = await VisionWork.run { () -> CGAffineTransform? in
+                        let req = VNTranslationalImageRegistrationRequest(targetedCGImage: cg)
+                        guard (try? VNImageRequestHandler(cgImage: ref).perform([req])) != nil else { return nil }
+                        return (req.results?.first as? VNImageTranslationAlignmentObservation)?.alignmentTransform
+                    }
+                    if let t = shift {
                         img = img.transformed(by: t).cropped(to: CGRect(x: 0, y: 0, width: ref.width, height: ref.height))
                         img = img.composited(over: CIImage(cgImage: ref))   // Ränder mit dem Bezugsbild füllen
                     }
