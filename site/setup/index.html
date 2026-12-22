@@ -50,7 +50,7 @@
 <ol>
 <li>You need a <a href="https://drime.cloud">Drime</a> account.</li>
 <li>When the app asks to back up your photos, tap <strong>Sign in with Drime</strong>. Drime’s own page opens. The app never sees your password.</li>
-<li>Drime shows the name <strong>Photo Library Backup</strong>. That is this app. It lists the permissions; <a href="../drime/#permissions">here is what each one is for</a>. Files and folders are required.</li>
+<li>Drime shows the name <strong>Fotos</strong> and lists the permissions; <a href="../drime/#permissions">here is what each one is for</a>. Files and folders are required.</li>
 <li>Allow it. The page closes and the app is connected.</li>
 </ol>
 <p class="note"><strong>No such button?</strong> Then your version connects with an access token. In Drime, open <a href="https://app.drime.cloud/account-settings#developers">Settings → Developers</a>, create a token with <em>Restricted</em> permissions, <em>Files</em>, <em>Folders</em> and <em>Sharing</em> on <em>Write</em>, and paste it into the app. Drime shows a token only once.</p>
@@ -137,7 +137,7 @@
   --header "Authorization: Bearer YOUR-KEY"</code></pre>
 <p><strong>Other programs.</strong> Any client for MCP over Streamable HTTP works, with the same address and the header <code>Authorization: Bearer YOUR-KEY</code>.</p>
 </div>
-<p class="note" data-later>A second way, through a small server in your own Cloudflare account, works also while the iPhone is off and with claude.ai. It is coming with the next version.</p>
+<p class="note" data-later>A second way, through a small server in your own Cloudflare account, works also while the iPhone is off and with claude.ai. It is in the 2.1 beta and still being tested.</p>
 
 <h3 id="originals">Using your pictures in a project</h3>
 <p>Switch on <strong>Original Photos &amp; Videos</strong> in the app. Then you can ask, for example: “Use my pictures from 14 August in this website.” The assistant searches, gets download links and saves the files. A link works for 15 minutes, for anyone who has it.<span data-cloudflare hidden> Files that come through your Cloudflare server keep the place where they were taken.</span></p>
@@ -173,7 +173,6 @@
 <li data-support hidden><a data-donate href="#" rel="noopener">Support the Developer</a></li>
 </ul>
 <p>Fotos is an independent project. It is not affiliated with, endorsed by or sponsored by Apple, Drime, Anthropic, Cloudflare, SideStore or AltStore. Apple, iPhone, iPad, iCloud, Face ID and Live Photos are trademarks of Apple Inc. All other names belong to their owners and are used only to say what the app works with.</p>
-<p>In Drime’s list of connected apps, Fotos appears as “Photo Library Backup”.</p>
 <p class="credit">Fotos grew out of <a href="https://github.com/silentprovider423/HomeRoll">HomeRoll</a> and is licensed like it, under the GPL-3.0. <a href="https://github.com/saurabhhbansal/fotos/blob/main/site/img/PHOTOS.md">Photo credits</a></p>
 </div></footer>
 </body>
