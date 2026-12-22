@@ -84,6 +84,17 @@ struct AgentSharing: Sendable, Equatable {
     var locations = false
     /// How many of the newest items get a small picture in Drime (0: none). The in-app server shows pictures anyway.
     var pictures = 0
+    /// The files themselves
+    var originals = false
+}
+
+/// Files of an item in Drime (`agent-files`), only while originals are shared.
+struct AgentStored: Codable, Sendable, Equatable {
+    struct File: Codable, Sendable, Equatable { var hash: String; var name: String; var bytes: Int64?; var mime: String }
+    var original: File
+    var current: File?
+    var live: File?
+    var stale: Bool?
 }
 
 /// One consistent view of the library, items oldest first.
@@ -96,6 +107,7 @@ struct AgentSnapshot: Sendable {
     var people: [AgentPerson] = []
     var duplicates: [AgentDuplicateGroup] = []
     var storage = AgentStorage()
+    var stored: [String: AgentStored] = [:]
 }
 
 // MARK: Changes

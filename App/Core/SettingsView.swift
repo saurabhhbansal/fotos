@@ -13,6 +13,7 @@ struct SettingsView: View {
             List {
                 AppearanceSection()
                 ViewOptionsSection()
+                SupportSection()
             }
             .listStyle(.insetGrouped)
             .toolbar {

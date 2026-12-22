@@ -110,7 +110,8 @@ enum MCPSchema {
 
 /// Resources/agent-tools.json, shared with the Worker.
 struct AgentToolSet: Sendable {
-    struct Tool: Sendable { let name: String; let schema: JSON; let readOnly: Bool; let json: JSON }
+    /// `needs`: only there while the owner shares this ("originals")
+    struct Tool: Sendable { let name: String; let schema: JSON; let readOnly: Bool; let needs: String?; let json: JSON }
     let instructions: String
     let tools: [Tool]
 
@@ -119,7 +120,7 @@ struct AgentToolSet: Sendable {
         instructions = (j["instructions"]?.strings ?? []).joined(separator: "\n")
         tools = list.compactMap { t in
             guard let n = t["name"]?.string, let s = t["inputSchema"] else { return nil }
-            return Tool(name: n, schema: s, readOnly: t["annotations"]?["readOnlyHint"]?.bool == true, json: t)
+            return Tool(name: n, schema: s, readOnly: t["annotations"]?["readOnlyHint"]?.bool == true, needs: j["needs"]?[n]?.string, json: t)
         }
         guard !tools.isEmpty, tools.count == list.count else { return nil }
     }

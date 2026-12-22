@@ -102,6 +102,7 @@ struct AccountSheet: View {
                         Text(verbatim: "HomeRoll \(AppInfo.version)")   // installierte Version (GitHub-Issue #12)
                     }
                 }
+                SupportSection()
             }
             .listStyle(.insetGrouped)
             .toolbar {

@@ -46,22 +46,35 @@ struct HTTPRequest: Sendable, Equatable {
 }
 
 struct HTTPReply: Sendable, Equatable {
+    /// A piece of a file, sent from disk
+    struct Piece: Sendable, Equatable { var url: URL; var start: Int64; var length: Int64 }
+
     var status: Int
     var headers: [String: String] = [:]
     var body = Data()
+    /// In place of `body`
+    var piece: Piece?
+    /// HEAD: this length is named, nothing follows
+    var length: Int64?
 
     static func json(_ status: Int, _ j: JSON, _ headers: [String: String] = [:]) -> HTTPReply {
         HTTPReply(status: status, headers: headers.merging(["Content-Type": "application/json"]) { a, _ in a }, body: Data(j.text.utf8))
     }
 
+    static func text(_ status: Int, _ s: String, _ headers: [String: String] = [:]) -> HTTPReply {
+        HTTPReply(status: status, headers: headers.merging(["Content-Type": "text/plain; charset=utf-8"]) { a, _ in a }, body: Data((s + "\n").utf8))
+    }
+
+    /// Everything up to the file, if there is one.
     var data: Data {
-        let words = [200: "OK", 202: "Accepted", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
-                     408: "Request Timeout", 411: "Length Required", 413: "Content Too Large", 415: "Unsupported Media Type", 429: "Too Many Requests",
-                     431: "Request Header Fields Too Large", 503: "Service Unavailable"]
+        let words = [200: "OK", 202: "Accepted", 206: "Partial Content", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
+                     408: "Request Timeout", 411: "Length Required", 413: "Content Too Large", 415: "Unsupported Media Type", 416: "Range Not Satisfiable", 429: "Too Many Requests",
+                     431: "Request Header Fields Too Large", 502: "Bad Gateway", 503: "Service Unavailable"]
         var head = "HTTP/1.1 \(status) \(words[status] ?? "Error")\r\n"
         for (k, v) in headers.sorted(by: { $0.key < $1.key }) { head += "\(k): \(v)\r\n" }
-        head += "Content-Length: \(body.count)\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"
-        return Data(head.utf8) + body
+        head += "Content-Length: \(length ?? piece?.length ?? Int64(body.count))\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
+        head += "Referrer-Policy: no-referrer\r\nConnection: close\r\n\r\n"
+        return length == nil && piece == nil ? Data(head.utf8) + body : Data(head.utf8)
     }
 }
 
@@ -104,6 +117,12 @@ struct AgentToolAnswer: Sendable, Equatable {
     static func problem(_ s: String) -> AgentToolAnswer { AgentToolAnswer(error: s) }
 }
 
+/// What the owner allows right now.
+struct AgentAllowed: Sendable, Equatable { var changes = false; var originals = false }
+
+/// Who asks, and under which address the server was reached ("http://192.168.1.5:8765").
+struct AgentCaller: Sendable, Equatable { var client: String?; var base: String }
+
 actor MCPCore {
     static let modern = "2026-07-28"
     static let legacy = ["2025-11-25", "2025-06-18", "2025-03-26"]
@@ -112,18 +131,65 @@ actor MCPCore {
     private let version: String
     private let port: Int
     private var key: String
-    private let mayChange: @Sendable () async -> Bool
-    private let run: @Sendable (_ tool: String, _ arguments: JSON, _ client: String?) async -> AgentToolAnswer
-    private var failures = RateLimit(10), requests = RateLimit(120)
+    private let allowed: @Sendable () async -> AgentAllowed
+    private let run: @Sendable (_ tool: String, _ arguments: JSON, _ caller: AgentCaller) async -> AgentToolAnswer
+    /// The file behind a download link (checks once more that the item may be handed out)
+    private let file: @Sendable (AgentFileWish) async -> AgentFile
+    private var links = AgentLinks()
+    private var failures = RateLimit(10), requests = RateLimit(120), badLinks = RateLimit(30)
     /// Older clients say who they are only once
     private var client: String?
 
-    init(tools: AgentToolSet, version: String, port: Int, key: String, mayChange: @escaping @Sendable () async -> Bool,
-         run: @escaping @Sendable (String, JSON, String?) async -> AgentToolAnswer) {
-        set = tools; self.version = version; self.port = port; self.key = key; self.mayChange = mayChange; self.run = run
+    init(tools: AgentToolSet, version: String, port: Int, key: String, allowed: @escaping @Sendable () async -> AgentAllowed,
+         run: @escaping @Sendable (String, JSON, AgentCaller) async -> AgentToolAnswer,
+         file: @escaping @Sendable (AgentFileWish) async -> AgentFile) {
+        set = tools; self.version = version; self.port = port; self.key = key; self.allowed = allowed; self.run = run; self.file = file
     }
 
-    func change(key: String) { self.key = key }
+    /// The old key and all links stop at once.
+    func change(key: String) { self.key = key; links.removeAll() }
+
+    // MARK: Links
+
+    func endLinks() { links.removeAll() }
+    func link(_ wish: AgentFileWish, name: String, now: TimeInterval = Date().timeIntervalSince1970) -> String {
+        "/f/\(links.make(wish, name: name, now: now))/\(AgentFileName.escaped(name))"
+    }
+
+    private static let dead = "This link is no longer valid. Ask for a new one."
+
+    private func download(_ r: HTTPRequest, from address: String, now: TimeInterval) async -> HTTPReply {
+        guard r.method == "GET" || r.method == "HEAD" else { return HTTPReply(status: 405, headers: ["Allow": "GET, HEAD"]) }
+        let head = r.method == "HEAD"
+        func plain(_ status: Int, _ s: String, _ h: [String: String] = [:]) -> HTTPReply {
+            var x = HTTPReply.text(status, s, h)
+            if head { x.length = Int64(x.body.count) }
+            return x
+        }
+        guard !badLinks.full(address, now: now) else { return plain(429, "Too many requests.", ["Retry-After": "60"]) }
+        guard let token = AgentLinks.token(r.path), let l = links.use(token, now: now) else {
+            badLinks.add(address, now: now)
+            return plain(404, Self.dead)
+        }
+        let f = await allowed().originals ? await file(l.wish) : .gone
+        // making the file can take a while: ended meanwhile means ended
+        guard links.has(token, now: now) else { return plain(404, Self.dead) }
+        switch f {
+        case .gone: return plain(404, Self.dead)
+        case .failed(let why): return plain(502, why)
+        case .ready(let url, let mime, let bytes):
+            var h = ["Accept-Ranges": "bytes", "Content-Type": mime, "Content-Disposition": AgentFileName.disposition(l.name)]
+            switch AgentRange.parse(r.headers["range"], size: bytes, conditional: r.headers["if-range"] != nil) {
+            case .impossible:
+                return plain(416, "The file does not have this range.", ["Content-Range": "bytes */\(bytes)"])
+            case .whole:
+                return HTTPReply(status: 200, headers: h, piece: head ? nil : .init(url: url, start: 0, length: bytes), length: bytes)
+            case .part(let a, let b):
+                h["Content-Range"] = "bytes \(a)-\(b)/\(bytes)"
+                return HTTPReply(status: 206, headers: h, piece: head ? nil : .init(url: url, start: a, length: b - a + 1), length: b - a + 1)
+            }
+        }
+    }
 
     // MARK: HTTP
 
@@ -152,6 +218,7 @@ actor MCPCore {
     func answer(_ r: HTTPRequest, from address: String, now: TimeInterval = Date().timeIntervalSince1970) async -> HTTPReply {
         guard r.headers["origin"] == nil else { return refuse(403, "Browsers are not allowed.") }
         guard Self.ownHost(r.headers["host"], port: port) else { return refuse(403, "Wrong Host.") }
+        if r.path.hasPrefix("/f/") { return await download(r, from: address, now: now) }
         guard !failures.full(address, now: now) else { return HTTPReply(status: 429, headers: ["Retry-After": "60"]) }
         let given = r.headers["authorization"] ?? ""
         guard given.lowercased().hasPrefix("bearer "), AgentKey.same(given.dropFirst(7).trimmingCharacters(in: .whitespaces), key) else {
@@ -189,7 +256,7 @@ actor MCPCore {
         let meta = params["_meta"]
         let asked = meta?["io.modelcontextprotocol/protocolVersion"]
         let said = headers["mcp-protocol-version"]
-        guard asked != nil || said == Self.modern || method == "server/discover" else { return await old(id, method, params) }
+        guard asked != nil || said == Self.modern || method == "server/discover" else { return await old(id, method, params, headers) }
 
         // current clients: every request stands alone and repeats the essentials in headers
         guard let asked = asked?.string else { return error(400, id, -32602, "_meta must name the protocol version") }
@@ -209,7 +276,7 @@ actor MCPCore {
         case "tools/call":
             guard let name = params["name"]?.string else { return error(400, id, -32602, "The tool's name is missing") }
             guard Self.decoded(headers["mcp-name"]) == name else { return error(400, id, -32020, "Header mismatch: Mcp-Name does not match the body") }
-            guard let r = await call(name, params, who) else { return error(200, id, -32602, "Unknown tool") }
+            guard let r = await call(name, params, who, headers) else { return error(200, id, -32602, "Unknown tool") }
             return done(id, r, listed: false)
         default: return error(404, id, -32601, "Method not found")
         }
@@ -232,7 +299,7 @@ actor MCPCore {
     }
 
     /// Clients before 2026-07-28.
-    private func old(_ id: JSON, _ method: String, _ params: JSON) async -> HTTPReply {
+    private func old(_ id: JSON, _ method: String, _ params: JSON, _ headers: [String: String]) async -> HTTPReply {
         func ok(_ r: [String: JSON]) -> HTTPReply { .json(200, .object(["jsonrpc": "2.0", "id": id, "result": .object(r)])) }
         switch method {
         case "initialize":
@@ -243,26 +310,36 @@ actor MCPCore {
         case "ping": return ok([:])
         case "tools/list": return ok(["tools": await tools()])
         case "tools/call":
-            guard let name = params["name"]?.string, let r = await call(name, params, client) else { return error(200, id, -32602, "Unknown tool") }
+            guard let name = params["name"]?.string, let r = await call(name, params, client, headers) else { return error(200, id, -32602, "Unknown tool") }
             return ok(r)
         default: return error(200, id, -32601, "Method not found")
         }
     }
 
     private func tools() async -> JSON {
-        let all = await mayChange()
-        return .array(set.tools.filter { all || $0.readOnly }.map(\.json))
+        let may = await allowed()
+        return .array(set.tools.filter { Self.refusal($0, may) == nil }.map(\.json))
+    }
+
+    private static func refusal(_ t: AgentToolSet.Tool, _ may: AgentAllowed) -> String? {
+        if !t.readOnly, !may.changes { return "Changes are switched off in the app (AI Assistants → Allow Changes)." }
+        if t.needs == "originals", !may.originals { return "The owner does not share originals (AI Assistants → Original Photos & Videos)." }
+        // a switch this version does not know is not on
+        return t.needs == nil || t.needs == "originals" ? nil : "This app does not have that tool."
     }
 
     /// nil: there is no such tool
-    private func call(_ name: String, _ params: JSON, _ client: String?) async -> [String: JSON]? {
+    private func call(_ name: String, _ params: JSON, _ client: String?, _ headers: [String: String]) async -> [String: JSON]? {
         guard let tool = set.tools.first(where: { $0.name == name }) else { return nil }
         let arguments = params["arguments"] ?? .object([:])
         var a: AgentToolAnswer
-        let allowed = await mayChange()
-        if !tool.readOnly, !allowed { a = .problem("Changes are switched off in the app (AI Assistants → Allow Changes).") }
+        let may = await allowed()
+        if let no = Self.refusal(tool, may) { a = .problem(no) }
         else if let p = MCPSchema.problem(arguments, tool.schema) { a = .problem(p) }
-        else { a = await run(name, arguments, client.map { AgentText.line($0, 60) }) }
+        else {
+            // `Host` was checked: it is this iPhone's own address
+            a = await run(name, arguments, AgentCaller(client: client.map { AgentText.line($0, 60) }, base: "http://" + (headers["host"] ?? "")))
+        }
         if let e = a.error { return ["content": .array([.object(["type": "text", "text": .string(e)])]), "isError": .bool(true)] }
         var content: [JSON] = [.object(["type": "text", "text": .string(a.json.text)])]
         for p in a.pictures { content.append(.object(["type": "image", "mimeType": "image/jpeg", "data": .string(p.base64EncodedString())])) }

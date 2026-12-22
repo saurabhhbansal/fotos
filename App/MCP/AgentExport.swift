@@ -19,7 +19,7 @@ struct AgentIndex: Codable, Sendable {
     struct Shard: Codable, Sendable, Equatable {
         var key: String, from: String, to: String, count: Int
         var items: File
-        var text: File?, pictures: File?
+        var text: File?, pictures: File?, files: File?
     }
     struct Group: Codable, Sendable, Equatable { var id: String; var name: String; var count: Int; var `in`: [String] }
     struct Person: Codable, Sendable, Equatable { var id: String; var name: String; var photos: Int; var `in`: [String] }
@@ -30,7 +30,7 @@ struct AgentIndex: Codable, Sendable {
     var generation: Int64 = 0
     var written = ""
     var app = ""
-    var allowChanges = false, sharesPeople = false, sharesLocations = false, sharesPictures = false
+    var allowChanges = false, sharesPeople = false, sharesLocations = false, sharesPictures = false, sharesOriginals = false
     var totals = Totals()
     var shards: [Shard] = []
     var duplicates: File?
@@ -43,7 +43,7 @@ struct AgentIndex: Codable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case format, version, generation, written, app, totals, shards, duplicates, albums, people, largest, storage
-        case allowChanges = "allow_changes", sharesPeople = "shares_people", sharesLocations = "shares_locations", sharesPictures = "shares_pictures"
+        case allowChanges = "allow_changes", sharesPeople = "shares_people", sharesLocations = "shares_locations", sharesPictures = "shares_pictures", sharesOriginals = "shares_originals"
         case duplicateGroups = "duplicate_groups", extraCopiesBytes = "extra_copies_bytes"
     }
 }
@@ -51,6 +51,7 @@ struct AgentIndex: Codable, Sendable {
 struct AgentItemsFile: Codable, Sendable { var format = "homeroll-agent-items"; var version = AgentFormat.version; var items: [AgentItem] }
 struct AgentTextFile: Codable, Sendable { var format = "homeroll-agent-text"; var version = AgentFormat.version; var text: [String: String] }
 struct AgentPicturesFile: Codable, Sendable { var format = "homeroll-agent-pictures"; var version = AgentFormat.version; var pictures: [String: String] }
+struct AgentFilesFile: Codable, Sendable { var format = "homeroll-agent-files"; var version = AgentFormat.version; var files: [String: AgentStored] }
 struct AgentDuplicatesFile: Codable, Sendable { var format = "homeroll-agent-duplicates"; var version = AgentFormat.version; var groups: [AgentDuplicateGroup] }
 
 extension AgentSnapshot {
@@ -67,6 +68,7 @@ extension AgentSnapshot {
             for p in i.people ?? [] { personLess[p, default: 0] += 1 }
             return false
         }
+        for id in gone { s.stored[id] = nil }
         for n in s.albums.indices { s.albums[n].count = max(0, s.albums[n].count - (albumLess[s.albums[n].id] ?? 0)) }
         for n in s.people.indices { s.people[n].photos = max(0, s.people[n].photos - (personLess[s.people[n].id] ?? 0)) }
         s.duplicates = duplicates.compactMap { g in
@@ -106,18 +108,20 @@ enum AgentExport {
     /// One file still to be named by its content and stored: `prefix` + sum + ".json.deflate".
     struct Draft: Sendable { var prefix: String; var json: Data }
 
-    struct ShardDraft: Sendable { var key: String; var items: Draft; var text: Draft?; var pictures: Draft? }
+    struct ShardDraft: Sendable { var key: String; var items: Draft; var text: Draft?; var pictures: Draft?; var files: Draft? }
 
-    static func draft(_ s: Slice, pictures: [String: String]) throws -> ShardDraft {
-        var text: [String: String] = [:], pics: [String: String] = [:]
+    static func draft(_ s: Slice, pictures: [String: String], stored: [String: AgentStored] = [:]) throws -> ShardDraft {
+        var text: [String: String] = [:], pics: [String: String] = [:], files: [String: AgentStored] = [:]
         let rows = s.items.map { i -> AgentItem in
             if let t = i.text, !t.isEmpty { text[i.id] = t }
             if let p = pictures[i.id] { pics[i.id] = p }
+            if let f = stored[i.id] { files[i.id] = f }
             var i = i; i.text = nil; return i
         }
         return ShardDraft(key: s.key, items: Draft(prefix: "agent-items-v1-\(s.key)-", json: try AgentCoding.encode(AgentItemsFile(items: rows))),
                           text: text.isEmpty ? nil : Draft(prefix: "agent-text-v1-\(s.key)-", json: try AgentCoding.encode(AgentTextFile(text: text))),
-                          pictures: pics.isEmpty ? nil : Draft(prefix: "agent-pictures-v1-\(s.key)-", json: try AgentCoding.encode(AgentPicturesFile(pictures: pics))))
+                          pictures: pics.isEmpty ? nil : Draft(prefix: "agent-pictures-v1-\(s.key)-", json: try AgentCoding.encode(AgentPicturesFile(pictures: pics))),
+                          files: files.isEmpty ? nil : Draft(prefix: "agent-files-v1-\(s.key)-", json: try AgentCoding.encode(AgentFilesFile(files: files))))
     }
 
     /// Everything in the index that does not depend on stored files.
@@ -125,7 +129,7 @@ enum AgentExport {
         var x = AgentIndex()
         x.generation = s.generation; x.written = s.written; x.app = app
         x.allowChanges = s.sharing.changes; x.sharesPeople = s.sharing.people
-        x.sharesLocations = s.sharing.locations; x.sharesPictures = s.sharing.pictures > 0
+        x.sharesLocations = s.sharing.locations; x.sharesPictures = s.sharing.pictures > 0; x.sharesOriginals = s.sharing.originals
         x.totals = totals(s.items)
         x.duplicateGroups = s.duplicates.count
         x.extraCopiesBytes = s.duplicates.filter { $0.kind == "identical" }.reduce(0) { $0 + $1.bytes }
@@ -209,7 +213,7 @@ enum AgentExport {
     /// Files in the agent folder that the new index does not name. Only names this app gives are ever returned, so
     /// nothing else in the folder can be moved to the trash.
     static func stale(_ existing: [(id: Int64, name: String)], used: Set<Int64>) -> [Int64] {
-        let ours = ["agent-index-v1", "agent-items-v1-", "agent-text-v1-", "agent-pictures-v1-", "agent-duplicates-v1-", "agent-results-v1"]
+        let ours = ["agent-index-v1", "agent-items-v1-", "agent-text-v1-", "agent-pictures-v1-", "agent-files-v1-", "agent-duplicates-v1-", "agent-results-v1"]
         return existing.filter { e in !used.contains(e.id) && ours.contains { e.name.hasPrefix($0) } }.map(\.id)
     }
 }

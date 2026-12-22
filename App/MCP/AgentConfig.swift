@@ -1,16 +1,17 @@
 import Foundation
 
-/// Addresses of the services around AI Assistants. Empty: not there yet – the page says "Coming Soon" and the app
-/// makes no request. HTTPS only.
+/// Addresses around AI Assistants and donations. Empty: what would need it is not shown. HTTPS only.
 enum AgentConfig {
-    /// Website with the donation and the redeem code, e.g. "https://…"
-    static let website = ""
-    /// The Worker run by the maker of the app, e.g. "https://mcp.…"
-    static let hosted = ""
-    /// "Deploy to Cloudflare" link for the user's own account
+    /// "Deploy to Cloudflare" link: puts the Worker into the user's own account
     static let deploy = ""
+    /// "Support the Developer" at the end of the settings
+    static let donate = ""
 
     static let port: UInt16 = 8765
 
-    static func url(_ s: String) -> URL? { s.isEmpty ? nil : AgentWorker.address(s) }
+    /// The link as it is, query included. nil: empty or not HTTPS.
+    static func url(_ s: String) -> URL? {
+        guard let u = URL(string: s), u.scheme == "https", u.host != nil else { return nil }
+        return u
+    }
 }

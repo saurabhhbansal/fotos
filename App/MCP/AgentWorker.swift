@@ -1,27 +1,21 @@
-import AuthenticationServices
-import CryptoKit
 import Foundation
-import UIKit
 
-/// The way to a Worker, the user's own or the hosted one (docs/mcp-format.md, section 7).
+/// The way to the Worker in the user's own Cloudflare account (docs/mcp-format.md, section 8).
 struct AgentWorker: Sendable {
     let base: URL
 
     struct Failure: LocalizedError { let text: String; var errorDescription: String? { text } }
 
     struct Info: Decodable, Sendable {
-        struct OAuth: Decodable, Sendable { let client_id: String; let redirect_uri: String; let scope: String? }
         let service: String
         let api: Int
-        let mode: String
-        let credentials: [String]
-        let oauth: OAuth?
     }
     struct Keys: Decodable, Sendable { let access_key: String; let manage_key: String; let mcp_url: String }
     struct Rotated: Decodable, Sendable { let access_key: String; let mcp_url: String }
-    struct Connected: Decodable, Sendable { let connected: Bool; let folder_id: Int64? }
-    struct Status: Decodable, Sendable { let connected: Bool; let last_used: String?; let notice: String? }
-    struct Deleted: Decodable, Sendable { let deleted: Bool; let revoked: Bool? }
+    struct Connected: Decodable, Sendable { let connected: Bool }
+    struct Status: Decodable, Sendable { let connected: Bool; let last_used: String? }
+    struct Ended: Decodable, Sendable { let ended: Int }
+    struct Deleted: Decodable, Sendable { let deleted: Bool }
 
     /// An HTTPS address without anything that does not belong there.
     static func address(_ s: String) -> URL? {
@@ -77,14 +71,14 @@ struct AgentWorker: Sendable {
         guard i.api == 1 else { throw Failure(text: String(localized: "This server needs another version of the app.")) }
         return i
     }
-    func redeem(_ code: String) async throws -> Keys { try await call("api/redeem", "POST", body: ["code": code]) }
-    func connect(_ credential: [String: Any], folder: Int64?, _ k: AgentKeys) async throws -> Connected {
-        var b: [String: Any] = ["credential": credential]
-        if let folder { b["folder_id"] = folder }
-        return try await call("api/connect", "POST", body: b, access: k.access, manage: k.manage)
+    /// `secret`: chosen when the Worker was deployed. An earlier connection ends.
+    func setUp(_ secret: String) async throws -> Keys { try await call("api/setup", "POST", body: ["secret": secret]) }
+    func connect(token: String, folder: Int64, _ k: AgentKeys) async throws -> Connected {
+        try await call("api/connect", "POST", body: ["token": token, "folder_id": folder], access: k.access, manage: k.manage)
     }
     func status(_ k: AgentKeys) async throws -> Status { try await call("api/status", access: k.access) }
     func rotate(_ k: AgentKeys) async throws -> Rotated { try await call("api/rotate", "POST", body: [:], access: k.access, manage: k.manage) }
+    func endLinks(_ k: AgentKeys) async throws -> Ended { try await call("api/links", "DELETE", access: k.access, manage: k.manage) }
     func disconnect(_ k: AgentKeys) async throws -> Deleted { try await call("api/connection", "DELETE", access: k.access, manage: k.manage) }
 }
 
@@ -105,56 +99,4 @@ struct AgentKeys: Sendable {
 
     /// For apps that only take an address (claude.ai, Claude for iPhone).
     var addressWithKey: String { url + "/" + access }
-}
-
-/// "Sign in with Drime" for the Worker's folder: Drime's own page in the system's sign-in sheet. The verifier stays here,
-/// so the code alone is worthless to anyone who sees it on the way.
-@MainActor
-final class AgentSignIn: NSObject, ASWebAuthenticationPresentationContextProviding {
-    private var session: ASWebAuthenticationSession?
-
-    private static func secret() -> String { AgentKey.random("") }
-
-    /// The credential for `AgentWorker.connect`. nil: the user closed the sheet.
-    func credential(_ o: AgentWorker.Info.OAuth, worker: URL) async throws -> [String: Any]? {
-        // the code must come back through the server it is meant for
-        guard let back = URL(string: o.redirect_uri), back.scheme == "https", back.host == worker.host else {
-            throw AgentWorker.Failure(text: String(localized: "The server sent an unexpected reply."))
-        }
-        let verifier = Self.secret(), state = Self.secret()
-        let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-        var c = URLComponents(string: "https://app.drime.cloud/oauth/authorize")!
-        c.queryItems = [URLQueryItem(name: "response_type", value: "code"), URLQueryItem(name: "client_id", value: o.client_id),
-                        URLQueryItem(name: "redirect_uri", value: o.redirect_uri), URLQueryItem(name: "scope", value: o.scope ?? "files.read files.write"),
-                        URLQueryItem(name: "state", value: state), URLQueryItem(name: "code_challenge", value: challenge),
-                        URLQueryItem(name: "code_challenge_method", value: "S256")]
-        guard let page = c.url else { throw AgentWorker.Failure(text: String(localized: "The server sent an unexpected reply.")) }
-        let answer: URL? = try await withCheckedThrowingContinuation { done in
-            var open = true     // answered once, whatever the system reports
-            func finish(_ r: Result<URL?, Error>) { if open { open = false; done.resume(with: r) } }
-            let failed = AgentWorker.Failure(text: String(localized: "Drime's page could not be opened."))
-            let s = ASWebAuthenticationSession(url: page, callbackURLScheme: "homeroll") { url, error in
-                if let url { finish(.success(url)) }
-                else if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin { finish(.success(nil)) }
-                else { finish(.failure(failed)) }
-            }
-            s.presentationContextProvider = self
-            session = s
-            if !s.start() { finish(.failure(failed)) }
-        }
-        session = nil
-        guard let answer else { return nil }
-        let q = URLComponents(url: answer, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        guard answer.host == "agent-connect", q.first(where: { $0.name == "state" })?.value == state,
-              let code = q.first(where: { $0.name == "code" })?.value, !code.isEmpty else {
-            throw AgentWorker.Failure(text: String(localized: "Drime did not allow the connection."))
-        }
-        return ["kind": "oauth", "code": code, "code_verifier": verifier, "redirect_uri": o.redirect_uri]
-    }
-
-    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        return scenes.flatMap(\.windows).first(where: \.isKeyWindow) ?? scenes.first?.windows.first ?? ASPresentationAnchor()
-    }
 }

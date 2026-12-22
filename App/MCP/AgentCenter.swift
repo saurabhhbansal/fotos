@@ -1,18 +1,15 @@
 import Photos
 import SwiftUI
 
-/// The connection to a Worker (its keys are in the Keychain).
+/// The connection to the user's own Worker (its keys are in the Keychain).
 struct AgentLink: Codable, Sendable, Equatable {
     var base: URL
-    var hosted: Bool
-    /// The Worker got a Drime token made by the user (else Drime's sign-in for one folder)
-    var token: Bool
     /// The agent folder in Drime
     var folder: Int64
     var host: String { base.host ?? "" }
 }
 
-/// AI Assistants: off until the owner sets one of the three ways up. The iPhone decides everything – agents only ask.
+/// AI Assistants: off until the owner sets one of the two ways up. The iPhone decides everything – agents only ask.
 /// Rules live in Foundation-only files (`AgentApply`, `AgentCatalog`, `AgentTools`, `MCPCore`), tested by scripts/check-mcp.swift.
 @MainActor @Observable
 final class AgentCenter {
@@ -35,12 +32,15 @@ final class AgentCenter {
             exportSoon(urgent: pictures < oldValue)
         }
     }
+    /// Assistants may download the files themselves
+    var shareOriginals = UserDefaults.standard.bool(forKey: "agents.shareOriginals") { didSet { switched("agents.shareOriginals", shareOriginals, oldValue) } }
     private func switched(_ key: String, _ on: Bool, _ was: Bool) {
         guard on != was else { return }
         Self.d.set(on, forKey: key)
+        if !on { endLinks() }
         exportSoon(urgent: !on)
     }
-    private var sharing: AgentSharing { AgentSharing(changes: allowChanges, people: sharePeople, locations: shareLocations, pictures: link == nil ? 0 : pictures) }
+    private var sharing: AgentSharing { AgentSharing(changes: allowChanges, people: sharePeople, locations: shareLocations, pictures: link == nil ? 0 : pictures, originals: shareOriginals) }
 
     // MARK: State
 
@@ -97,7 +97,7 @@ final class AgentCenter {
     @ObservationIgnored private var reading: Task<Void, Never>?
 
     private var libraryKey: [Int] {
-        [PhotoIndex.shared.version, albumsEpoch, sharePeople ? 1 : 0, shareLocations ? 1 : 0, allowChanges ? 1 : 0, link == nil ? 0 : pictures]
+        [PhotoIndex.shared.version, albumsEpoch, sharePeople ? 1 : 0, shareLocations ? 1 : 0, allowChanges ? 1 : 0, shareOriginals ? 1 : 0, link == nil ? 0 : pictures]
     }
     private var detailsKey: [Int] { [Ledger.shared.revision, VisionStore.shared.revision, FaceStore.shared.revision] }
 
@@ -132,9 +132,56 @@ final class AgentCenter {
     }
 
     func picture(_ item: String, edge: CGFloat, limit: Int) async -> Data? {
-        guard library.exists(item), let img = await MediaSource.shared.image(item, .preview) else { return nil }
+        // larger than the preview only for items on this iPhone
+        let size: ImmichClient.Size = edge > 1_100 && PhotoIndex.shared.item(item)?.isLocal == true ? .fullsize : .preview
+        guard library.exists(item), let img = await MediaSource.shared.image(item, size) else { return nil }
         let d = await Task.detached(priority: .utility) { AgentPicture.jpeg(img, edge: edge, limit: limit) }.value
         return library.exists(item) ? d : nil
+    }
+
+    // MARK: Files
+
+    @ObservationIgnored private let originals = AgentOriginals()
+
+    fileprivate func offer(_ item: String, original: Bool) async -> AgentOffer {
+        guard shareOriginals, library.exists(item), let it = PhotoIndex.shared.item(item) else { return .missing }
+        if !it.isLocal, Connectivity.shared.serverOffline { return .refused("Only Drime has this item, and the iPhone cannot reach Drime right now.") }
+        let stored = it.isLocal ? nil : AgentCatalogReader.stored(it, Ledger.shared.record(asset: item), Ledger.shared.cloud, fresh: true)
+        let o = await Task.detached(priority: .userInitiated) { AgentOriginals.offer(it, stored, original: original) }.value
+        return shareOriginals && library.exists(item) ? o : .missing
+    }
+
+    fileprivate func makeLink(_ w: AgentFileWish, name: String) async -> String? {
+        guard let core, shareOriginals else { return nil }
+        return await core.link(w, name: name)
+    }
+
+    /// For a download: checked before and after, because loading can take a while.
+    private func file(_ w: AgentFileWish) async -> AgentFile {
+        guard shareOriginals, library.exists(w.item) else { return .gone }
+        let place = shareLocations
+        let f = await originals.file(w, place: place)
+        return shareOriginals && place == shareLocations && library.exists(w.item) ? f : .gone
+    }
+
+    /// All download links stop, in the app and at the Worker.
+    private func endLinks() {
+        originals.clear()
+        if let core { Task { await core.endLinks() } }
+        guard link != nil else { return }
+        linksEnd = Date()
+        Task { await endWorkerLinks() }
+    }
+
+    /// Tried again with every sync until the links would have run out anyway.
+    private var linksEnd: Date? {
+        get { Self.d.object(forKey: "agents.linksEnd") as? Date }
+        set { Self.d.set(newValue, forKey: "agents.linksEnd") }
+    }
+    private func endWorkerLinks() async {
+        guard let since = linksEnd else { return }
+        guard let link, let k = keys, Date().timeIntervalSince(since) < AgentLinks.life + 60 else { linksEnd = nil; return }
+        if (try? await AgentWorker(base: link.base).endLinks(k)) != nil, linksEnd == since { linksEnd = nil }
     }
 
     // MARK: Changes
@@ -256,21 +303,34 @@ final class AgentCenter {
         serverKey = AgentKey.random("hrl_")
         Keychain.set(serverKey, for: "agents.server.key")
         let key = serverKey
+        originals.clear()
         if let core { Task { await core.change(key: key) } }
     }
+
+    private var allowed: AgentAllowed { AgentAllowed(changes: allowChanges, originals: shareOriginals) }
+    @ObservationIgnored private var cleaned = false
 
     /// Listens only while wanted and the app is not in the background.
     private func updateServer() {
         let want = serverWanted && UIApplication.shared.applicationState != .background
-        guard want else { running?.stop(); running = nil; core = nil; server = .off; return }
+        guard want else {
+            running?.stop(); running = nil; core = nil; server = .off
+            originals.clear()   // their links are gone with the server
+            return
+        }
         guard running == nil else { return }
         guard let url = Bundle.main.url(forResource: "agent-tools", withExtension: "json"), let data = try? Data(contentsOf: url), let set = AgentToolSet(data) else {
             server = .failed(String(localized: "The server could not be started.")); return
         }
-        let tools = AgentTools(host: AgentAppHost())
-        let c = MCPCore(tools: set, version: AppInfo.version, port: Int(AgentConfig.port), key: serverKey, mayChange: { await AgentCenter.shared.allowChanges }) {
-            await tools.run($0, $1, client: $2)
+        if !cleaned {
+            cleaned = true
+            AgentOriginals.removeLeftovers()
         }
+        let tools = AgentTools(host: AgentAppHost())
+        let c = MCPCore(tools: set, version: AppInfo.version, port: Int(AgentConfig.port), key: serverKey,
+                        allowed: { await AgentCenter.shared.allowed },
+                        run: { tool, arguments, caller in await tools.run(tool, arguments, caller) },
+                        file: { wish in await AgentCenter.shared.file(wish) })
         let made = AgentServer(core: c, port: AgentConfig.port) { status in
             Task { @MainActor in
                 let me = AgentCenter.shared
@@ -289,49 +349,32 @@ final class AgentCenter {
         didSet { Self.d.set(link.flatMap { try? JSONEncoder().encode($0) }, forKey: "agents.link") }
     }
     private(set) var keys: AgentKeys? = AgentKeys.load()
-    /// Text of the operator, e.g. that the service will end
-    private(set) var notice: String?
-    private let signIn = AgentSignIn()
 
-    enum Credential { case drimeSignIn, token(String) }
-
-    /// Steps after the owner confirmed the host: keys for the code, then access to the agent folder. nil: sign-in closed.
-    func connect(_ w: AgentWorker, info: AgentWorker.Info, code: String, hosted: Bool, _ how: Credential) async throws -> Bool {
+    /// Steps after the owner confirmed the host: keys for the setup secret, then the token made for this server. The
+    /// token is not kept here.
+    func connect(_ w: AgentWorker, secret: String, token: String) async throws {
         guard DrimeAPI.shared.isConnected else { throw AgentWorker.Failure(text: String(localized: "Connect Drime first.")) }
         adoptAccount()
-        let k = try await w.redeem(code)
+        let k = try await w.setUp(secret)
         let keys = AgentKeys(access: k.access_key, manage: k.manage_key, url: k.mcp_url)
         guard AgentWorker.address(k.mcp_url)?.host == w.base.host else { throw AgentWorker.Failure(text: String(localized: "The server sent an unexpected reply.")) }
         do {
-            let folder: DrimeEntry
-            var byToken = false
-            switch how {
-            case .drimeSignIn:
-                guard let o = info.oauth, let c = try await signIn.credential(o, worker: w.base) else {
-                    _ = try? await w.disconnect(keys); return false
-                }
-                guard let id = try await w.connect(c, folder: nil, keys).folder_id else { throw AgentWorker.Failure(text: String(localized: "The server sent an unexpected reply.")) }
-                do { folder = try await DrimeAPI.shared.entry(id) }
-                catch { throw AgentWorker.Failure(text: String(localized: "The app cannot reach that folder. Sign in with the same Drime account as in the app.")) }
-            case .token(let t):
-                byToken = true
-                folder = try await AgentDrive.ownFolder()
-                _ = try await w.connect(["kind": "token", "token": t], folder: folder.id, keys)
-            }
-            guard folder.isFolder else { throw AgentWorker.Failure(text: String(localized: "The server sent an unexpected reply.")) }
+            let folder = try await AgentDrive.ownFolder()
             try await AgentDrive(folder: folder).prepare()
+            guard try await w.connect(token: token, folder: folder.id, keys).connected else {
+                throw AgentWorker.Failure(text: String(localized: "The server sent an unexpected reply."))
+            }
             keys.save()
             self.keys = keys
             Self.d.set(true, forKey: "agents.used")
             Self.d.removeObject(forKey: "agents.fingerprint"); Self.d.removeObject(forKey: "agents.lastExport")
-            link = AgentLink(base: w.base, hosted: hosted, token: byToken, folder: folder.id)
+            link = AgentLink(base: w.base, folder: folder.id)
         } catch {
             _ = try? await w.disconnect(keys)
             throw error
         }
         exportSoon(urgent: false, now: true)
         poll()
-        return true
     }
 
     /// A new key; the old one stops at once.
@@ -343,9 +386,14 @@ final class AgentCenter {
         new.save(); keys = new
     }
 
-    func refreshStatus() async {
-        guard let link, let k = keys, let s = try? await AgentWorker(base: link.base).status(k) else { return }
-        notice = s.notice.map { AgentText.line($0, 300) }.flatMap { $0.isEmpty ? nil : $0 }
+    /// When an assistant last asked the Worker. nil: never, or not reachable.
+    func lastUsed() async -> Date? {
+        guard let link, let k = keys, let s = try? await AgentWorker(base: link.base).status(k) else { return nil }
+        guard let t = s.last_used else { return nil }
+        let f = ISO8601DateFormatter()
+        if let d = f.date(from: t) { return d }
+        f.formatOptions.insert(.withFractionalSeconds)
+        return f.date(from: t)
     }
 
     /// Ends the connection and moves the exported files to Drime's trash. Returns what could not be done.
@@ -355,7 +403,7 @@ final class AgentCenter {
         var problems: [String] = []
         if let k = keys {
             do { _ = try await AgentWorker(base: link.base).disconnect(k) }
-            catch { problems.append(String(localized: "The server could not be reached. Its access ends when you remove it in Drime.")) }
+            catch { problems.append(String(localized: "The server could not be reached and still has its token. Delete the token in Drime under Settings, Developers.")) }
         }
         do {
             let f = try await DrimeAPI.shared.entry(link.folder)
@@ -367,8 +415,8 @@ final class AgentCenter {
 
     private func forget() {
         polling?.cancel(); polling = nil
-        AgentKeys.remove(); keys = nil; link = nil; notice = nil
-        for k in ["agents.fingerprint", "agents.lastExport", "agents.due", "agents.urgent"] { Self.d.removeObject(forKey: k) }
+        AgentKeys.remove(); keys = nil; link = nil
+        for k in ["agents.fingerprint", "agents.lastExport", "agents.due", "agents.urgent", "agents.linksEnd"] { Self.d.removeObject(forKey: k) }
         exported = nil
         try? FileManager.default.removeItem(at: Self.exportedFile)
     }
@@ -395,7 +443,7 @@ final class AgentCenter {
         me.syncing?.cancel()
         if let link = me.link, let k = me.keys { Task { _ = try? await AgentWorker(base: link.base).disconnect(k) } }
         me.forget()
-        me.allowChanges = false; me.sharePeople = false; me.shareLocations = false; me.pictures = 0
+        me.allowChanges = false; me.sharePeople = false; me.shareLocations = false; me.shareOriginals = false; me.pictures = 0
         me.applier.edit { let g = $0.generation; $0 = AgentState(); $0.generation = g }
         me.cached = nil
         d.set(false, forKey: "agents.used")
@@ -449,6 +497,7 @@ final class AgentCenter {
         guard let link, DrimeAPI.shared.isConnected, PhotoIndex.shared.ready, net.checked, !net.serverOffline else { return }
         do {
             let folder = try await DrimeAPI.shared.entry(link.folder)
+            await endWorkerLinks()
             var drive = AgentDrive(folder: folder, anyNetwork: true)
             let finished = try await takeChanges(drive)
             if state.resultsDirty == true {
@@ -552,6 +601,7 @@ final class AgentCenter {
         guard gone else { return }
         // counted once until the next export takes the new list
         exported = []
+        if shareOriginals { endLinks() }
         exportSoon(urgent: true)
     }
 
@@ -559,6 +609,13 @@ final class AgentCenter {
 
     /// The app came to the front (also at the start, a little later).
     static func appeared(_ tell: @escaping (String) -> Void) {
+        #if DEBUG && targetEnvironment(simulator)
+        if !inUse, ProcessInfo.processInfo.environment["HR_AGENTS_DEMO"] == "1" {
+            d.set(true, forKey: "agents.used")
+            Task { @MainActor in await PhotoIndex.shared.settled(); shared.demo() }
+            return
+        }
+        #endif
         guard inUse else { return }
         Task { @MainActor in
             shared.tell = tell
@@ -641,5 +698,7 @@ struct AgentAppHost: AgentToolHost {
     func snapshot() async -> AgentSnapshot? { await AgentCenter.shared.snapshot() }
     func state() async -> AgentState { await AgentCenter.shared.state }
     func apply(_ ops: [AgentOp], note: String?, client: String?) async -> AgentBatch? { await AgentCenter.shared.applyNow(ops, note: note, client: client) }
-    func picture(_ item: String) async -> Data? { await AgentCenter.shared.picture(item, edge: 1024, limit: 650_000) }
+    func picture(_ item: String, edge: Int) async -> Data? { await AgentCenter.shared.picture(item, edge: CGFloat(edge), limit: 650_000) }
+    func offer(_ item: String, original: Bool) async -> AgentOffer { await AgentCenter.shared.offer(item, original: original) }
+    func link(_ wish: AgentFileWish, name: String) async -> String? { await AgentCenter.shared.makeLink(wish, name: name) }
 }
