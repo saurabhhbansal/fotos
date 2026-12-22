@@ -32,7 +32,7 @@ img { max-width: 100%; height: auto; }
 header.top { border-bottom: 1px solid var(--line); }
 header.top .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1.5rem; padding-block: .85rem; }
 .brand { display: inline-flex; align-items: center; gap: .6rem; font-weight: 700; color: var(--text); text-decoration: none; margin-right: auto; }
-.brand img { width: 30px; height: 30px; }
+.brand img { width: 34px; height: 34px; border-radius: 7.6px; box-shadow: 0 0 0 1px var(--line); }
 nav a { color: var(--soft); text-decoration: none; padding-block: .5rem; display: inline-block; margin-right: 1.05rem; }
 nav a:last-child { margin-right: 0; }
 nav a:hover, nav a[aria-current] { color: var(--text); text-decoration: underline; }
