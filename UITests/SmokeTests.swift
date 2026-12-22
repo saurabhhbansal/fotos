@@ -137,6 +137,16 @@ final class SmokeTests: XCTestCase {
             }
         }
         shot("2-library")
+        // Every visible tile gets its picture, also after the app sat in the background.
+        let waitingTile = app.images["tile.loading"].firstMatch
+        XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 20), "The grid must show pictures")
+        XCTAssertTrue(waitingTile.waitForNonExistence(timeout: 20), "A visible tile has no picture")
+        XCUIDevice.shared.press(.home)
+        sleep(3)
+        app.activate()
+        XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitingTile.waitForNonExistence(timeout: 10), "A visible tile has no picture after returning")
+        shot("2c-returned")
         let select = app.buttons["library.select"]
         XCTAssertTrue(tapFirst([select]))
         let cancel = app.buttons["library.cancel"]
@@ -238,6 +248,13 @@ final class SmokeTests: XCTestCase {
             shot("8b-newest")
             XCTAssertTrue(tapFirst([tab("tabs.library", "Library")]))
             XCTAssertTrue(collectionTab.exists)
+            // "All" tapped while it is selected goes back to the newest photos
+            app.swipeDown()
+            XCTAssertTrue(years.waitForExistence(timeout: 6))
+            sleep(1)
+            XCTAssertTrue(tapFirst([scale.buttons.element(boundBy: 2)]))
+            XCTAssertTrue(collectionTab.waitForExistence(timeout: 6), "Tapping All again should scroll to the newest photos")
+            XCTAssertFalse(scale.exists)
         }
 
         // On-device analysis of the sample photos (labels, Live Text, faces, picture vectors), then People
@@ -266,12 +283,23 @@ final class SmokeTests: XCTestCase {
         app.launchEnvironment["HR_TEST_ALBUM_AUTH"] = "manual"
         app.launchEnvironment["HR_TEST_TRASH"] = "sample"
         app.launch()
+        shot("9c-relaunched")   // the newest photos are there from the first frame (LaunchSnapshot)
         _ = tapFirst([app.buttons["Not now"], app.buttons["Not Now"]], timeout: 4)
         let collections = tapFirst([collectionTab], timeout: 8)
         XCTAssertTrue(collections)
         note("collections tab: \(collections ? "opened" : "not found")")
         sleep(3)
         shot("10-collections")
+        // The account sheet counts the library: the seeded clip is its only video (Live Photo motion is none)
+        if tapFirst([app.buttons["Account"]], timeout: 3) {
+            let counts = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Photos, '")).firstMatch
+            XCTAssertTrue(counts.waitForExistence(timeout: 5))
+            note("account counts: \(counts.label)")
+            XCTAssertTrue(counts.label.hasSuffix(" 1 Videos"), counts.label)
+            shot("10-account")
+            if !tapFirst([app.buttons["Close"]], timeout: 3) { app.swipeDown(velocity: .fast) }
+            sleep(1)
+        }
         // pushed pages keep the system's back button: without it there is no swipe back either
         let back = [app.navigationBars.buttons["BackButton"], app.navigationBars.buttons.element(boundBy: 0)]
         for key in ["hidden", "trash"] {
@@ -507,6 +535,8 @@ final class SmokeTests: XCTestCase {
         }
         XCTAssertTrue(more.waitForNonExistence(timeout: 12))
         XCTAssertTrue(select.waitForExistence(timeout: 10))
+        // Photos are being analysed while Collections opens: Vision used up by both once froze the app here for good.
+        app.launchEnvironment["HR_TEST_ANALYSIS"] = "busy"
         launchViewer("cloud")
         XCTAssertTrue(tapFirst([collectionTab], timeout: 12))
         XCTAssertTrue(tapFirst([app.buttons["pin.hidden"]], timeout: 10))
@@ -524,5 +554,24 @@ final class SmokeTests: XCTestCase {
         }
         XCTAssertTrue(app.descendants(matching: .any)["hidden.status"].waitForExistence(timeout: 10))
         shot("16a-unhidden")
+
+        // Backup & Offline: the header, the review of a sample batch (it used to take the page down) and back again.
+        app.launchEnvironment["HR_VIEWER_SAMPLE"] = nil
+        app.launchEnvironment["HR_REVIEW_SAMPLE"] = "1"
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(tapFirst([collectionTab], timeout: 12))
+        XCTAssertTrue(tapFirst([app.buttons["Account"], app.buttons["Konto"]], timeout: 10))
+        XCTAssertTrue(tapFirst([app.buttons["Backup"]], timeout: 8))
+        let review = app.descendants(matching: .any)["optimize.review"].firstMatch
+        XCTAssertTrue(app.navigationBars["Backup & Offline"].waitForExistence(timeout: 8))
+        shot("17-backup")
+        if !review.waitForExistence(timeout: 3) || !review.isHittable { app.swipeUp() }
+        XCTAssertTrue(tapFirst([review], timeout: 8))
+        XCTAssertTrue(app.buttons["optimize.remove"].waitForExistence(timeout: 8), "The review must open")
+        sleep(2)
+        shot("17a-review")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(review.waitForExistence(timeout: 8), "Backup & Offline must still be there")
     }
 }

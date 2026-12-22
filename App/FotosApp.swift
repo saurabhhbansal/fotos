@@ -9,6 +9,7 @@ struct FotosApp: App {
     @State private var timeline = TimelineStore()
 
     init() {
+        SharedAlbums.install()   // before any backup: copies in shared albums never count as a backup
         BackupEngine.registerBackgroundTask()
         VisionIndexer.registerBackgroundTask()
         AppGroup.saveTheme(AppTheme.saved.rawValue)   // Teilen-Erweiterung zeigt dasselbe Erscheinungsbild wie die App
@@ -189,6 +190,11 @@ final class AppModel {
         scrollTarget = nil
         scale = .all
         NotificationCenter.default.post(name: .scrollToNewest, object: nil)
+    }
+
+    /// The selected scale tapped again: to its newest end, like Photos.
+    func reselect(_ s: LibraryScale) {
+        if s == .all { goToNewest() } else { NotificationCenter.default.post(name: .scaleReselected, object: s) }
     }
 
     /// The grid keeps the full tabs through small drags near the newest end.

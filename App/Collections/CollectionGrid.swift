@@ -36,15 +36,12 @@ struct AssetGridScreen: View {
 
     private var newestFirst: Bool { album?.newestFirst.wrappedValue ?? newestFirstAll }
     private var order: Binding<Bool> { album?.newestFirst ?? $newestFirstAll }
-    private var shown: [Asset] {
-        let l = filter == .all ? assets : assets.filter { CollectionOrder.matches($0, filter) }
-        return CollectionOrder.sorted(l, newestFirst: newestFirst)
-    }
+    @State private var shown = ShownPhotos()
 
     var body: some View {
-        let list = shown
+        let photos = shown.make(assets, filter, newestFirst: newestFirst), list = photos.list
         GeometryReader { geo in
-            if assets.isEmpty && !loading { empty } else { photos(list, geo) }
+            if assets.isEmpty && !loading { empty } else { gridView(photos, geo) }
         }
         .background(Color.appBackground)
         .overlay(alignment: .top) {
@@ -73,11 +70,12 @@ struct AssetGridScreen: View {
 
     // MARK: Photos
 
-    private func photos(_ list: [Asset], _ geo: GeometryProxy) -> some View {
+    private func gridView(_ photos: ShownPhotos, _ geo: GeometryProxy) -> some View {
+        let list = photos.list
         let width = geo.size.width, bar = geo.safeAreaInsets.top
         let height = headerHeight(width: width, bar: bar, screen: geo.size.height + bar + geo.safeAreaInsets.bottom)
         let perRow = GridLayout.effective(columns, width: width)
-        return PhotoGrid(items: list.map { .asset($0, bucket: "") }, columns: columns, topInset: height, controller: grid,
+        return PhotoGrid(items: photos.items, columns: columns, topInset: height, controller: grid,
                          fit: false, selection: app.selecting ? app.selected : nil, highlight: nil,
                          hiddenID: app.viewer != nil ? app.zoomID : nil, me: app.userID,
                          onTop: { i in showTitle(i >= perRow) }, onShow: { _ in },
@@ -214,7 +212,7 @@ struct AssetGridScreen: View {
                 if chosen.count == 1, let a = chosen.first, let setCover = album.setCover {
                     Button(String(localized: "Als Schlüsselfoto festlegen"), systemImage: "photo") { setCover(a); app.endSelection() }
                 }
-                if let remove = album.remove {
+                if let remove = album.remove, album.canRemove?(chosen.map(\.id)) ?? true {
                     Button(String(localized: "Aus Album entfernen"), systemImage: "rectangle.stack.badge.minus") {
                         let ids = chosen.map(\.id)
                         withAnimation(.snappy) { app.endSelection() }
@@ -234,7 +232,7 @@ struct AssetGridScreen: View {
         if let setCover = album.setCover {
             extra.append(UIAction(title: String(localized: "Als Schlüsselfoto festlegen"), image: UIImage(systemName: "photo")) { _ in setCover(a) })
         }
-        if let remove = album.remove {
+        if let remove = album.remove, album.canRemove?([a.id]) ?? true {
             extra.append(UIAction(title: String(localized: "Aus Album entfernen"), image: UIImage(systemName: "rectangle.stack.badge.minus")) { _ in remove([a.id]) })
         }
         return UIMenu(children: base.children + [UIMenu(options: .displayInline, children: extra)])
@@ -250,11 +248,33 @@ struct AssetGridScreen: View {
     }
 }
 
+/// The photos on the page and their grid items, kept while nothing about them changes: the page is evaluated again on
+/// every tap of a selection, and the grid sees at once that it is the very same list. (Comparing arrays that share
+/// their storage costs nothing.)
+@MainActor
+final class ShownPhotos {
+    private(set) var list: [Asset] = []
+    private(set) var items: [GridItemRef] = []
+    private var source: [Asset] = []
+    private var filter = LibraryFilter.all
+    private var newestFirst = true
+
+    func make(_ assets: [Asset], _ filter: LibraryFilter, newestFirst: Bool) -> ShownPhotos {
+        guard assets != source || filter != self.filter || newestFirst != self.newestFirst else { return self }
+        source = assets; self.filter = filter; self.newestFirst = newestFirst
+        list = CollectionOrder.sorted(filter == .all ? assets : assets.filter { CollectionOrder.matches($0, filter) }, newestFirst: newestFirst)
+        items = list.map { .asset($0, bucket: "") }
+        return self
+    }
+}
+
 /// What an album adds to the shared page. nil = not possible (view-only shared albums).
 struct AlbumGridActions {
     let newestFirst: Binding<Bool>
     var setCover: ((Asset) -> Void)? = nil
     var remove: (([String]) -> Void)? = nil
+    /// these photos may be taken out (nil: any)
+    var canRemove: (([String]) -> Bool)? = nil
     var add: (() -> Void)? = nil
 }
 

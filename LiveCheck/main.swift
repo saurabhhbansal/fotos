@@ -207,6 +207,25 @@ do {
         let sub = try await api.folder(named: "2026", in: folder)
         let sub2 = try await api.folder(named: "2026", in: folder)
         check("folder find-or-create is stable", sub.id == sub2.id)
+        // ---- shared albums: listing (read-only) and server-side copies (temporary folder). Nobody is invited here. ----
+        do {
+            let withMe = try await api.foldersSharedWithMe()
+            check("folders shared with me can be listed", !withMe.contains { $0.entry.id == folder.id },
+                  "\(withMe.count) folders; reply names people: \(withMe.contains { $0.users != nil }), permissions: \(withMe.contains { $0.permissions != nil })")
+        } catch { check("folders shared with me can be listed", false, "\(error)") }
+        let detail = try await api.sharedFolder(folder.id)
+        print("INFO folder details name people: \(detail.users != nil), owner marked: \(detail.users?.contains { $0.owns == true } ?? false), permissions: \(detail.permissions != nil)")
+        let copies = try await api.duplicate([e.id], into: sub.id)
+        let inSub = try await api.children(of: sub)
+        check("server-side copy lands in the chosen folder", copies.count == 1 && copies[0].id != e.id && inSub.map(\.id) == copies.map(\.id))
+        check("original stays after the copy", try await api.children(of: folder).contains { $0.id == e.id && $0.name == "IMG_0001.JPG" })
+        if let c = inSub.first {
+            check("copy has the same bytes", try await api.data(c.hash) == small)
+            print("INFO copy keeps file_hash: \(c.fileHash == sha(small)), captured_at: \(c.capturedAt != nil), modified time: \(c.clientLastModified == taken), thumbnail: \(c.thumbnailURL != nil)")
+            try await api.rename(c.id, to: "IMG_0004.JPG")
+            check("rename", try await api.entry(c.id).name == "IMG_0004.JPG")
+        }
+
         try await api.trash(created)
         created = []
         check("cleanup to trash", true)
