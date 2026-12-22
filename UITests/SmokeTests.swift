@@ -482,6 +482,30 @@ final class SmokeTests: XCTestCase {
             app.launchEnvironment["HR_VIEWER_SAMPLE"] = sample
             app.launch()
         }
+        // Sharing an album asks how; a new shared album opens its people page.
+        for page in ["choose", "linked", "new"] {
+            app.terminate()
+            app.launchEnvironment["HR_ALBUM_SHARE"] = page
+            app.launch()
+            switch page {
+            case "new":
+                let name = app.textFields.firstMatch
+                XCTAssertTrue(name.waitForExistence(timeout: 15), "New Shared Album should open")
+                name.tap(); name.typeText("Summer\n")
+                XCTAssertTrue(app.textFields["E-mail address"].waitForExistence(timeout: 8), "after Create comes the page with the people")
+                XCTAssertEqual(app.activityIndicators.count, 0, "nothing may keep turning")
+                sleep(1); shot("11c-shared-album-made")
+            default:
+                let link = app.buttons["albumShare.link"]
+                XCTAssertTrue(link.waitForExistence(timeout: 15), "an album should offer a link first")
+                XCTAssertTrue(app.buttons["albumShare.people"].exists && app.buttons["albumShare.copies"].exists)
+                sleep(1); shot("11a-share-album-\(page)")
+                link.tap()
+                XCTAssertTrue((page == "linked" ? app.staticTexts["https://dri.me/sample"] : app.buttons["albumShare.go"]).waitForExistence(timeout: 6))
+                sleep(1); shot("11b-share-link-\(page)")
+            }
+        }
+        app.launchEnvironment["HR_ALBUM_SHARE"] = nil
         launchViewer("video")
         XCTAssertTrue(app.buttons["video.playback"].waitForExistence(timeout: 10), "Portrait movie should open in the video viewer")
         usleep(400_000)
