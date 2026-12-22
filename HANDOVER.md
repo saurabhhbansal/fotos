@@ -174,8 +174,8 @@ Albums shared between people who use this app, with Drime's own accounts and per
 - **Where**: an album is a folder `HomeRoll Drime/Shared/<name>` in the owner's Drime, shared by e-mail with
   `file-entries/{id}/share` (view = view+download, add = view+edit+download). It is outside "Camera uploads", so the
   backup's listing never sees it. Members find it with `drive/file-entries?sharedOnly=true`.
-- **Photos are copies**: `file-entries/duplicate` with `destinationId`, one file per call; the backup is never moved or
-  shared. An item not in Drime yet goes through `BackupEngine.backUpNow` first. A copy that lands elsewhere is trashed
+- **Photos are copies**: `file-entries/duplicate` with `destinationId`, 20 files per call (Drime answers in order; sizes are
+  compared, else no notes), one by one where it refuses that; the backup is never moved or shared. An item not in Drime yet goes through `BackupEngine.backUpNow` first. A copy that lands elsewhere is trashed
   again. If Drime refuses a member's copy into the owner's folder, the file is uploaded into it instead.
 - **A shared copy is never a backup**: it has the same SHA-256, so `DrimeAPI.existing` asks `SharedAlbums.holds` (hook
   `isSharedCopy`, set in `FotosApp.init`) and ignores matches inside shared folders. Without this, deleting an album
@@ -187,6 +187,12 @@ Albums shared between people who use this app, with Drime's own accounts and per
   `drimeshare-…`), so the rules of the iCloud Shared Albums apply (not in timeline, counts, backup, analysis, Free Up).
   `AlbumScreen` shows them; `sharedAlbumSteps` adds the sheets. Cache: `Application Support/Drime/shared-albums.json`
   (per account, removed on Disconnect).
+- **A library album** (`AlbumShare.swift`): "Share" asks first – link, people or copies. Link and people use one shared album with copies
+  (`Album.source`, `Album.copied`; only what is missing is added, so an interrupted copy goes on). Link = Drime's `shareable-link` on that
+  folder, page `https://dri.me/<hash>`; `PUT` replaces all settings. Albums made for a link carry no notes: its visitors see every file.
+- **Nothing on screen waits for `PhotoIndex`** after a change here (`publish`): with a big library or a running backup that hung "New Shared Album".
+- **Copies of a big album** (`ShareService`): free space is checked first, the screen stays on, a lost connection or an app in the
+  background only pauses it, files from 16 MB go on where they stopped (`RemoteFile`). iOS still pauses it while the app is in the background.
 - **Checks**: `scripts/check-sharing.swift` (smoke workflow) and read-only/temp-folder steps in `LiveCheck`. Nothing in
   CI invites anybody. **Not yet tried with two real accounts**: invitation mail, a member adding (copy or upload),
   the `users`/`permissions` fields of a listed folder (undocumented; the app says so when they are missing).

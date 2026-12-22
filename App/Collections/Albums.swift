@@ -59,9 +59,11 @@ enum AlbumActions {
     static func remove(_ id: String, _ ids: [String]) async {
         try? await ImmichClient.shared.removeFromAlbum(id, ids); changed()
     }
-    static func share(_ id: String, app: AppModel) async {
-        let ids = ((try? await ImmichClient.shared.albumAssets(id)) ?? []).map(\.id)
-        await ShareService.share(ids, app: app)
+    /// Asks first how: a link, people, or copies of everything.
+    static func share(_ ref: AlbumRef, app: AppModel) async {
+        let ids = ((try? await ImmichClient.shared.albumAssets(ref.id)) ?? []).map(\.id)
+        guard !ids.isEmpty else { return }
+        app.sheet = .shareAlbum(ref, ids)
     }
 }
 
@@ -187,8 +189,11 @@ struct AlbumScreen: View {
             if !readOnly { Button(String(localized: "Titel bearbeiten"), systemImage: "pencil") { newName = name; renaming = true } }
         }
         SharedAlbumMenu(id: ref.id, step: $sharing)
-        Button(String(localized: "Teilen"), systemImage: "square.and.arrow.up") { Task { await ShareService.share(sorted.map(\.id), app: app) } }
-            .disabled(sorted.isEmpty)
+        Button(String(localized: "Teilen"), systemImage: "square.and.arrow.up") {
+            app.sheet = .shareAlbum(AlbumRef(id: ref.id, name: name), sorted.map(\.id))
+        }
+        .disabled(sorted.isEmpty || loadingRest)
+        .accessibilityIdentifier("album.share")
         if readOnly {
             Button(String(localized: "Save All to Library"), systemImage: "square.and.arrow.down") {
                 let ids = sorted.map(\.id)
@@ -273,7 +278,7 @@ private struct AlbumContextMenu: ViewModifier {
     func body(content: Content) -> some View {
         content
             .contextMenu {
-                Button(String(localized: "Fotos teilen"), systemImage: "square.and.arrow.up") { Task { await AlbumActions.share(album.id, app: app) } }
+                Button(String(localized: "Fotos teilen"), systemImage: "square.and.arrow.up") { Task { await AlbumActions.share(AlbumRef(id: album.id, name: album.albumName), app: app) } }
                     .disabled(album.assetCount == 0)
                 Button(String(localized: "Fotos hinzufügen"), systemImage: "plus") { picker = true }
                 Divider()

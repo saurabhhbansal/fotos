@@ -238,6 +238,37 @@ do {
             try await api.rename(c.id, to: "IMG_0004.JPG")
             check("rename", try await api.entry(c.id).name == "IMG_0004.JPG")
         }
+        // ---- an album of copies and its public link, with synthetic files; the link is gone again at the end ----
+        let album = try await api.createFolder("Album", in: folder)
+        created.append(album.id)
+        let sources = [e, me2, e3]
+        let many = try await api.duplicate(sources.map(\.id), into: album.id)
+        let inAlbum = try await api.children(of: album)
+        check("several copies at once, in the order asked", many.count == 3 && many.map(\.fileSize) == sources.map(\.fileSize)
+              && many.allSatisfy { $0.parentId == album.id } && Set(inAlbum.map(\.id)) == Set(many.map(\.id)))
+        check("no link before", try await api.link(of: album.id) == nil)
+        let link = try await api.setLink(of: album.id, exists: false, password: nil, expires: nil, download: true)
+        if let u = link.url {
+            let (_, page) = try await URLSession.shared.data(from: u)
+            check("the link opens without signing in", (page as? HTTPURLResponse)?.statusCode == 200)
+        } else { check("the link opens without signing in", false) }
+        let until = Date().addingTimeInterval(3 * 86_400)
+        _ = try await api.setLink(of: album.id, exists: true, password: UUID().uuidString, expires: until, download: false)
+        let strict = try await api.link(of: album.id)
+        check("link changed, same address", strict?.hash == link.hash && strict?.download == false && abs((strict?.expires ?? .distantPast).timeIntervalSince(until)) < 120)
+        print("INFO Drime says that a link has a password: \(strict?.locked.map { "\($0)" } ?? "not told")")
+        _ = try await api.setLink(of: album.id, exists: true, password: nil, expires: nil, download: true)
+        let open = try await api.link(of: album.id)
+        check("link opened up again", open?.hash == link.hash && open?.download == true && open?.expires == nil && open?.locked != true)
+        try await api.removeLink(of: album.id)
+        check("link removed", try await api.link(of: album.id) == nil)
+        // ---- pieces of a file, as the viewer loads a video ----
+        do {
+            var r = try await api.pieceRequest(me2.hash)
+            r.setValue("bytes=1000-1999", forHTTPHeaderField: "Range")
+            let (d, a) = try await URLSession.shared.data(for: r)
+            check("a piece of a file", (a as? HTTPURLResponse)?.statusCode == 206 && d == big[1000..<2000])
+        }
 
         try await api.trash(created)
         created = []

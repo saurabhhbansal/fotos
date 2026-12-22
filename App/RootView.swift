@@ -1,6 +1,9 @@
 import SwiftUI
 
 struct RootView: View {
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var sampleAlbum = false
+    #endif
     @State private var backupConsent = false
     @State private var index = PhotoIndex.shared
     @Environment(AppModel.self) private var app
@@ -127,6 +130,9 @@ struct RootView: View {
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .actionSheets($app.sheet)
         .sheet(isPresented: $app.showSettings) { SettingsView() }
+        #if DEBUG && targetEnvironment(simulator)
+        .sheet(isPresented: $sampleAlbum) { NewSharedAlbumSheet() }
+        #endif
         .sheet(isPresented: Binding(get: { backupConsent }, set: { if !$0 { backupConsent = false } })) { BackupConsentView() }
         .task {
             PhotoIndex.shared.start()
@@ -143,6 +149,13 @@ struct RootView: View {
                 let item = sample == "cloud" ? index.item(PhotoIndex.cloudID(-1))
                     : index.items.values.first { $0.asset.isVideo && $0.asset.ratio < 0.6 }
                 if let item, !item.asset.isHidden { app.open([item.asset], at: 0) }
+            }
+            // the pages of album sharing, with a made-up Drime behind them
+            if let page = ProcessInfo.processInfo.environment["HR_ALBUM_SHARE"] {
+                await index.settled()
+                SharedAlbums.shared.sample(linked: page == "linked")
+                if page == "new" { sampleAlbum = true }
+                else { app.sheet = .shareAlbum(AlbumRef(id: "sample-album", name: "Summer"), Array(index.items.keys.prefix(6))) }
             }
             #endif
             #if DEBUG
