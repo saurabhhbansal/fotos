@@ -8,14 +8,14 @@ Everything is **off** until you switch it on: Collections → your picture → *
 | | On this iPhone | Your own Cloudflare |
 |---|---|---|
 | Works | while the app is open and on screen, in the same Wi-Fi | also while the iPhone is off |
-| You need | a computer with, for example, Claude Code | a free Cloudflare account and a Drime token made for it |
+| You need | a computer with, for example, Claude Code | a free Cloudflare account |
 | Your changes | are made at once | wait in your Drime until the app opens |
 
 Your own Cloudflare: open **AI Assistants → Your Own Cloudflare**.
 
 1. **Set Up with Cloudflare**: sign in and allow it. (Not open to every Cloudflare account yet; if Cloudflare shows an error, take the second way.) Or **Use a Cloudflare Token**: Cloudflare opens with the form filled in; create the token, copy it, paste it into the app.
    The app makes the server in your account and waits until its address answers, which can take a few minutes. You can leave the page; if the app is closed, it goes on later.
-2. Make a Drime token for the server (Drime → Settings → Developers: *Restricted*, *Files: Write*, everything else *No Access*) and paste it.
+2. **Allow Access to Drime**: Drime asks once more, this time for your server. Use the same Drime account as in the app. Or make a Drime token for the server (Drime → Settings → Developers: *Restricted*, *Files: Write*, everything else *No Access*) and paste it.
 
 The app then shows the address and the key for your assistant. It keeps no access to Cloudflare. A new version of the server comes with the app: **Update Server** appears on
 the same page, and **Remove Server** deletes it from your account. **Set Up by Hand** is the way through your own GitHub account; what the server is and what Cloudflare asks for then is
@@ -40,8 +40,10 @@ download links and saves the files. A link works for 15 minutes, for anyone who 
 
 - The assistant passes what it reads on to the company that runs it.
 - On this iPhone: nothing else leaves your Wi-Fi. The connection is not encrypted, so use it only in a Wi-Fi you trust.
-- Your own Cloudflare: the app keeps a list of your photos, and small pictures if you choose, as ordinary files in your Drime. Your server reads them with a Drime
-  token that can technically reach all files in your Drime; it is stored there encrypted with your access key. After "Disconnect" or "Remove Server", delete the token in Drime.
+- Your own Cloudflare: the app keeps a list of your photos, and small pictures if you choose, as ordinary files in your Drime. Your server reads them with
+  its own access to your Drime. That can technically reach all files in your Drime; it is stored there encrypted with your access key and never comes to the iPhone if you allowed it with a tap.
+  "Disconnect" and "Remove Server" end such an access; you can also end it in Drime under Settings → Devices & apps. A token you made has to be deleted in Drime.
+- The access you allowed ends by itself if neither an assistant nor the app uses it for 90 days. The app then shows a button to allow it again; address and key stay the same.
 - To make, update or remove the server, the app uses an access to your Cloudflare account that can edit Workers. It keeps it in memory only and ends it afterwards; a pasted token you can delete yourself.
 - An address with a key in it is like a password. "New Key" ends the old one at once.
 

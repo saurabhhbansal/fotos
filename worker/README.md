@@ -13,7 +13,8 @@ this folder as one file. The way below gives you a copy of the source code that 
 1. Press the button. Cloudflare asks you to sign in and to connect a GitHub or GitLab account, because it puts a copy of this folder there.
 2. **SETUP_SECRET:** replace what is there with a long random password of your own, at least 16 characters. Keep it for step 4.
 3. *Create and deploy*. When it is done, Cloudflare shows the address of your server: `https://….workers.dev`.
-4. In the app: **AI Assistants → Your Own Cloudflare → Set Up by Hand**. Enter the address, the setup secret and a Drime token made only for this
+4. In the app: **AI Assistants → Your Own Cloudflare → Set Up by Hand**. Enter the address and the setup secret and tap
+   **Connect and Allow Access to Drime**. If your version of the app has no such button, enter a Drime token made only for this as well
    (Drime → Settings → Developers: *Restricted*, *Files: Write*, everything else *No Access*).
 5. Give your assistant the address and the key that the app shows.
 
@@ -24,10 +25,10 @@ Without the button: `npm ci`, `npx wrangler deploy`, `npx wrangler secret put SE
 - It reads the list of photos that the app leaves in your Drime, and answers questions about it.
 - Changes are written into a folder in your Drime. The app makes them the next time it is open. Deleting is only ever proposed; you decide in the app.
 - The files themselves can only be fetched if you allow it in the app, through links that end after 15 minutes. A link works for anyone who has it.
-- The Drime token is stored encrypted, with the access key that only your assistant and your app have. The list of photos is held in memory only.
-  Requests are not logged. The token can technically reach all files in your Drime.
-- If you disconnect in the app, the token, the keys and the links are deleted. Cloudflare can restore a Durable Object's data for up to 30 days;
-  what could be restored is encrypted. The token stays valid until you delete it in Drime.
+- Its access to Drime (its own sign-in, or a token you made) is stored encrypted, with the access key that only your assistant and your app have. The list of photos
+  is held in memory only. Requests are not logged. The access can technically reach all files in your Drime.
+- If you disconnect in the app, the access, the keys and the links are deleted, and the server ends its sign-in at Drime. Cloudflare can restore a Durable Object's data for up to 30 days;
+  what could be restored is encrypted. A token you made stays valid until you delete it in Drime.
 
 ## Limits of Cloudflare's free plan
 
