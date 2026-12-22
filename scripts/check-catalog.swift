@@ -1,0 +1,125 @@
+import Foundation
+
+// Compile alongside App/Drime/CatalogRules.swift. Runs without a simulator.
+@main
+enum CheckCatalog {
+    typealias R = CatalogRules
+    static func main() {
+        names(); moments(); copies(); motion(); counts()
+        print("Passed catalog checks")
+    }
+
+    static func expect(_ ok: Bool, _ what: String, line: Int = #line) {
+        guard !ok else { return }
+        print("FAILED (line \(line)): \(what)")
+        exit(1)
+    }
+
+    static let t = Date(timeIntervalSince1970: 1_750_000_000)
+    static func after(_ s: TimeInterval) -> Date { t.addingTimeInterval(s) }
+
+    static func names() {
+        for (name, stem) in [
+            ("IMG_1234 (Drime preview).heic", "IMG_1234"), ("IMG_1234 (Drime preview) (1).heic", "IMG_1234"),
+            ("IMG_1234 (Drime preview) 2.mp4", "IMG_1234"), ("IMG_1234_(Drime_preview).heic", "IMG_1234"),
+            ("img_1234 (drime preview).HEIC", "img_1234"), ("IMG_1234 (1) (Drime preview).heic", "IMG_1234 (1)"),
+            ("IMG_1234 (Drime preview) (Drime preview).heic", "IMG_1234"), ("(Drime preview).heic", "")
+        ] { expect(R.copiedStem(name) == stem, name) }
+        for name in ["IMG_1234.HEIC", "IMG_1234 (1).HEIC", "Drime preview.heic", "Drime (x).heic", ""] { expect(!R.isCopy(name), name) }
+        for (name, stem) in [
+            ("IMG_1234.HEIC", "img_1234"), ("IMG_E1234.JPG", "img_1234"), ("img_1234 (12).heic", "img_1234"), ("IMG_E1234 (1).MOV", "img_1234"),
+            ("IMG_Eiffel.jpg", "img_eiffel"), ("Paris (a).jpg", "paris (a)"), ("a (b) (2).jpg", "a (b)"), ("x().jpg", "x()"), ("noext", "noext")
+        ] { expect(R.stem(name) == stem, name) }
+        expect(R.isEdited("IMG_E1234 (1).JPG") && !R.isEdited("IMG_1234 (1).JPG"), "edited name")
+    }
+
+    static func moments() {
+        let same: [TimeInterval] = [0, 1.5, 3600, 7199, 19800, 20702, 50400, 34200]          // 5:30, 5:45, 14 h, 9:30
+        for d in same { expect(R.sameMoment(t, after(d)) && R.sameMoment(after(d), t), "same \(d)") }
+        let other: [TimeInterval] = [3, 60, 900, 1800, 2700, 4500, 18900, 54000, 86400]
+        for d in other { expect(!R.sameMoment(t, after(d)), "other \(d)") }
+        expect(R.sameMoment(t, after(4), slack: 5) && !R.sameMoment(t, after(6), slack: 5), "slack")
+    }
+
+    static func thing(_ ref: R.Ref, _ name: String, _ d: TimeInterval?, video: Bool = false, dated: Bool = true, ratio: Double? = nil,
+                      rank: Int = 0, exactOnly: Bool = false) -> R.Thing {
+        R.Thing(ref: ref, name: name, video: video, date: d.map(after), dated: dated, ratio: ratio, rank: rank, exactOnly: exactOnly)
+    }
+
+    static func copies() {
+        let copy = thing(.local("c"), "IMG_1234 (Drime preview).heic", 0, ratio: 0.75)
+        func one(_ originals: [R.Thing], _ c: R.Thing? = nil) -> R.Match? { let c = c ?? copy; return R.fold([c], into: originals)[c.ref] }
+        // the same photo on the iPhone, freed, or in Drime (local time stored as UTC in a half-hour zone)
+        expect(one([thing(.local("o"), "IMG_1234.HEIC", 0)]) == .init(ref: .local("o"), exact: true), "local")
+        expect(one([thing(.record("r"), "IMG_1234 (1).HEIC", 1)]) == .init(ref: .record("r"), exact: true), "record")
+        expect(one([thing(.cloud(1), "img_1234.jpg", 5.5 * 3600)]) == .init(ref: .cloud(1), exact: true), "half-hour zone")
+        // the iPhone's original wins, then the lower rank
+        expect(one([thing(.cloud(1), "IMG_1234.HEIC", 0, rank: 4), thing(.record("r"), "IMG_1234.HEIC", 0, rank: 1),
+                    thing(.local("o"), "IMG_1234.HEIC", 0)])?.ref == .local("o"), "rank")
+        // photo ≠ video, another name, nothing at all
+        expect(one([thing(.cloud(1), "IMG_1234.MOV", 0, video: true)]) == nil, "kind")
+        expect(one([thing(.cloud(1), "IMG_1235.HEIC", 0)]) == nil, "name")
+        expect(one([]) == nil, "none")
+        // counter reused: a photo with the same number taken another year is not the original
+        expect(one([thing(.cloud(1), "IMG_1234.HEIC", 400 * 86400)]) == nil, "other year")
+        expect(one([thing(.cloud(1), "IMG_1234.HEIC", 400 * 86400), thing(.cloud(2), "IMG_1234.HEIC", 0)])?.ref == .cloud(2), "right year")
+        // no usable capture time: the only one with that name, if the shape fits
+        expect(one([thing(.cloud(1), "IMG_1234.HEIC", 400 * 86400, dated: false)]) == .init(ref: .cloud(1), exact: false), "file date")
+        expect(one([thing(.cloud(1), "IMG_1234.HEIC", nil)]) == .init(ref: .cloud(1), exact: false), "no date")
+        expect(one([thing(.cloud(1), "IMG_1234.HEIC", nil), thing(.cloud(2), "IMG_1234.JPG", nil)]) == nil, "ambiguous")
+        expect(one([thing(.local("o"), "IMG_1234.HEIC", 600, ratio: 1.5)]) == nil, "other shape")
+        expect(one([thing(.record("r"), "IMG_1234.HEIC", 600, exactOnly: true)]) == nil, "exact only")
+        expect(one([thing(.record("r"), "IMG_1234.HEIC", 0, exactOnly: true)])?.exact == true, "exact only, exact")
+        // Drime's file date does not outweigh the capture time the record knows
+        expect(one([thing(.record("r"), "IMG_1234.HEIC", 400 * 86400), thing(.record("r"), "IMG_1234.HEIC", 401 * 86400, dated: false)]) == nil, "known date")
+        // a clip trimmed from a copy is a video of its own; a slowed-down copy is not
+        func clip(_ ref: R.Ref, _ name: String, _ s: Double) -> R.Thing { var t = thing(ref, name, 0, video: true); t.length = s; return t }
+        let whole = clip(.record("v"), "IMG_5.MOV", 20)
+        expect(R.fold([clip(.local("t"), "IMG_5 (Drime preview).mp4", 6)], into: [whole]).isEmpty, "trimmed")
+        expect(R.fold([clip(.local("t"), "IMG_5 (Drime preview).mp4", 19.8), clip(.local("s"), "IMG_5 (Drime preview).mp4", 60)], into: [whole]).count == 2, "same length, slow motion")
+        // no original: the first copy shows, the others belong to it
+        let second = thing(.cloud(9), "IMG_1234 (Drime preview) (1).heic", 1), other = thing(.local("d"), "IMG_1234 (Drime preview).heic", 90 * 86400)
+        let alone = R.fold([copy, second, other], into: [])
+        expect(alone[copy.ref] == nil && alone[other.ref] == nil && alone[second.ref] == .init(ref: copy.ref, exact: true), "copies alone")
+        // a copy of a copy (freed once more by an earlier version)
+        expect(one([thing(.record("r"), "IMG_1234.HEIC", 0)], thing(.record("x"), "IMG_1234 (Drime preview) (Drime preview).heic", 0))?.ref == .record("r"), "nested")
+        expect(R.fold([thing(.local("o"), "IMG_1234.HEIC", 0)], into: [thing(.local("p"), "IMG_1234.HEIC", 0)]).isEmpty, "not a copy")
+    }
+
+    static func file(_ id: Int64, _ name: String, _ d: TimeInterval?, _ mb: Double = 3, folder: String = "Phone", dated: Bool = true) -> R.CloudFile {
+        R.CloudFile(id: id, folder: folder, name: name, size: Int64(mb * 1_000_000), date: d.map(after), dated: dated)
+    }
+
+    static func motion() {
+        let still = file(1, "IMG_1234.HEIC", 0)
+        func of(_ v: R.CloudFile, _ stills: [R.CloudFile]? = nil) -> Int64? { R.pairMotions(videos: [v], stills: stills ?? [still]).stillOf[v.id] }
+        expect(of(file(2, "IMG_1234.MOV", 1)) == 1, "pair")
+        expect(of(file(2, "img_1234.mov", 3.5, folder: "Phone/Paris")) == 1, "other folder")
+        expect(of(file(2, "IMG_E1234.MOV", 0)) == 1, "edited motion")
+        expect(of(file(2, "IMG_1234 (1).MOV", 5.5 * 3600)) == 1, "numbered, other zone")
+        // real videos that share the counter
+        expect(of(file(2, "IMG_1234.MOV", 400 * 86400)) == nil, "other year")
+        expect(of(file(2, "IMG_1234.MOV", 60)) == nil, "a minute later")
+        expect(of(file(2, "IMG_1234.MOV", 0, 80)) == nil, "too big")
+        expect(of(file(2, "IMG_1235.MOV", 0)) == nil, "other name")
+        // only a file date: the same folder and name, and small
+        expect(of(file(2, "IMG_1234.MOV", 9 * 86400, dated: false)) == 1, "file date")
+        expect(of(file(2, "IMG_1234.MOV", nil)) == 1, "no date")
+        expect(of(file(2, "IMG_1234.MOV", nil, 20)) == nil, "no date, big")
+        expect(of(file(2, "IMG_1234.MOV", nil, 0)) == nil, "no date, unknown size")
+        expect(of(file(2, "IMG_1234.MOV", nil, folder: "Other")) == nil, "no date, other folder")
+        // still and edited still, each with its motion; a copy of the motion in another folder is folded as well
+        let m = R.pairMotions(videos: [file(4, "IMG_E1234.MOV", 0), file(3, "IMG_1234.MOV", 0), file(5, "IMG_1234.MOV", 0, folder: "Album")],
+                              stills: [still, file(2, "IMG_E1234.JPG", 0)])
+        expect(m.stillOf == [3: 1, 4: 2, 5: 1] && m.motionOf == [1: 3, 2: 4], "edited pair")
+        // the right year among two stills
+        expect(of(file(9, "IMG_1234.MOV", 1), [file(1, "IMG_1234.HEIC", 400 * 86400), file(2, "IMG_1234.HEIC", 0, folder: "Album")]) == 2, "right still")
+        expect(R.pairMotions(videos: [], stills: [still]) == R.Motions(), "empty")
+    }
+
+    static func counts() {
+        let c = R.count([("a", false), ("b", true), ("a", false), ("c", false)], files: [1: 100, 2: 50, 3: -1])
+        expect(c == LibraryCounts(photos: 2, videos: 1, drimeFiles: 3, drimeBytes: 150), "counts")
+        expect(R.count([], files: [:]) == LibraryCounts(), "empty")
+    }
+}

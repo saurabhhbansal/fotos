@@ -32,7 +32,9 @@ final class ImmichClient: @unchecked Sendable {
     func logout() {
         DrimeAPI.shared.setToken(nil)
         DrimeAccountStore.account = nil
-        Task { @MainActor in Ledger.shared.reset(); PhotoIndex.shared.rebuild() }
+        Task { @MainActor in
+            Ledger.shared.reset(); BackupIssues.shared.reset(); SharedAlbums.shared.forget(); PhotoIndex.shared.rebuild()
+        }
     }
 
     // MARK: Requests (answered locally)

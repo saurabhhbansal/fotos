@@ -135,6 +135,8 @@ final class DrimeAPI: @unchecked Sendable {
     var accountSession: UUID { lock.withLock { credentialGeneration } }
     /// Mobile data allowed for uploads (Wi-Fi only by default, like Drime's own app).
     var allowsCellular = false
+    /// Set at launch (`SharedAlbums.install`): does this file lie in a shared album?
+    var isSharedCopy: (@Sendable (DrimeEntry) async throws -> Bool)?
 
     let session: URLSession = {
         let c = URLSessionConfiguration.default
@@ -287,7 +289,10 @@ final class DrimeAPI: @unchecked Sendable {
     func existing(sha256: String) async throws -> DrimeEntry? {
         struct R: Decodable { let exists: Bool; let entry: DrimeEntry? }
         let r: R = try await json("file-entries/hash/check", method: "POST", body: ["fileHash": sha256, "workspaceId": 0])
-        return r.exists ? r.entry : nil
+        guard r.exists, let e = r.entry else { return nil }
+        // a copy in a shared album is no backup: it goes away with the album
+        if let isSharedCopy, try await isSharedCopy(e) { return nil }
+        return e
     }
 
     /// Drime hashes the stored object itself and stores the result as `file_hash`.
