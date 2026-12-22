@@ -1,0 +1,30 @@
+# How Fotos works
+
+The details behind the [README](../README.md). The folder in Drime is called `HomeRoll Drime`, after the app's first name; it keeps that name so that nobody's data has to move.
+
+| | |
+| --- | --- |
+| **Library** | Everything in the iPhone's Photos library, plus photos that only live in Drime (freed from this iPhone, from an older phone, uploaded by Drime's app). One timeline, stable IDs, no duplicates. |
+| **Backup** | Originals go to `Camera uploads/<iPhone>/<Album>/IMG_1234.HEIC` for photos in one of the iPhone's albums (a photo in several albums goes to the most specific, i.e. smallest, one) and to `Camera uploads/<iPhone>/IMG_1234.HEIC` for everything else – the layout of an existing Drime library. Live Photos keep their motion (linked in Drime), edits are uploaded as `IMG_E1234.JPG` next to the original. |
+| **No re-uploads** | Photos Drime's app (or this app) already uploaded are recognised by name and size in *Camera uploads*, and every file is checked against Drime by its SHA-256 before uploading. Switching from Drime's app – or another phone – costs no upload. |
+| **Free Up Space** | Like *Optimize iPhone Storage*: Drime hashes its stored copy and it must equal the file on the iPhone; then iOS removes the original (after asking; *Recently Deleted* keeps it 30 days) and a compressed copy (≈ 2048 px HEIC, videos 720p) takes its place in the Photos library – so it still shows in Apple's Photos and in other apps' photo pickers, and the app keeps no second copy of its previews. It opens offline. Sharing and saving edits use the full file. Nothing is removed whose compressed copy could not be made. **If you use iCloud Photos with *Optimize iPhone Storage*, switch to *Download and Keep Originals* (Settings → Photos) before using Free Up Space**: otherwise iOS may also offload the compressed copies, and freed photos then need a connection to show. |
+| **Editing** | The editor saves into Photos like Apple's editor: non-destructive, *Revert to Original* works, Live Photos stay live, video trims are saved in place. The new version is backed up automatically. |
+| **Albums, favorites, hidden** | Local albums and favorites use PhotoKit. **Hidden belongs to this app:** hiding a photo backs it up first if needed, waits until Drime proves it holds the same bytes, keeps its previews in the app, then removes it from iPhone Photos (iOS asks; Recently Deleted keeps it 30 days). It then shows only in this app's Hidden album, behind Face ID, and in no other place on the iPhone. Unhide makes it a photo like any other: where Optimize iPhone Storage would free it, the original stays in Drime and a compressed copy (edits included) goes into Photos and the photo picker; otherwise the original goes back onto the iPhone with its edit applied (revertible in Photos). Edited videos and Live Photos come back as the compressed copy. Photos hidden in Apple's Photos are locked there and out of reach of other apps; unhide them there once to manage them here. The hidden list is also kept in Drime (`Camera uploads/drime-photos-hidden.json`), so a reinstall finds hidden photos hidden again. |
+| **Search** | On the iPhone, like Photos: Apple's Vision framework recognises things and scenes (≈ 1 300 kinds), reads text in pictures (Live Text) and sorts out *Receipts*, *Documents*, *Handwriting*, *Illustrations*, *QR Codes* and *Pets*. Sentences such as "kids playing in the snow" are matched with Apple's MobileCLIP-S0. |
+| **People** | Faces are found by Vision and recognised with GhostFaceNet on the Neural Engine, then grouped into people. With access to Contacts, people are named from your contacts' photos, on the iPhone only. Automatic merges now preserve manual assignments and rejections. See the [People quality study](people-quality.md) for recognition limits and test cases. |
+| **Analysis** | Runs at night on the charger (only the latest photos while the app is open on battery; never in Low Power Mode or when the iPhone is hot). The results – labels, text, faces, people and names – are also kept in Drime (`HomeRoll Drime/analysis-v1.lzfse`, keyed by file hash), so another iPhone or a reinstall knows everything at once. Switch it off under *Settings → On-Device Search*. |
+| **Battery** | Two uploads at a time while the app is open, one in the background. In the background (iOS wakes the app every so often, and for a long run at night) new photos and videos are handed to iOS' background transfer service without waiting for each, which sends them when it suits the system – also after the app is suspended – so photos taken during the day are backed up at night without opening the app (not after swiping the app away). The long run happens at night when iOS schedules it (optionally only while charging); Low Power Mode pauses background backup. |
+
+Open **Collections → Recently Deleted** to restore individual files in Drime Trash. Recover iPhone copies separately in Apple Photos. The app cannot read the iPhone’s Recently Deleted album.
+
+Shared Albums can be shared with other Drime users (view, or add and remove photos); iCloud Shared Albums are view-only. Clean Up and server sharing links are unavailable.
+
+## Sharing, tabs and editing
+
+Tap Library again to jump to the newest row. Tap Search to start typing.
+
+Tap Share for a file. A photo on your phone comes from Photos. For a Drime-only item, the app reuses the cached full file or downloads it. A photo removed through Free Up Space uses its backed-up edit when available. Live Photos share the still image.
+
+Hold Share to open sharing options. **Unedited Original** selects the original version. To preserve the file bytes, keep the current format and include location and captions. These choices persist for future shares. Edits to a Drime-only item save a new photo to the iPhone.
+
+See the [simulator walkthrough and regression checklist](simulator-checks.md) for automated and device checks.

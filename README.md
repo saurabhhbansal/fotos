@@ -1,8 +1,10 @@
-# HomeRoll Drime
+# Fotos
 
-**Your iPhone photo library with Drime as its cloud – the way iCloud Photos works, with the look and feel of Apple's Photos app.**
+**The look and feel of Apple's Photos app, with [Drime](https://drime.cloud) as the cloud instead of iCloud. And one thing more: AI assistants can work with your photos through MCP.**
 
-This is a fork of [HomeRoll](https://github.com/silentprovider423/HomeRoll) (an Apple-Photos-style client for Immich). It keeps HomeRoll’s pinch-to-zoom grid, photo transitions, viewer, editor, memories, search and fast scrubber. Underneath, the Immich server is replaced by the iPhone's own Photos library plus [Drime](https://drime.cloud). On the home screen the app is called **Photos**.
+Fotos is a free, open-source app for iPhone and iPad. It shows your whole photo library in one timeline, backs up the originals to your own Drime storage, and can free up space on the iPhone. On the Home Screen it is called **Photos**.
+
+[Website](https://saurabhhbansal.github.io/homeroll-drime/) · [Set-up guide](https://saurabhhbansal.github.io/homeroll-drime/setup/) · [Privacy](https://saurabhhbansal.github.io/homeroll-drime/privacy/) · [Download](../../releases)
 
 <p align="center">
   <img src="docs/screenshots/1-library.png" width="160" alt="Library">
@@ -11,60 +13,69 @@ This is a fork of [HomeRoll](https://github.com/silentprovider423/HomeRoll) (an 
   <img src="docs/screenshots/3-editor.png" width="160" alt="Editor">
 </p>
 
-## How it works
+## What it does
 
 | | |
 | --- | --- |
-| **Library** | Everything in the iPhone's Photos library, plus photos that only live in Drime (freed from this iPhone, from an older phone, uploaded by Drime's app). One timeline, stable IDs, no duplicates. |
-| **Backup** | Originals go to `Camera uploads/<iPhone>/<Album>/IMG_1234.HEIC` for photos in one of the iPhone's albums (a photo in several albums goes to the most specific, i.e. smallest, one) and to `Camera uploads/<iPhone>/IMG_1234.HEIC` for everything else – the layout of an existing Drime library. Live Photos keep their motion (linked in Drime), edits are uploaded as `IMG_E1234.JPG` next to the original. |
-| **No re-uploads** | Photos Drime's app (or this app) already uploaded are recognised by name and size in *Camera uploads*, and every file is checked against Drime by its SHA-256 before uploading. Switching from Drime's app – or another phone – costs no upload. |
-| **Free Up Space** | Like *Optimize iPhone Storage*: Drime hashes its stored copy and it must equal the file on the iPhone; then iOS removes the original (after asking; *Recently Deleted* keeps it 30 days) and a compressed copy (≈ 2048 px HEIC, videos 720p) takes its place in the Photos library – so it still shows in Apple's Photos and in other apps' photo pickers, and the app keeps no second copy of its previews. It opens offline. Sharing and saving edits use the full file. Nothing is removed whose compressed copy could not be made. **If you use iCloud Photos with *Optimize iPhone Storage*, switch to *Download and Keep Originals* (Settings → Photos) before using Free Up Space**: otherwise iOS may also offload the compressed copies, and freed photos then need a connection to show. |
-| **Editing** | HomeRoll's editor saves into Photos like Apple's editor: non-destructive, *Revert to Original* works, Live Photos stay live, video trims are saved in place. The new version is backed up automatically. |
-| **Albums, favorites, hidden** | Local albums and favorites use PhotoKit. **Hidden belongs to this app:** hiding a photo backs it up first if needed, waits until Drime proves it holds the same bytes, keeps its previews in the app, then removes it from iPhone Photos (iOS asks; Recently Deleted keeps it 30 days). It then shows only in this app's Hidden album, behind Face ID, and in no other place on the iPhone. Unhide makes it a photo like any other: where Optimize iPhone Storage would free it, the original stays in Drime and a compressed copy (edits included) goes into Photos and the photo picker; otherwise the original goes back onto the iPhone with its edit applied (revertible in Photos). Edited videos and Live Photos come back as the compressed copy. Photos hidden in Apple's Photos are locked there and out of reach of other apps; unhide them there once to manage them here. The hidden list is also kept in Drime (`Camera uploads/drime-photos-hidden.json`), so a reinstall finds hidden photos hidden again. |
-| **Search** | On the iPhone, like Photos: Apple's Vision framework recognises things and scenes (≈ 1 300 kinds), reads text in pictures (Live Text) and sorts out *Receipts*, *Documents*, *Handwriting*, *Illustrations*, *QR Codes* and *Pets*. Sentences such as "kids playing in the snow" are matched with Apple's MobileCLIP-S0. |
-| **People** | Faces are found by Vision and recognised with SFace (a MobileFaceNet from OpenCV Zoo) on the Neural Engine, then grouped into people. Automatic merges now preserve manual assignments and rejections. See the [People quality study](docs/people-quality.md) for recognition limits and test cases. |
-| **Analysis** | Runs at night on the charger (only the latest photos while the app is open on battery; never in Low Power Mode or when the iPhone is hot). The results – labels, text, faces, people and names – are also kept in Drime (`HomeRoll Drime/analysis-v1.lzfse`, keyed by file hash), so another iPhone or a reinstall knows everything at once. Switch it off under *Settings → On-Device Search*. |
-| **Battery** | Two uploads at a time while the app is open, one in the background. In the background (iOS wakes the app every so often, and for a long run at night) new photos and videos are handed to iOS' background transfer service without waiting for each, which sends them when it suits the system – also after the app is suspended – so photos taken during the day are backed up at night without opening the app (not after swiping the app away). The long run happens at night when iOS schedules it (optionally only while charging); Low Power Mode pauses background backup. |
+| **Library** | Photos on the iPhone and photos that are only in Drime, together in one timeline, each shown once. Years, Months and All, pinch to zoom, memories, albums, people. |
+| **Backup** | Full-size originals, Live Photos with their motion, and edits next to the original. What Drime already has is recognised and not uploaded again. |
+| **Free Up Space** | Like *Optimize iPhone Storage*: Drime first proves that it holds exactly the same file, then iOS asks you, and a small copy stays that opens offline. |
+| **Editing** | Light, filters, crop and markup. Non-destructive: *Revert to Original* works, in Apple's Photos too. |
+| **Search and people** | Things, scenes, text in pictures and faces are recognised on the iPhone itself. |
+| **Hidden and shared albums** | Hidden photos stay behind Face ID and leave Apple's Photos. Albums can be shared with other Drime users. |
+| **AI assistants (MCP)** | See below. |
 
-Open **Collections → Recently Deleted** to restore individual files in Drime Trash. Recover iPhone copies separately in Apple Photos. The app cannot read the iPhone’s Recently Deleted album.
+More about each: [How Fotos works](docs/how-it-works.md).
 
-Shared Albums can be shared with other Drime users (view, or add and remove photos); iCloud Shared Albums are view-only. Clean Up, server sharing links and the locked folder are unavailable.
+> **If you use iCloud Photos** with *Optimize iPhone Storage*, switch to *Download and Keep Originals* (Settings → Photos) before you use Free Up Space. Otherwise iOS may also offload the small copies, and freed photos then need a connection to show.
 
-## Sharing and editing
+## AI assistants (MCP)
 
-Tap Library again to jump to the newest row. Tap Search to start typing.
+Fotos has its own [MCP](https://modelcontextprotocol.io) server, so an assistant such as Claude can work with your library: *"Find the pictures from 14 August and use the best three on this website."* It can search, look at pictures, make and fill albums, write captions, find duplicates and, if you allow it, use the real photos and videos in a project.
 
-Tap Share for a file. A photo on your phone comes from Photos. For a Drime-only item, the app reuses the cached full file or downloads it. A photo removed through Free Up Space uses its backed-up edit when available. Live Photos share the still image.
+| | On this iPhone | Your own Cloudflare |
+| --- | --- | --- |
+| Works | while the app is open, in the same Wi-Fi | also while the iPhone is off |
+| You need | a computer with, for example, Claude Code | a free Cloudflare account |
 
-Hold Share to open sharing options. **Unedited Original** selects the original version. To preserve the file bytes, keep the current format and include location and captions. These choices persist for future shares. Edits to a Drime-only item save a new photo to the iPhone.
+- **Off until you switch it on.** Changes, people, locations and original files each have their own switch.
+- **It cannot delete anything.** It can only propose; you decide in the app.
+- **It never sees** hidden, recently deleted or shared-album photos.
+- **Nothing runs through the developer.** There is no server in between.
 
-See the [simulator walkthrough and regression checklist](docs/simulator-checks.md) for automated and device checks.
+Full description: [AI assistants](docs/mcp.md).
 
 ## Install
 
-1. Download `HomeRollDrime.ipa` from the latest [Build IPA](../../actions/workflows/build.yml) run (artifact) or a [release](../../releases).
+1. Download the `.ipa` file from the latest [release](../../releases).
 2. Install it with [SideStore](https://sidestore.io) or [AltStore](https://altstore.io). Requires iOS 26.
-3. Open **Photos**, allow access to your photos, and paste a Drime personal access token: Drime → **Settings → Developers → Create token** ([direct link](https://app.drime.cloud/account-settings#developers)). The token needs read/write access to files and folders. It is kept in the iPhone's Keychain; there is no other login.
+3. Open **Photos**, allow access to your photos and connect your Drime account. The [set-up guide](https://saurabhhbansal.github.io/homeroll-drime/setup/) shows each step.
+
+> The AI assistants and *Sign in with Drime* come with version 2.1. Until then the app connects with a Drime access token: Drime → **Settings → Developers → Create token** ([direct link](https://app.drime.cloud/account-settings#developers)), with read and write access to files and folders. It is kept in the iPhone's Keychain.
 
 ## Build
 
 ```sh
 brew install xcodegen
-./build-ipa.sh            # → build-ipa/HomeRollDrime.ipa
+./build-ipa.sh            # the unsigned .ipa is then in build-ipa/
 ```
 
-Or open the project in Xcode after `xcodegen generate` and run the `HomeRoll` scheme. The on-device models are not in the repository: `scripts/face-model.sh` converts SFace to Core ML and `scripts/clip-model.sh` fetches MobileCLIP-S0 (both run in CI; without them the app builds and People / sentence search stay off). Every push builds an unsigned IPA in GitHub Actions; pushing a `v*` tag attaches it to a release.
-
-## Project layout
+Or run `xcodegen generate`, open the project in Xcode and use the `HomeRoll` scheme. The on-device models are not in the repository; the scripts `scripts/*-model.sh` fetch and convert them. Without them the app builds, but People and sentence search stay off. Every push builds an unsigned `.ipa` in GitHub Actions; pushing a `v*` tag attaches it to a release.
 
 ```
-App/Drime/    Drime API, backup ledger, library catalog, media access, PhotoKit actions and edits
-App/Intelligence/  on-device analysis: Vision labels and text, faces and people, MobileCLIP search, sync to Drime
-App/          HomeRoll's interface (upstream), API facade in App/API/ImmichClient.swift
-Share/        "Save to Drime" share extension
-Widget/       Memories and featured photo widgets
+App/                Interface; App/API/ImmichClient.swift is the way to the data
+App/Drime/          Drime API, backup records, library catalog, media, PhotoKit actions and edits
+App/Intelligence/   On-device analysis: labels, text, faces, people, sentence search
+Share/              "Save to Drime" share extension
+Widget/             Memories and featured photo widgets
+worker/             The MCP server for your own Cloudflare account
+site/               The website
 ```
 
-## License
+Automated and device checks: [simulator walkthrough](docs/simulator-checks.md). State and architecture: [HANDOVER.md](HANDOVER.md).
 
-[GPL-3.0](LICENSE), like HomeRoll. Models: SFace (OpenCV Zoo, Apache-2.0), MobileCLIP (Apple, Apple Sample Code License), CLIP tokenizer merges (OpenAI, MIT). Not affiliated with Apple, Immich or Drime.
+## Credits and license
+
+Fotos began as a fork of [HomeRoll](https://github.com/silentprovider423/HomeRoll), a client for Immich in the style of Apple's Photos, and builds on its grid, transitions, viewer, editor and memories. Some internal names still say HomeRoll, so that existing installations keep their data.
+
+[GPL-3.0](LICENSE), like HomeRoll. Models: [GhostFaceNetV1](https://github.com/HamadYA/GhostFaceNets) (© 2022 HamadYA, MIT), SFace (OpenCV Zoo, Apache-2.0), MobileCLIP (Apple, Apple Sample Code License), Depth Anything V2 Small (Apache-2.0, Core ML version by Apple), CLIP tokenizer merges (OpenAI, MIT). Not affiliated with Apple, Immich or Drime.

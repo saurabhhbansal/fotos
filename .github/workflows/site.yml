@@ -28,6 +28,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      # the pages are written for a repository called "fotos"; under another name their links still have to fit
+      - name: Links for this repository
+        run: |
+          name="${GITHUB_REPOSITORY#*/}"
+          find site -name '*.html' -exec sed -i -E "s#(saurabhhbansal|saurabhhbansal\.github\.io)/fotos#\1/$name#g; s#\"/fotos/#\"/$name/#g" {} +
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
