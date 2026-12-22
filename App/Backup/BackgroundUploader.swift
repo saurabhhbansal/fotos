@@ -106,9 +106,24 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
 
     func cancelAll() { session.getAllTasks { $0.forEach { $0.cancel() } } }
 
-    private func metas() async -> [Meta] {
-        let tasks = await session.allTasks.filter { $0.state == .running || $0.state == .suspended }
-        return tasks.compactMap { $0.taskDescription.flatMap { try? JSONDecoder().decode(Meta.self, from: Data($0.utf8)) } }
+    private static func meta(_ t: URLSessionTask) -> Meta? {
+        t.taskDescription.flatMap { try? JSONDecoder().decode(Meta.self, from: Data($0.utf8)) }
+    }
+    private func open() async -> [URLSessionTask] {
+        await session.allTasks.filter { $0.state == .running || $0.state == .suspended }
+    }
+    private func metas() async -> [Meta] { await open().compactMap(Self.meta) }
+
+    /// With the app open: uploads iOS has not begun yet, and those of items that need none any more (`due`: the ones
+    /// that do), are cancelled – the caller sends what is due itself. Returns the items iOS is sending right now.
+    func takeBack(due: Set<String>) async -> Set<String> {
+        var sending = Set<String>()
+        for t in await open() {
+            guard let m = Self.meta(t) else { continue }
+            let awaited = lock.withLock { waiting[t.taskIdentifier] != nil }   // someone in the app waits for it (Hide)
+            if awaited || (t.countOfBytesSent > 0 && due.contains(m.localID)) { sending.insert(m.localID) } else { t.cancel() }
+        }
+        return sending
     }
     func activeLocalIDs() async -> Set<String> { Set(await metas().map(\.localID)) }
     func activeBodies() async -> Set<String> { Set(await metas().map { ($0.body as NSString).lastPathComponent }) }
@@ -140,8 +155,13 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
                 do { result = .success(try await Self.result(data, response, meta)) } catch { result = .failure(error) }
             } else { result = .failure(DrimeError.invalidResponse) }
             if let c { c.resume(with: result); return }
-            guard let meta, case .success(let e) = result else { return }
-            await BackupEngine.shared.adopt(e, meta: meta)
+            guard let meta else { return }
+            switch result {
+            case .success(let e): await BackupEngine.shared.adopt(e, meta: meta)
+            // taken back or paused: not a failure
+            case .failure(let e as URLError) where e.code == .cancelled: break
+            case .failure(let e): await BackupEngine.shared.handOffFailed(e, meta: meta)
+            }
         }
     }
 
