@@ -146,7 +146,12 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(waitingTile.waitForNonExistence(timeout: 20), "A visible tile has no picture")
         XCUIDevice.shared.press(.home)
         sleep(3)
+        // the workflow watches how long this takes and records what the app does if it is stuck
+        FileManager.default.createFile(atPath: "\(dir)/returning", contents: nil)
+        let back = Date()
         app.activate()
+        try? FileManager.default.removeItem(atPath: "\(dir)/returning")
+        note(String(format: "back from the Home Screen after %.1f s", Date().timeIntervalSince(back)))
         XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(waitingTile.waitForNonExistence(timeout: 10), "A visible tile has no picture after returning")
         shot("2c-returned")

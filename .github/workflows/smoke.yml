@@ -122,6 +122,18 @@ jobs:
             xcrun simctl io "$UDID" screenshot /tmp/hr-shots/12b-scrubbing.png
           ) &
           scrub=$!
+          # Coming back from the Home Screen takes a moment. After 15 s: record what the app is doing, and how busy the Mac is.
+          (
+            until [ -f /tmp/hr-shots/returning ]; do
+              [ ! -f /tmp/hr-walkthrough-finished ] || exit 0
+              sleep 1
+            done
+            sleep 15
+            [ -f /tmp/hr-shots/returning ] || exit 0
+            pid=$(pgrep -x HomeRoll | tail -1)
+            { uptime; ps -Ao pcpu,state,comm -r | head -12; } > /tmp/hr-shots/freeze.txt
+            [ -z "$pid" ] || { sample "$pid" 3 -file /tmp/hr-return.txt >/dev/null 2>&1 && cat /tmp/hr-return.txt >> /tmp/hr-shots/freeze.txt; } || true
+          ) &
           # After the analysis part: no new screenshot for two minutes means the app hangs. Record once what every
           # thread of the app is doing, so a freeze can be told from a slow machine.
           (
