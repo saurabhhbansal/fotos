@@ -24,7 +24,9 @@ jobs:
       - name: Face model cache
         uses: actions/cache@v4
         with:
-          path: App/Models/FaceEmbedding.mlpackage
+          path: |
+            App/Models/FaceIdentity.mlpackage
+            App/Models/FaceEmbedding.mlpackage
           key: face-model-${{ hashFiles('scripts/face-model.py', 'scripts/face-model.sh') }}
       - name: MobileCLIP cache
         uses: actions/cache@v4

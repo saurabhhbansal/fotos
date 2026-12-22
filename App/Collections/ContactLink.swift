@@ -169,7 +169,10 @@ struct PersonNamePrompt: View {
         // the permission is asked when the field is first used, not when the sheet opens
         .onChange(of: focused) { _, on in
             guard on, access == .unknown else { return }
-            Task { access = await ContactSearch.requestAccess() }
+            Task {
+                access = await ContactSearch.requestAccess()
+                if access == .allowed { ContactNaming.shared.refresh(rescan: true) }
+            }
         }
         .task(id: "\(text)|\(access)") {
             guard access == .allowed else { matches = []; return }
@@ -253,5 +256,82 @@ struct PersonNamePrompt: View {
             let ids = Set(list.map(\.id)); cache[p] = ids; out.formUnion(ids)
         }
         return out
+    }
+}
+
+// MARK: Names from the contacts' photos (ContactNaming)
+
+/// "Is this …?" at the top of People: a face that looks like a contact's photo. Yes names the person, No is remembered.
+struct PersonQuestionCard: View {
+    @State private var naming = ContactNaming.shared
+
+    var body: some View {
+        if let q = naming.questions.first {
+            HStack(spacing: 14) {
+                PersonThumb(id: q.person).frame(width: 64, height: 64).clipShape(Circle())
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Is this \(q.card.name)?").font(.headline).lineLimit(2)
+                    HStack(spacing: 10) {
+                        Button { Haptics.light(); withAnimation(.snappy) { naming.refuse(q) } } label: {
+                            Text(String(localized: "Nein")).frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.glass)
+                        Button { Haptics.success(); withAnimation(.snappy) { naming.confirm(q) } } label: {
+                            Text("Ja").bold().frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.glassProminent)
+                    }
+                }
+            }
+            .padding(16)
+            .background(Color.appFill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .id(q.id)
+            .transition(.opacity)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("person-question")
+        }
+    }
+}
+
+/// In the People menu: names from the contacts' photos on or off (asks for access to Contacts when first used).
+struct ContactNamesToggle: View {
+    @State private var naming = ContactNaming.shared
+    @State private var access = ContactSearch.access
+
+    var body: some View {
+        if access != .denied {
+            Toggle(isOn: Binding(get: { access == .allowed && naming.enabled }, set: { turn($0) })) {
+                Label("Names from Contacts", systemImage: "person.crop.circle.badge.checkmark")
+            }
+        }
+    }
+
+    private func turn(_ on: Bool) {
+        guard on, access == .unknown else { naming.enabled = on; return }
+        Task {
+            access = await ContactSearch.requestAccess()
+            naming.enabled = access == .allowed
+        }
+    }
+}
+
+/// In a person's menu while the name came from a contact's photo: keep it or take it back.
+struct AutomaticNameButtons: View {
+    let person: String
+    let name: String
+    let undone: () -> Void
+    @State private var naming = ContactNaming.shared
+
+    var body: some View {
+        if naming.automatic(person) != nil {
+            Section("Named from Contacts") {
+                Button("Yes, This Is \(name)", systemImage: "checkmark") {
+                    Haptics.success(); ContactNaming.confirmName(person)
+                }
+                Button("This Is Not \(name)", systemImage: "xmark") {
+                    Haptics.light(); naming.undoName(person); undone()
+                }
+            }
+        }
     }
 }
