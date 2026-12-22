@@ -29,10 +29,10 @@
 <li><a href="#connect">2. Sign in with Drime</a></li>
 <li><a href="#backup">3. Start the backup</a></li>
 <li><a href="#ai">4. AI assistants</a></li>
-<li class="sub"><a href="#choose">Which way?</a></li>
+<li class="sub" data-cloudflare hidden><a href="#choose">Which way?</a></li>
 <li class="sub"><a href="#iphone">On this iPhone</a></li>
-<li class="sub"><a href="#cloudflare">Your own Cloudflare</a></li>
-<li class="sub"><a href="#clients">Add it to your assistant</a></li>
+<li class="sub" data-cloudflare hidden><a href="#cloudflare">Your own Cloudflare</a></li>
+<li class="sub" data-cloudflare hidden><a href="#clients">Add it to your assistant</a></li>
 <li class="sub"><a href="#originals">Using your pictures</a></li>
 <li><a href="#stop">Stop or remove</a></li>
 <li><a href="#help">If something goes wrong</a></li>
@@ -57,7 +57,7 @@
 <li>Drime shows the name <strong>Photo Library Backup</strong>. That is this app. It lists the permissions; <a href="../#permissions">here is what each one is for</a>. Files and folders are required.</li>
 <li>Allow it. The page closes and the app is connected.</li>
 </ol>
-<p class="note"><strong>No such button?</strong> Then your version connects with an access token. In Drime, open <a href="https://app.drime.cloud/account-settings#developers">Settings → Developers</a>, create a token with <em>Restricted</em> permissions, <em>Files</em>, <em>Folders</em> and <em>Sharing</em> on <em>Write</em> and <em>Analytics</em> on <em>Read</em>, and paste it into the app. Drime shows a token only once.</p>
+<p class="note"><strong>No such button?</strong> Then your version connects with an access token. In Drime, open <a href="https://app.drime.cloud/account-settings#developers">Settings → Developers</a>, create a token with <em>Restricted</em> permissions, <em>Files</em>, <em>Folders</em> and <em>Sharing</em> on <em>Write</em>, and paste it into the app. Drime shows a token only once.</p>
 
 <h2 id="backup">3. Start the backup</h2>
 <ol>
@@ -76,6 +76,7 @@
 <li>What the assistant reads goes to the company that runs it, for example Anthropic for Claude.</li>
 </ul>
 
+<div data-cloudflare hidden>
 <h3 id="choose">Which way?</h3>
 <div class="table"><table class="stack">
 <thead><tr><th scope="col"></th><th scope="col">On this iPhone</th><th scope="col">Your own Cloudflare</th></tr></thead>
@@ -85,6 +86,7 @@
 <tr><th scope="row">You need</th><td data-for="On this iPhone">Nothing more</td><td data-for="Your own Cloudflare">A free Cloudflare account, a GitHub account and a second Drime token</td></tr>
 <tr><th scope="row">Changes</th><td data-for="On this iPhone">Made at once</td><td data-for="Your own Cloudflare">Wait until the app opens</td></tr>
 </tbody></table></div>
+</div>
 
 <h3 id="iphone">On this iPhone</h3>
 <ol>
@@ -94,8 +96,9 @@
   --header "Authorization: Bearer YOUR-KEY"</code></pre></li>
 <li>Keep that page of the app open while the assistant works.</li>
 </ol>
-<p>The connection is not encrypted, so use it only in a Wi-Fi you trust. claude.ai, Claude Desktop’s connectors and Claude on the iPhone connect from Anthropic’s servers and cannot reach your Wi-Fi. For them, use the other way.</p>
+<p>The connection is not encrypted, so use it only in a Wi-Fi you trust. claude.ai, Claude Desktop’s connectors and Claude on the iPhone connect from Anthropic’s servers and cannot reach your Wi-Fi.<span data-cloudflare hidden> For them, use the other way.</span></p>
 
+<div data-cloudflare hidden>
 <h3 id="cloudflare">Your own Cloudflare</h3>
 <p>You put a small server into your own <a href="https://www.cloudflare.com">Cloudflare</a> account. The free plan is enough. Nobody else runs or sees it; the app’s developer has no access.</p>
 <ol>
@@ -121,23 +124,25 @@
 <pre><code>claude mcp add --transport http homeroll https://YOUR-ADDRESS.workers.dev/mcp \
   --header "Authorization: Bearer YOUR-KEY"</code></pre>
 <p><strong>Other programs.</strong> Any client for MCP over Streamable HTTP works, with the same address and the header <code>Authorization: Bearer YOUR-KEY</code>.</p>
+</div>
+<p class="note" data-later>A second way, through a small server in your own Cloudflare account, works also while the iPhone is off and with claude.ai. It is coming with the next version.</p>
 
 <h3 id="originals">Using your pictures in a project</h3>
-<p>Switch on <strong>Original Photos &amp; Videos</strong> in the app. Then you can ask, for example: “Use my pictures from 14 August in this website.” The assistant searches, gets download links and saves the files. A link works for 15 minutes, for anyone who has it. Files that come through your Cloudflare server keep the place where they were taken.</p>
+<p>Switch on <strong>Original Photos &amp; Videos</strong> in the app. Then you can ask, for example: “Use my pictures from 14 August in this website.” The assistant searches, gets download links and saves the files. A link works for 15 minutes, for anyone who has it.<span data-cloudflare hidden> Files that come through your Cloudflare server keep the place where they were taken.</span></p>
 
 <h2 id="stop">Stop or remove</h2>
 <ul>
 <li><strong>AI assistants on the iPhone:</strong> switch off <em>Allow Connections</em>. A new key locks out everyone with the old one.</li>
-<li><strong>Your Cloudflare server:</strong> tap <em>Disconnect</em> in the app, then delete the token in Drime, the Worker in Cloudflare and the repository in GitHub.</li>
+<li data-cloudflare hidden><strong>Your Cloudflare server:</strong> tap <em>Disconnect</em> in the app, then delete the token in Drime, the Worker in Cloudflare and the repository in GitHub.</li>
 <li><strong>The app:</strong> sign out first, then delete it. Your photos stay in Drime and on the iPhone. The originals of photos you removed with Free Up Space are only in Drime.</li>
 </ul>
 
 <h2 id="help">If something goes wrong</h2>
 <ul>
 <li><strong>Drime asks again, or the app says “Reconnect Drime”:</strong> sign in again with the same account. Nothing is uploaded twice.</li>
-<li><strong>The assistant finds no catalog:</strong> open the app and keep it open for a few minutes, on Wi-Fi.</li>
-<li><strong>The setup secret is lost or too short:</strong> in Cloudflare, open the Worker → Settings → Variables and Secrets, set <code>SETUP_SECRET</code> anew and connect again.</li>
-<li><strong>“Exceeded a limit” from Cloudflare:</strong> the free plan has daily limits. They start again at midnight UTC.</li>
+<li data-cloudflare hidden><strong>The assistant finds no catalog:</strong> open the app and keep it open for a few minutes, on Wi-Fi.</li>
+<li data-cloudflare hidden><strong>The setup secret is lost or too short:</strong> in Cloudflare, open the Worker → Settings → Variables and Secrets, set <code>SETUP_SECRET</code> anew and connect again.</li>
+<li data-cloudflare hidden><strong>“Exceeded a limit” from Cloudflare:</strong> the free plan has daily limits. They start again at midnight UTC.</li>
 <li>Anything else: <a href="https://github.com/saurabhhbansal/homeroll-drime/issues">open an issue on GitHub</a>. Issues are public, so leave out keys, addresses with keys and private photos.</li>
 </ul>
 </article></main>
