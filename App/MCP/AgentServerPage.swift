@@ -96,7 +96,12 @@ struct AgentAccessSections: View {
         Section {
             Button { maker.signIn(purpose) } label: { Text(purpose == .setUp ? "Set Up with Cloudflare" : "Sign In to Cloudflare").bold() }
         } footer: {
-            if purpose == .setUp { about } else { Text("The app uses the access only for this and ends it afterwards.") }
+            VStack(alignment: .leading, spacing: 8) {
+                if purpose == .setUp { about } else { Text("The app uses the access only for this and ends it afterwards.") }
+                if !AgentConfig.cloudflareForEveryone {
+                    Text("This sign-in is not open to every Cloudflare account yet. If Cloudflare shows an error, close its page and use a Cloudflare token instead.")
+                }
+            }
         }
     }
 
@@ -162,7 +167,7 @@ struct AgentServerState: View {
             Button("Use This Server") { maker.confirm() }
             Button("Cancel", role: .cancel) { maker.cancel() }
         } header: { Text("There Is a Server Already") } footer: {
-            Text("“\(name)” in your Cloudflare account is a HomeRoll server. The app can bring it up to date and connect it to this iPhone. What was connected to it before loses access.")
+            Text("“\(name)” in your Cloudflare account is a server made for Fotos. The app can bring it up to date and connect it to this iPhone. What was connected to it before loses access.")
         }
     }
 

@@ -288,7 +288,7 @@ actor MCPCore {
         return Data(base64Encoded: String(v.dropFirst(9).dropLast(2))).flatMap { String(data: $0, encoding: .utf8) }
     }
 
-    private var server: JSON { .make(["name": "homeroll-drime", "title": "HomeRoll for Drime", "version": .string(version)]) }
+    private var server: JSON { .make(["name": "fotos", "title": "Fotos", "version": .string(version)]) }
 
     private func done(_ id: JSON, _ result: [String: JSON], listed: Bool) -> HTTPReply {
         var r = result

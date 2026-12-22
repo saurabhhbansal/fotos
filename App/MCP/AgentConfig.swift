@@ -6,7 +6,10 @@ enum AgentConfig {
     static let deploy = "https://deploy.workers.cloudflare.com/?url=https://github.com/saurabhhbansal/homeroll-drime/tree/main/worker"
     /// "Set Up with Cloudflare": the client ID of the OAuth client registered at Cloudflare (public client, no secret; the
     /// fields are in HANDOVER.md). Empty: the app asks for a Cloudflare token instead.
-    static let cloudflareClientID = ""
+    static let cloudflareClientID = "9a7d3ae522a79402731d8a38b2a47072"
+    /// Is that client open to everyone? Until Cloudflare has verified a domain for it, only members of the developer's own
+    /// Cloudflare account can sign in; everybody else gets an error page there and uses a token.
+    static let cloudflareForEveryone = false
     /// "Support the Developer" at the end of the settings
     static let donate = ""
 

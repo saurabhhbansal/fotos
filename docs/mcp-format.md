@@ -65,7 +65,7 @@ Every result has `resultType: "complete"` and `_meta["io.modelcontextprotocol/se
 **Older clients.** No such `_meta`. `initialize` answers with the requested version if it is one of the older three, else `2025-11-25`; no session ID is issued.
 `ping` → `{}`. A notification → 202 without a body. Unknown method → 200 with -32601. The headers above are not required.
 
-Server name `homeroll-drime`, title `HomeRoll for Drime`.
+Server name `fotos`, title `Fotos`.
 
 **Errors of a tool.** Unknown tool → JSON-RPC -32602. Everything the agent can do something about (wrong arguments, unknown ID, changes
 switched off, no catalog yet, Drime not reachable) → a normal result with `isError: true` and one English sentence as text.
@@ -407,7 +407,7 @@ The app talks to the Worker only over HTTPS, follows no redirect to another host
 
 Code: `App/MCP/Cloudflare.swift` (rules, Foundation only), `AgentCloudflare.swift` (steps), `CloudflareSignIn.swift`. Checked against a fake Cloudflare in `scripts/check-mcp.swift`.
 
-**Access.** Either Cloudflare's OAuth (authorization code, PKCE S256, no client secret, scope `workers-scripts.write`) or a token the user makes on a filled-in form (*Workers Scripts: Edit*).
+**Access.** Either Cloudflare's OAuth (authorization code, PKCE S256, no client secret, scope `workers-scripts.admin`) or a token the user makes on a filled-in form (*Workers Scripts: Edit*).
 In memory only, at most 10 minutes while a question waits; sent only to `api.cloudflare.com` and `dash.cloudflare.com`, no redirects; revoked afterwards when it came from the sign-in.
 
 **What is uploaded.** `Resources/agent-server.js`, made by `npm run app-bundle` in `worker/`. Its `// about:` line has the build, the compatibility date, the migrations and a sum of the sources.
