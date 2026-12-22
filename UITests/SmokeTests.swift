@@ -300,6 +300,14 @@ final class SmokeTests: XCTestCase {
             if !tapFirst([app.buttons["Close"]], timeout: 3) { app.swipeDown(velocity: .fast) }
             sleep(1)
         }
+        // A pinned tile grows into its page; the tab tapped again brings the page back, with its tile in place
+        let saved = app.buttons["pin.recentlySaved"]
+        if tapFirst([saved], timeout: 3) {
+            XCTAssertTrue(app.staticTexts["collection.count"].waitForExistence(timeout: 8), "A collection shows its count")
+            shot("10b-collection")
+            XCTAssertTrue(tapFirst([collectionTab]))
+            XCTAssertTrue(saved.waitForExistence(timeout: 5) && saved.isHittable, "The tab tapped again must return to Collections")
+        }
         // pushed pages keep the system's back button: without it there is no swipe back either
         let back = [app.navigationBars.buttons["BackButton"], app.navigationBars.buttons.element(boundBy: 0)]
         for key in ["hidden", "trash"] {
