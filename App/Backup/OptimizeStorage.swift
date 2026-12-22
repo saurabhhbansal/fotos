@@ -285,7 +285,7 @@ struct OptimizeReviewPage: View {
             .disabled(store.ready.isEmpty)
             .accessibilityIdentifier("optimize.remove")
             Button(String(localized: "Not Now")) { store.later(days: 1); dismiss() }
-                .font(.subheadline)
+                .font(.subheadline).buttonStyle(.glass)   // photos scroll below it
         }
         .padding(.horizontal, 20).padding(.bottom, 8)
     }
