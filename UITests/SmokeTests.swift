@@ -507,7 +507,10 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(tapFirst([collectionTab], timeout: 12))
         XCTAssertTrue(tapFirst([app.buttons["pin.hidden"]], timeout: 10))
         let fixture = app.images["fixture.cloudPhoto"]
-        XCTAssertTrue(app.buttons["privateAlbum.unlock"].waitForExistence(timeout: 8))
+        if !app.buttons["privateAlbum.unlock"].waitForExistence(timeout: 8) {
+            shot("16-not-opened")   // the app's log tells whether the page was opened ("collections: depth")
+            XCTFail("Hidden must open from its pinned tile")
+        }
         XCTAssertFalse(fixture.exists)
         XCTAssertTrue(tapFirst([app.buttons["privateAlbum.unlock"]]))
         XCTAssertTrue(fixture.waitForExistence(timeout: 10))
@@ -520,5 +523,25 @@ final class SmokeTests: XCTestCase {
         }
         XCTAssertTrue(app.descendants(matching: .any)["hidden.status"].waitForExistence(timeout: 10))
         shot("16a-unhidden")
+
+        // Backup & Offline: the header, the review of a sample batch (it used to take the page down) and back again.
+        app.launchEnvironment["HR_VIEWER_SAMPLE"] = nil
+        app.launchEnvironment["HR_REVIEW_SAMPLE"] = "1"
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(tapFirst([collectionTab], timeout: 12))
+        XCTAssertTrue(tapFirst([app.buttons["Account"], app.buttons["Konto"]], timeout: 10))
+        XCTAssertTrue(tapFirst([app.buttons["Backup"]], timeout: 8))
+        let review = app.descendants(matching: .any)["optimize.review"].firstMatch
+        XCTAssertTrue(app.navigationBars["Backup & Offline"].waitForExistence(timeout: 8))
+        shot("17-backup")
+        if !review.waitForExistence(timeout: 3) || !review.isHittable { app.swipeUp() }
+        XCTAssertTrue(tapFirst([review], timeout: 8))
+        XCTAssertTrue(app.buttons["optimize.remove"].waitForExistence(timeout: 8), "The review must open")
+        sleep(2)
+        shot("17a-review")
+        // this page's own bar: the first button of all bars is the "…" of Collections behind the sheet
+        XCTAssertTrue(tapFirst([app.navigationBars["Free Up Space"].buttons.firstMatch]))
+        XCTAssertTrue(review.waitForExistence(timeout: 8), "Backup & Offline must still be there")
     }
 }
