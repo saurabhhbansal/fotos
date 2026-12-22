@@ -175,6 +175,9 @@ struct CollectionsView: View {
             if reordering { endReorder() }
             path = NavigationPath(); path.append(r)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .collectionsReselected)) { _ in
+            if !path.isEmpty { path = NavigationPath() }
+        }
         .onChange(of: PhotoIndex.shared.version) {
             model.featured.removeAll { PhotoIndex.shared.item($0.id)?.asset.isHidden != false }
             memories.removeUnavailable()
@@ -252,8 +255,9 @@ struct CollectionsView: View {
         case .pinned: section(String(localized: "Angepinnt"), route: .allPinned, edit: true) { pinnedRow }
         case .albums: section(String(localized: "Alben"), route: model.albums.isEmpty ? nil : .allAlbums) { albumsRow }
         case .sharedAlbums:
-            if !model.sharedAlbums.isEmpty {
+            if !model.sharedAlbums.isEmpty || DrimeAPI.shared.isConnected {
                 section(String(localized: "Shared Albums"), route: .allSharedAlbums) { sharedAlbumsRow }
+                    .task { await SharedAlbums.shared.refresh() }
             }
         case .folders:
             if !FolderStore.shared.paths.isEmpty {
@@ -453,7 +457,7 @@ struct CollectionsView: View {
         }
     }
 
-    /// Like Photos: shared albums in a row of their own, newest activity first; view-only.
+    /// Like Photos: shared albums in a row of their own, newest activity first (iCloud's are view-only).
     private var sharedAlbumsRow: some View {
         row {
             ForEach(AlbumSort.modified.apply(model.sharedAlbums)) { a in
@@ -462,6 +466,7 @@ struct CollectionsView: View {
                 }
                 .buttonStyle(.plain)
             }
+            NewSharedAlbumCard()
         }
     }
 
