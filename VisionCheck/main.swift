@@ -111,8 +111,9 @@ check("underscore label part", SearchText.labelMatches("sports_car", "car"))
 // 7. People
 let args = CommandLine.arguments
 let modelArg = args.firstIndex(of: "--model").map { args[$0 + 1] }
+let identityArg = args.firstIndex(of: "--identity").map { args[$0 + 1] }
 let facesArg = args.firstIndex(of: "--faces").map { args[$0 + 1] }
-try peopleChecks(model: modelArg, faces: facesArg)
+try peopleChecks(models: [(.ghostface, identityArg), (.sface, modelArg)], faces: facesArg)
 
 // 8. Natural-language search
 func arg(_ name: String) -> String? { args.firstIndex(of: name).map { args[$0 + 1] } }

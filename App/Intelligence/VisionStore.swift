@@ -168,6 +168,17 @@ final class VisionStore: @unchecked Sendable {
         write(id, sha: sha, a)
     }
 
+    /// Faces were looked for again (the rest of the analysis stays).
+    func noteFaces(_ id: String, faces: Int, pass: Int, edge: Int) {
+        let entry: (ContentAnalysis, String?)? = lock.withLock {
+            guard var a = all[id] else { return nil }
+            a.faces = faces; a.facePass = pass; a.faceEdge = edge
+            all[id] = a
+            return (a, shas[id])
+        }
+        if let entry { write(id, sha: entry.1, entry.0) }
+    }
+
     /// Analyses for several items at once (import from Drime), only where there is none yet.
     func merge(_ items: [(id: String, sha: String, analysis: ContentAnalysis)]) -> Int {
         let new = lock.withLock { items.filter { (all[$0.id]?.version ?? 0) < $0.analysis.version } }
