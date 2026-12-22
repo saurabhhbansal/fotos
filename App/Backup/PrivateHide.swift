@@ -32,7 +32,7 @@ enum PrivateHide {
 
     static func hide(_ ids: [String]) async -> Report {
         let index = PhotoIndex.shared
-        let items = ids.compactMap { index.item($0) }
+        let items = ids.compactMap { index.ownItem($0) }
         // hidden in this app at once, whatever happens to the Photos copy below
         let gone = Set(items.map(\.asset.id)).union(burstMates(of: items))
         for id in gone { Ledger.shared.setHidden(id, true) }

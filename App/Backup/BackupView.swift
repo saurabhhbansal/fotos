@@ -389,6 +389,9 @@ private struct DrimeSection: View {
                 Text(verbatim: email).textSelection(.enabled)
             }
             LabeledContent("Photos in Drime", value: PhotoStorage.text(index.counts))
+            if !index.clips.isEmpty {
+                NavigationLink { ClipsPage() } label: { LabeledContent("Live Photo Clips", value: index.clips.count.formatted()) }
+            }
             if inbox.waiting > 0 { LabeledContent("Shared Items Waiting", value: inbox.waiting.formatted()) }
             Button(String(localized: "Disconnect Drime"), role: .destructive) { confirmDisconnect = true }
                 .confirmationDialog(String(localized: "Disconnect Drime?"), isPresented: $confirmDisconnect, titleVisibility: .visible) {

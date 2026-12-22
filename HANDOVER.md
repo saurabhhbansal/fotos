@@ -464,3 +464,6 @@ review at most 25 people can sign in; the access token has no such limit.
   `CLOUDFLARE` (shows the guide for the own server and hides "coming with version 2.1"; set it with release 2.1).
   The petals and colours in `glass.js` are measured in `AppIcon.png`. Apple's product bezels must not be used: their licence
   covers App Store apps only.
+- **Live Photo clips without their photo** (`ClipCheck`, `ClipsPage`): movies only in Drime that Apple marked as the motion of a Live Photo, with no photo to pair them with
+  (left over from shared albums, for example). They are neither in the library nor under Videos, but on Backup & Offline → Drime → Live Photo Clips, where they can be deleted or shown as videos again.
+  The answer per file is kept in `ItemExtra.motion`; no answer from Drime is never taken as a "no". Nothing is deleted on its own.
