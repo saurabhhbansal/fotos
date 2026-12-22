@@ -11,6 +11,9 @@ Everything is **off** until you switch it on: Collections → your picture → *
 | You need | a computer with, for example, Claude Code | a free Cloudflare account and a Drime token made for it |
 | Your changes | are made at once | wait in your Drime until the app opens |
 
+Your own Cloudflare: open **AI Assistants → Your Own Cloudflare** and follow the three steps there. What the server is and what Cloudflare asks for is
+in [worker/README.md](../worker/README.md).
+
 ## What an assistant can and cannot do
 
 - It never sees hidden, recently deleted or shared-album photos.
