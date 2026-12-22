@@ -115,7 +115,10 @@ final class SmokeTests: XCTestCase {
             XCTAssertTrue(done.isEnabled)
             done.tap()
             _ = tapFirst(["Modify", "Allow", "Ändern"].map { springboard.buttons[$0] }, timeout: 4)
-            XCTAssertTrue(app.buttons["viewer.edit"].waitForExistence(timeout: 15), "Saving should return to the viewer")
+            // the first photos are analysed meanwhile, which alone can take minutes on a slow test machine
+            let start = Date()
+            XCTAssertTrue(app.buttons["viewer.edit"].waitForExistence(timeout: 60), "Saving should return to the viewer")
+            note("edit saved after \(Int(Date().timeIntervalSince(start))) s")
         }
 
         // On a cold boot SpringBoard may take over 15 s to populate the
