@@ -46,7 +46,7 @@ struct AgentPage: View {
             }
             .accessibilityIdentifier("agents.local")
             NavigationLink { AgentWorkerPage() } label: {
-                way("Your Own Cloudflare", "Also works while your iPhone is off", agents.link != nil)
+                way("Your Own Cloudflare", agents.serverSignedOut ? "Drime has ended its access. Tap to allow it again." : "Also works while your iPhone is off", agents.link != nil)
             }
             .accessibilityIdentifier("agents.own")
         } header: { Text("Connect") } footer: {

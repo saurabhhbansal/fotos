@@ -12,6 +12,8 @@ struct AgentByHandPage: View {
     /// The server answered; the owner has to confirm its name before anything is sent
     @State private var found: AgentWorker?
     @State private var asking = false
+    /// Without a token: Drime asks the user
+    @State private var allowing = false
 
     private var host: String { found?.base.host ?? "" }
 
@@ -27,7 +29,8 @@ struct AgentByHandPage: View {
             Button("Connect") { connect() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The setup secret and your Drime token are sent to this server. With the token it can reach all files in your Drime.")
+            if allowing { Text("The setup secret is sent to this server. Then Drime asks you whether it may reach the files in your Drime.") }
+            else { Text("The setup secret and your Drime token are sent to this server. With the token it can reach all files in your Drime.") }
         }
         .alert("AI Assistants", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK", role: .cancel) {}
@@ -48,7 +51,7 @@ struct AgentByHandPage: View {
     private var makeToken: some View {
         Section {
             if let u = URL(string: "https://app.drime.cloud/account-settings#developers") { Link("Open Drime Settings", destination: u) }
-        } header: { Text("2. Make a Drime Token") } footer: {
+        } header: { Text(ServerSignIn.available ? "2. Make a Drime Token (Not Needed If You Allow Access Below)" : "2. Make a Drime Token") } footer: {
             Text("Under Developers, only for this server: Restricted, Files: Write, everything else No Access. It can technically reach all files in your Drime. The server stores it encrypted with your access key; this app does not keep it.")
         }
     }
@@ -61,37 +64,45 @@ struct AgentByHandPage: View {
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
             SecureField("Drime Token", text: $token)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
-            Button("Connect") { look() }
-                .disabled(trimmed(secret).isEmpty || trimmed(token).isEmpty || AgentWorker.address(address) == nil)
-        } header: { Text("3. Connect It") }
+            Button("Connect") { look(allow: false) }
+                .disabled(!ready || trimmed(token).isEmpty)
+            if ServerSignIn.available {
+                Button("Connect and Allow Access to Drime") { look(allow: true) }
+                    .disabled(!ready || !trimmed(token).isEmpty)
+            }
+        } header: { Text("3. Connect It") } footer: {
+            if ServerSignIn.available { AgentAllowNote() }
+        }
     }
+    private var ready: Bool { !trimmed(secret).isEmpty && AgentWorker.address(address) != nil }
     private func trimmed(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private func work(_ job: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }
         busy = true
         Task {
-            do { try await job() } catch { message = error.localizedDescription; Haptics.error() }
+            do { try await job() } catch OAuthSheet.Failure.cancelled {} catch { message = error.localizedDescription; Haptics.error() }
             busy = false
         }
     }
 
     /// Asks the server what it is. Nothing secret is sent before the owner has confirmed its name.
-    private func look() {
+    private func look(allow: Bool) {
         guard let base = AgentWorker.address(address) else { return }
         work {
             let w = AgentWorker(base: base)
-            _ = try await w.info()
-            found = w
+            let i = try await w.info()
+            if allow, i.drime_sign_in != true { throw AgentWorker.Failure(text: String(localized: "This server is too old for that. Use a Drime token.")) }
+            found = w; allowing = allow
             asking = true
         }
     }
 
     private func connect() {
         guard let w = found else { return }
-        let s = trimmed(secret), t = trimmed(token)
+        let s = trimmed(secret), drime: AgentDrimeAccess = allowing ? .allow { try await ServerSignIn.run() } : .token(trimmed(token))
         work {
-            try await agents.connect(w, secret: s, token: t)
+            try await agents.connect(w, secret: s, drime: drime)
             secret = ""; token = ""; found = nil
             AgentCloudflare.shared.clear()   // whatever was begun the other way
             Haptics.success()

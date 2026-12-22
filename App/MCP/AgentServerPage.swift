@@ -42,12 +42,22 @@ struct AgentServerSetup: View {
         } header: { Text("Your Server Is Ready") } footer: {
             if maker.setup?.pasted == true { Text("You can delete the Cloudflare token now, under My Profile, API Tokens.") }
         }
+        if canAllow { allow }
         Section {
             if let u = URL(string: "https://app.drime.cloud/account-settings#developers") { Link("Open Drime Settings", destination: u) }
             AgentPasteRow(title: "Drime Token") { maker.finish($0) }.disabled(maker.doing != nil)
-        } header: { Text("One More Step: a Drime Token") } footer: {
+        } header: { Text(canAllow ? "Or Use a Drime Token" : "One More Step: a Drime Token") } footer: {
             Text("Under Developers, only for this server: Restricted, Files: Write, everything else No Access. When you paste it, the app sends it to your server above. It can technically reach all files in your Drime. The server stores it encrypted with your access key; this app does not keep it.")
         }
+    }
+
+    private var canAllow: Bool { ServerSignIn.available && maker.canAllow }
+
+    private var allow: some View {
+        Section {
+            Button { maker.allow() } label: { Text("Allow Access to Drime").bold() }
+                .disabled(maker.doing != nil)
+        } header: { Text("One More Step") } footer: { AgentAllowNote() }
     }
 
     private var others: some View {
@@ -55,6 +65,13 @@ struct AgentServerSetup: View {
             if maker.setup != nil { Button("Start Over", role: .destructive) { maker.clear() } }
             NavigationLink("Set Up by Hand") { AgentByHandPage() }
         }
+    }
+}
+
+/// What the user gives the server at Drime. Said wherever the button is.
+struct AgentAllowNote: View {
+    var body: some View {
+        Text("Drime asks you once more, this time for your server and not for this app. Use the same Drime account as in this app. The server may then see, create and edit files; technically that is every file in your Drime, although it only needs this app’s list and the originals you ask for. Its access is stored there encrypted with your access key and never comes to this iPhone. You can end it here, or in Drime under Settings, Devices & apps.")
     }
 }
 
@@ -77,7 +94,7 @@ struct AgentServerPage: View {
 
     private var what: LocalizedStringKey {
         purpose == .remove
-            ? "Assistants lose access, and the server is deleted from your Cloudflare account together with your Drime token and all links. The list and pictures in Drime are moved to its trash. Your photos stay."
+            ? "Assistants lose access, and the server is deleted from your Cloudflare account together with its access to your Drime and all links. The list and pictures in Drime are moved to its trash. Your photos stay."
             : "This version of the app brings another version of the server along. Your address, your key and the connection stay as they are."
     }
 }

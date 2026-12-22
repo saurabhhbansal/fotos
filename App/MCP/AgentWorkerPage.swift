@@ -8,6 +8,7 @@ struct AgentWorkerPage: View {
     @State private var busy = false
     @State private var message: String?
     @State private var updateFound = false
+    @State private var canAllow = false
     @State private var question: Question?
     @State private var lastUsed: Date?
 
@@ -20,9 +21,12 @@ struct AgentWorkerPage: View {
         .navigationTitle("Your Own Cloudflare")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: agents.link) {
-            guard let l = agents.link else { return maker.resume() }   // a setup that was interrupted goes on
+            guard let l = agents.link else {
+                maker.resume()   // a setup that was interrupted goes on
+                return await maker.look()
+            }
             lastUsed = await agents.lastUsed()
-            updateFound = await maker.differs(l)
+            (updateFound, canAllow) = await maker.about(l)
         }
         .onChange(of: maker.finished) { updateFound = false }
         .confirmationDialog(questionTitle, isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } }),
@@ -39,6 +43,7 @@ struct AgentWorkerPage: View {
     @ViewBuilder private var connection: some View {
         if let l = agents.link, let k = agents.keys {
             if let s = maker.said { Section { Text(verbatim: s) } }
+            if agents.serverSignedOut { signedOut }
             Section {
                 LabeledContent("Server", value: l.host)
                 LabeledContent("Last Updated", value: agents.lastExport?.formatted(date: .abbreviated, time: .shortened) ?? String(localized: "Not yet"))
@@ -60,11 +65,27 @@ struct AgentWorkerPage: View {
                 Button("New Key") { question = .rotate }
             } footer: { Text("If the address or key got into the wrong hands. The old one stops at once.") }
             pictures
+            if canAllow, ServerSignIn.available, l.signIn != true, !agents.serverSignedOut { change }
             if l.account != nil { ownServer }
             Section {
                 Button("Disconnect", role: .destructive) { question = .disconnect }
             }
         }
+    }
+
+    private var signedOut: some View {
+        Section {
+            if ServerSignIn.available { Button { allow() } label: { Text("Allow Again").bold() } }
+        } header: { Text("Drime Has Ended the Server’s Access") } footer: {
+            Text("Your assistants get no answers until you allow it again. Address and key stay the same, and the backup is not affected. Use the same Drime account as in this app.")
+        }
+    }
+
+    /// Connected with a pasted token
+    private var change: some View {
+        Section {
+            Button("Allow Access to Drime Instead of the Token") { allow() }
+        } footer: { AgentAllowNote() }
     }
 
     /// Only for a server the app made
@@ -102,7 +123,8 @@ struct AgentWorkerPage: View {
     private func questionText(_ q: Question) -> Text {
         switch q {
         case .disconnect:
-            Text("Assistants lose access, the server deletes your Drime token, and the list and pictures in Drime are moved to its trash. Then delete the token in Drime under Settings, Developers.")
+            if agents.link?.signIn == true { Text("Assistants lose access, the server ends its access to your Drime, and the list and pictures in Drime are moved to its trash.") }
+            else { Text("Assistants lose access, the server deletes your Drime token, and the list and pictures in Drime are moved to its trash. Then delete the token in Drime under Settings, Developers.") }
         case .rotate: Text("Assistants with the old key can no longer connect.")
         }
     }
@@ -119,14 +141,24 @@ struct AgentWorkerPage: View {
         guard !busy else { return }
         busy = true
         Task {
-            do { try await job() } catch { message = error.localizedDescription; Haptics.error() }
+            do { try await job() } catch OAuthSheet.Failure.cancelled {} catch { message = error.localizedDescription; Haptics.error() }
             busy = false
+        }
+    }
+
+    private func allow() {
+        let token = agents.link?.signIn != true && !agents.serverSignedOut
+        work {
+            try await agents.allowServer()
+            if token { message = String(localized: "The server now has its own access. You can delete the token you made for it in Drime under Settings, Developers.") }
+            Haptics.success()
         }
     }
 
     private func disconnect() {
         work {
-            message = await agents.disconnect() ?? String(localized: "Disconnected. Now delete the token you made for this server in Drime under Settings, Developers.")
+            let r = await agents.disconnect()
+            message = [r.problem ?? String(localized: "Disconnected."), r.rest].compactMap { $0 }.joined(separator: " ")
             Haptics.success()
         }
     }

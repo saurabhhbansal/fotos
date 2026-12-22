@@ -21,7 +21,7 @@ const call = (method: string, path: string, body?: unknown) =>
   mf.dispatchFetch(`https://homeroll-agents.example.workers.dev${path}`, { method, body: body ? JSON.stringify(body) : undefined });
 
 test('says what it is', async () => {
-  assert.deepEqual(await (await call('GET', '/api/info')).json(), { service: 'homeroll-agents', api: 1, setup_id: 'upload-1', build: about.build });
+  assert.deepEqual(await (await call('GET', '/api/info')).json(), { service: 'homeroll-agents', api: 1, drime_sign_in: true, setup_id: 'upload-1', build: about.build });
   assert.deepEqual(about.migrations, [{ tag: 'v1', new_sqlite_classes: ['Connection'] }]);
 });
 
