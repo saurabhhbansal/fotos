@@ -1,4 +1,6 @@
-# Fotos
+<p align="center"><img src="docs/icon.png" width="128" alt="The Fotos icon: a green flower"></p>
+
+<h1 align="center">Fotos</h1>
 
 **The look and feel of Apple's Photos app, with [Drime](https://drime.cloud) as the cloud instead of iCloud. And one thing more: AI assistants can work with your photos through MCP.**
 
