@@ -140,7 +140,7 @@ struct CollectionsView: View {
 
     /// The sections of the page, in order – the page and "Reorder" show exactly these.
     private var order: [Sec] {
-        SectionOrder.all(orderRaw, known: Sec.allCases.map(\.rawValue)).compactMap(Sec.init(rawValue:)).filter(isShown)
+        SectionOrder.all(orderRaw, known: Sec.allCases.map(\.rawValue)).compactMap { Sec(rawValue: $0) }.filter { isShown($0) }
     }
 
     private func isShown(_ s: Sec) -> Bool {
