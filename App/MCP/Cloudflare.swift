@@ -286,6 +286,8 @@ struct AgentSetup: Codable, Sendable, Equatable {
     var base: URL
     var setupID: String
     var step: Step
+    /// Made with a pasted Cloudflare token, which the user may delete now
+    var pasted: Bool?
 }
 
 struct CloudflareInstaller: Sendable {
