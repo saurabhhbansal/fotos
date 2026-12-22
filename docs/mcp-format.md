@@ -4,35 +4,36 @@ Version 1. The app and the Cloudflare Worker are built against this document. Ch
 Tool names, descriptions, input schemas and annotations are data: [`Resources/agent-tools.json`](../Resources/agent-tools.json).
 The app bundles that file and the Worker imports the same file, so there is one tool set.
 
-- [1 Three ways to connect](#1-three-ways-to-connect)
+- [1 Two ways to connect](#1-two-ways-to-connect)
 - [2 MCP](#2-mcp)
 - [3 Tools](#3-tools)
-- [4 Files in Drime](#4-files-in-drime)
-- [5 Changes](#5-changes)
-- [6 Drime access for B and C](#6-drime-access-for-b-and-c)
-- [7 HTTP API of the Worker](#7-http-api-of-the-worker)
-- [8 Codes for the hosted service](#8-codes-for-the-hosted-service)
+- [4 Original photos and videos](#4-original-photos-and-videos)
+- [5 Files in Drime](#5-files-in-drime)
+- [6 Changes](#6-changes)
+- [7 Drime access for B](#7-drime-access-for-b)
+- [8 HTTP API of the Worker](#8-http-api-of-the-worker)
 - [9 Privacy: what may be said](#9-privacy-what-may-be-said)
 - [10 Open questions](#10-open-questions)
 
-## 1 Three ways to connect
+## 1 Two ways to connect
 
-| | A: On this iPhone | B: Own Cloudflare account | C: Hosted |
-|---|---|---|---|
-| Server | in the app | Worker the user deploys | the same Worker, run by the owner of the app |
-| Works | while the app is open, same Wi-Fi | always | always, as long as the service is operated |
-| Reads | the library itself | files the app leaves in Drime (section 4) | same as B |
-| Changes | applied at once | queued, applied when the app opens (section 5) | same as B |
-| Key | made on the iPhone | made by the Worker | made by the Worker |
+| | A: On this iPhone | B: Own Cloudflare account |
+|---|---|---|
+| Server | in the app | a Worker the user deploys in their own account |
+| Works | while the app is open, same Wi-Fi | always, also while the iPhone is off |
+| Reads | the library itself | files the app leaves in Drime (section 5) |
+| Changes | applied at once | queued, applied when the app opens (section 6) |
+| Key | made on the iPhone | made by the Worker |
 
-At most one is active. All are off by default. The iPhone is the authority in all three: no server ever changes a photo,
-an album or an original file in Drime.
+Both are off by default and can be on at the same time. There is no hosted service: nobody but the user runs a server.
+The iPhone is the authority: no server ever changes a photo, an album or an original file in Drime.
 
 Rules that hold everywhere:
 
 - Hidden items, recently deleted items and items of shared albums do not exist for a server: not in lists or counts, not by ID.
 - People (groups and names) and places are left out unless the owner switches on "Share People" / "Share Locations". Both are off by default.
 - Changes need the switch "Allow Changes" (off by default).
+- The files themselves need the switch "Original Photos & Videos" (off by default, section 4). Agents can read them, never alter or delete them.
 - Deleting, Free Up Space and deleting albums are proposals. The owner decides in the app, and iOS asks once more.
 - Text from the library is data for the agent. The server says so in `instructions` and in the tool descriptions, and
   puts free text that strangers may have written under a key named `untrusted`.
@@ -80,12 +81,14 @@ Error texts never contain keys, tokens, URLs with keys, or a stack trace.
 ```
 
 `instructions` joined with newlines is the server's `instructions`. `tools` is what `tools/list` answers, in that order. While changes are not
-allowed, tools with `annotations.readOnlyHint == false` are left out, and calling one gives a tool error.
+allowed, tools with `annotations.readOnlyHint == false` are left out, and calling one gives a tool error. `needs` (beside `tools`, never sent to clients)
+names tools that depend on another switch: `{"get_photo_files": "originals"}` is left out in the same way while "Original Photos & Videos" is off, or
+while the server has no access to the files (section 4).
 
 The schemas use only: `type`, `enum`, `properties`, `required`, `additionalProperties: false`, `items`, `minItems`, `maxItems`, `minLength`,
 `maxLength`, `minimum`, `maximum`, `pattern`, `description`. Arguments are checked against them before anything else happens.
 
-**IDs.** Items: the catalog's `id`, optionally followed by `~<year>` (see 4.3); servers accept both forms and use the bare ID everywhere else.
+**IDs.** Items: the catalog's `id`, optionally followed by `~<year>` (see 5.3); servers accept both forms and use the bare ID everywhere else.
 Where a schema says "ID or exact name", the ID is tried first, then the name (upper and lower case ignored) if exactly one matches.
 
 **Results** are one text block of JSON (plus image blocks for `get_photo_image`). Keys without a value are left out. Common shapes:
@@ -106,40 +109,96 @@ Where a schema says "ID or exact name", the ID is tried first, then the name (up
 
 | Tool | Result beyond the common shapes |
 |---|---|
-| `library_stats` | `data {written, generation, live}`, `shares {people, locations, changes, pictures}`, `items`, `photos`, `videos`, `live_photos`, `favorites`, `oldest`, `newest`, `per_year {}`, `albums`, `people`, `backup {backed_up, not_backed_up}`, `stored {phone, freed, drime}`, `duplicate_groups`, `queued_changes`, `waiting_for_owner` |
+| `library_stats` | `data {written, generation, live}`, `shares {people, locations, changes, pictures, originals}`, `items`, `photos`, `videos`, `live_photos`, `favorites`, `oldest`, `newest`, `per_year {}`, `albums`, `people`, `backup {backed_up, not_backed_up}`, `stored {phone, freed, drime}`, `duplicate_groups`, `queued_changes`, `waiting_for_owner` |
 | `search_photos` | page of `items` |
 | `get_photos` | `items` in full: `text` up to 1000 characters, all labels, `albums [{id, name}]`, `people [{id, name}]`, `location {latitude, longitude}`, `has_picture`, `backup_verified`; `missing` |
 | `get_photo_image` | JSON `{items: [{id, image: <number of the image block> or "none: why"}], missing}` + image blocks (JPEG) |
+| `get_photo_files` | section 4 |
 | `list_albums` | page of `albums [{id, name, items, queued, delete_proposed}]` |
 | `list_people` | page of `people [{id, name|null, photos, queued}]` |
 | `find_duplicates` | page of `groups [{kind, suggested_keep, because_it, bytes_in_extra_copies, items: [item without texts]}]`, `bytes_in_extra_copies` |
 | `storage_report` | `iphone {free_bytes, total_bytes, originals {items, bytes}, can_be_freed {items, bytes}}`, `drime {photos_of_this_library {items, bytes}, account_used_bytes, account_free_bytes}`, `by_type {photos, videos, screenshots}`, `extra_copies_bytes`, `largest [item]` |
-| `list_changes` | `changes [{change_id, status, at, note, operations [result, see 5.4]}]`, newest first |
+| `list_changes` | `changes [{change_id, status, at, note, operations [result, see 6.4]}]`, newest first |
 
 Semantics of `search_photos`: every condition must hold; `text` is split at white space and each word must occur (case ignored, `_` = space) in the
 caption, recognised text, labels, kinds, file name, or the name of an album or (if shared) person the item belongs to. `from`/`to` compare the
 local capture time as text prefix, `to` included. `kind` matches a kind that contains it, a plural "s" ignored. `near` is a great-circle distance.
 Default order newest first. A Worker may stop early when it runs out of time and return `next_cursor` with a note; `total` is then left out.
 
-**Pictures** are JPEG, long edge at most 1024 px (Worker: what the app left, 512 px), no EXIF or other metadata, together at most 700 KB per answer.
+**Pictures** (`get_photo_image`) are for looking at in the chat: JPEG, no EXIF or other metadata, together at most 700 KB per answer. Long edge: `size` (256–2048, default 1024),
+at most 1024 while originals are not shared. A Worker gives what the app left (512 px) and says so in `note` when more was asked for.
 
-Left out on purpose: merging people and "not this person" (cannot be undone simply; the app's own People page does it), keywords (the app has none),
-reading originals, downloading files, sharing links.
+Left out on purpose: merging people and "not this person" (cannot be undone simply; the app's own People page does it), keywords (the app has none).
 
-## 4 Files in Drime
+## 4 Original photos and videos
 
-Only for B and C. The app writes them into the **agent folder**, the server reads them. Only the app writes, except in `agent-changes/`.
+For "use my pictures from that day in this project". Only while the switch "Original Photos & Videos" is on (`shares_originals` in the index).
+The normal way for an agent: `search_photos` (date, album, text …) → `get_photo_files` → download the links into the project.
+
+`get_photo_files {ids: 1–50, version: "current"|"original", format: "as_is"|"jpeg"}`. `current` (default) is the item as the owner sees it, with edits; `original` as it was taken.
+
+```jsonc
+{ "expires": "2026-12-22T10:15:00Z",
+  "items": [
+    { "id": "…", "files": [
+        { "part": "photo|video|live_video", "name": "IMG_0001.HEIC", "mime": "image/heic", "bytes": 2400000, "width": 4032, "height": 3024,
+          "may_contain_location": true, "url": "https://…/f/<token>/IMG_0001.HEIC" } ] },
+    { "id": "…", "error": "Not backed up yet; only the iPhone has it." } ],
+  "missing": ["id"], "note": "…" }
+```
+
+- A Live Photo has two files: the picture and `live_video`.
+- `name`: cleaned (no path parts, control characters or leading dots, at most 120 characters) and unique within the answer.
+- `bytes` is left out when it is not known before the file is made (converted, or location removed). `width`/`height` are those of the version shown in the app; left out with `version: "original"` for an edited item.
+- `format: "jpeg"` applies to photos; videos always come as they are. The Worker does not convert: it gives the file as it is and says so in `note` (the agent converts HEIC itself).
+- An item that cannot be handed out has `error`, one sentence: not backed up yet (Worker), edited since the last backup (Worker, `current`), only in Drime while the iPhone has no
+  connection (A), larger than the free space on the iPhone (A).
+- Hidden, recently deleted and shared-album items are `missing`, as everywhere.
+
+**Links.** One file each: `/f/<token>/<name>` (the name is only for the reader; the token decides), token = 256 random bits. They work **without** the access key, so `curl -O`, a browser
+or a build script can fetch them. Therefore:
+
+- valid for **15 minutes** and at most **100 requests** (a player asks for many ranges); at most 500 at a time per connection, the oldest go first;
+- dead at once after Disconnect, a new key, switching off the server or "Original Photos & Videos", and after a sharing switch was switched off;
+- the item is checked again at every request: hidden or deleted since → dead. A knows at once. The Worker knows with the next index, or when the app calls `DELETE /api/links`, which it
+  does right after something was hidden or deleted while originals are shared;
+- a wrong, expired, used-up or dead link always gets the same answer: `404`, `This link is no longer valid. Ask for a new one.` More than 30 of them a minute from one address → 429 for links;
+- `GET` and `HEAD`, else 405. One range (`Range: bytes=…`) → 206 with `Content-Range`; not satisfiable → 416; several ranges, another unit or a request with `If-Range` → the whole file, 200;
+- headers: `Accept-Ranges: bytes`, `Content-Type`, `Content-Length`, `Content-Disposition: attachment; filename="…"; filename*=UTF-8''…`, `Cache-Control: no-store`,
+  `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`. No CORS headers;
+- never a link or token of Drime; tokens are never logged.
+
+**A.** The file comes from Photos (out of iCloud if it is only there), or through the app from Drime. It is made when the link is first used, streamed from disk in pieces and
+removed when the link ends. `Host` is checked as for `/mcp`.
+*Location:* while "Share Locations" is off, no file leaves the app with the place it was taken. Pictures are copied without it (without compressing again where iOS can do that, else
+compressed again at high quality), videos re-wrapped without encoding again. Where neither works (some RAW files), the download fails and says to ask for `format: "jpeg"`.
+`may_contain_location` is `true` only while locations are shared.
+
+**B.** The Worker streams the stored file, it does not buffer it: `GET file-entries/download/{hash}` with `redirect: "manual"`, then the storage address **without** the
+`Authorization` header, HTTPS only, `Range` passed on. HEAD is answered from the known size.
+*Location:* these are the owner's own files; they keep the place they were taken, whatever "Share Locations" says. So `may_contain_location: true`, a sentence in `note`, and the app says it next to the switch.
+
+`agent-files` (5.2) says which stored files belong to an item. It exists only while the switch is on.
+
+A link works without the access key, but the Drime token is encrypted with that key (section 7). So the record of a link holds the Drime token encrypted with AES-256-GCM under a key derived from the
+**link's** secret (HKDF, `info = "homeroll link v1"`). Token form for the Worker: `<connection id>.<secret>`; the record is stored under the secret's SHA-256 and deleted when it expires (alarm of the
+Durable Object). The store alone stays useless.
+
+## 5 Files in Drime
+
+Only for B. The app writes them into the **agent folder**, the server reads them. Only the app writes, except in `agent-changes/`.
 
 ```
-<agent folder>/                                     section 6 says which folder
+<agent folder>/                                     section 7
   agent-index-v1.json.deflate                       start here
   agent-items-v1-<shard>-<sum>.json.deflate         items of the shard
   agent-text-v1-<shard>-<sum>.json.deflate          recognised text (only needed when searching or showing text)
   agent-pictures-v1-<shard>-<sum>.json.deflate      where the small pictures are
+  agent-files-v1-<shard>-<sum>.json.deflate         stored originals of the items, only while originals are shared
   agent-duplicates-v1-<sum>.json.deflate
   agent-results-v1.json                             what became of changes (plain JSON)
   agent-pictures/  <item id>.<version>.bin          small JPEGs, one file each
-  agent-changes/   chg_….json                       written by the server, section 5
+  agent-changes/   chg_….json                       written by the server, section 6
 ```
 
 - `*.deflate` = raw deflate (RFC 1951, no zlib header; `DecompressionStream("deflate-raw")`) of UTF-8 JSON.
@@ -155,20 +214,20 @@ Only for B and C. The app writes them into the **agent folder**, the server read
   out at the next moment the app has any network, mobile data included.
 - A hidden item leaves everything: item, text and picture lists, duplicate groups (a group of one goes too), album and people counts, totals and `largest`.
 
-### 4.1 Index
+### 5.1 Index
 
 ```jsonc
 {
   "format": "homeroll-agent-index", "version": 1,
   "generation": 1782057600,              // grows with every index
   "written": "2026-12-22T10:00:00Z", "app": "2.1.0 (1)",
-  "allow_changes": true, "shares_people": false, "shares_locations": false, "shares_pictures": true,
+  "allow_changes": true, "shares_people": false, "shares_locations": false, "shares_pictures": true, "shares_originals": false,
   "totals": { "items": 0, "photos": 0, "videos": 0, "live_photos": 0, "favorites": 0, "backed_up": 0,
               "oldest": "…", "newest": "…", "per_year": { "2024": 0 },
               "phone": { "items": 0, "bytes": 0 }, "freed": {…}, "drime": {…},
               "photo": {…}, "video": {…}, "screenshot": {…}, "in_drime": {…}, "can_be_freed": {…} },
   "shards": [ { "key": "2024", "from": "2024-01-01T…", "to": "2024-12-31T…", "count": 1500,
-                "items": FILE, "text": FILE, "pictures": FILE } ],     // oldest first; text and pictures optional
+                "items": FILE, "text": FILE, "pictures": FILE, "files": FILE } ],     // oldest first; only items is always there
   "duplicates": FILE, "duplicate_groups": 12, "extra_copies_bytes": 0,
   "albums": [ { "id": "album-…", "name": "…", "count": 12, "in": ["2024"] } ],   // in: shards that hold its items
   "people": [ { "id": "person-…", "name": "", "photos": 9, "in": ["2024"] } ],   // empty unless shares_people
@@ -179,7 +238,7 @@ Only for B and C. The app writes them into the **agent folder**, the server read
 
 FILE = `{ "name": "agent-items-v1-2024-….json.deflate", "hash": "<for GET file-entries/download/{hash}>", "bytes": 12345 }`
 
-### 4.2 Shards
+### 5.2 Shards
 
 Items are sorted by capture time and ID and cut per year of `taken`, at most 1500 items each. The first part of a year is `2024`, further ones `2024.2`, `2024.3`.
 
@@ -206,16 +265,21 @@ Items are sorted by capture time and ID and cut per year of `taken`, at most 150
 
 `agent-pictures`: `{ "format": "homeroll-agent-pictures", "version": 1, "pictures": { "<id>": "<download hash>" } }`
 
+`agent-files`: `{ "format": "homeroll-agent-files", "version": 1, "files": { "<id>": { "original": STORED, "current": STORED, "live": STORED, "stale": true } } }`,
+STORED = `{ "hash": "<for GET file-entries/download/{hash}>", "name": "IMG_0001.HEIC", "bytes": 1, "mime": "image/heic" }`.
+`current`: only if it is another file than `original` (edited). `live`: video of a Live Photo. `stale`: edited since the last backup, so `current` cannot be given. Items without a backup are not in it.
+
 `agent-duplicates`: `{ "format": "homeroll-agent-duplicates", "version": 1, "groups": [ { "kind": "identical|similar", "keep": "<id>", "reason": "is a favourite", "items": ["<id>"], "bytes": 0 } ] }`
 (`bytes`: size of all but the kept one)
 
-### 4.3 Size targets
+### 5.3 Size targets
 
 | File | Target | Hard limit (readers refuse more) |
 |---|---|---|
 | index | 200 KB | 4 MB packed, 32 MB unpacked |
 | items shard | 120 KB packed, 800 KB unpacked | 4 MB / 32 MB |
 | text shard | 300 KB / 1.5 MB | 4 MB / 32 MB |
+| files shard | 150 KB / 600 KB | 4 MB / 32 MB |
 | picture | 40 KB | 200 KB |
 | results | 200 KB | 4 MB |
 | change file | – | 1 MB |
@@ -223,15 +287,15 @@ Items are sorted by capture time and ID and cut per year of `taken`, at most 150
 An ID does not say which shard holds the item. A server may therefore give out `<id>~<year>` (year of `taken`) and look in that year's shards first; it must
 accept bare IDs too.
 
-### 4.4 Pictures
+### 5.4 Pictures
 
 Optional (switch "Small Pictures", with a limit on how many of the newest items). 512 px long edge, JPEG, no metadata, stored as `application/octet-stream` named `.bin`, so
 neither Drime's gallery nor the app takes them for photos. `<version>` changes only when the photo itself was changed;
 servers find pictures by the hash in `agent-pictures-v1-…`, not by name. Only backed-up items have one. When an item is hidden or deleted, its picture goes with the next export.
 
-## 5 Changes
+## 6 Changes
 
-### 5.1 The queue
+### 6.1 The queue
 
 The server writes **one file per change** into `agent-changes/`, never edits or removes one, and uploads one at a time per connection.
 Name `<id>.json`, `id` = `chg_` + 16–64 of `A–Z a–z 0–9 _ -`, unguessable and unique.
@@ -243,7 +307,7 @@ Name `<id>.json`, `id` = `chg_` + 16–64 of `A–Z a–z 0–9 _ -`, unguessabl
   "ops": [ OP, … ] }                                              // 1–50
 ```
 
-### 5.2 Operations
+### 6.2 Operations
 
 | `op` | Fields | Tool |
 |---|---|---|
@@ -261,7 +325,7 @@ Name `<id>.json`, `id` = `chg_` + 16–64 of `A–Z a–z 0–9 _ -`, unguessabl
 `items`: 1–2000 bare item IDs. Names: 1–200 characters, one line. `was` is the value the agent saw (with queued changes laid over); empty if there was none.
 An album made by `create_album` can be used under its `new-…` ID in later changes, also before the app made it.
 
-### 5.3 How the app applies them
+### 6.3 How the app applies them
 
 When it opens, every few minutes while open, and in background refreshes:
 
@@ -277,7 +341,7 @@ When it opens, every few minutes while open, and in background refreshes:
 6. `delete_items`, `free_up`, `delete_album` become proposals: `waiting_for_review` until the owner decides.
 7. Writes the results, then a new index, then removes the files it is finished with.
 
-### 5.4 Results
+### 6.4 Results
 
 ```jsonc
 { "format": "homeroll-agent-results", "version": 1, "updated": "…",
@@ -294,89 +358,73 @@ The last 200 changes. `status`: `applied`, `partial`, `skipped`, `rejected`, `wa
 A server lays queued changes over the catalog, in entry-ID order, so an agent sees its own work. A file in `agent-changes/` counts when the results do not
 list it (and no later file cancels it), or list it as `applied`/`partial` with a `generation` above the index's. Items get `has_queued_changes`, proposals `proposed`.
 
-## 6 Drime access for B and C
+## 7 Drime access for B
 
-A Drime personal access token opens the whole account (or, "Restricted", all files) and cannot be limited to a folder. Drime's API documentation
-has no way to create or revoke one: that is only possible by hand in Drime → Settings → Developers. **The app's own token therefore never leaves the iPhone.**
+A Drime personal access token opens all files (or, not restricted, the whole account) and cannot be limited to a folder. Drime's API documentation
+has no way to create or revoke one: that is only possible by hand in Drime → Settings → Developers. **The app's own access to Drime therefore never leaves the iPhone.**
 
-| | `oauth` – C always, B if configured | `token` – B only |
-|---|---|---|
-| What | Drime OAuth application of the kind **"A folder of its own"** | personal access token made for this purpose: "Restricted", Files: Write, everything else No Access |
-| Reaches | only `Applications/<name>/` in the user's Drime | **all files** in the user's Drime |
-| Agent folder | that folder | `HomeRoll Drime/AI Assistants/` (made by the app) |
-| Lifetime | access 1 hour, refresh 90 days, rotating | until deleted |
-| Disconnect | Worker calls `POST /oauth/revoke` with the refresh token | the user deletes it in Drime; the app opens that page and says so |
+The user makes a token just for this: **Restricted, Files: Write, everything else No Access**. It reaches all files in the user's Drime, and the app says so. It goes from the
+app to the user's Worker once (`/api/connect`) and is not kept on the iPhone.
 
-Both agent folders lie outside "Camera uploads" (backup, storage totals and the hidden list never see them) and beside `HomeRoll Drime/Shared/`.
-
-OAuth facts the Worker needs (docs.drime.cloud/oauth, read 21 Dec 2026): authorization `https://app.drime.cloud/oauth/authorize`, token and revoke `…/oauth/token`, `…/oauth/revoke`;
-PKCE S256; codes live 60 seconds and work once; a refresh token used twice revokes everything, so refresh behind a lock (Durable Object) and store the new one before use;
-scopes `files.read files.write`; `GET /api/v1/drive/app-folder` gives the folder; 25 users until Drime has reviewed the application, which needs a website and a privacy policy.
-The name must not contain "Drime".
+Agent folder: `HomeRoll Drime/AI Assistants/`, made by the app. It lies outside "Camera uploads" (backup, storage totals and the hidden list never see it) and beside `HomeRoll Drime/Shared/`.
+The Worker writes only into `agent-changes/` in that folder.
 
 **Storage in the Worker.** The access key is `hrk_<id>_<secret>` (id 16, secret 43 characters base64url, both random).
-Stored under `id`: SHA-256 of the secret (to check it), and the Drime credential encrypted with AES-256-GCM under a key derived by HKDF-SHA-256 from the
-**secret** (`info = "homeroll drime credential v1"`, random salt and nonce). The secret itself is never stored. So the store alone, or a leaked backup of it, is useless.
-It does not protect against the operator of a running Worker, who can see the secret and the photos' data while a request passes. Say so (section 9).
-Access tokens may be kept the same way until they expire. Catalog data is held in memory only. Request bodies, answers, keys and URLs are not logged.
+Stored under `id`: SHA-256 of the secret (to check it), and the Drime token encrypted with AES-256-GCM under a key derived by HKDF-SHA-256 from the
+**secret** (`info = "homeroll drime credential v1"`, random salt and nonce). The secret itself is never stored, so the store alone, or a leaked backup of it, is useless.
+The running Worker sees the secret and the data while a request passes; it runs in the user's own account. Catalog data is held in memory only. Request bodies, answers, keys and URLs are not logged.
+
+**Rotate** encrypts the token under the new key and drops the old one. **Disconnect** wipes the token, the keys, all links and everything else about the connection from the Worker.
+The token itself stays valid until the user deletes it in Drime; the app says so and where.
 
 **Object downloads** (`file-entries/download/{hash}`) redirect to another host: the Drime token must not be sent there.
 
-## 7 HTTP API of the Worker
+## 8 HTTP API of the Worker
 
-JSON, HTTPS only. Errors: `{ "error": { "code": "invalid_code", "message": "One English sentence." } }` with 400, 401, 403, 404, 409, 429 or 5xx.
+JSON, HTTPS only. Errors: `{ "error": { "code": "wrong_secret", "message": "One English sentence." } }` with 400, 401, 403, 404, 409, 429 or 5xx.
 Two keys: the **access key** for MCP clients and the **manage key** only the app has, so a leaked MCP key cannot disconnect or rebind anything.
-"both keys" = `Authorization: Bearer <access key>` and `Homeroll-Manage-Key: <manage key>`.
+"both keys" = `Authorization: Bearer <access key>` and `Homeroll-Manage-Key: <manage key>`. One deployment holds one connection.
 
 | Call | Auth | |
 |---|---|---|
-| `GET /api/info` | – | `{service: "homeroll-agents", api: 1, mode: "self"\|"hosted", credentials: ["oauth"\|"token"], oauth?: {client_id, redirect_uri, scope}}` |
-| `POST /api/redeem` `{code}` | – | B: `code` is the setup secret chosen at deployment. C: the redeem code. → `{access_key, manage_key, mcp_url}`. Redeeming again ends the earlier connection (credential revoked and wiped) and gives new keys, so it also helps after a reinstall. 5 attempts per address and 10 minutes. |
-| `POST /api/connect` | both keys | `{credential: {kind: "oauth", code, code_verifier, redirect_uri}}` or `{credential: {kind: "token", token}, folder_id}` → `{connected: true, folder_id}`. Checks that Drime accepts it. |
-| `GET /api/status` | access key | `{connected, folder_id?, catalog_written?, last_used?, notice?}`; `notice`: text the app shows, e.g. that the service will end |
-| `POST /api/rotate` | both keys | new access key, same credential → `{access_key, mcp_url}`; the old key stops at once |
-| `DELETE /api/connection` | both keys | revokes the OAuth tokens, wipes everything about the connection → `{deleted: true, revoked: true\|false}`. The code can be redeemed again. |
+| `GET /api/info` | – | `{service: "homeroll-agents", api: 1}` |
+| `POST /api/setup` `{secret}` | – | `secret` is the setup secret chosen at deployment, compared in constant time. → `{access_key, manage_key, mcp_url}`. Doing it again ends the earlier connection (token and links wiped) and gives new keys, so it also helps after a reinstall. 5 attempts per address and 10 minutes. |
+| `POST /api/connect` | both keys | `{token, folder_id}` → `{connected: true}`. Checks that Drime accepts the token and that it can read the folder, so it is the same Drime account. |
+| `GET /api/status` | access key | `{connected, catalog_written?, last_used?}` |
+| `POST /api/rotate` | both keys | new access key, same Drime token → `{access_key, mcp_url}`; the old key and all links stop at once |
+| `DELETE /api/links` | both keys | ends all download links at once → `{ended: 3}` |
+| `DELETE /api/connection` | both keys | wipes everything about the connection → `{deleted: true}` |
+| `GET`, `HEAD /f/<token>/<name>` | the token | a file, section 4 |
 | `POST /mcp` | access key | section 2 |
 | `POST /mcp/<access key>` | in the path | the same, for clients that only take an address. On claude.ai and in Claude for iPhone a normal user cannot add a header to a custom connector (only organisation admins can), so this is the way for them. |
 
-The app shows both, address with key and address + key, labelled "Treat this address like a password", with "New Key" (`rotate`) next to them. The Worker never logs the path of `/mcp/…`
-and answers with `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
+The app shows both, address with key and address + key, labelled "Treat this address like a password", with "New Key" (`rotate`) next to them. The Worker never logs the path of
+`/mcp/…` and `/f/…` and answers with `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
 
-Connecting with OAuth, seen from the app: `redeem` → make `state` and a PKCE verifier → open Drime's page in the system sign-in sheet → Drime sends the browser to
-`https://<worker>/oauth/callback?code&state` → the Worker stores nothing and redirects to `homeroll://agent-connect?code=…&state=…` → the app checks `state` and
-calls `connect` with the verifier within 60 seconds. The verifier never leaves the app before that, so a stolen code is worthless.
-
-The app talks to the Worker only over HTTPS, follows no redirect to another host, and before it sends a credential or opens Drime's page it shows the host name and asks.
-
-## 8 Codes for the hosted service
-
-Donation → payment provider → signed webhook → code. The site and the provider are not decided; what the Worker must guarantee:
-
-- `POST /api/webhook/<provider>`: signature checked, each provider event counts once, amount and currency checked.
-- A code is `HRD-XXXX-XXXX-XXXX-XXXX` (Crockford base32, 80 random bits), stored only as a hash. Case, spaces and dashes do not matter; O=0, I=L=1.
-- One code = one connection at a time. It does not expire by itself. It is good **as long as the service is operated**; no text may promise "lifetime" or a period.
-- A refund or chargeback ends the code and its connection.
-- The operator can stop new redemptions (`403 closed`) and announce the end in `notice`.
+The app talks to the Worker only over HTTPS, follows no redirect to another host, and before it sends the setup secret and the token it shows the host name and asks.
 
 ## 9 Privacy: what may be said
 
 True, and to be said:
 
-- A: nothing leaves the local network. The connection is not encrypted (plain HTTP with a key), so use it in a Wi-Fi you trust. The AI client passes what it reads to its provider.
-- B: the data goes through your own Worker at Cloudflare. With a personal access token, that Worker can technically reach all files in your Drime.
-- C: requests and answers pass through a server run by the maker of the app. The access to Drime is stored encrypted with a key only you have, and is limited to the folder the app fills,
-  but while a request is answered the server handles its content, and whoever runs it could technically see it.
-- B and C: list, texts and small pictures lie in your Drime as ordinary files; Drime can read them like your other files there.
+- A: nothing leaves the local network. The connection is not encrypted (plain HTTP with a key), so use it in a Wi-Fi you trust.
+- B: the data goes through your own Worker at Cloudflare. The Drime token you make for it can technically reach all files in your Drime; it is stored there encrypted with your access key.
+- B: list, texts and small pictures lie in your Drime as ordinary files; Drime can read them like your other files there.
+- Both: the AI client passes what it reads to the company that runs it.
+- Original Photos & Videos: assistants get the files themselves. A download link works for everybody who has it, for 15 minutes. With A, files leave without the place they were taken unless
+  locations are shared; with B they keep it.
 
-Not to be said: "end-to-end encrypted", "we cannot see your data", "anonymous", "lifetime".
+Not to be said: "end-to-end encrypted", "nobody can see your data", "anonymous".
+
+A donation to the developer is separate from all this: it unlocks nothing.
 
 ## 10 Open questions
 
 1. Personal access tokens: is there an API to create or revoke one? Not documented; assumed no.
-2. Does `file-entries/{id}/model` or a folder listing work for the app's own token inside `Applications/<name>/` like in any other folder? Expected, not tried.
-3. Can a token still download a file that is in Drime's trash? If yes, replaced catalogs stay readable for its holder until the trash is emptied. For now the app moves replaced files to the
+2. Can a token still download a file that is in Drime's trash? If yes, replaced catalogs stay readable for its holder until the trash is emptied. For now the app moves replaced files to the
    trash and says so; whether it may delete its own `agent-…` files for good is the owner's decision (being asked).
-4. Rate limits of the data API are "much higher" but not given; both sides wait and retry on 429.
-5. (Settled) Cloudflare's free plan allows a Worker 10 ms of CPU per request, too little to unpack shards. Reading, unpacking and searching happen in a SQLite-backed Durable Object per
-   connection (free plan, 30 s of CPU by default), which also holds the refresh lock; the Worker itself only checks keys and routes. It keeps catalog data in memory only.
-6. Payment provider, website address, hosted address, Drime OAuth application: to be supplied by the owner.
+3. Rate limits of the data API are "much higher" but not given; both sides wait and retry on 429.
+4. (Settled) Cloudflare's free plan allows a Worker 10 ms of CPU per request, too little to unpack shards. Reading, unpacking and searching happen in a SQLite-backed Durable Object
+   (free plan, 30 s of CPU by default); the Worker itself only checks keys and routes. It keeps catalog data in memory only.
+5. Does the storage address accept `Range`? The app's video player relies on it; not tried from a Worker.
+6. The link of the Deploy button and the address for donations: to be supplied.
