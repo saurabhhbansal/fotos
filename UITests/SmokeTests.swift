@@ -508,6 +508,14 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(edit.waitForExistence(timeout: 5))
         sleep(1)
         shot("13b-restored")
+        let spatial = app.buttons["viewer.spatial"]
+        XCTAssertTrue(spatial.waitForExistence(timeout: 5), "Photos offer a spatial scene")
+        spatial.tap()
+        shot("13c-spatial-making")
+        sleep(4)
+        shot("13d-spatial")
+        note("Spatial scene on: \(spatial.isSelected)")
+        if spatial.isSelected { spatial.tap(); sleep(1) }
         if edit.exists {
             edit.tap()
             XCTAssertTrue(app.images["editor.ready"].waitForExistence(timeout: 15), "Drime photo must render in Edit")

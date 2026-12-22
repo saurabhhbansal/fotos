@@ -41,6 +41,8 @@ targets:
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en, de, ru]
         UILaunchScreen: {}
+        # iPhone Pro: without it iOS holds every animation of an app's own (viewer, bars, springs) at 60 Hz
+        CADisableMinimumFrameDurationOnPhone: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         # iPad: alle vier Richtungen (Voraussetzung für Split View/Stage Manager, GitHub #47)
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
