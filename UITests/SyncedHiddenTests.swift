@@ -62,11 +62,11 @@ final class SyncedHiddenTests: XCTestCase {
             XCTAssertTrue(tapFirst([unlock]))
             XCTAssertTrue(fixture.waitForExistence(timeout: 10))
             if slideshow {
-                // from the album itself: select the photo, then "…" beside the cross
-                XCTAssertTrue(tapFirst(app.buttons.matching(identifier: "library.select").allElementsBoundByIndex))
+                // from the album itself: select the photo, then "…"
+                XCTAssertTrue(tapFirst([app.buttons["collection.select"]]))
+                XCTAssertTrue(app.buttons["collection.cancel"].waitForExistence(timeout: 8))
                 XCTAssertTrue(tapFirst([fixture]))
-                let cancel = try XCTUnwrap(app.buttons.matching(identifier: "library.cancel").allElementsBoundByIndex.first { $0.isHittable })
-                cancel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: -56, dy: 0)).tap()
+                XCTAssertTrue(tapFirst([app.navigationBars.buttons["Mehr"], app.navigationBars.buttons["More"], app.buttons["Mehr"], app.buttons["More"]]))
                 XCTAssertTrue(tapFirst([app.buttons["Slideshow"], app.buttons["Start Slideshow"]]), "The menu of the selection")
                 sleep(2)
             } else {
@@ -114,7 +114,7 @@ final class SyncedHiddenTests: XCTestCase {
         allowPhotos()
         let start = Date()
         var last: [String: Any] = [:], questions = 0
-        while Date().timeIntervalSince(start) < 420 {
+        while Date().timeIntervalSince(start) < 600 {
             if let r = read() { last = r }
             if last["done"] as? Bool == true { break }
             // iOS shows the question in a window of its own; which app owns it differs between versions
@@ -139,6 +139,6 @@ final class SyncedHiddenTests: XCTestCase {
         print(text)
         XCTAssertEqual(last["done"] as? Bool, true, "The self-test did not finish: \(last["step"] ?? "?")")
         XCTAssertTrue(failed.isEmpty, failed.joined(separator: "\n"))
-        XCTAssertGreaterThan(passed.count, 60)
+        XCTAssertGreaterThan(passed.count, 120)
     }
 }

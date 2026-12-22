@@ -82,6 +82,29 @@ import Foundation
         expect(on(shared, 1) == true && on(shared, 2) == false, "a file stays hidden while one of its photos is")
     }
 
+    /// Files that only Hide uploads
+    static func parts() {
+        typealias F = PhotoFile
+        expect(F.nameInDrime("IMG_1.HEIC", "IMG_1.DNG", sha: "0123456789ab") == "IMG_1-01234567.DNG", "a name of its own")
+        expect(F.nameInDrime("", "Adjustments.plist", sha: "0123456789ab") == "IMG-01234567.plist", "nameless")
+        expect(F.nameInDrime("IMG_1.JPG", "IMG_1", sha: "0123456789ab") == "IMG_1-01234567", "no extension")
+        expect(F.isPart("IMG_1-01234567.DNG", sha: "0123456789ab") && !F.isPart("IMG_1.DNG", sha: "0123456789ab") && !F.isPart("a-.DNG", sha: ""), "recognised by it")
+        expect(F.attempts([1]) == [[1]], "plain photo: one way")
+        expect(F.attempts([1, 4]) == [[1, 4]], "RAW + JPEG: never without the RAW")
+        expect(F.attempts([1, 4, 7, 5, 8]) == [[1, 4, 7, 5, 8], [1, 4, 7, 5], [1, 4]], "edited: all, without the base, without the edit")
+        expect(F.attempts([1, 9, 7, 5, 10]) == [[1, 9, 7, 5, 10], [1, 9]], "edited Live Photo")
+        let sent = PhotoFile(type: 4, entry: 7, hash: "h", sha: "a", name: "A.DNG"), under = PhotoFile(frame: 2, type: 1, sha: "b", name: "B.JPG")
+        let found = F.found([sent, under], in: ["a": (9, "x"), "b": (8, "y")])
+        expect(found[0] == sent && found[1].entry == 8 && found[1].hash == "y" && found[1].frame == 2, "only a file on its way is looked for")
+        expect(F.found([under], in: [:]) == [under], "not there yet")
+        let a = UUID().uuidString, b = UUID().uuidString, c = UUID().uuidString
+        let file = Data([1, 2]) + Data(a.utf8) + Data([0, 3]) + Data(b.utf8) + Data([4]) + Data(a.utf8)
+        expect(BurstID.replaced(file, [a, b], with: c) == Data([1, 2]) + Data(c.utf8) + Data([0, 3]) + Data(c.utf8) + Data([4]) + Data(c.utf8), "every burst ID replaced, nothing else")
+        expect(BurstID.replaced(BurstID.replaced(file, [a], with: c), [c], with: a) == file, "and back")
+        expect(BurstID.replaced(file, ["short"], with: c) == file && BurstID.replaced(Data(), [a], with: c).isEmpty, "never another length")
+        expect((try? JSONDecoder().decode([PhotoFile].self, from: JSONEncoder().encode([sent, under]))) == [sent, under], "codable")
+    }
+
     static func main() {
         typealias R = BackupRules
         // what needs a backup
@@ -104,8 +127,8 @@ import Foundation
 
         // leaving Photos (Hide, Free Up Space)
         expect(R.mayLeavePhotos(burst: false, hasAlternatePhoto: false), "plain photo may leave")
-        expect(!R.mayLeavePhotos(burst: true, hasAlternatePhoto: false), "burst stays: its other frames are nowhere else")
-        expect(!R.mayLeavePhotos(burst: false, hasAlternatePhoto: true), "RAW+JPEG stays: the RAW is nowhere else")
+        expect(!R.mayLeavePhotos(burst: true, hasAlternatePhoto: false), "Free Up Space leaves a burst: its other frames are nowhere else")
+        expect(!R.mayLeavePhotos(burst: false, hasAlternatePhoto: true), "and a RAW+JPEG: the RAW is nowhere else")
         expect(R.stillInDrime([1, nil, 3], trashed: [2]), "all files there")
         expect(!R.stillInDrime([1, 2, nil], trashed: [2]), "Live Photo motion in the trash")
         expect(!R.stillInDrime([1, nil, 3], trashed: [3]), "edited version in the trash")
@@ -116,6 +139,7 @@ import Foundation
         expect(!R.proven([1, nil, nil], by: nil) && !R.proven([1, nil, nil], by: []), "never proven")
 
         hidden()
+        parts()
 
         // retries
         expect(R.retryDelay(.network, attempts: 9) == 0, "network at once")
