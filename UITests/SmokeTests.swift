@@ -332,7 +332,7 @@ final class SmokeTests: XCTestCase {
             let counts = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Photos, '")).firstMatch
             XCTAssertTrue(counts.waitForExistence(timeout: 5))
             note("account counts: \(counts.label)")
-            XCTAssertTrue(counts.label.hasSuffix(" 1 Videos"), counts.label)
+            XCTAssertTrue(counts.label.hasSuffix(" 1 Video"), counts.label)
             shot("10-account")
             if tapFirst([app.buttons["account.agents"]], timeout: 3) {
                 sleep(1)
