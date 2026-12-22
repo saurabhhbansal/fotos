@@ -46,6 +46,7 @@ final class ImageLoader: @unchecked Sendable {
     private var manager = PHCachingImageManager()
     private var leftAt: Date?
     private let issue = DispatchQueue(label: "tiles.issue", qos: .userInteractive)
+    private let stopping = DispatchQueue(label: "tiles.stop", qos: .utility)
     private let decode: OperationQueue = {
         let q = OperationQueue(); q.name = "tiles.decode"; q.maxConcurrentOperationCount = 4; q.qualityOfService = .userInteractive
         return q
@@ -145,7 +146,9 @@ final class ImageLoader: @unchecked Sendable {
             start = !draining
             draining = true
         }
-        stops.forEach { $0() }
+        // Not here: this runs on the main thread when the app comes back, and cancelling waits for Photos, which may be stuck
+        // itself at that moment. On a queue of its own, so the new requests do not wait either.
+        if !stops.isEmpty { stopping.async { stops.forEach { $0() } } }
         if start { issue.async { self.drain() } }
     }
 
