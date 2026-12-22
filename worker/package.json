@@ -12,7 +12,9 @@
     "types": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
     "measure": "node --expose-gc test/measure.ts",
-    "check-tools": "node scripts/check-tools.mjs"
+    "check-tools": "node scripts/check-tools.mjs",
+    "app-bundle": "node scripts/app-bundle.mjs",
+    "check-app-bundle": "node scripts/app-bundle.mjs --check"
   },
   "cloudflare": {
     "label": "HomeRoll agents",

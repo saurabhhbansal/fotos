@@ -2,7 +2,7 @@
 import Foundation
 import Network
 
-/// Waits on 127.0.0.1 for the page Drime sends the browser to after the sign-in (Drime refuses app addresses such as
+/// Waits on 127.0.0.1 for the page Drime (or Cloudflare) sends the browser to after the sign-in (Drime refuses app addresses such as
 /// `homeroll://` there, because any app could claim them). Bound to the loopback address only: nothing outside this
 /// iPhone can reach it, and iOS asks for no local-network permission. Open only during a sign-in.
 final class OAuthLoopback: @unchecked Sendable {
@@ -21,11 +21,10 @@ final class OAuthLoopback: @unchecked Sendable {
 
     var isOpen: Bool { queue.sync { ready } }
 
-    /// Starts on a random free port and returns it.
-    func open() async throws -> UInt16 {
+    /// Starts on a random free port, or on the first free one of `ports`, and returns it.
+    func open(ports: [UInt16]? = nil) async throws -> UInt16 {
         var last: Error = URLError(.cannotConnectToHost)
-        for _ in 0..<12 {
-            let p = UInt16.random(in: 49_152...65_000)
+        for p in ports ?? (0..<12).map({ _ in UInt16.random(in: 49_152...65_000) }) {
             do { try await listen(p, again: false); return p } catch { last = error }
         }
         throw last

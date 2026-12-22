@@ -1,6 +1,6 @@
 // Checks the AI assistants' rules without a simulator (docs/mcp-format.md): change files, applying, conflicts, replays,
 // export, HTTP and MCP handling, tools. Linux or macOS, from the repository's root:
-//   swiftc App/MCP/{AgentModels,AgentApply,AgentDuplicates,AgentCatalog,AgentExport,AgentFiles,AgentTools,MCPJSON,MCPCore}.swift scripts/check-mcp.swift -o /tmp/check-mcp && /tmp/check-mcp
+//   swiftc App/MCP/{AgentModels,AgentApply,AgentDuplicates,AgentCatalog,AgentExport,AgentFiles,AgentTools,Cloudflare,MCPJSON,MCPCore}.swift scripts/check-mcp.swift -o /tmp/check-mcp && /tmp/check-mcp
 import Foundation
 
 nonisolated(unsafe) var failed = 0, checks = 0
@@ -660,6 +660,264 @@ func big(_ count: Int) -> AgentSnapshot {
     return s
 }
 
+// MARK: - The server in the user's own Cloudflare account, against a fake Cloudflare
+
+/// Cloudflare as far as the setup needs it. Keeps every request, to look at afterwards.
+actor FakeCloudflare {
+    struct Worker { var tags: [String]?; var migration: String?; var meta: [String: Any]; var open = false; var secret: String? }
+    static let token = "cf-token-" + String(repeating: "x", count: 31)
+    static let one = String(repeating: "a", count: 32), two = String(repeating: "b", count: 32)
+
+    var accounts = [one]
+    var subdomains: [String: String] = [one: "someone"]
+    var workers: [String: [String: Worker]] = [:]
+    var log: [CloudflareCall] = []
+    /// Answer the next upload with this message; or lose the answer after doing the work
+    var refuseUpload: String?
+    var dropAnswer = false, takenNames = 0, status: Int?
+
+    func set(_ f: @Sendable (isolated FakeCloudflare) -> Void) { f(self) }
+    func put(_ name: String, tags: [String]?, migration: String? = "v1", in account: String = one) {
+        workers[account, default: [:]][name] = Worker(tags: tags, migration: migration, meta: [:], open: true)
+    }
+
+    nonisolated var send: CloudflareSend { { try await self.answer($0) } }
+    nonisolated var api: CloudflareAPI { CloudflareAPI(token: Self.token, send: send) }
+
+    private func reply(_ result: Any, _ status: Int = 200) -> (Int, Data) {
+        (status, try! JSONSerialization.data(withJSONObject: ["success": true, "errors": [], "messages": [], "result": result] as [String: Any]))
+    }
+    private func no(_ status: Int, _ code: Int, _ message: String) -> (Int, Data) {
+        (status, try! JSONSerialization.data(withJSONObject: ["success": false, "errors": [["code": code, "message": message]], "messages": [], "result": NSNull()] as [String: Any]))
+    }
+
+    func answer(_ c: CloudflareCall) throws -> (Int, Data) {
+        log.append(c)
+        if let status { return no(status, 1, "No: \(Self.token)") }
+        guard c.url.host == "api.cloudflare.com", c.headers["Authorization"] == "Bearer \(Self.token)" else { return no(401, 10_000, "Authentication error") }
+        let p = c.url.path.split(separator: "/").dropFirst(2).map(String.init)
+        if p == ["accounts"] { return reply(accounts.map { ["id": $0, "name": "Account"] }) }
+        guard p.count >= 4, accounts.contains(p[1]) else { return no(404, 7_003, "Could not route") }
+        let account = p[1], json = c.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        switch (c.method, p.dropFirst(3).joined(separator: "/"), p.count) {
+        case ("GET", "subdomain", _):
+            guard let s = subdomains[account] else { return no(404, 10_007, "No workers.dev subdomain") }
+            return reply(["subdomain": s])
+        case ("PUT", "subdomain", _):
+            if takenNames > 0 { takenNames -= 1; return no(409, 10_032, "Subdomain is unavailable") }
+            subdomains[account] = json?["subdomain"] as? String
+            return reply(["subdomain": subdomains[account] ?? ""])
+        case ("GET", "scripts", _):
+            return reply((workers[account] ?? [:]).map { n, w in ["id": n, "tags": w.tags as Any? ?? NSNull(), "migration_tag": w.migration as Any? ?? NSNull()] as [String: Any] })
+        case ("PUT", _, 5): return try upload(c, account, p[4])
+        case ("POST", _, 6) where p[5] == "subdomain":
+            guard workers[account]?[p[4]] != nil else { return no(404, 10_007, "This Worker does not exist") }
+            workers[account]?[p[4]]?.open = json?["enabled"] as? Bool == true && json?["previews_enabled"] as? Bool == false
+            return reply(["enabled": true])
+        case ("DELETE", _, 5):
+            guard workers[account]?.removeValue(forKey: p[4]) != nil else { return no(404, 10_007, "This Worker does not exist") }
+            return (200, Data())
+        default: return no(404, 7_000, "No route")
+        }
+    }
+
+    private func upload(_ c: CloudflareCall, _ account: String, _ name: String) throws -> (Int, Data) {
+        guard let parts = Self.parts(c), let m = parts["metadata"].flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }),
+              let main = m["main_module"] as? String, parts[main]?.isEmpty == false else { return no(400, 10_021, "Bad upload") }
+        if let r = refuseUpload { refuseUpload = nil; return no(400, 10_021, r) }
+        let old = workers[account]?[name]
+        var w = Worker(tags: m["tags"] as? [String], migration: old?.migration, meta: m, open: old?.open ?? false, secret: old?.secret)
+        if let g = m["migrations"] as? [String: Any] {
+            // like Cloudflare: a migration must start where the last one ended
+            guard g["old_tag"] as? String == old?.migration, let new = g["new_tag"] as? String else { return no(412, 10_079, "Migration tag precondition failed") }
+            w.migration = new
+        } else if old?.migration == nil { return no(400, 10_061, "Durable Object class without a migration") }
+        for b in m["bindings"] as? [[String: Any]] ?? [] where b["name"] as? String == "SETUP_SECRET" {
+            if b["type"] as? String == "secret_text" { w.secret = b["text"] as? String }
+            else if b["type"] as? String != "inherit" || old?.secret == nil { return no(400, 10_057, "Nothing to inherit") }
+        }
+        workers[account, default: [:]][name] = w
+        if dropAnswer { dropAnswer = false; throw URLError(.networkConnectionLost) }
+        return reply(["id": name])
+    }
+
+    /// Reads multipart/form-data the strict way.
+    static func parts(_ c: CloudflareCall) -> [String: Data]? {
+        guard let type = c.headers["Content-Type"], let r = type.range(of: "multipart/form-data; boundary="), let body = c.body else { return nil }
+        let mark = Data(("--" + type[r.upperBound...]).utf8), gap = Data("\r\n\r\n".utf8)
+        var out: [String: Data] = [:], at = body.startIndex
+        guard body.starts(with: mark) else { return nil }
+        while let start = body.range(of: mark, in: at..<body.endIndex) {
+            if body[start.upperBound...].starts(with: Data("--\r\n".utf8)) { return start.upperBound + 4 == body.endIndex ? out : nil }
+            guard let next = body.range(of: Data("\r\n".utf8) + mark, in: start.upperBound..<body.endIndex),
+                  let split = body.range(of: gap, in: start.upperBound..<next.lowerBound),
+                  let head = String(data: body[start.upperBound..<split.lowerBound], encoding: .utf8),
+                  let name = head.components(separatedBy: "name=\"").dropFirst().first?.split(separator: "\"").first else { return nil }
+            out[String(name)] = Data(body[split.upperBound..<next.lowerBound])
+            at = next.lowerBound + 2
+        }
+        return nil
+    }
+
+    func uploads() -> [CloudflareCall] { log.filter { $0.method == "PUT" && $0.url.path.contains("/scripts/") } }
+    func worker(_ name: String, _ account: String = one) -> (migration: String?, open: Bool, secret: String?, hasMigrations: Bool, json: String)? {
+        guard let w = workers[account]?[name] else { return nil }
+        return (w.migration, w.open, w.secret, w.meta["migrations"] != nil, String(data: try! JSONSerialization.data(withJSONObject: w.meta, options: [.sortedKeys]), encoding: .utf8)!)
+    }
+    func names(_ account: String = one) -> [String] { (workers[account] ?? [:]).keys.sorted() }
+}
+
+func failure(_ f: () async throws -> Void) async -> String? {
+    do { try await f(); return nil } catch { return (error as? CloudflareFailure)?.text ?? "\(error)" }
+}
+
+/// The sources as worker/scripts/app-bundle.mjs adds them up (FNV-1a, 64 bit).
+func sourceSum() -> String {
+    var sum: UInt64 = 0xcbf2_9ce4_8422_2325
+    let names = ((try? FileManager.default.contentsOfDirectory(atPath: "worker/src")) ?? []).sorted().map { "src/" + $0 } + ["wrangler.jsonc"]
+    for n in names { for b in Data("\(n)\n".utf8) + (FileManager.default.contents(atPath: "worker/" + n) ?? Data()) { sum = (sum ^ UInt64(b)) &* 0x100_0000_01b3 } }
+    let s = String(sum, radix: 16)
+    return String(repeating: "0", count: 16 - s.count) + s
+}
+
+func checkCloudflareRequests(_ code: AgentServerCode) throws {
+    let file = String(data: code.file, encoding: .utf8) ?? ""
+    check(code.about.sources == sourceSum(), "Resources/agent-server.js was built from worker/ as it is now (npm run app-bundle)")
+    check(file.contains("GNU General Public License") && file.contains("Connection,") && file.contains("homeroll-agents"), "the server's code carries its licence and its class")
+    check(AgentServerCode(Data("export default {}".utf8)) == nil, "other code is not taken for the server")
+
+    let page = Cloudflare.tokenPage.absoluteString
+    check(page == "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=%2A&zoneId=all&name=HomeRoll", "the token form is filled in with one permission")
+    let u = Cloudflare.authorize(client: "id", redirect: "http://127.0.0.1:52741/oauth/callback", state: "st", challenge: "ch").absoluteString
+    check(u.hasPrefix("https://dash.cloudflare.com/oauth2/auth?") && u.contains("scope=workers-scripts.write&") && u.contains("code_challenge_method=S256") && u.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A52741%2Foauth%2Fcallback"), "the sign-in asks for one permission")
+    let x = Cloudflare.exchange(client: "id", code: "c+d", verifier: "v", redirect: "r")
+    check(x.url.host == "dash.cloudflare.com" && String(data: x.body!, encoding: .utf8) == "grant_type=authorization_code&code=c%2Bd&redirect_uri=r&client_id=id&code_verifier=v", "the code is exchanged without a client secret")
+    check(Cloudflare.revoke(client: "id", token: "t").url == Cloudflare.revokeURL, "the access is given back to Cloudflare")
+    var draws = ["-a", "_b", "c"]
+    check(Cloudflare.pkce { let c = draws.removeFirst(); return ("v" + c, c) }.verifier == "vc", "the challenge starts with a letter or digit")
+    for (s, ok) in [("https://api.cloudflare.com/x", true), ("https://dash.cloudflare.com/x", true), ("http://api.cloudflare.com/x", false), ("https://api.cloudflare.com.evil.example/x", false),
+                    ("https://api.cloudflare.com@evil.example/x", false), ("https://a@api.cloudflare.com/x", false), ("https://api.cloudflare.com:444/x", false)] {
+        check(Cloudflare.mayReceive(URL(string: s)!) == ok, "an access may be sent to \(s): \(ok)")
+    }
+    let long = String(repeating: "t", count: 40)
+    check(Cloudflare.token(" \(long)\n") == long && Cloudflare.token("short") == nil && Cloudflare.token(long + " " + long) == nil && Cloudflare.token(long + "\r\nX: y") == nil, "only what can be a token is taken")
+    check((try? Cloudflare.accessToken(200, Data(#"{"access_token":"\#(long)","scope":"workers-scripts.write"}"#.utf8))) == long, "the access of a sign-in")
+    for (s, d) in [(200, #"{"access_token":"\#(long)","scope":"other"}"#), (400, #"{"error":"x \#(long)"}"#), (200, "{}")] {
+        do { _ = try Cloudflare.accessToken(s, Data(d.utf8)); check(false, "a bad answer is refused") } catch { check(!error.localizedDescription.contains(long), "a refused sign-in says nothing secret") }
+    }
+
+    let v1 = AgentServerCode.Migration(tag: "v1", new_sqlite_classes: ["Connection"]), v2 = AgentServerCode.Migration(tag: "v2", new_sqlite_classes: nil), v3 = AgentServerCode.Migration(tag: "v3", new_sqlite_classes: ["Other"])
+    let first = try CloudflareAPI.migration(from: nil, [v1])
+    check(first?["new_tag"] as? String == "v1" && first?["old_tag"] == nil && first?["new_sqlite_classes"] as? [String] == ["Connection"], "the first upload makes the storage")
+    check(try CloudflareAPI.migration(from: "v1", [v1]) == nil, "a migration is not sent twice")
+    let rest = try CloudflareAPI.migration(from: "v1", [v1, v2, v3])
+    check(rest?["old_tag"] as? String == "v1" && rest?["new_tag"] as? String == "v3" && (rest?["steps"] as? [Any])?.count == 2, "later migrations go on where the last one ended")
+    check((try? CloudflareAPI.migration(from: "v9", [v1])) == nil, "a server newer than the app is left alone")
+}
+
+func checkCloudflare() async throws {
+    guard let code = FileManager.default.contents(atPath: "Resources/agent-server.js").flatMap(AgentServerCode.init) else { return check(false, "Resources/agent-server.js can be read") }
+    try checkCloudflareRequests(code)
+    let one = FakeCloudflare.one, two = FakeCloudflare.two, secret = String(repeating: "S", count: 43)
+    func maker(_ f: FakeCloudflare, ours: Bool = false) -> CloudflareInstaller { CloudflareInstaller(api: f.api, code: code, probe: { _ in ours }) }
+
+    // a new server, in an account that never had a Worker
+    var f = FakeCloudflare()
+    await f.set { $0.subdomains = [:]; $0.takenNames = 1 }
+    var place = try await maker(f).look(one)
+    check(place == .init(account: one, script: "homeroll-agents", kind: .new), "an empty account gets a new server")
+    var notes: [AgentSetup] = []
+    let s = try await maker(f).install(place, secret: secret) { notes.append($0) }
+    let w = await f.worker("homeroll-agents")!
+    check(w.migration == "v1" && w.open && w.secret == secret, "it is uploaded, with its storage, and open at its address")
+    check(w.json.contains(#""observability":{"enabled":false}"#) && w.json.contains(#""tags":["homeroll-agents"]"#) && w.json.contains(#""class_name":"Connection""#) && w.json.contains("\"text\":\"\(s.setupID)\""), "with no logs, our mark, its class and the upload's ID")
+    check(s.base.host?.hasPrefix("homeroll-agents.hr-") == true && s.base.host?.hasSuffix(".workers.dev") == true, "a taken subdomain is drawn again")
+    check(notes.map(\.step) == [.cloudflare, .address] && notes.last == s, "every step is remembered, the first before the upload")
+    let kept = String(data: try JSONEncoder().encode(notes), encoding: .utf8)!
+    check(!kept.contains(secret) && !kept.contains(FakeCloudflare.token), "nothing secret is remembered")
+    let log = await f.log
+    check(log.allSatisfy { Cloudflare.mayReceive($0.url) && !$0.url.absoluteString.contains(FakeCloudflare.token) }, "the access goes to Cloudflare only, in the header only")
+    check(FakeCloudflare.parts(await f.uploads()[0])?["index.js"] == code.file, "the code arrives as it is")
+
+    // killed in the middle: the answer to the upload never came
+    f = FakeCloudflare(); notes = []
+    await f.set { $0.dropAnswer = true }
+    place = try await maker(f).look(one)
+    check(await failure { _ = try await maker(f).install(place, secret: secret) { notes.append($0) } } != nil && notes.map(\.step) == [.cloudflare], "a lost answer leaves the first step")
+    place = try await maker(f).look(one, unfinished: notes[0])
+    check(place.kind == .ours("v1"), "going on finds the server that was begun")
+    let again = try await maker(f).install(place, secret: secret + "2") { _ in }
+    let w2 = await f.worker("homeroll-agents")!
+    check(w2.secret == secret + "2" && w2.migration == "v1" && !w2.hasMigrations && w2.open && again.step == .address, "and finishes it, the storage only once")
+    check(await f.names() == ["homeroll-agents"], "there is one server, not two")
+
+    // an update keeps the connection
+    let id = try await maker(f).update(place)
+    let w3 = await f.worker("homeroll-agents")!, last = await f.uploads().last!
+    check(w3.secret == secret + "2" && !w3.hasMigrations && w3.json.contains(#""type":"inherit""#) && w3.json.contains(id) && last.url.query == "bindings_inherit=strict", "an update keeps the storage and the secret")
+    check(!w3.json.contains(secret), "an update carries no secret")
+
+    // somebody else's Worker of that name
+    f = FakeCloudflare()
+    await f.put("homeroll-agents", tags: ["mine"], migration: nil)
+    place = try await maker(f).look(one)
+    check(place.kind == .new && place.script.hasPrefix("homeroll-agents-") && Cloudflare.isName(place.script), "a foreign Worker is left alone, ours gets another name")
+    _ = try await maker(f).install(place, secret: secret) { _ in }
+    check(await f.names().count == 2 &&& (await f.worker("homeroll-agents"))?.json == "{}", "it is still what it was")
+    check(try await maker(f).look(one).script == place.script, "the next time ours is found by its mark")
+    check(try await maker(f).find(URL(string: "https://homeroll-agents.someone.workers.dev")!, account: one) == .foreign, "a foreign Worker is never removed")
+    f = FakeCloudflare()
+    await f.put("homeroll-agents", tags: nil)
+    check(try await maker(f, ours: true).look(one).kind == .ours("v1"), "one made by hand is recognised by what it answers")
+
+    // removing
+    f = FakeCloudflare()
+    await f.set { $0.accounts = [one, two]; $0.subdomains[two] = "other" }
+    await f.put("homeroll-agents", tags: [Cloudflare.tag], in: two); await f.put("shop", tags: nil, in: two)
+    let there = URL(string: "https://homeroll-agents.other.workers.dev")!
+    check(try await maker(f).find(there, account: two) == .here(.init(account: two, script: "homeroll-agents", kind: .ours("v1"))), "the server is found in its account")
+    check(try await maker(f).find(there, account: String(repeating: "c", count: 32)) == .otherAccount, "a sign-in to another account is noticed")
+    check(try await maker(f).find(URL(string: "https://homeroll-agents.someone.workers.dev")!, account: two) == .foreign, "the address has to fit as well")
+    check(try await maker(f).find(URL(string: "https://agents.example.com")!, account: two) == .foreign, "an own domain is not ours to remove")
+    try await f.api.delete(two, "homeroll-agents")
+    check(await f.names(two) == ["shop"], "only the server is removed")
+    check(try await maker(f).find(there, account: two) == .gone, "and is gone")
+    check(await failure { try await f.api.delete(two, "homeroll-agents") } == nil, "removing it again is no error")
+    let odd = await failure { try await f.api.delete(two, "../subdomain") }, odder = await failure { _ = try await f.api.scripts("../x") }
+    check(odd != nil && odder != nil, "names are checked before they go into an address")
+
+    // refusals
+    f = FakeCloudflare()
+    await f.set { $0.refuseUpload = "Bad \(FakeCloudflare.token) and \(secret)\u{202E}" }
+    let said = await failure { _ = try await maker(f).install(.init(account: one, script: "homeroll-agents", kind: .new), secret: secret) { _ in } } ?? ""
+    check(said.hasPrefix("Cloudflare says: Bad … and …") && !said.contains(FakeCloudflare.token) && !said.contains(secret), "an error shows Cloudflare's words without anything secret")
+    for n in [401, 403, 429, 500] {
+        await f.set { $0.status = n }
+        let t = await failure { _ = try await f.api.accounts() }
+        check(t != nil && !t!.contains(FakeCloudflare.token), "error \(n) says nothing secret")
+    }
+    check(await failure { _ = try await CloudflareAPI(token: FakeCloudflare.token) { _ in throw URLError(.timedOut) }.accounts() } != nil, "no answer is an error")
+
+    // waiting for the address
+    let base = URL(string: "https://homeroll-agents.someone.workers.dev")!
+    actor Clock { var t = 0.0, asked = 0; func pass(_ s: Double) { t += s }; func ask() -> Int { asked += 1; return asked } }
+    let c = Clock()
+    let wait = AgentServerWait(info: { _ in let n = await c.ask(); return n < 4 ? nil : (n < 6 ? "old" : "new", nil) }, pause: { await c.pass($0) })
+    try await wait.ready(base, "new")
+    check(await c.asked == 6, "it waits until the new upload answers, not the one before")
+    let never = Clock()
+    let text = await failure { try await AgentServerWait(info: { _ in nil }, pause: { await never.pass($0) }).ready(base, "x") }
+    check(text == AgentServerWait.notYet.text, "after a while it says that it takes longer")
+    let passed = await never.t
+    check(passed > 180 && passed < 300, "which is after about four minutes")
+    var tries = 0
+    let k = try await wait.keys({ tries += 1; if tries < 3 { throw CloudflareFailure(text: "wrong", kind: .refused) }; return "keys" }, refused: { _ in true })
+    check(k == "keys" && tries == 3, "a secret that has not arrived everywhere is tried again")
+    tries = 0
+    check(await failure { _ = try await wait.keys({ () -> String in tries += 1; throw CloudflareFailure(text: "wrong", kind: .refused) }, refused: { _ in true }) } == "wrong" && tries == 3, "three times at most: the server allows five")
+    check((try? JSONDecoder().decode(AgentSetup.self, from: Data(#"{"account":"a","script":"s","base":"https://x.example","setupID":"i","step":"drime","later":1}"#.utf8)))?.step == .drime, "a remembered setup is read again")
+}
+
 @main struct Main {
     static func main() async {
         let a = CommandLine.arguments
@@ -671,6 +929,7 @@ func big(_ count: Int) -> AgentSnapshot {
             print("Resources/agent-tools.json could not be read (run this from the repository's root)"); exit(1)
         }
         checkFiles(); await checkApply(); checkCatalog(); checkExport(); checkDuplicates(); checkHTTP(); await checkMCP(set); checkFileRules(); await checkOriginals(set)
+        do { try await checkCloudflare() } catch { check(false, "Cloudflare: \(error)") }
         print(failed == 0 ? "MCP: \(checks) checks passed" : "MCP: \(failed) of \(checks) checks failed")
         exit(failed == 0 ? 0 : 1)
     }

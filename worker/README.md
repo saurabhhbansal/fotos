@@ -3,18 +3,21 @@
 A small server for [HomeRoll for Drime](https://github.com/saurabhhbansal/homeroll-drime). It lets an AI assistant, such as Claude, work with
 your photo library, also while the iPhone is off. It runs in **your own** Cloudflare account; nobody else runs anything for you.
 
+The easy way is in the app: **AI Assistants → Your Own Cloudflare**. It makes the server in your account for you, from `Resources/agent-server.js`, which is
+this folder as one file. The way below gives you a copy of the source code that you can change.
+
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/saurabhhbansal/homeroll-drime/tree/main/worker)
 
-## Set up
+## Set up by hand
 
 1. Press the button. Cloudflare asks you to sign in and to connect a GitHub or GitLab account, because it puts a copy of this folder there.
 2. **SETUP_SECRET:** replace what is there with a long random password of your own, at least 16 characters. Keep it for step 4.
 3. *Create and deploy*. When it is done, Cloudflare shows the address of your server: `https://….workers.dev`.
-4. In the app: **AI Assistants → Your Own Cloudflare**. Enter the address, the setup secret and a Drime token made only for this
+4. In the app: **AI Assistants → Your Own Cloudflare → Set Up by Hand**. Enter the address, the setup secret and a Drime token made only for this
    (Drime → Settings → Developers: *Restricted*, *Files: Write*, everything else *No Access*).
 5. Give your assistant the address and the key that the app shows.
 
-By hand instead: `npm ci`, `npx wrangler deploy`, `npx wrangler secret put SETUP_SECRET`.
+Without the button: `npm ci`, `npx wrangler deploy`, `npx wrangler secret put SETUP_SECRET`.
 
 ## What it does
 
@@ -33,7 +36,7 @@ right after a pause can take several calls; the answer then says so, and the ass
 
 ## Update or remove
 
-Your copy does not update itself. For a new version, delete the Worker in Cloudflare and the copy in GitHub, press the button again, and connect again in
+A server made by the app is updated and removed there (*Update Server*, *Remove Server*). For one set up by hand: your copy does not update itself. For a new version, delete the Worker in Cloudflare and the copy in GitHub, press the button again, and connect again in
 the app. Nothing is lost: only the connection lives here. To stop using it, disconnect in the app first, then delete the Worker.
 
 ## Development
@@ -43,6 +46,7 @@ npm ci
 npm test              # runs in workerd, Cloudflare's runtime, against a Drime that lives in memory; no account needed
 npm run types
 npm run check-tools   # src/agent-tools.json is a copy of Resources/agent-tools.json
+npm run app-bundle    # after every change here: writes Resources/agent-server.js, the file the app uploads
 npm run measure -- <folder>
 ```
 

@@ -338,7 +338,7 @@ Numbers, licences and limits: `docs/people-quality.md`. Photos' own People canno
   `docs/mcp.md`; tool list `Resources/agent-tools.json`, shared by app and Worker. Two ways: server in the app (`AgentServer`, port 8765, only on screen)
   and a Worker in the user's own Cloudflare account (`worker/`, see below). No hosted service, nothing is sold.
 - **Rules without iOS** in `App/MCP`: `AgentModels`, `AgentApply`, `AgentDuplicates`, `AgentCatalog`, `AgentExport`, `AgentFiles`, `AgentTools`, `MCPJSON`,
-  `MCPCore` – Foundation only, checked on Linux by `scripts/check-mcp.swift` (its file list is in `smoke.yml`; add new files there).
+  `MCPCore`, `Cloudflare` – Foundation only, checked on Linux by `scripts/check-mcp.swift` (its file list is in `smoke.yml`; add new files there).
 - **App side**: `AgentCenter` (switches `agents.*`, sync, proposals, links), `AgentAdapter` (library), `AgentDrive` (folder `HomeRoll Drime/AI Assistants/`),
   `AgentOriginals` (files behind download links), `AgentWorker`, pages `AgentPage`, `AgentWorkerPage`, `AgentActivity`. State in `Application Support/Drime/agent/`.
 - **Never weaken**: no tool deletes; hidden, deleted and shared-album items do not exist for agents, also behind an old link; `AgentLibraryAdapter.exists`
@@ -381,6 +381,16 @@ review at most 25 people can sign in; the access token has no such limit.
 
 ## 22 Dec 2026: The Worker and the website
 
+- **One-tap setup** (`App/MCP/Cloudflare.swift`, `AgentCloudflare`, `AgentServerPage`, `App/Login/CloudflareSignIn`; rules in docs/mcp-format.md, 8a): the app uploads
+  `Resources/agent-server.js` into the user's account. **After every change in `worker/src` or `wrangler.jsonc`: `npm run app-bundle` there and commit the file**; CI and check-mcp refuse a stale one.
+  Never weaken: the access to Cloudflare stays in memory and is never in a text or a log; no Worker without our tag is overwritten or removed; a migration already applied is never sent again.
+- **"Set Up with Cloudflare" needs an OAuth client.** Until `AgentConfig.cloudflareClientID` is set, the page offers the token way only. Cloudflare dashboard → Manage Account → OAuth clients → Create client:
+  name `HomeRoll`; response type `code`; grant type `authorization_code`; token authentication method `none`; scope `workers-scripts.write`; redirect URLs
+  `http://127.0.0.1:52741/oauth/callback`, `http://127.0.0.1:52742/oauth/callback`, `http://127.0.0.1:52743/oauth/callback` (exactly these: `Cloudflare.ports`). A new client works only for members
+  of the account it was made in. For everybody it must be made public, which needs a logo, a website and a TXT record on that website's domain (not possible with github.io) and cannot be undone.
+- `OAuthSheet` is the sign-in sheet for both Drime and Cloudflare.
+- Not tried with a real account: everything against Cloudflare. To look at first: does `GET /accounts` answer with only this permission (else add `account-settings.read` / `account_settings` read),
+  the redirect addresses with a port, how "no workers.dev subdomain yet" is answered, how long a new address takes.
 - **`worker/`**: the server for the user's own Cloudflare account, TypeScript, no runtime dependency, made for the free plan. "Deploy to Cloudflare" copies **only this folder**,
   as it is on `main`, into the user's GitHub and Cloudflare accounts: so it must stay complete in itself, and a push to `main` changes what new users get (not what others have).
 - `src/index.ts` only routes, limits and streams files (10 ms of CPU). `connection.ts` is the one Durable Object: keys, encrypted token, links, limits. `catalog.ts` reads
