@@ -71,7 +71,7 @@ App/Intelligence/   On-device analysis: labels, text, faces, people, sentence se
 Share/              "Save to Drime" share extension
 Widget/             Memories and featured photo widgets
 worker/             The MCP server for your own Cloudflare account
-site/               The website
+site/               The website, as published; site-src/ is its moving part
 ```
 
 Automated and device checks: [simulator walkthrough](docs/simulator-checks.md). State and architecture: [HANDOVER.md](HANDOVER.md).

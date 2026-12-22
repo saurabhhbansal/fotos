@@ -1,4 +1,5 @@
-# The website (site/) on GitHub Pages. Only by hand: Actions → Website → Run workflow.
+# The website (site/) on GitHub Pages. Only by hand: Actions → Website → Run workflow. Also after a release: the
+# Download links are set here.
 # Needs once: Settings → Pages → Source: GitHub Actions.
 name: Website
 on:
@@ -33,6 +34,12 @@ jobs:
         run: |
           name="${GITHUB_REPOSITORY#*/}"
           find site -name '*.html' -exec sed -i -E "s#(saurabhhbansal|saurabhhbansal\.github\.io)/fotos#\1/$name#g; s#\"/fotos/#\"/$name/#g" {} +
+      - name: Download links to the newest version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" > "$RUNNER_TEMP/releases.json"
+          python3 scripts/site-release.py "$RUNNER_TEMP/releases.json" site
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
