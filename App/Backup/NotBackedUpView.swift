@@ -13,7 +13,7 @@ struct NotBackedUpPage: View {
     private var waiting: [String] { engine.pendingItems.filter { issues.all[$0] == nil } }
 
     var body: some View {
-        let failed = failed, waiting = waiting
+        let failed = self.failed, waiting = self.waiting
         List {
             if failed.isEmpty, waiting.isEmpty {
                 ContentUnavailableView("Everything Is Backed Up", systemImage: "checkmark.icloud",

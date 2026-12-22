@@ -3,8 +3,8 @@ import Foundation
 /// The hidden list, kept in Drime as well, so a reinstall (whose catalog starts empty) finds hidden photos hidden.
 ///
 /// A small JSON file in "Camera uploads" lists the Drime files of every hidden item (original, Live Photo motion,
-/// edited rendition) by entry ID and SHA-256. It is not a photo, so the library never shows it (`HiddenListFile`). This iPhone's flags
-/// are the truth while the app is installed: the file is rewritten after each change. After a fresh install the file
+/// edited rendition) by entry ID and SHA-256. It is not a photo, so the library never shows it (`HiddenListFile`).
+/// This iPhone's flags are the truth while the app is installed: the file is rewritten after each change. After a fresh install the file
 /// is read once, after the first listing of Drime, and its items are hidden again.
 @MainActor
 enum HiddenSync {
