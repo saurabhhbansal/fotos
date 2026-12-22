@@ -477,7 +477,8 @@ struct AllGrid: View {
             .onChange(of: app.revealID) { reveal() }
             // In der Einzelansicht weitergewischt → Kachel dieses Fotos ins Bild holen, dorthin zurückzoomen
             .onChange(of: app.zoomID) { _, id in
-                guard app.viewer != nil, let i = cellIndex[id] else { return }
+                // (the grids in Collections and Search look after their own tiles)
+                guard app.viewer != nil, app.tab == .library, !app.showSearch, let i = cellIndex[id] else { return }
                 zoomRect = grid.frame(of: i, reveal: true)
                 if app.zoomRect != nil { app.zoomRect = zoomRect }   // nur wenn die Mediathek das Foto geöffnet hat
             }

@@ -39,8 +39,10 @@ final class GridController {
     func frame(of index: Int, reveal: Bool) -> CGRect? {
         guard let v = view, index < v.numberOfItems(inSection: 0),
               let f = v.collectionViewLayout.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame else { return nil }
-        let visible = CGRect(x: 0, y: v.contentOffset.y + v.contentInset.top + 100, width: v.bounds.width,
-                             height: v.bounds.height - v.contentInset.top - v.contentInset.bottom - 160)
+        // a collection's header scrolls away with the photos: only the bar above it covers tiles
+        let top = v.contentInset.top - v.headerHeight
+        let visible = CGRect(x: 0, y: v.contentOffset.y + top + 100, width: v.bounds.width,
+                             height: v.bounds.height - top - v.contentInset.bottom - 160)
         if reveal, !visible.contains(f) {
             let maxY = max(-v.contentInset.top, v.contentSize.height + v.contentInset.bottom - v.bounds.height)
             v.contentOffset.y = min(maxY, max(-v.contentInset.top, f.midY - v.bounds.height / 2))
@@ -48,6 +50,8 @@ final class GridController {
         }
         return f.offsetBy(dx: 0, dy: -v.contentOffset.y)
     }
+    /// The grid covers its whole window (not a sheet): its tile rects are screen rects, photos can fly from and to them.
+    var fillsWindow: Bool { view.map { v in v.window?.bounds.size == v.bounds.size } ?? false }
 }
 
 /// Führt einen gemerkten Sprung erst aus, wenn Breite und Inhalt da sind.
@@ -56,12 +60,20 @@ final class GridCollectionView: UICollectionView {
     /// Fußzeile unter dem letzten Objekt (Mediathek: Anzahl + Backup-Stand), liegt im unteren Abstand
     var footer: UIView?
     var footerHeight: CGFloat = 0
+    /// Above the first item (collections: key photo with the title), inside the top inset; grows with a pull down.
+    var header: UIView?
+    var headerHeight: CGFloat = 0
     /// Nach jedem Anordnen: oberste Reihe neu bestimmen (Datum in der Überschrift). Beim ersten Sprung ans Ende kam
     /// das Scroll-Ereignis, bevor die Zellen standen → Überschrift zeigte nach dem Neustart das älteste Datum (#15).
     var onLayout: (() -> Void)?
     override func layoutSubviews() {
         super.layoutSubviews()
         if let f = footer { f.frame = CGRect(x: 0, y: contentSize.height + 6, width: bounds.width, height: footerHeight) }
+        if let h = header {
+            let y = min(-headerHeight, contentOffset.y)
+            let f = CGRect(x: 0, y: y, width: bounds.width, height: -y)
+            if h.frame != f { h.frame = f }
+        }
         defer { onLayout?() }
         guard let (index, anchor) = pending, bounds.width > 0 else { return }
         let n = numberOfItems(inSection: 0)
@@ -516,6 +528,8 @@ struct PhotoGrid: UIViewRepresentable {
     /// SwiftUI-Fußzeile unter dem letzten Objekt (wie Apples Mediathek-Fußzeile)
     var footer: AnyView? = nil
     var footerHeight: CGFloat = 92
+    /// Collections: the big header above the photos (`topInset` = its height); it scrolls with them
+    var header: AnyView? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -531,6 +545,14 @@ struct PhotoGrid: UIViewRepresentable {
             v.addSubview(h.view)
             v.footer = h.view; v.footerHeight = footerHeight
             context.coordinator.footerHost = h
+        }
+        if let header {
+            let h = UIHostingController(rootView: header)
+            h.view.backgroundColor = .clear
+            h.safeAreaRegions = []
+            v.addSubview(h.view)
+            v.header = h.view; v.headerHeight = topInset
+            context.coordinator.headerHost = h
         }
         v.contentInsetAdjustmentBehavior = .never
         // The grid supplies the entire track inset, including the header and bottom controls.
@@ -595,9 +617,16 @@ struct PhotoGrid: UIViewRepresentable {
         let clearance = bottomInset ?? (96 + (v.window?.safeAreaInsets.bottom ?? 34))
         let bottom = clearance + (c.footerHost != nil ? footerHeight + 6 : 0)
         if v.contentInset.top != topInset || v.contentInset.bottom != bottom {
+            let atTop = v.contentOffset.y <= 1 - v.contentInset.top
             v.contentInset = UIEdgeInsets(top: topInset, left: 0, bottom: bottom, right: 0)
             v.verticalScrollIndicatorInsets = v.contentInset
+            if c.headerHost != nil {
+                v.headerHeight = topInset
+                if atTop { v.contentOffset.y = -topInset }
+                v.setNeedsLayout()
+            }
         }
+        if let header, let h = c.headerHost { h.rootView = header }
         // Same number of items: the tiles stay where they are, and cells look their item up when they are made. So only
         // visible tiles whose item changed are replaced (a month arriving, usually far away) – reloading everything
         // for each of 100 months made the first seconds stutter.
@@ -646,6 +675,7 @@ struct PhotoGrid: UIViewRepresentable {
     final class Coordinator: NSObject, UICollectionViewDataSource, UICollectionViewDelegate,
                              UICollectionViewDataSourcePrefetching, UIGestureRecognizerDelegate, UICollectionViewDragDelegate {
         var footerHost: UIHostingController<AnyView>?
+        var headerHost: UIHostingController<AnyView>?
         var scrubber: GridScrubber?
         /// Ziehen am schnellen Rollbalken wirkt wie Scrollen: Videos anhalten, Offline-Laden pausieren
         func scrubbing(_ on: Bool) {
@@ -656,6 +686,13 @@ struct PhotoGrid: UIViewRepresentable {
         }
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool {
             g !== swipe && o !== swipe
+        }
+        /// On a page that grew out of its tile (collections have a header) the system closes the page with a pinch and
+        /// a swipe back too: over the photos a pinch changes their size and a swipe selects – these come first.
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy o: UIGestureRecognizer) -> Bool {
+            guard headerHost != nil, let v = view, let other = o.view, other !== v, v.isDescendant(of: other) else { return false }
+            if g === swipe { return parent.selection != nil }
+            return g is UIPinchGestureRecognizer && !(o is UIPanGestureRecognizer || o is UITapGestureRecognizer || o is UILongPressGestureRecognizer)
         }
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
             guard g === swipe, let pan = swipe, let v = view else { return true }
@@ -938,7 +975,7 @@ struct PhotoGrid: UIViewRepresentable {
         @objc private func autoScrollTick() {
             guard let v = view else { return }
             let y = swipePoint.y - v.contentOffset.y, edge: CGFloat = 90
-            let top = v.contentInset.top + 120, bottom = v.bounds.height - v.contentInset.bottom
+            let top = v.contentInset.top - v.headerHeight + 120, bottom = v.bounds.height - v.contentInset.bottom
             var dy: CGFloat = 0
             if y < top + edge { dy = -(top + edge - y) / edge * 14 }
             else if y > bottom - edge { dy = (y - (bottom - edge)) / edge * 14 }
