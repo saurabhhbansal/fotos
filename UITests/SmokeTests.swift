@@ -635,6 +635,7 @@ final class SmokeTests: XCTestCase {
         // Backup & Offline: the header, the review of a sample batch (it used to take the page down) and back again.
         app.launchEnvironment["HR_VIEWER_SAMPLE"] = nil
         app.launchEnvironment["HR_REVIEW_SAMPLE"] = "1"
+        app.launchEnvironment["DRIME_OAUTH_CLIENT_ID"] = "smoke-test"   // shows "Sign in with Drime"; never tapped
         app.terminate()
         app.launch()
         XCTAssertTrue(tapFirst([collectionTab], timeout: 12))
@@ -642,6 +643,8 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(tapFirst([app.buttons["Backup"]], timeout: 8))
         let review = app.descendants(matching: .any)["optimize.review"].firstMatch
         XCTAssertTrue(app.navigationBars["Backup & Offline"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["drime.signin"].waitForExistence(timeout: 5), "Sign in with Drime must be offered")
+        XCTAssertTrue(app.buttons["drime.token"].exists, "The access token stays as the second way")
         shot("17-backup")
         if !review.waitForExistence(timeout: 3) || !review.isHittable { app.swipeUp() }
         XCTAssertTrue(tapFirst([review], timeout: 8))
