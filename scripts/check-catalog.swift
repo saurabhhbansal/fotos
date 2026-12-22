@@ -70,6 +70,13 @@ enum CheckCatalog {
         expect(one([thing(.local("o"), "IMG_1234.HEIC", 600, ratio: 1.5)]) == nil, "other shape")
         expect(one([thing(.record("r"), "IMG_1234.HEIC", 600, exactOnly: true)]) == nil, "exact only")
         expect(one([thing(.record("r"), "IMG_1234.HEIC", 0, exactOnly: true)])?.exact == true, "exact only, exact")
+        // Drime's file date does not outweigh the capture time the record knows
+        expect(one([thing(.record("r"), "IMG_1234.HEIC", 400 * 86400), thing(.record("r"), "IMG_1234.HEIC", 401 * 86400, dated: false)]) == nil, "known date")
+        // a clip trimmed from a copy is a video of its own; a slowed-down copy is not
+        func clip(_ ref: R.Ref, _ name: String, _ s: Double) -> R.Thing { var t = thing(ref, name, 0, video: true); t.length = s; return t }
+        let whole = clip(.record("v"), "IMG_5.MOV", 20)
+        expect(R.fold([clip(.local("t"), "IMG_5 (Drime preview).mp4", 6)], into: [whole]).isEmpty, "trimmed")
+        expect(R.fold([clip(.local("t"), "IMG_5 (Drime preview).mp4", 19.8), clip(.local("s"), "IMG_5 (Drime preview).mp4", 60)], into: [whole]).count == 2, "same length, slow motion")
         // no original: the first copy shows, the others belong to it
         let second = thing(.cloud(9), "IMG_1234 (Drime preview) (1).heic", 1), other = thing(.local("d"), "IMG_1234 (Drime preview).heic", 90 * 86400)
         let alone = R.fold([copy, second, other], into: [])

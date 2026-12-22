@@ -272,7 +272,8 @@ enum Actions {
         for it in items {
             // what the library shows as this one item goes with it (it would come back as an item of its own)
             entries += it.copyEntries
-            for r in it.twins.compactMap({ Ledger.shared.record(local: $0) }) { take(r) }
+            // (a record only recognised by name and time stays: its original in Drime is not proven to be the same)
+            for r in it.twins.compactMap({ Ledger.shared.record(local: $0) }) where r.entryID == it.entryID || StandIn.isMarked(r.name) { take(r) }
             switch it.source {
             case .local(let lid), .freed(let lid):
                 if let r = Ledger.shared.record(local: lid) { take(r) }
@@ -287,7 +288,7 @@ enum Actions {
         let going = Set(records.map(\.localID))
         var needed = Set<Int64>()
         for r in Ledger.shared.records.values where !going.contains(r.localID) && (r.freed || PhotoIndex.shared.id(forLocal: r.localID) != nil) {
-            needed.formUnion([r.entryID] + [r.liveEntryID, r.editedEntryID].compactMap { $0 })
+            needed.formUnion([r.entryID] + [r.liveEntryID, r.editedEntryID].compactMap { $0 } + (r.alternates ?? []))
         }
         entries = Array(Set(entries).subtracting(needed)).sorted()
         guard entries.isEmpty || DrimeAPI.shared.isConnected else { throw DeleteFailure.disconnected }

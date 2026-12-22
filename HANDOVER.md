@@ -186,3 +186,6 @@ simulator/device directly instead of waiting for CI.
 - **Counts and "Photos in Drime"** come from `PhotoIndex.counts` (one per build). The size is the sum of the listed media
   files in "Camera uploads", not the account's usage.
 - Deleting an item keeps a Drime file another shown item uses (duplicates in Photos share one file).
+- Limits on purpose: a copy matched by name only (no capture time) is folded on screen but neither linked in the ledger nor
+  deleted with the item; a clip trimmed from a copy and a duplicate with its own edit stay items of their own; records are
+  corrected for a missing original only with full access to Photos.
