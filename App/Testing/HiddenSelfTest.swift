@@ -1,0 +1,545 @@
+#if DEBUG && targetEnvironment(simulator)
+import Photos
+import SwiftUI
+import UIKit
+
+/// Hiding, unhiding, freeing and the shared hidden list with the real photo library of a simulator and a Drime of its own
+/// (`FakeDrime`). Started by `SyncedHiddenTests`, which also answers the questions of iOS ("Delete", "Don't Allow").
+@MainActor
+enum HiddenSelfTest {
+    nonisolated static let active = ProcessInfo.processInfo.environment["HR_TEST_HIDDEN"] == "1"
+    nonisolated static let result = "/tmp/hr-hidden.json"
+    nonisolated static let drime = FakeDrime()
+    private static var passed: [String] = [], failed: [String] = []
+    private static var step = ""
+    /// What the UI test should answer to iOS now
+    private static var answer = "Delete"
+
+    /// Before anything else of the app runs
+    nonisolated static func begin() {
+        guard active else { return }
+        try? FileManager.default.removeItem(atPath: result)
+        do { try drime.start() } catch { Log.note("fake drime: \(error)") }
+        DrimeAPI.shared.useToken("test")
+        DrimeAPI.shared.isSharedCopy = nil
+    }
+
+    struct Page: View {
+        var body: some View { Text(verbatim: "Self-test").accessibilityIdentifier("selftest").task { await HiddenSelfTest.run() } }
+    }
+
+    private static func write(done: Bool = false) {
+        let j: [String: Any] = ["done": done, "step": step, "answer": answer, "passed": passed, "failed": failed]
+        if let d = try? JSONSerialization.data(withJSONObject: j) { try? d.write(to: URL(fileURLWithPath: result), options: .atomic) }
+    }
+    private static func expect(_ ok: Bool, _ what: String) {
+        if ok { passed.append("\(step): \(what)") } else { failed.append("\(step): \(what)"); Log.note("self-test failed: \(step): \(what) – last calls: \(drime.calls.joined(separator: " | "))") }
+        write()
+    }
+    private static func begin(_ s: String) { step = s; answer = "Delete"; Log.note("self-test: \(s)"); write() }
+    /// Answers the next question of iOS with "Don't Allow"
+    private static func decline() { answer = "Don’t Allow"; write() }
+
+    // MARK: Helpers
+
+    /// The question of iOS is gone and the app is in front again. Before that, uploads go through iOS' background
+    /// transfer, which an unsigned app in a simulator does not have.
+    private static func active() async {
+        for _ in 0..<50 where UIApplication.shared.applicationState != .active { try? await Task.sleep(for: .milliseconds(100)) }
+    }
+    private static func hide(_ ids: [String]) async -> PrivateHide.Report { await active(); return await PrivateHide.hide(ids) }
+    private static func finishPending() async -> PrivateHide.Report { await active(); return await PrivateHide.finishPending() }
+
+    private static var index: PhotoIndex { .shared }
+    private static var ledger: Ledger { .shared }
+    private static var count = 0
+
+    private static func picture(_ n: Int, _ text: String = "") -> Data {
+        UIGraphicsImageRenderer(size: CGSize(width: 1200, height: 900)).image { c in
+            UIColor(hue: CGFloat(n % 24) / 24, saturation: 0.8, brightness: 0.8, alpha: 1).setFill()
+            c.fill(CGRect(x: 0, y: 0, width: 1200, height: 900))
+            ("Test \(n) \(text)" as NSString).draw(at: CGPoint(x: 80, y: 80), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 160)])
+        }.jpegData(compressionQuality: 0.9)!
+    }
+
+    private static func asset(_ lid: String) -> PHAsset? {
+        PHAsset.fetchAssets(withLocalIdentifiers: [lid], options: PhotoIndex.fetchOptions(hidden: true)).firstObject
+    }
+    private static func inPhotos(_ lid: String) -> Bool { asset(lid) != nil }
+
+    /// A new photo in the simulator's library, known to the app. Returns its localIdentifier.
+    private static func photo() async -> String {
+        await active()
+        count += 1
+        let data = picture(count), n = count
+        let box = Box()
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                let r = PHAssetCreationRequest.forAsset()
+                let o = PHAssetResourceCreationOptions()
+                o.originalFilename = "HIDE_\(n).JPG"
+                r.addResource(with: .photo, data: data, options: o)
+                r.creationDate = Date(timeIntervalSince1970: 1_500_000_000 + Double(n) * 86_400)
+                box.lid = r.placeholderForCreatedAsset?.localIdentifier
+            }
+        } catch { expect(false, "test photo made: \(error.localizedDescription)") }
+        let lid = box.lid ?? ""
+        for _ in 0..<20 where !inPhotos(lid) { try? await Task.sleep(for: .milliseconds(200)) }
+        await index.linkCopies()
+        return lid
+    }
+    /// The bytes Photos holds for the original
+    private static func bytes(_ lid: String) async -> Data {
+        guard let a = asset(lid), let res = PHAssetResource.assetResources(for: a).first(where: { $0.type == .photo }) else { return Data() }
+        let box = Received()
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            PHAssetResourceManager.default().requestData(for: res, options: nil) { box.data.append($0) } completionHandler: { _ in c.resume() }
+        }
+        return box.data
+    }
+    private final class Received: @unchecked Sendable { var data = Data() }
+    private static func backUp(_ lids: [String]) async {
+        await active()
+        let done = await BackupEngine.shared.backUpNow(lids)
+        expect(done.count == lids.count, "backed up: \(done.count) of \(lids.count)")
+    }
+    private final class Box: @unchecked Sendable { var lid: String? }
+
+    private static func id(_ lid: String) -> String { index.id(forLocal: lid) ?? ledger.record(local: lid)?.assetID ?? "?" }
+    private static func hidden(_ id: String) -> Bool { index.item(id)?.asset.isHidden == true }
+    /// In the library, where everybody sees it
+    private static func shown(_ id: String) -> Bool { index.months.values.contains { $0.contains(id) } }
+
+    private static func list() async throws {
+        try await DrimeLayout.shared.prepare(device: "Test iPhone")
+        try await BackupEngine.shared.reconcileIfDue(force: true)
+        await index.linkCopies()
+    }
+    /// As after a reinstall: the app knows nothing, Photos and Drime are as they were.
+    private static func reinstall() async {
+        ledger.reset()
+        for id in ledger.extras.keys { ledger.updateExtra(id) { $0 = ItemExtra() } }
+        BackupEngine.shared.invalidateListing()
+        DrimeLayout.shared.reset()
+        await index.linkCopies()
+    }
+
+    private static var lists: [FakeDrime.File] { drime.files.filter { HiddenListFile.matches($0.name) && !$0.trashed } }
+    private static func manifest() -> HiddenManifest? { lists.last.flatMap { HiddenManifest.read($0.data) } }
+    private static func camera() -> Int64? { drime.files.first { $0.folder && $0.name == BackupEngine.cameraUploads }?.id }
+    private static func writeList(_ m: HiddenManifest, at: Double = Date().timeIntervalSince1970) {
+        drime.add(HiddenListFile.name, (try? JSONEncoder().encode(m)) ?? Data(), mime: "application/json", in: camera(), modified: Int64(at * 1000))
+    }
+    /// What the other iPhone on the same account does: reads the list, changes one photo, writes a copy of its own.
+    private static func otherPhone(_ entry: Int64, hidden on: Bool, at: Double = Date().timeIntervalSince1970) {
+        var m = manifest() ?? HiddenManifest()
+        var marks = (m.marks ?? []).filter { $0.e != entry }
+        marks.append(HiddenMark(e: entry, s: drime.file(entry)?.sha, h: on, t: at))
+        m.marks = marks
+        m.entries = marks.filter(\.h).map(\.e).sorted()
+        m.hashes = marks.filter(\.h).compactMap(\.s).sorted()
+        writeList(m)
+    }
+
+    // MARK: The test
+
+    static func run() async {
+        guard passed.isEmpty, failed.isEmpty else { return }
+        _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        BackupEngine.shared.consent(false)   // nothing is sent but what the test asks for
+        BackupEngine.shared.wifiOnly = false
+        OptimizeStorage.shared.auto = false
+        await reinstall()
+        do {
+            try await list()
+            await hideAndBack()
+            await declined()
+            await missingInDrime()
+            await unreachable()
+            await interrupted()
+            await unhideWithEdit()
+            await copiesOfHidden()
+            await freeUp()
+            try await otherForms()
+            await outOfSight()
+            await missingEdit()
+            try await deleteAndRecover()
+            try await twoPhones()
+            try await afterReinstall()
+        } catch { expect(false, "stopped: \(error.localizedDescription)") }
+        write(done: true)
+    }
+
+    private static func hideAndBack() async {
+        begin("Hide")
+        let a = await photo(), i = id(a)
+        expect(shown(i), "a new photo is in the library")
+        let original = await bytes(a)
+        let r = await hide([i])
+        expect(r.removed == 1 && r.waiting == 0, "removed from Photos: \(r)")
+        expect(!inPhotos(a), "no longer in Photos")
+        expect(hidden(i) && !shown(i), "in Hidden, not in the library")
+        guard let rec = ledger.record(asset: i) else { expect(false, "still known"); return }
+        expect(rec.freed && rec.standIn == nil, "noted, no compressed copy")
+        expect(!original.isEmpty && drime.file(rec.entryID)?.data == original, "Drime holds the same bytes")
+        await HiddenSync.sync()
+        expect(manifest()?.entries.contains(rec.entryID) == true, "in Drime's list")
+        expect(lists.count == 1, "one list file: \(lists.count)")
+        // and back
+        let u = await PrivateHide.unhide([i])
+        expect(u.restored == 1, "back in Photos: \(u)")
+        expect(shown(i) && !hidden(i), "in the library again")
+        let back = index.item(i)?.localID ?? ""
+        expect(inPhotos(back), "a photo in Photos")
+        await HiddenSync.sync()
+        expect(manifest()?.entries.contains(rec.entryID) == false, "off the list")
+        expect(manifest()?.marks?.first { $0.e == rec.entryID }?.h == false, "the list says it was shown again")
+    }
+
+    private static func declined() async {
+        begin("Question declined")
+        let a = await photo(), i = id(a)
+        decline()
+        let r = await hide([i])
+        expect(r.removed == 0 && r.waiting == 1, "waiting: \(r)")
+        expect(inPhotos(a) && hidden(i) && !shown(i), "stays in Photos, hidden here")
+        await index.linkCopies()
+        expect(ledger.record(local: a)?.freed == false, "not taken for removed: \(String(describing: ledger.record(local: a)?.freed))")
+        answer = "Delete"; write()
+        let again = await finishPending()
+        expect(again.removed == 1 && !inPhotos(a), "removed the next time Hidden opens: \(again)")
+        expect(hidden(i), "still in Hidden")
+    }
+
+    private static func missingInDrime() async {
+        begin("Gone from Drime since the backup")
+        let a = await photo(), i = id(a), one = await bytes(a)
+        await backUp([a])
+        guard let first = ledger.record(local: a) else { expect(false, "backed up"); return }
+        if let x = asset(a) { let ok = await FreeUp.shared.prepare(x, storePreviews: false); expect(ok, "proven in Drime") }
+        drime.purge(first.entryID)
+        let r = await hide([i])
+        let now = ledger.record(asset: i)
+        expect(r.removed == 1, "sent again, then removed: \(r)")
+        expect(now.flatMap { drime.file($0.entryID)?.data } == one, "Drime holds the photo again")
+
+        begin("In Drime's trash since the backup")
+        let b = await photo(), j = id(b), two = await bytes(b)
+        await backUp([b])
+        guard let old = ledger.record(local: b) else { expect(false, "backed up"); return }
+        drime.change(old.entryID) { $0.trashed = true }
+        drime.findsTrashed = true
+        let w = await hide([j])
+        expect(w.removed == 0 && w.waiting == 1 && inPhotos(b), "not removed while Drime only has it in the trash: \(w)")
+        expect(hidden(j), "hidden here")
+        drime.findsTrashed = false
+        let s = await finishPending()
+        let file = ledger.record(asset: j).flatMap { drime.file($0.entryID) }
+        expect(s.removed == 1 && file?.trashed == false && file?.data == two, "sent again, then removed: \(s)")
+    }
+
+    private static func unreachable() async {
+        begin("Drime can't be reached")
+        let a = await photo(), i = id(a)
+        drime.refuse = ""
+        let r = await hide([i])
+        expect(r.removed == 0 && r.waiting == 1 && inPhotos(a), "stays in Photos: \(r)")
+        expect(hidden(i) && !shown(i), "hidden here")
+        drime.refuse = nil
+        let s = await finishPending()
+        expect(s.removed == 1 && !inPhotos(a), "removed later: \(s)")
+        // backed up before, but the proof can't be asked now
+        let b = await photo(), j = id(b)
+        await backUp([b])
+        drime.refuse = "verify-integrity"
+        let w = await hide([j])
+        expect(w.removed == 0 && w.waiting == 1 && inPhotos(b), "no proof, no removal: \(w)")
+        drime.refuse = nil
+        _ = await finishPending()
+        expect(!inPhotos(b) && hidden(j), "removed later")
+    }
+
+    private static func interrupted() async {
+        begin("Ended right after the removal")
+        let a = await photo(), i = id(a)
+        await backUp([a])
+        guard let x = asset(a), var r = ledger.record(local: a) else { expect(false, "backed up"); return }
+        ledger.setHidden(i, true)
+        r.snapshot = FreeUp.snapshot(x, r); ledger.save(r)
+        try? await FreeUp.deleteFromLibrary([x])
+        await index.linkCopies()
+        expect(ledger.record(local: a)?.freed == true, "found out with the next start")
+        expect(hidden(i) && !shown(i), "in Hidden")
+    }
+
+    private static func unhideWithEdit() async {
+        begin("Edited photo")
+        let a = await photo(), i = id(a)
+        guard let x = asset(a) else { return }
+        let ok = await edit(x, picture(count, "edited"))
+        expect(ok, "edited in Photos")
+        await index.linkCopies()
+        let r = await hide([i])
+        guard let rec = ledger.record(asset: i) else { expect(false, "still known"); return }
+        expect(r.removed == 1 && rec.editedEntryID != nil && rec.proven?.count == 2, "original and edit proven: \(r)")
+        let u = await PrivateHide.unhide([i])
+        expect(u.restored == 1 && u.unedited == 0, "back with its edit: \(u)")
+        let back = index.item(i)?.localID.flatMap(asset)
+        let types = back.map { PHAssetResource.assetResources(for: $0).map(\.type) } ?? []
+        expect(types.contains(.fullSizePhoto) && types.contains(.photo), "Photos has the original and the edit")
+        // the edit goes missing in Drime: nothing is removed without it
+        guard let lid = back?.localIdentifier, let edited = ledger.record(local: lid)?.editedEntryID else { return }
+        drime.purge(edited)
+        let again = await hide([i])
+        let now = ledger.record(asset: i)
+        expect(again.removed == 1 && now?.editedEntryID.flatMap { drime.file($0) } != nil, "the edit is sent again first: \(again)")
+    }
+
+    private static func edit(_ a: PHAsset, _ data: Data) async -> Bool {
+        let box = Input()
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            a.requestContentEditingInput(with: nil) { i, _ in box.input = i; c.resume() }
+        }
+        guard let input = box.input else { return false }
+        let out = PHContentEditingOutput(contentEditingInput: input)
+        out.adjustmentData = PHAdjustmentData(formatIdentifier: "org.homeroll.drime.test", formatVersion: "1", data: Data("test".utf8))
+        do {
+            try data.write(to: out.renderedContentURL)
+            try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest(for: a).contentEditingOutput = out }
+            return true
+        } catch { return false }
+    }
+    private final class Input: @unchecked Sendable { var input: PHContentEditingInput? }
+
+    private static func copiesOfHidden() async {
+        begin("Copy made from a hidden photo")
+        let a = await photo(), i = id(a)
+        _ = await hide([i])
+        let b = await photo(), j = id(b)
+        await active(); await PrivateHide.inherit(from: i, to: j)
+        expect(hidden(j) && !shown(j) && !inPhotos(b), "hidden like its original")
+        // as saved by the editor: the catalog does not know it yet
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("copy.jpg")
+        try? picture(count, "copy").write(to: file)
+        if let new = try? await Actions.add(file: file, video: false, created: Date(), location: nil) {
+            await PrivateHide.inherit(from: i, to: new)
+            expect(hidden(new) && !shown(new), "one saved a moment ago, too")
+        } else { expect(false, "a copy saved") }
+        let c = await photo(), k = id(c)
+        await active(); await PrivateHide.inherit(from: k, to: k)
+        expect(shown(k) && inPhotos(c), "a copy of any other photo is not")
+    }
+
+    private static func freeUp() async {
+        begin("Free Up Space")
+        let a = await photo(), b = await photo(), c = await photo(), d = await photo()
+        await backUp([a, b, c, d])
+        let i = id(a), h = id(d)
+        for lid in [a, b, c, d] { if let x = asset(lid) { let ok = await FreeUp.shared.prepare(x, storePreviews: false); expect(ok, "proven") } }
+        if let r = ledger.record(local: b) { drime.purge(r.entryID) }
+        if let r = ledger.record(local: c) { drime.change(r.entryID) { $0.trashed = true } }
+        ledger.setHidden(h, true)
+        // checked by an earlier version of the app, which kept no proof of each file
+        if var r = ledger.record(local: a) { r.proven = nil; ledger.save(r) }
+        let n = await FreeUp.shared.remove([a, b, c, d].compactMap(asset))
+        expect(n == 1, "only what Drime still holds: \(n)")
+        expect(!inPhotos(a), "the original left")
+        expect(inPhotos(b) && inPhotos(c), "the ones gone from Drime stay")
+        expect(inPhotos(d), "a hidden one gets no compressed copy in Photos")
+        expect(ledger.record(local: b)?.verified == false, "no longer taken for proven")
+        ledger.setHidden(h, false)
+        await index.linkCopies()
+        guard let copy = ledger.record(asset: i)?.standIn else { expect(false, "compressed copy in Photos"); return }
+        expect(shown(i) && inPhotos(copy), "shown once, with its copy")
+        let r = await hide([i])
+        expect(r.removed == 1 && !inPhotos(copy) && hidden(i), "hidden later: its copy leaves Photos, too: \(r)")
+    }
+
+    private static func otherForms() async throws {
+        begin("Other forms of the photo in Drime")
+        guard let folder = drime.files.first(where: { $0.folder && $0.name == "Test iPhone" })?.id else { expect(false, "folder"); return }
+        let a = await photo(), i = id(a)
+        await backUp([a])
+        let form = drime.add("HIDE_\(count).HEIC", picture(count, "converted"), mime: "image/heic", in: folder)
+        if var r = ledger.record(local: a) { r.alternates = [form.id]; ledger.save(r) }
+        await index.linkCopies()
+        let r = await hide([i])
+        expect(r.removed == 1, "removed: \(r)")
+        await HiddenSync.sync()
+        expect(manifest()?.entries.contains(form.id) == true, "the other form is on the list, too")
+        await active(); try await Actions.delete([i])
+        try await list()
+        let left = HiddenRules.cloudID(form.id)
+        expect(!shown(left) && (index.item(left) == nil || hidden(left)), "left behind by a deletion: hidden")
+
+        // Drime holds the photo in another form only
+        let b = await photo(), j = id(b), original = await bytes(b)
+        await backUp([b])
+        guard var only = ledger.record(local: b) else { return }
+        drime.change(only.entryID) { $0.data = Data("another form".utf8) }
+        only.alternateOnly = true; only.verified = false; only.proven = nil; only.sha256 = nil
+        ledger.save(only)
+        let s = await hide([j])
+        expect(s.removed == 1 && ledger.record(asset: j).flatMap { drime.file($0.entryID)?.data } == original, "the original is sent, then removed: \(s)")
+
+        // two compressed copies in Photos
+        let c = await photo(), k = id(c)
+        await backUp([c])
+        if let x = asset(c) { _ = await FreeUp.shared.prepare(x, storePreviews: false); _ = await FreeUp.shared.remove([x]) }
+        await active(); await index.linkCopies()
+        guard let first = ledger.record(asset: k)?.standIn, let copy = asset(first) else { expect(false, "compressed copy"); return }
+        if let p = await StandIn.prepare(copy, name: "HIDE_\(count).JPG", albums: []) { _ = await StandIn.add([p]) }
+        await index.linkCopies(); await index.linkCopies()
+        let more = index.item(k)?.copies ?? []
+        expect(more.count == 1, "a second copy: \(more.count)")
+        _ = await hide([k])
+        expect(!inPhotos(first) && !more.contains(where: inPhotos) && hidden(k), "both copies leave Photos")
+    }
+
+    private static func outOfSight() async {
+        begin("First picture and widget")
+        let a = await photo(), b = await photo(), i = id(a), j = id(b)
+        guard let x = index.item(i)?.asset, let y = index.item(j)?.asset else { return }
+        func tile(_ a: Asset) -> LaunchSnapshot.Tile { .init(asset: a, month: "2017-07-01", token: nil, local: nil, picture: nil) }
+        LaunchSnapshot(user: "test", months: [.init(key: "2017-07-01", count: 2)], tiles: [tile(x), tile(y)]).save(pictures: [:], edge: 100)
+        for _ in 0..<50 where LaunchSnapshot.load(user: "test") == nil { try? await Task.sleep(for: .milliseconds(100)) }
+        expect(LaunchSnapshot.load(user: "test")?.tiles.count == 2, "both in the first picture")
+        var old: WidgetSnapshot?
+        if let dir = WidgetSnapshot.folder {
+            old = WidgetSnapshot.load()
+            var w = WidgetSnapshot()
+            for id in [i, j] {
+                w.photos.append(.init(id: id, title: "", subtitle: "", file: "\(id)-t.jpg", memory: false))
+                w.memories.append(.init(id: "m\(id)", title: "", subtitle: "", file: "\(id)-m.jpg", memory: true))
+            }
+            w.save()
+            for f in w.photos + w.memories { try? Data("x".utf8).write(to: dir.appendingPathComponent(f.file)) }
+        }
+        // declined: hidden all the same, and at once
+        decline()
+        _ = await hide([i])
+        answer = "Delete"; write()
+        for _ in 0..<30 where LaunchSnapshot.load(user: "test")?.tiles.count == 2 { try? await Task.sleep(for: .milliseconds(100)) }
+        expect(LaunchSnapshot.load(user: "test")?.tiles.map(\.asset.id) == [j], "off the first picture")
+        LaunchSnapshot.remove()
+        if let dir = WidgetSnapshot.folder {
+            let w = WidgetSnapshot.load()
+            expect(w?.photos.map(\.id) == [j] && w?.memories.map(\.id) == ["m\(j)"], "off the widget, also as the cover of a memory")
+            expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("\(i)-t.jpg").path), "its picture is gone")
+            (old ?? WidgetSnapshot()).save()
+        } else { passed.append("\(step): (no app group here: the widget's file is not checked)") }
+
+        begin("Review of Free Up Space, reinstall with the photo still in Photos")
+        await HiddenSync.sync()
+        do {
+            await reinstall()
+            expect(shown(id(a)), "after a reinstall the app knows nothing at first")
+            try await list()
+            expect(hidden(id(a)) && !shown(id(a)) && inPhotos(a), "hidden again under its iPhone photo")
+        } catch { expect(false, "listed: \(error)") }
+        _ = await finishPending()
+        expect(!inPhotos(a), "and removed when Hidden opens")
+    }
+
+    private static func missingEdit() async {
+        begin("Edit that iOS did not take")
+        let a = await photo()
+        guard let folder = drime.files.first(where: { $0.folder && $0.name == "Test iPhone" })?.id else { return }
+        let edited = drime.add("HIDE_E\(count).JPG", picture(count, "edited"), mime: "image/jpeg", in: folder)
+        UserDefaults.standard.set([a: edited.key], forKey: "hidden.missingEdits")
+        await active(); await PrivateHide.retryEdits()
+        let types = asset(a).map { PHAssetResource.assetResources(for: $0).map(\.type) } ?? []
+        expect(types.contains(.fullSizePhoto) && types.contains(.photo), "added later, the original is kept")
+        expect(UserDefaults.standard.dictionary(forKey: "hidden.missingEdits") == nil, "done once")
+    }
+
+    private static func deleteAndRecover() async throws {
+        begin("Deleted and recovered")
+        let a = await photo(), i = id(a)
+        _ = await hide([i])
+        guard let e = ledger.record(asset: i)?.entryID else { expect(false, "still known"); return }
+        try await Actions.delete([i])
+        expect(drime.file(e)?.trashed == true, "in Drime's trash")
+        drime.change(e) { $0.trashed = false }
+        try await list()
+        let cloud = HiddenRules.cloudID(e)
+        expect(index.item(cloud) != nil && hidden(cloud) && !shown(cloud), "recovered in Drime: still hidden")
+    }
+
+    private static func twoPhones() async throws {
+        begin("Two iPhones")
+        guard let folder = drime.files.first(where: { $0.folder && $0.name == "Test iPhone" })?.id else { expect(false, "folder"); return }
+        let x = drime.add("OTHER_1.JPG", picture(201), mime: "image/jpeg", in: folder), y = drime.add("OTHER_2.JPG", picture(202), mime: "image/jpeg", in: folder)
+        try await list()
+        let xi = HiddenRules.cloudID(x.id), yi = HiddenRules.cloudID(y.id)
+        expect(shown(xi) && shown(yi), "two photos of the other iPhone")
+        await HiddenSync.sync()
+        let before = Set(manifest()?.entries ?? [])
+        expect(!before.isEmpty, "this iPhone's hidden photos are on the list")
+        otherPhone(x.id, hidden: true)
+        await HiddenSync.sync(); await index.settled()
+        expect(hidden(xi) && !shown(xi), "hidden there: hidden here")
+        expect(shown(yi), "the other one is not")
+        expect(Set(manifest()?.entries ?? []) == before.union([x.id]), "no photo of this iPhone fell off the list")
+        // both at once: neither saw the other's change
+        otherPhone(x.id, hidden: false)
+        ledger.setHidden(yi, true)
+        await HiddenSync.sync(); await index.settled()
+        expect(shown(xi) && !hidden(xi), "shown again there: shown here")
+        expect(hidden(yi) && manifest()?.entries.contains(y.id) == true, "hidden here at the same time: kept")
+        expect(lists.count == 1, "one list file again: \(lists.count)")
+        // a list that was written before this iPhone's last change does not undo it
+        _ = await PrivateHide.unhide([yi])
+        otherPhone(y.id, hidden: true, at: Date().timeIntervalSince1970 - 3600)
+        await HiddenSync.sync(); await index.settled()
+        expect(shown(yi), "an older change of the other iPhone does not count")
+    }
+
+    private static func afterReinstall() async throws {
+        begin("Reinstall")
+        await HiddenSync.sync()
+        let all = manifest()?.entries ?? []
+        expect(all.count >= 8, "hidden photos so far: \(all.count)")
+        func check(_ what: String) {
+            let seen = all.filter { e in index.items.values.contains { !$0.asset.isHidden && ($0.entryID == e || $0.asset.id == HiddenRules.cloudID(e)) } }
+            expect(seen.isEmpty, "\(what): \(seen.count) of \(all.count) shown")
+            expect(index.hiddenIDs.count > 0, "\(what): in Hidden")
+        }
+        await reinstall()
+        drime.refuse = "download"   // the library can be listed, but not the hidden list
+        do { try await list(); expect(false, "the listing has to wait for the hidden list") } catch { expect(ledger.cloud.isEmpty, "nothing shown before the hidden list was read") }
+        drime.refuse = nil
+        try await list()
+        check("first listing")
+
+        begin("List of version 2.0.11")
+        var v1 = HiddenManifest(); v1.version = 1; v1.entries = all; v1.marks = nil
+        for f in lists { drime.purge(f.id) }
+        var older = v1; older.entries = Array(all.prefix(1))
+        writeList(older, at: Date().timeIntervalSince1970 - 100)   // every change left another copy
+        writeList(v1, at: Date().timeIntervalSince1970 - 50)
+        await reinstall()
+        try await list()
+        check("first listing")
+        expect(lists.count == 1 && manifest()?.marks?.count == manifest()?.entries.count, "one list, with the time of each change")
+        expect(Set(manifest()?.entries ?? []).isSuperset(of: all), "nothing fell off")
+
+        begin("List that can't be read")
+        for f in lists { drime.purge(f.id) }
+        let bad = drime.add(HiddenListFile.name, Data("{\"version\":2,\"ent".utf8), mime: "application/json", in: camera())
+        await HiddenSync.sync()
+        expect(drime.file(bad.id)?.trashed == false, "left where it is")
+        expect(Set(lists.compactMap { HiddenManifest.read($0.data) }.last?.entries ?? []).isSuperset(of: all), "a new one beside it")
+        // the same after a reinstall: said, and what is hidden from now on is kept in a list of its own
+        for f in lists where f.id != bad.id { drime.purge(f.id) }
+        await reinstall()
+        try await list()
+        expect(HiddenSync.unreadable, "said in Hidden")
+        guard let e = all.first(where: { index.item(HiddenRules.cloudID($0)) != nil }) else { expect(false, "a photo in Drime"); return }
+        _ = await hide([HiddenRules.cloudID(e)])
+        await HiddenSync.sync()
+        expect(drime.file(bad.id)?.trashed == false && manifest()?.entries == [e], "a list of its own beside it")
+        expect(!HiddenSync.unreadable, "and no longer said")
+    }
+}
+#endif
