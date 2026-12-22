@@ -390,7 +390,7 @@ Numbers, licences and limits: `docs/people-quality.md`. Photos' own People canno
 ## Sign in with Drime (OAuth)
 
 Drime's rules: https://docs.drime.cloud/oauth. The client ID
-(public, no secret) is `DrimeOAuth.registeredClientID` in `App/Drime/OAuthCore.swift`, registered as "Photo Library Backup". Empty
+(public, no secret) is `DrimeOAuth.registeredClientID` in `App/Drime/OAuthCore.swift`, registered as "Fotos" (until 22 Dec 2026 "Photo Library Backup"). Empty
 would mean access token only. Debug builds take `DRIME_OAUTH_CLIENT_ID` from the environment (the smoke test does). Until Drime's
 review at most 25 people can sign in; the access token has no such limit.
 
