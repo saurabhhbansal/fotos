@@ -265,7 +265,7 @@ Albums shared between people who use this app, with Drime's own accounts and per
   Swift's shared pool. Faces for Portrait are looked for once and kept in `DepthMaps`.
 - **Crop** is a frame over the turned photo (`CropSpace`: tilt, perspective, turns, fit). The crop view shows it as a layer
   transform and `EditRenderer.place` calculates the same thing, so change both together. `scripts/check-editor.swift` tests the
-  maths; with `-D RENDER` on a Mac also real pixels (CI step "Check editor pictures", does not fail the run yet).
+  maths; with `-D RENDER` on a Mac also real pixels (CI step "Check editor pictures").
 - **Saved edits**: photo adjustment data is still format "1"; new fields are Optional. `geometryVersion == nil` = saved up to
   2.0.11, drawn with `savedGeometry` until Crop is opened. `colorVersion == nil` = warmth/tint were the wrong way round; their
   sign is changed while decoding so the photo keeps its look. Videos: "2" = all settings; "1" only noted a cut and opens
