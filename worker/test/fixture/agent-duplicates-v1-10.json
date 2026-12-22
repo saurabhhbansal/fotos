@@ -1,0 +1,1 @@
+{"format":"homeroll-agent-duplicates","groups":[{"bytes":500,"in":["2024"],"items":["p1","p2"],"keep":"p1","kind":"identical","reason":"is in more albums"},{"bytes":2300,"in":["2025"],"items":["d1","p5","p6"],"keep":"p5","kind":"similar","reason":"is the larger file"}],"version":1}
