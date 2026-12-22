@@ -1,6 +1,6 @@
 #!/bin/bash
 # Baut eine unsignierte .ipa zum Sideloaden (AltStore/SideStore signieren sie mit deiner Apple-ID neu).
-# Ergebnis: build-ipa/HomeRollDrime.ipa (App-Name auf dem iPhone: Photos)
+# Ergebnis: build-ipa/Fotos.ipa (App-Name auf dem iPhone: Photos)
 #
 # Optionen:
 #   (keine)                 unsigniert bauen, ad-hoc signieren, Pfad-Prüfung aktiv (für veröffentlichte IPAs)
@@ -53,5 +53,5 @@ if [ "$LOCAL_SIGN" = 0 ] && grep -raqF -e "$HOME/" Payload; then
   echo "FEHLER: Benutzername oder Home-Pfad in der App – aus einem neutralen Ordner bauen (z. B. git clone nach /tmp/build)."
   rm -rf Payload; exit 1
 fi
-zip -qr build-ipa/HomeRollDrime.ipa Payload; rm -rf Payload
-echo "Fertig: build-ipa/HomeRollDrime.ipa"
+zip -qr build-ipa/Fotos.ipa Payload; rm -rf Payload
+echo "Fertig: build-ipa/Fotos.ipa"

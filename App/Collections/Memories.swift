@@ -82,7 +82,7 @@ enum SensitiveFilter {
                         "Brief", "Dokument", "Formular", "Rechnung", "QR-Code"]
     private static var cache: (String, Set<String>)?
     static func ids() async -> Set<String> {
-        let account = ImmichClient.shared.token ?? ""
+        let account = DrimeAPI.shared.accountSession.uuidString   // a sign-in's token changes every hour
         if let cache, cache.0 == account { return cache.1 }
         let api = ImmichClient.shared
         var out = Set<String>()
@@ -775,6 +775,7 @@ struct MemoryCard: View {
 struct MemoriesScreen: View {
     @Environment(AppModel.self) private var app
     @State private var center = MemoryCenter.shared
+    @Environment(\.zoomNamespace) private var space
     @State private var onlyFavs = false
     @State private var create = false
     @State private var notify = MemoryNotifications.enabled
@@ -787,7 +788,9 @@ struct MemoriesScreen: View {
         ScrollView {
             LazyVStack(spacing: 16) {
                 ForEach(list) { m in
-                    Button { app.memory = m } label: { MemoryCard(memory: m, height: 460) }
+                    Button { MemoryZoom.open(m, from: "list", app: app) } label: {
+                        MemoryCard(memory: m, height: 460).memoryCard(m, place: "list", radius: 20, in: space)
+                    }
                         .buttonStyle(.plain)
                         .contextMenu { MemoryMenuItems(memory: m) }
                 }

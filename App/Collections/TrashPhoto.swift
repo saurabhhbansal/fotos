@@ -25,9 +25,9 @@ enum TrashPhoto {
     }
 
     private static func read(_ request: URLRequest, edge: Int) async -> UIImage? {
-        guard let (file, response) = try? await DrimeAPI.shared.session.download(for: request) else { return nil }
+        guard let (file, http) = try? await DrimeAPI.shared.fetch(request) else { return nil }
         defer { try? FileManager.default.removeItem(at: file) }
-        guard !Task.isCancelled, let http = response as? HTTPURLResponse,
+        guard !Task.isCancelled,
               http.statusCode == 200 || http.statusCode == 206,
               let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
         // A partial JPEG may decode to a mostly blank image. Only use its embedded thumbnail.

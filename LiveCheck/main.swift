@@ -132,6 +132,19 @@ do {
         created.append(me2.id)
         check("multipart upload", me2.parentId == folder.id && me2.name == "IMG_0002.MOV")
         check("multipart verify-integrity", try await api.verify(me2.id, sha256: sha(big)))
+        // what a background upload does with "Sign in with Drime": bare file to the storage, entry made afterwards
+        let third = Data((0..<200_000).map { _ in UInt8.random(in: 0...255) })
+        let tf = tmp.appendingPathComponent("third.jpg"); try third.write(to: tf)
+        let (put, ref) = try await api.presignedUpload(DrimeAPI.Upload(file: tf, name: "IMG_0003.JPG", size: Int64(third.count), mime: "image/jpeg",
+                                                                       parentID: folder.id, sha256: sha(third), lastModified: taken))
+        check("storage address carries no token", put.value(forHTTPHeaderField: "Authorization") == nil)
+        let (_, putAnswer) = try await URLSession.shared.upload(for: put, fromFile: tf)
+        let putStatus = (putAnswer as? HTTPURLResponse)?.statusCode ?? 0
+        check("upload to the storage", (200..<300).contains(putStatus), "HTTP \(putStatus)")
+        let e3 = try await api.register(ref, size: Int64(third.count), sha256: sha(third))
+        created.append(e3.id)
+        check("registered in its folder", e3.parentId == folder.id && e3.name == "IMG_0003.JPG")
+        check("registered file verify-integrity", try await api.verify(e3.id, sha256: sha(third)))
         let progress = TransferProbe()
         let download = tmp.appendingPathComponent("download.mov")
         try await api.download(me2.hash, to: download) { progress.observe($0) }

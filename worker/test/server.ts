@@ -20,7 +20,7 @@ export class Server {
   key = ''; manage = '';
   private constructor(mf: Miniflare, drime: FakeDrime) { this.mf = mf; this.drime = drime; }
 
-  static async start(o: { secret?: string | null; drime?: FakeDrime; bindings?: Record<string, string>; connect?: boolean } = {}) {
+  static async start(o: { secret?: string | null; drime?: FakeDrime; bindings?: Record<string, string>; connect?: boolean; allow?: boolean } = {}) {
     const drime = o.drime ?? new FakeDrime().load(FIXTURE);
     const texts = { ...(o.secret === null ? {} : { SETUP_SECRET: o.secret ?? SECRET }), ...o.bindings };
     const mf = new Miniflare({ workers: [{
@@ -36,14 +36,14 @@ export class Server {
       dev: { stripCfConnectingIp: false, outboundService: { type: 'fetcher', handler: drime.handle } },
     }] });
     const s = new Server(mf, drime);
-    if (o.connect !== false) await s.connect();
+    if (o.connect !== false) await s.connect(o.allow);
     return s;
   }
-  async connect() {
+  async connect(allow = false) {
     const k = await this.api('POST', 'setup', { secret: SECRET });
     if (k.status !== 200) throw new Error(`setup: ${k.status}`);
     this.key = k.body.access_key; this.manage = k.body.manage_key;
-    const c = await this.api('POST', 'connect', { token: TOKEN, folder_id: FOLDER });
+    const c = await this.api('POST', 'connect', { ...(allow ? { consent: this.drime.allow() } : { token: TOKEN }), folder_id: FOLDER });
     if (c.status !== 200) throw new Error(`connect: ${c.status}`);
   }
   stop() { return this.mf.dispose(); }

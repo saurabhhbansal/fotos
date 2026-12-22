@@ -73,7 +73,7 @@ describe('keys', () => {
     assert.equal((await s.ok('library_stats')).items, 9);
     assert.deepEqual((await s.api('DELETE', 'connection')).body, { deleted: true });
     assert.equal((await s.api('GET', 'status')).status, 401);
-    assert.equal(await s.dump(), '[[],[],[]]');
+    assert.equal(await s.dump(), '[[],[],[],[]]');
     await s.connect();
     assert.equal((await s.ok('library_stats')).items, 9);
   });
@@ -123,7 +123,7 @@ describe('protocol', () => {
     s.fetch(path, { method: 'POST', body, headers: { 'content-type': 'application/json', authorization: `Bearer ${s.key}`, ...headers } });
 
   test('routes and headers', async () => {
-    assert.deepEqual((await s.api('GET', 'info')).body, { service: 'homeroll-agents', api: 1 });
+    assert.deepEqual((await s.api('GET', 'info')).body, { service: 'homeroll-agents', api: 1, drime_sign_in: true });
     assert.match(await (await s.fetch('/')).text(), /It works/);
     for (const p of ['/.well-known/oauth-protected-resource', '/favicon.ico', '/api/nothing', '/api/info/', '/f', '/mcp/a/b']) assert.equal((await s.fetch(p)).status, 404, p);
     assert.equal((await s.fetch('http://agents.example.workers.dev/api/info')).status, 403);
@@ -165,7 +165,7 @@ describe('protocol', () => {
     for (const mode of ['modern', 'legacy'] as const) {
       const c = new Client({ name: 'real-client', version: '1' }, mode === 'modern' ? { versionNegotiation: { mode: { pin: '2026-07-28' } } } as any : undefined);
       await c.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: { authorization: `Bearer ${s.key}` } } }));
-      assert.equal(c.getServerVersion()?.name, 'homeroll-drime');
+      assert.equal(c.getServerVersion()?.name, 'fotos');
       assert.equal((await c.listTools()).tools.length, 21);
       const r: any = await c.callTool({ name: 'search_photos', arguments: { type: 'video' } });
       assert.equal(JSON.parse(r.content[0].text).items[0].id, 'v1~2024');

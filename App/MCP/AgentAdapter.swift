@@ -1,0 +1,250 @@
+import CryptoKit
+import Photos
+import UIKit
+
+/// Agents' changes on the real library. Hidden, deleted and shared-album items do not exist here.
+@MainActor
+final class AgentLibraryAdapter: AgentLibrary {
+    /// Something was changed that the photo index has to pick up before the next snapshot
+    private(set) var touched = false
+    /// Favourites set since the index was built last
+    private var favorites: [String: Bool] = [:]
+
+    /// Brings the index up to date with what was changed here.
+    func settle() async {
+        guard touched else { return }
+        touched = false
+        PhotoIndex.shared.rebuild()
+        await PhotoIndex.shared.settled()
+        favorites = [:]
+    }
+
+    func exists(_ item: String) -> Bool {
+        guard let it = PhotoIndex.shared.item(item) else { return false }
+        return !it.asset.isHidden && Ledger.shared.extras[item]?.hidden != true
+    }
+    func isFavorite(_ item: String) -> Bool {
+        favorites[item] ?? PhotoIndex.shared.item(item)?.asset.isFavorite ?? false
+    }
+    func caption(_ item: String) -> String { Ledger.shared.extras[item]?.caption ?? "" }
+    func canJoinAlbum(_ item: String) -> Bool {
+        if case .cloud = PhotoIndex.shared.item(item)?.source { return false }
+        return true
+    }
+
+    private func collection(_ album: String) -> PHAssetCollection? { Albums.collections().first { Albums.id($0) == album } }
+    private func ref(_ album: String) -> PhotoAlbum? {
+        collection(album).map { PhotoAlbum(id: album, title: $0.localizedTitle ?? "", collection: $0, count: 0) }
+    }
+    func albumName(_ album: String) -> String? { collection(album).map { $0.localizedTitle ?? "" } }
+    func albumMembers(_ album: String) -> Set<String> { ref(album).map { Set(Albums.members($0)) } ?? [] }
+    func album(named: String) -> String? { Albums.collections().first { $0.localizedTitle == named }.map(Albums.id) }
+    func personName(_ person: String) -> String? { FaceStore.shared.person(person).flatMap { $0.hidden ? nil : $0.name } }
+
+    func setFavorite(_ items: [String], _ value: Bool) async throws {
+        try await ImmichClient.shared.update(items, ["isFavorite": value])
+        for i in items { favorites[i] = value; MediaSource.shared.forgetAsset(i) }
+        touched = true
+    }
+    func setCaptions(_ captions: [String: String]) async throws {
+        for (id, text) in captions { try await ImmichClient.shared.update([id], ["description": text]) }
+    }
+
+    private struct Gone: Error {}
+
+    func createAlbum(_ name: String, _ items: [String]) async throws -> String {
+        let made = try await ImmichClient.shared.createAlbum(name, items)
+        if !items.isEmpty { try await addToAlbum(made.id, items) }   // freed items: their copy in Photos
+        AlbumActions.changed()
+        touched = true
+        return made.id
+    }
+    func renameAlbum(_ album: String, _ name: String) async throws {
+        guard let a = ref(album) else { throw Gone() }
+        try await Albums.rename(a, to: name)
+        AlbumActions.changed()
+        touched = true
+    }
+    func addToAlbum(_ album: String, _ items: [String]) async throws {
+        guard let a = ref(album) else { throw Gone() }
+        let inside = Set(Albums.members(a))
+        let new = items.filter { !inside.contains($0) }
+        guard !new.isEmpty else { return }
+        try await Albums.add(new, to: a)
+        // Freed items: the compressed copy in Photos joins the album, and the membership is remembered with the backup.
+        let lid = a.collection.localIdentifier
+        let freed = new.compactMap { PhotoIndex.shared.item($0) }.filter { !$0.isLocal }
+        let copies = freed.compactMap(\.standIn)
+        if !copies.isEmpty {
+            let list = PHAsset.fetchAssets(withLocalIdentifiers: copies, options: nil)
+            try await PHPhotoLibrary.shared().performChanges { PHAssetCollectionChangeRequest(for: a.collection)?.addAssets(list) }
+        }
+        for it in freed {
+            guard var r = Ledger.shared.record(asset: it.asset.id), r.freed, var s = r.snapshot, !s.albums.contains(lid) else { continue }
+            s.albums.append(lid); r.snapshot = s
+            Ledger.shared.save(r)
+        }
+        AlbumActions.changed()
+        touched = true
+    }
+    func removeFromAlbum(_ album: String, _ items: [String]) async throws {
+        guard let a = ref(album) else { throw Gone() }
+        try await Albums.remove(items, from: a)
+        let copies = items.compactMap { PhotoIndex.shared.item($0) }.filter { !$0.isLocal }.compactMap(\.standIn)
+        if !copies.isEmpty {
+            let list = PHAsset.fetchAssets(withLocalIdentifiers: copies, options: nil)
+            try await PHPhotoLibrary.shared().performChanges { PHAssetCollectionChangeRequest(for: a.collection)?.removeAssets(list) }
+        }
+        AlbumActions.changed()
+        touched = true
+    }
+    func setPersonName(_ person: String, _ name: String) async throws {
+        try await ImmichClient.shared.updatePerson(person, ["name": name])
+    }
+}
+
+/// The library as agents may see it (rules: `AgentCatalog`). Read here, put together off the main actor.
+@MainActor
+enum AgentCatalogReader {
+    static func read(_ sharing: AgentSharing) async -> AgentSnapshot {
+        let index = PhotoIndex.shared
+        await index.settled()
+        let items = index.items, byLocal = index.byLocal, canRead = index.authorized
+        let records = Ledger.shared.records, byAsset = Ledger.shared.byAsset, extras = Ledger.shared.extras, cloud = Ledger.shared.cloud
+        return await Task.detached(priority: .utility) {
+            let seen = VisionStore.shared.snapshot()
+            let rows = items.values.map { it in
+                let record = byAsset[it.asset.id].flatMap { records[$0] }
+                var x = Self.row(it, record: record, extra: extras[it.asset.id], cloud: it.entryID.flatMap { cloud[$0] }, seen: seen[it.asset.id])
+                if sharing.originals { x.stored = Self.stored(it, record, cloud, fresh: x.backedUp) }
+                return x
+            }
+            let visible = Set(rows.lazy.filter { !$0.hidden }.map(\.id))
+            let albums = canRead ? Self.albums(byLocal, records) : []
+            var vectors: [String: Data] = [:]
+            func vector(_ id: String) -> Data? {
+                if let v = vectors[id] { return v }
+                if vectors.count > 200 { vectors = [:] }   // only neighbours are compared
+                guard let v = VisionStore.shared.clipData(id) else { return nil }
+                vectors[id] = v; return v
+            }
+            return AgentCatalog.build(rows, albums: albums, people: sharing.people ? Self.people(visible) : [], sharing: sharing) { a, b in
+                guard let x = vector(a), let y = vector(b) else { return nil }
+                return AgentDuplicates.cosine(x, y)
+            }
+        }.value
+    }
+
+    nonisolated private static func row(_ it: CatalogItem, record r: BackupRecord?, extra: ItemExtra?, cloud: CloudItem?,
+                                        seen: ContentAnalysis?) -> AgentCatalog.Row {
+        var x = AgentCatalog.Row(id: it.asset.id)
+        x.hidden = it.asset.isHidden || extra?.hidden == true
+        x.video = it.asset.isVideo
+        x.taken = it.taken; x.offset = it.offset
+        x.width = it.width; x.height = it.height
+        x.durationMs = it.asset.durationMs
+        x.live = it.asset.livePhotoVideoId != nil
+        x.favorite = it.asset.isFavorite
+        x.latitude = it.latitude; x.longitude = it.longitude
+        x.name = it.filename; x.size = it.size ?? r?.size
+        x.caption = extra?.caption
+        x.sha = r?.sha256 ?? cloud?.fileHash
+        switch it.source {
+        case .local:
+            x.place = "phone"
+            if let r, r.alternateOnly != true {
+                // the same rule as Free Up Space: edited since means the current version is not in Drime
+                x.backedUp = (Double(it.token.dropFirst(2)) ?? 0) <= r.modified + 1
+                x.verified = x.backedUp && r.verified
+            }
+        case .freed: x.place = "freed"; x.backedUp = true; x.verified = r?.verified
+        case .cloud: x.place = "drime"; x.backedUp = true
+        }
+        x.kinds = it.tags.map { $0.hasPrefix(PhotoIndex.tagPrefix) ? String($0.dropFirst(PhotoIndex.tagPrefix.count)) : $0 } + (seen?.categories ?? [])
+        x.labels = seen?.labels ?? [:]
+        x.text = seen?.text ?? ""
+        return x
+    }
+
+    /// Which files in Drime are this item. nil: none.
+    nonisolated static func stored(_ it: CatalogItem, _ r: BackupRecord?, _ cloud: [Int64: CloudItem], fresh: Bool) -> AgentStored? {
+        func file(_ hash: String?, _ c: CloudItem?, _ name: String?, _ size: Int64?) -> AgentStored.File? {
+            guard let hash, !hash.isEmpty else { return nil }
+            let n = AgentFileName.clean(name ?? c?.name ?? "", fallback: it.asset.isVideo ? "video" : "photo")
+            return .init(hash: hash, name: n, bytes: c?.size ?? size, mime: c?.mime ?? AgentFileName.mime(n))
+        }
+        guard let r else {
+            let c = it.entryID.flatMap { cloud[$0] }
+            return file(it.entryHash, c, it.filename, it.size).map { AgentStored(original: $0, live: file(it.liveHash, nil, live(it.filename), nil)) }
+        }
+        let c = cloud[r.entryID]
+        // another form of the photo in Drime: its own name and size, not those of the photo
+        guard var x = file(r.entryHash, c, r.alternateOnly == true ? c?.name : r.name, r.alternateOnly == true ? nil : r.size).map({ AgentStored(original: $0) }) else { return nil }
+        if let hash = r.editedEntryHash {
+            let e = r.editedEntryID.flatMap { cloud[$0] }
+            let ext = e?.ext ?? ""
+            x.current = file(hash, e, ext.isEmpty ? r.name : AgentFileName.with(r.name, ext: ext), nil)
+        }
+        x.live = file(r.liveEntryHash, r.liveEntryID.flatMap { cloud[$0] }, live(r.name), nil)
+        if !fresh { x.stale = true }
+        return x
+    }
+    nonisolated private static func live(_ name: String?) -> String { AgentFileName.with(name ?? "live", ext: "MOV") }
+
+    nonisolated private static func albums(_ byLocal: [String: String], _ records: [String: BackupRecord]) -> [AgentCatalog.Album] {
+        var freed: [String: [String]] = [:]
+        for r in records.values where r.freed { for a in r.snapshot?.albums ?? [] { freed[a, default: []].append(r.assetID) } }
+        var out: [AgentCatalog.Album] = []
+        for sub in [PHAssetCollectionSubtype.albumRegular, .albumSyncedAlbum, .albumImported] {   // `Albums.subtypes`
+            PHAssetCollection.fetchAssetCollections(with: .album, subtype: sub, options: nil).enumerateObjects { c, _, _ in
+                var members = freed[c.localIdentifier] ?? []
+                PHAsset.fetchAssets(in: c, options: PhotoIndex.fetchOptions(hidden: false)).enumerateObjects { a, _, _ in
+                    if let id = byLocal[a.localIdentifier] { members.append(id) }
+                }
+                out.append(.init(id: "album-" + PhotoIndex.assetID(forLocal: c.localIdentifier), name: c.localizedTitle ?? "", members: members))
+            }
+        }
+        return out
+    }
+
+    nonisolated private static func people(_ visible: Set<String>) -> [AgentCatalog.Person] {
+        let store = FaceStore.shared
+        let shown = store.shown(withHidden: false, counts: store.photoCounts(visible: visible))
+        var photos: [String: Set<String>] = [:]
+        for f in store.allFaces() { if let p = f.person { photos[p, default: []].insert(f.asset) } }
+        return shown.map { .init(id: $0.id, name: $0.name, items: photos[$0.id] ?? []) }
+    }
+
+    static func storage() async -> AgentStorage {
+        var s = AgentStorage()
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        if let v = try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey]) {
+            s.phoneFree = v.volumeAvailableCapacityForImportantUsage
+            s.phoneTotal = v.volumeTotalCapacity.map(Int64.init)
+        }
+        if DrimeAPI.shared.isConnected, !Connectivity.shared.serverOffline, let u = try? await DrimeAPI.shared.usage() {
+            s.drimeUsed = u.used; s.drimeAvailable = u.available
+        }
+        return s
+    }
+}
+
+/// Pictures for agents: small, drawn anew (no metadata).
+enum AgentPicture {
+    static func jpeg(_ image: UIImage, edge: CGFloat, limit: Int) -> Data? {
+        let w = image.size.width * image.scale, h = image.size.height * image.scale
+        guard w > 0, h > 0 else { return nil }
+        let k = min(1, edge / max(w, h))
+        let size = CGSize(width: max(1, (w * k).rounded()), height: max(1, (h * k).rounded()))
+        let f = UIGraphicsImageRendererFormat()
+        f.scale = 1; f.opaque = true; f.preferredRange = .standard
+        let small = UIGraphicsImageRenderer(size: size, format: f).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+        for q in [0.7, 0.5, 0.3] { if let d = small.jpegData(compressionQuality: q), d.count <= limit { return d } }
+        return nil
+    }
+}
+
+enum AgentHash {
+    static func hex(_ d: Data) -> String { SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined() }
+    static func short(_ d: Data) -> String { String(hex(d).prefix(12)) }
+}

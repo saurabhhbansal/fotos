@@ -30,9 +30,11 @@ final class ImmichClient: @unchecked Sendable {
     var authHeaders: [String: String] { token.map { ["Authorization": "Bearer \($0)"] } ?? [:] }
 
     func logout() {
-        DrimeAPI.shared.setToken(nil)
+        BackgroundUploader.shared.cancelAll()   // what iOS still holds was meant for this account
+        DrimeAPI.shared.setToken(nil)   // ends a sign-in at Drime too
         DrimeAccountStore.account = nil
         Task { @MainActor in
+            AgentCenter.signedOut()
             Ledger.shared.reset(); BackupIssues.shared.reset(); SharedAlbums.shared.forget(); PhotoIndex.shared.rebuild()
         }
     }
@@ -214,14 +216,6 @@ final class ImmichClient: @unchecked Sendable {
     func tag(_ ids: [String], with path: String) async throws {
         try await raw("tags/assets", method: "PUT", body: json(["tagIds": [path], "assetIds": ids]))
     }
-
-    // MARK: Locked folder (needs Immich's PIN session – not available)
-
-    struct AuthStatus: Decodable { let pinCode: Bool; let isElevated: Bool }
-    func authStatus() async throws -> AuthStatus { try await request("auth/status") }
-    func setupPin(_ pin: String) async throws { throw APIError.badURL }
-    func unlockSession(_ pin: String) async throws { throw APIError.badURL }
-    func lockSession() async {}
 
     // MARK: Changes
 

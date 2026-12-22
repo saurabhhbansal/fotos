@@ -1,4 +1,4 @@
-// HomeRoll agents: lets an AI assistant work with the photo library that the app HomeRoll for Drime describes in Drime.
+// Fotos agents: lets an AI assistant work with the photo library that the app Fotos describes in Drime.
 // Runs in the user's own Cloudflare account. Contract: docs/mcp-format.md in https://github.com/saurabhhbansal/homeroll-drime
 //
 // This part only sorts requests, limits their size and passes files through; everything else is in the Durable Object.
@@ -48,7 +48,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   const connection = () => env.CONNECTION.get(env.CONNECTION.idFromName('connection'));
 
   const link = /^\/f\/([^/]+)(?:\/[^/]*)?$/.exec(path);
-  if (link) return file(request, link[1]!, (id, secret) => connection().open(id, secret, address(request)) as Promise<Opened>);
+  if (link) return file(request, link[1]!, (id, secret, bad) => connection().open(id, secret, address(request), bad) as Promise<Opened>);
 
   const mcp = /^\/mcp(?:\/([^/]*))?\/?$/.exec(path);
   if (mcp) {
@@ -66,10 +66,10 @@ async function route(request: Request, env: Env): Promise<Response> {
     }) as Reply);
   }
 
-  if (path.startsWith('/api/')) return api(request, url, connection);
+  if (path.startsWith('/api/')) return api(request, env, url, connection);
   if (path === '/' && request.method === 'GET') {
     return answer({ status: 200, headers: { 'content-type': 'text/plain; charset=utf-8' },
-      body: `This is your server for AI assistants in HomeRoll for Drime. It works.\n\nEnter this address in the app, under AI Assistants → Your Own Cloudflare:\n${url.origin}\n` });
+      body: `This is your server for AI assistants in Fotos. It works.\n\nEnter this address in the app, under AI Assistants → Your Own Cloudflare:\n${url.origin}\n` });
   }
   return refuse(404, 'not_found', 'There is nothing here.');
 }
@@ -83,7 +83,7 @@ async function read(request: Request, max: number): Promise<string | null> {
 
 type Stub = DurableObjectStub<import('./connection.ts').Connection>;
 
-async function api(request: Request, url: URL, connection: () => Stub): Promise<Response> {
+async function api(request: Request, env: Env, url: URL, connection: () => Stub): Promise<Response> {
   const call = `${request.method} ${url.pathname}`, who = address(request);
   const key = bearer(request), manage = request.headers.get('homeroll-manage-key');
   const body = async (): Promise<Record<string, unknown> | null> => {
@@ -94,10 +94,11 @@ async function api(request: Request, url: URL, connection: () => Stub): Promise<
   };
   const bad = () => refuse(400, 'bad_request', 'The request could not be read.');
   switch (call) {
-    case 'GET /api/info': return answer({ status: 200, body: '{"service":"homeroll-agents","api":1}', headers: { 'content-type': 'application/json' } });
+    case 'GET /api/info': return answer({ status: 200, body: JSON.stringify({ service: 'homeroll-agents', api: 1, drime_sign_in: true, setup_id: env.SETUP_ID, build: env.BUILD }), headers: { 'content-type': 'application/json' } });
     case 'POST /api/setup': { const b = await body(); return b ? answer(await connection().setup(b.secret as string, who, url.origin) as Reply) : bad(); }
-    case 'POST /api/connect': { const b = await body(); return b ? answer(await connection().attach(key, manage, who, b.token as string, b.folder_id as number) as Reply) : bad(); }
+    case 'POST /api/connect': { const b = await body(); return b ? answer(await connection().attach(key, manage, who, b.token as string, b.folder_id as number, b.consent as object) as Reply) : bad(); }
     case 'GET /api/status': return answer(await connection().status(key, who) as Reply);
+    case 'POST /api/renew': return answer(await connection().renew(key, who) as Reply);
     case 'POST /api/rotate': return answer(await connection().rotate(key, manage, who, url.origin) as Reply);
     case 'DELETE /api/links': return answer(await connection().endLinks(key, manage, who) as Reply);
     case 'DELETE /api/connection': return answer(await connection().disconnect(key, manage, who) as Reply);
@@ -106,7 +107,7 @@ async function api(request: Request, url: URL, connection: () => Stub): Promise<
 }
 
 /** A file behind a link: from Drime's storage to whoever asks, without keeping any of it. */
-async function file(request: Request, token: string, open: (id: string, secret: string) => Promise<Opened>): Promise<Response> {
+async function file(request: Request, token: string, open: (id: string, secret: string, bad?: string) => Promise<Opened>): Promise<Response> {
   const text = (status: number, s: string, headers: Record<string, string> = {}) =>
     new Response(request.method === 'HEAD' ? null : s, { status, headers: { 'content-type': 'text/plain; charset=utf-8', ...headers, ...ALWAYS } });
   if (request.method !== 'GET' && request.method !== 'HEAD') return text(405, 'Only GET and HEAD.', { allow: 'GET, HEAD' });
@@ -132,7 +133,14 @@ async function file(request: Request, token: string, open: (id: string, secret: 
   }
 
   let r: Response;
-  try { r = await download(f.token, f.hash, { range }); } catch (e) {
+  try {
+    r = await download(f.token, f.hash, { range });
+    if (r.status === 401) {
+      // Was the sign-in renewed between the two? That ends the token at once.
+      const g = await open(t[1]!, t[2]!, f.token);
+      if (!('status' in g)) { await r.body?.cancel(); r = await download(g.token, g.hash, { range }); }
+    }
+  } catch (e) {
     return text(502, e instanceof Problem ? e.message : 'Drime could not be reached. Try again later.');
   }
   const back = r.headers.get('content-range');

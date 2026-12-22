@@ -23,7 +23,9 @@ jobs:
       - name: Face model cache
         uses: actions/cache@v4
         with:
-          path: App/Models/FaceEmbedding.mlpackage
+          path: |
+            App/Models/FaceIdentity.mlpackage
+            App/Models/FaceEmbedding.mlpackage
           key: face-model-${{ hashFiles('scripts/face-model.py', 'scripts/face-model.sh') }}
       - name: MobileCLIP cache
         uses: actions/cache@v4
@@ -53,6 +55,7 @@ jobs:
           swiftc App/Backup/BackupRules.swift App/Core/PreviewPolicy.swift scripts/check-backup.swift -o /tmp/check-backup
           /tmp/check-backup
           swiftc App/Drime/CatalogRules.swift scripts/check-catalog.swift -o /tmp/check-catalog && /tmp/check-catalog
+          swiftc App/Drime/OAuthCore.swift App/Login/OAuthLoopback.swift Shared/ShareInbox.swift scripts/check-oauth.swift -o /tmp/check-oauth && /tmp/check-oauth
           swiftc App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/DialScale.swift scripts/check-editor.swift -o /tmp/check-editor && /tmp/check-editor
       - name: Check editor pictures
         run: |
@@ -60,6 +63,11 @@ jobs:
           /tmp/check-editor-pictures
           swiftc -O App/Viewer/SpatialFill.swift scripts/check-spatial.swift -o /tmp/check-spatial
           /tmp/check-spatial
+          swiftc App/Collections/SectionOrder.swift scripts/check-collections.swift -o /tmp/check-collections && /tmp/check-collections
+          swiftc -parse-as-library App/MCP/{AgentModels,AgentApply,AgentDuplicates,AgentCatalog,AgentConsent,AgentExport,AgentFiles,AgentTools,Cloudflare,MCPJSON,MCPCore}.swift scripts/check-mcp.swift -o /tmp/check-mcp && /tmp/check-mcp
+          # the Worker's tests read files made by this exporter (worker/test/fixture): are they still what it writes?
+          /tmp/check-mcp export /tmp/fixture
+          python3 -c "import json,os,sys;r=lambda d:{f:json.load(open(d+'/'+f)) for f in os.listdir(d)};sys.exit(0 if r('/tmp/fixture')==r('worker/test/fixture') else 'worker/test/fixture is out of date: run check-mcp export worker/test/fixture')"
       - name: Generate project
         run: |
           brew install xcodegen
@@ -173,6 +181,7 @@ jobs:
           touch /tmp/hr-walkthrough-finished
           wait "$scrub" || echo "::warning::Scrubbing screenshot unavailable"
           wait "$clip" || echo "::warning::Selection clip unavailable"
+          cp simulator.log /tmp/hr-shots/ || true
           grep -E "error:|Test Case|failed|passed|\*\* TEST" simulator.log | tail -80 || true
           xcrun simctl spawn "$UDID" log show --last 15m --style compact --predicate 'subsystem == "org.homeroll.drime"' > app.log || true
           echo "=====analysis and people log"; grep -E "analysis|people|face" app.log | tail -40 || true

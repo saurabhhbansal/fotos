@@ -20,9 +20,8 @@ struct CollectionDetail: View {
         case .category(.map): MapScreen(markers: model.markers)
         case .category(.duplicates): DuplicatesScreen()
         case .category(.largeVideos): LargeVideosScreen()
-        case .category(.lockedFolder): LockGate(title: Category.lockedFolder.title) { LockedFolderScreen() }
         case .category(.hidden): LockGate(title: Category.hidden.title) { HiddenAlbum() }
-        case .category(.trash): LockGate(title: Category.trash.title) { RecentlyDeletedAlbum() }
+        case .category(.trash): LockGate(title: Category.trash.title, mode: .large) { RecentlyDeletedAlbum() }.task { TrashStore.shared.prefetch() }
         case .allMemories: MemoriesScreen()
         case .allMediaTypes: CategoryListScreen(title: String(localized: "Medienarten"), items: Category.mediaTypes)
         case .allOthers: CategoryListScreen(title: String(localized: "Sonstige"), items: Category.others)
@@ -38,18 +37,21 @@ struct CollectionDetail: View {
     }
 
     private var grid: some View {
-        AssetGridScreen(title: renamed ?? title, subtitle: (total ?? loaded?.count).map { $0 == 1 ? String(localized: "1 Objekt") : String(localized: "\($0) Objekte") } ?? "",
-                        assets: loaded ?? [], loading: loaded == nil,
-                        menu: personMenu,
-                        onRemove: { id in withAnimation(.snappy) { loaded?.removeAll { $0.id == id } } },
-                        back: { if case .folderPhotos = route { true } else { false } }())
+        AssetGridScreen(title: renamed ?? title, subtitle: subtitle, assets: loaded ?? known ?? [], loading: loaded == nil && known == nil,
+                        total: total, menu: extraMenu,
+                        onRemove: { id in withAnimation(.snappy) { loaded?.removeAll { $0.id == id } } })
             .task {
                 guard loaded == nil else { return }
                 if case .person(let p) = route { await streamPerson(p.id) } else { loaded = await load() }
             }
+            // deleted or hidden meanwhile (selection bar, viewer): gone here too; favourites and edits follow
+            .onChange(of: PhotoIndex.shared.version) { _, _ in
+                guard let now = loaded else { return }
+                loaded = now.compactMap { a in PhotoIndex.shared.anyItem(a.id)?.asset }.filter { !$0.isHidden }
+            }
     }
 
-    private var personMenu: AnyView? {
+    private var extraMenu: AnyView? {
         if case .category(let c) = route, c == .recentlyViewed || c == .recentlyShared {
             // wie Apple: Verlauf von „Zuletzt angesehen/geteilt“ löschen
             return AnyView(Menu {
@@ -57,16 +59,32 @@ struct CollectionDetail: View {
                     RecentStore.clear(c); withAnimation(.snappy) { loaded = [] }
                 }
             } label: {
-                Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44).contentShape(.rect)
+                Image(systemName: "ellipsis")
             }
-            .glassEffect(.regular.interactive(), in: .circle))
+            .accessibilityLabel(String(localized: "Mehr")))
         }
         guard case .person(let p) = route else { return nil }
         return AnyView(PersonMenu(person: p) { renamed = $0.isEmpty ? String(localized: "Unbenannt") : $0 })
     }
 
+    /// What the tile already had: the page grows out of it with its photos in place
+    private var known: [Asset]? {
+        switch route {
+        case .trip(let t): t.assets
+        case .day(let d): d.assets
+        default: nil
+        }
+    }
+
+    private var subtitle: String {
+        if case .day(let d) = route { return Fmt.weekdayDay.string(from: d.day) }
+        return ""
+    }
+
     private var title: String {
         switch route {
+        case .trip(let t): t.title
+        case .day(let d): d.title
         case .category(let c): c.title
         case .album(let a): a.name
         case .person(let p): p.name.isEmpty ? String(localized: "Unbenannt") : p.name
@@ -108,152 +126,13 @@ struct CollectionDetail: View {
         case .assets(_, let ids):
             let set = Set(ids); return all.filter { set.contains($0.id) }
         case .folderPhotos(let p): return await FolderStore.shared.assets(p)
+        case .trip(let t): return t.assets
+        case .day(let d): return d.assets
         case .smart(let id):
             guard let a = SmartAlbums.shared.album(id) else { return [] }
             return ((try? await c.search(filter: a.filter, size: 2000)) ?? []).map(\.asset)
         default: return []
         }
-    }
-}
-
-/// Raster-Seite mit großem Titel (Alben, Personen, Tage, Reisen, Favoriten …) – dasselbe Raster wie die Mediathek:
-/// Zoom mit zwei Fingern (1/3/5/Monate/Jahre), Wisch-Auswahl, Vorausladen. Wie Apple: „Neueste zuerst“ oder „Älteste zuerst“.
-struct AssetGridScreen: View {
-    let title: String
-    var subtitle: String = ""
-    let assets: [Asset]
-    var loading = false
-    var menu: AnyView? = nil
-    var onRemove: ((String) -> Void)? = nil
-    var back = false
-    @Environment(AppModel.self) private var app
-    @Environment(TimelineStore.self) private var timeline
-    @AppStorage("collections.newestFirst") private var newestFirst = true
-    @AppStorage("collections.columns") private var columns = 3
-    @State private var grid = GridController()
-
-    private var sorted: [Asset] { assets.sorted { newestFirst ? $0.date > $1.date : $0.date < $1.date } }
-
-    var body: some View {
-        let list = sorted
-        Group {
-            // „Zuletzt gelöscht“ zeigt unter jedem Foto die verbleibenden Tage – dafür das einfache Raster
-            if list.contains(where: { $0.trashedAt != nil }) { trashGrid(list) }
-            else {
-                PhotoGrid(items: list.map { .asset($0, bucket: "") }, columns: columns, topInset: 120, controller: grid,
-                          fit: false, selection: app.selecting ? app.selected : nil, highlight: nil,
-                          hiddenID: app.viewer != nil ? app.zoomID : nil, me: app.userID,
-                          onTop: { _ in }, onShow: { _ in },
-                          onColumns: { columns = $0 },
-                          onOpen: { i, _ in app.open(list, at: i) },
-                          onToggle: { app.toggle($0) }, onSelect: { app.selected = $0 },
-                          menu: { a in AssetMenuUIKit.context(a, app: app, timeline: timeline) { onRemove?(a.id) } },
-                          autoplay: app.autoplay && app.viewer == nil && app.memory == nil, startAtTop: newestFirst)
-                    .id(newestFirst)        // Reihenfolge gewechselt → neu aufbauen und oben bzw. unten beginnen
-                    .ignoresSafeArea()
-            }
-        }
-        .background(Color.appBackground)
-        .overlay(alignment: .top) {
-            ScreenHeader(title: title, subtitle: subtitle, menu: AnyView(HStack(spacing: 10) { headerButtons(list) }), back: back)
-        }
-        .onDisappear { app.endSelection() }
-        .overlay {
-            if loading { LoadingIndicator() }
-            else if assets.isEmpty { ContentUnavailableView(String(localized: "Keine Fotos oder Videos"), systemImage: "photo.on.rectangle") }
-        }
-        .toolbar(.hidden, for: .navigationBar)
-    }
-
-    /// Wie im Album: „Auswählen“ → Mehrfachauswahl mit „…“-Menü (Teilen/Löschen unten in der Auswahlleiste) – GitHub #55
-    @ViewBuilder private func headerButtons(_ list: [Asset]) -> some View {
-        if app.selecting {
-            Menu {
-                AssetMenu(assets: list.filter { app.selected.contains($0.id) }, style: .selection, present: { app.sheet = $0 }) {
-                    withAnimation(.snappy) { app.endSelection() }
-                }
-            } label: {
-                Image(systemName: "ellipsis").font(.system(size: 16, weight: .semibold)).frame(width: 44, height: 44).contentShape(.rect)
-            }
-            .glassEffect(.regular.interactive(), in: .circle)
-            .disabled(app.selected.isEmpty)
-        } else {
-            sortMenu
-            if let menu { menu }
-        }
-        if app.selecting || (!list.isEmpty && !list.contains(where: { $0.trashedAt != nil })) {
-            SelectionToggle()
-        }
-    }
-
-    private var sortMenu: some View {
-        Menu {
-            Picker(String(localized: "Sortieren"), selection: $newestFirst) {
-                Label(String(localized: "Neueste zuerst"), systemImage: "arrow.down").tag(true)
-                Label(String(localized: "Älteste zuerst"), systemImage: "arrow.up").tag(false)
-            }
-            Section {
-                Button(String(localized: "Vergrößern"), systemImage: "plus.magnifyingglass") { columns = GridZoom.steps.last { $0 < columns } ?? columns }
-                    .disabled(columns == GridZoom.steps.first)
-                Button(String(localized: "Verkleinern"), systemImage: "minus.magnifyingglass") { columns = GridZoom.steps.first { $0 > columns } ?? columns }
-                    .disabled(columns == GridZoom.steps.last)
-            }
-        } label: {
-            Image(systemName: "arrow.up.arrow.down").font(.system(size: 16, weight: .semibold)).frame(width: 44, height: 44).contentShape(.rect)
-        }
-        .glassEffect(.regular.interactive(), in: .circle)
-        .accessibilityLabel(String(localized: "Sortieren und Zoomen"))
-    }
-
-    private func trashGrid(_ list: [Asset]) -> some View {
-        ScrollView {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
-                ForEach(Array(list.enumerated()), id: \.element.id) { i, a in
-                    Button { app.open(list, at: i) } label: {
-                        GridCell(asset: a)
-                            .overlay(alignment: .bottom) {
-                                // „Zuletzt gelöscht“: verbleibende Tage wie bei Apple
-                                if a.trashedAt != nil {
-                                    Text(TrashDays.text(a)).font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(.white).shadow(color: .black.opacity(0.7), radius: 3)
-                                        .padding(.bottom, 5)
-                                }
-                            }
-                    }
-                    .buttonStyle(.plain)
-                    .assetContextMenu(a) { onRemove?(a.id) }
-                }
-            }
-            .padding(.top, 130)
-            .padding(.bottom, 110)
-        }
-        .defaultScrollAnchor(newestFirst ? .top : .bottom, for: .initialOffset)
-        .ignoresSafeArea(edges: .top)
-    }
-}
-
-struct CardGridScreen: View {
-    let title: String
-    let items: [(String?, String, CollectionRoute)]
-    var body: some View {
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 16) {
-                ForEach(Array(items.enumerated()), id: \.offset) { _, it in
-                    NavigationLink(value: it.2) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Group { if let id = it.0 { AssetThumb(id: id, size: .preview) } else { Color.appFill } }
-                                .aspectRatio(1, contentMode: .fit)
-                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            Text(it.1).font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(20)
-        }
-        .background(Color.appBackground)
-        .navigationTitle(title)
     }
 }
 
@@ -271,11 +150,13 @@ struct PeopleScreen: View {
 
     var body: some View {
         ScrollView {
+            PersonQuestionCard().padding(.horizontal, 20).padding(.top, 12)
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 18) {
                 ForEach(list) { p in
-                    NavigationLink(value: CollectionRoute.person(PersonRef(id: p.id, name: p.name))) {
+                    CollectionTile(route: .person(PersonRef(id: p.id, name: p.name)), place: "list") {
                         VStack(spacing: 6) {
                             PersonThumb(id: p.id).aspectRatio(1, contentMode: .fit).clipShape(Circle())
+                                .tilePicture(radius: 200)
                                 .opacity(p.isHidden == true ? 0.45 : 1)
                                 .overlay(alignment: .bottomTrailing) {
                                     if p.isFavorite == true {
@@ -287,7 +168,6 @@ struct PeopleScreen: View {
                                 .foregroundStyle(p.name.isEmpty ? Color.blue : .primary).lineLimit(1)
                         }
                     }
-                    .buttonStyle(.plain)
                 }
             }
             .padding(20)
@@ -298,6 +178,7 @@ struct PeopleScreen: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Toggle(isOn: $showHidden) { Label(String(localized: "Ausgeblendete anzeigen"), systemImage: "eye") }
+                    ContactNamesToggle()
                 } label: { Image(systemName: "ellipsis") }
             }
         }
@@ -337,6 +218,7 @@ struct PersonMenu: View {
 
     var body: some View {
         Menu {
+            AutomaticNameButtons(person: person.id, name: person.name) { linked = false; contactPhoto = false; renamed("") }
             Button(person.name.isEmpty ? String(localized: "Name hinzufügen") : String(localized: "Umbenennen"), systemImage: "pencil") { askName = true }
             Button(favorite ? String(localized: "Kein Favorit") : String(localized: "Als Favorit"), systemImage: favorite ? "heart.slash" : "heart") {
                 favorite.toggle()
@@ -383,9 +265,9 @@ struct PersonMenu: View {
                 if on { dismiss() }
             }
         } label: {
-            Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44).contentShape(.rect)
+            Image(systemName: "ellipsis")   // in the system bar, which draws the glass
         }
-        .glassEffect(.regular.interactive(), in: .circle)
+        .accessibilityLabel(String(localized: "Mehr"))
         .onAppear { notFeatured = NotFeatured.contains(person.id) }
         .sheet(isPresented: $askName) {
             // typing offers matching contacts; choosing one names the person and links the contact
@@ -595,7 +477,19 @@ struct MergePeopleSheet: View {
                 }
             } message: { Text(String(localized: "Alle Fotos dieser Personen erscheinen danach unter einem Namen.")) }
         }
-        .task { people = (try? await ImmichClient.shared.allPeople(withHidden: false)) ?? [] }
+        .task {
+            let all = (try? await ImmichClient.shared.allPeople(withHidden: false)) ?? []
+            people = all
+            // the most alike first: usually the one looked for
+            let id = target.id, library = LocalServer.shared.visibleIDs
+            let alike = await Task.detached(priority: .userInitiated) { () -> [String] in
+                PeopleSuggestions.alike(id, library: library)
+                    .filter { $0.score >= FaceModel.current.tuning.suggest }.map { $0.person }
+            }.value
+            let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            let first = alike.compactMap { byID[$0] }, ids = Set(first.map(\.id))
+            people = first + all.filter { !ids.contains($0.id) }
+        }
     }
 }
 
@@ -604,7 +498,6 @@ struct MergePeopleSheet: View {
 struct MapScreen: View {
     let markers: [MapMarkerDTO]
     @Environment(TimelineStore.self) private var timeline
-    @Environment(\.dismiss) private var dismiss
     @State private var position: MapCameraPosition = .automatic
     @State private var groups: [MapGroup] = []
     @State private var clustering: Task<Void, Never>?
@@ -637,16 +530,11 @@ struct MapScreen: View {
         .mapControls { MapCompass() }
         .onMapCameraChange(frequency: .onEnd) { ctx in recluster(ctx.region) }
         .ignoresSafeArea()
-        .overlay(alignment: .top) {
-            HStack {
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).frame(width: 46, height: 46).contentShape(.rect)
-                }
-                .glassEffect(.regular.interactive(), in: .circle)
-                Spacer()
-                Text(String(localized: "Karte")).font(.system(size: 17, weight: .semibold))
-                    .padding(.horizontal, 16).frame(height: 40).glassEffect(.regular, in: .capsule)
-                Spacer()
+        .navigationTitle(String(localized: "Karte"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Picker(String(localized: "Kartenart"), selection: $kind) {
                         Label(String(localized: "Erkunden"), systemImage: "map").tag(0)
@@ -658,14 +546,11 @@ struct MapScreen: View {
                         Text("2D").tag(true)
                     }
                 } label: {
-                    Image(systemName: kind == 0 ? "map" : "globe.europe.africa").font(.system(size: 18)).frame(width: 46, height: 46).contentShape(.rect)
+                    Image(systemName: kind == 0 ? "map" : "globe.europe.africa")
                 }
-                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel(String(localized: "Kartenart"))
             }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 16)
         }
-        .toolbar(.hidden, for: .navigationBar)
         // Startausschnitt im Hintergrund berechnen – bei großen Mediatheken (80 000 Orte) hing hier der Hauptthread (#67)
         .task {
             let m = markers
@@ -674,7 +559,7 @@ struct MapScreen: View {
         }
         .onChange(of: markers.count) { if let region { recluster(region) } }
         .navigationDestination(item: $opened) { g in
-            AssetGridScreen(title: g.title, subtitle: String(localized: "\(g.ids.count) Objekte"), assets: assets(for: g.ids))
+            AssetGridScreen(title: g.title, assets: assets(for: g.ids))
         }
     }
 
