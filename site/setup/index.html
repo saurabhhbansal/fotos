@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Set-up guide – HomeRoll for Drime</title>
+<meta name="description" content="Install HomeRoll for Drime, sign in with Drime, start the backup and connect AI assistants.">
+<link rel="canonical" href="https://saurabhhbansal.github.io/homeroll-drime/setup/">
+<link rel="icon" href="../img/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../style.css">
+<script src="../site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top"><div class="wrap">
+<a class="brand" href="../"><img src="../img/icon.svg" alt="" width="30" height="30">HomeRoll for Drime</a>
+<nav aria-label="Pages">
+<a href="../setup/" aria-current="page">Set-up guide</a>
+<a href="../privacy/">Privacy</a>
+<a href="../terms/">Terms</a>
+<a href="https://github.com/saurabhhbansal/homeroll-drime">Source</a>
+</nav>
+</div></header>
+<div class="wrap doc">
+<nav class="toc" aria-label="On this page"><ul>
+<li><a href="#install">1. Install the app</a></li>
+<li><a href="#connect">2. Sign in with Drime</a></li>
+<li><a href="#backup">3. Start the backup</a></li>
+<li><a href="#ai">4. AI assistants</a></li>
+<li class="sub"><a href="#choose">Which way?</a></li>
+<li class="sub"><a href="#iphone">On this iPhone</a></li>
+<li class="sub"><a href="#cloudflare">Your own Cloudflare</a></li>
+<li class="sub"><a href="#clients">Add it to your assistant</a></li>
+<li class="sub"><a href="#originals">Using your pictures</a></li>
+<li><a href="#stop">Stop or remove</a></li>
+<li><a href="#help">If something goes wrong</a></li>
+</ul></nav>
+<main id="main"><article>
+<h1>Set-up guide</h1>
+<p>Steps 1 to 3 give you the library and the backup. Step 4 is optional.</p>
+
+<h2 id="install">1. Install the app</h2>
+<ol>
+<li>Install <a href="https://sidestore.io">SideStore</a> or <a href="https://altstore.io">AltStore</a> on your iPhone and follow their instructions. You need iOS 26.</li>
+<li>Download <code>HomeRollDrime.ipa</code> from the latest <a href="https://github.com/saurabhhbansal/homeroll-drime/releases">release</a>.</li>
+<li>Open the file in SideStore or AltStore and install it. On the home screen the app is called <strong>Photos</strong>.</li>
+<li>Open it and allow access to your photos. With “Limited Access” it sees, and backs up, only the photos you pick.</li>
+</ol>
+<p>With a free Apple account, an app installed this way has to be renewed every 7 days. SideStore and AltStore do that for you. Updates are installed over the old version; do not delete the app first.</p>
+
+<h2 id="connect">2. Sign in with Drime</h2>
+<ol>
+<li>You need a <a href="https://drime.cloud">Drime</a> account.</li>
+<li>When the app asks to back up your photos, tap <strong>Sign in with Drime</strong>. Drime’s own page opens. The app never sees your password.</li>
+<li>Drime shows the name <strong>Photo Library Backup</strong>. That is this app. It lists the permissions; <a href="../#permissions">here is what each one is for</a>. Files and folders are required.</li>
+<li>Allow it. The page closes and the app is connected.</li>
+</ol>
+<p class="note"><strong>No such button?</strong> Then your version connects with an access token. In Drime, open <a href="https://app.drime.cloud/account-settings#developers">Settings → Developers</a>, create a token with <em>Restricted</em> permissions, <em>Files</em>, <em>Folders</em> and <em>Sharing</em> on <em>Write</em> and <em>Analytics</em> on <em>Read</em>, and paste it into the app. Drime shows a token only once.</p>
+
+<h2 id="backup">3. Start the backup</h2>
+<ol>
+<li>Tap <strong>Back Up to Drime</strong>. The first backup can take days with a large library. It runs fastest on Wi-Fi, on the charger and with the app open.</li>
+<li>You find it again under Collections → your picture → <strong>Backup</strong>, with switches for Wi-Fi only and only while charging.</li>
+<li>Do not swipe the app away. iOS then stops its uploads until you open it again.</li>
+</ol>
+<p>Photos that Drime’s own app has already uploaded are recognised and not sent again. If you use iCloud Photos, choose <em>Download and Keep Originals</em> in the iPhone’s settings before you use Free Up Space.</p>
+
+<h2 id="ai">4. AI assistants (optional)</h2>
+<p>An assistant that speaks MCP, such as Claude, can search your library, look at pictures, make and fill albums, write captions and find duplicates. Everything is off until you switch it on under Collections → your picture → <strong>AI Assistants</strong>.</p>
+<ul>
+<li>It never sees hidden, recently deleted or shared-album photos.</li>
+<li><strong>Allow Changes</strong>, <strong>Share People</strong>, <strong>Share Locations</strong> and <strong>Original Photos &amp; Videos</strong> are separate switches, all off at first.</li>
+<li>It cannot delete. It can only propose, and you decide in the app.</li>
+<li>What the assistant reads goes to the company that runs it, for example Anthropic for Claude.</li>
+</ul>
+
+<h3 id="choose">Which way?</h3>
+<div class="table"><table class="stack">
+<thead><tr><th scope="col"></th><th scope="col">On this iPhone</th><th scope="col">Your own Cloudflare</th></tr></thead>
+<tbody>
+<tr><th scope="row">Works</th><td data-for="On this iPhone">While the app is open and on screen, in the same Wi-Fi</td><td data-for="Your own Cloudflare">Always, also while the iPhone is off</td></tr>
+<tr><th scope="row">For</th><td data-for="On this iPhone">Claude Code and other programs that connect from your own computer</td><td data-for="Your own Cloudflare">Claude Code, claude.ai, Claude Desktop, Claude on the iPhone</td></tr>
+<tr><th scope="row">You need</th><td data-for="On this iPhone">Nothing more</td><td data-for="Your own Cloudflare">A free Cloudflare account, a GitHub account and a second Drime token</td></tr>
+<tr><th scope="row">Changes</th><td data-for="On this iPhone">Made at once</td><td data-for="Your own Cloudflare">Wait until the app opens</td></tr>
+</tbody></table></div>
+
+<h3 id="iphone">On this iPhone</h3>
+<ol>
+<li>In the app: AI Assistants → <strong>On This iPhone</strong> → switch on <strong>Allow Connections</strong>. Allow access to the local network when iOS asks.</li>
+<li>Copy the <strong>Command for Claude Code</strong> and run it on your computer. It looks like this:
+<pre><code>claude mcp add --transport http homeroll http://192.168.1.5:8765/mcp \
+  --header "Authorization: Bearer YOUR-KEY"</code></pre></li>
+<li>Keep that page of the app open while the assistant works.</li>
+</ol>
+<p>The connection is not encrypted, so use it only in a Wi-Fi you trust. claude.ai, Claude Desktop’s connectors and Claude on the iPhone connect from Anthropic’s servers and cannot reach your Wi-Fi. For them, use the other way.</p>
+
+<h3 id="cloudflare">Your own Cloudflare</h3>
+<p>You put a small server into your own <a href="https://www.cloudflare.com">Cloudflare</a> account. The free plan is enough. Nobody else runs or sees it; the app’s developer has no access.</p>
+<ol>
+<li>In the app: AI Assistants → <strong>Your Own Cloudflare</strong> → <strong>Deploy to Cloudflare</strong>, or use <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/saurabhhbansal/homeroll-drime/tree/main/worker">this link</a>.</li>
+<li>Sign in to Cloudflare and connect your GitHub account. Cloudflare copies the server’s source code into a new repository of yours, so that you can see and change it.</li>
+<li>Cloudflare asks for a <strong>SETUP_SECRET</strong>. Replace what is there with a long random password of at least 16 characters, and keep it for step 6.</li>
+<li>Press deploy and wait until it is done. Cloudflare then shows the address, <code>https://….workers.dev</code>.</li>
+<li>In Drime, open <a href="https://app.drime.cloud/account-settings#developers">Settings → Developers</a> and create a token only for this server: <em>Restricted</em>, <em>Files</em> on <em>Write</em>, everything else <em>No Access</em>.</li>
+<li>Back in the app, enter the address, the setup secret and the token, and tap <strong>Connect</strong>.</li>
+</ol>
+<p class="note">The token can technically reach all files in your Drime. Your server keeps it encrypted, and it can only be decrypted with your access key. The app writes a list of your photos into your Drime for the server to read.</p>
+
+<h3 id="clients">Add it to your assistant</h3>
+<p>The app shows the address and the key after connecting. Treat the key like a password.</p>
+<p><strong>claude.ai, Claude Desktop and Claude on the iPhone.</strong> Add it once on claude.ai; it then appears in all of them.</p>
+<ol>
+<li>Open <a href="https://claude.ai/customize/connectors">claude.ai → Connectors</a>, choose <em>Add</em>, then <em>Add custom connector</em>.</li>
+<li>Enter the <strong>Address</strong> from the app, <code>https://….workers.dev/mcp</code>.</li>
+<li>As sign-in choose <strong>API key</strong>, paste the <strong>Access Key</strong> and send it as <em>Authorization: Bearer</em>. If your dialog has <em>Request headers</em> instead, add the header <code>authorization</code> with the value <code>Bearer YOUR-KEY</code>.</li>
+<li>If it offers neither, enter the <strong>Address with Key</strong> and choose no sign-in. The whole address is then the password.</li>
+</ol>
+<p><strong>Claude Code.</strong> Run this on your computer:</p>
+<pre><code>claude mcp add --transport http homeroll https://YOUR-ADDRESS.workers.dev/mcp \
+  --header "Authorization: Bearer YOUR-KEY"</code></pre>
+<p><strong>Other programs.</strong> Any client for MCP over Streamable HTTP works, with the same address and the header <code>Authorization: Bearer YOUR-KEY</code>.</p>
+
+<h3 id="originals">Using your pictures in a project</h3>
+<p>Switch on <strong>Original Photos &amp; Videos</strong> in the app. Then you can ask, for example: “Use my pictures from 14 August in this website.” The assistant searches, gets download links and saves the files. A link works for 15 minutes, for anyone who has it. Files that come through your Cloudflare server keep the place where they were taken.</p>
+
+<h2 id="stop">Stop or remove</h2>
+<ul>
+<li><strong>AI assistants on the iPhone:</strong> switch off <em>Allow Connections</em>. A new key locks out everyone with the old one.</li>
+<li><strong>Your Cloudflare server:</strong> tap <em>Disconnect</em> in the app, then delete the token in Drime, the Worker in Cloudflare and the repository in GitHub.</li>
+<li><strong>The app:</strong> sign out first, then delete it. Your photos stay in Drime and on the iPhone. The originals of photos you removed with Free Up Space are only in Drime.</li>
+</ul>
+
+<h2 id="help">If something goes wrong</h2>
+<ul>
+<li><strong>Drime asks again, or the app says “Reconnect Drime”:</strong> sign in again with the same account. Nothing is uploaded twice.</li>
+<li><strong>The assistant finds no catalog:</strong> open the app and keep it open for a few minutes, on Wi-Fi.</li>
+<li><strong>The setup secret is lost or too short:</strong> in Cloudflare, open the Worker → Settings → Variables and Secrets, set <code>SETUP_SECRET</code> anew and connect again.</li>
+<li><strong>“Exceeded a limit” from Cloudflare:</strong> the free plan has daily limits. They start again at midnight UTC.</li>
+<li>Anything else: <a href="https://github.com/saurabhhbansal/homeroll-drime/issues">open an issue on GitHub</a>. Issues are public, so leave out keys, addresses with keys and private photos.</li>
+</ul>
+</article></main>
+</div>
+<footer><div class="wrap">
+<ul>
+<li><a href="../setup/">Set-up guide</a></li>
+<li><a href="../privacy/">Privacy policy</a></li>
+<li><a href="../terms/">Terms</a></li>
+<li><a href="https://github.com/saurabhhbansal/homeroll-drime">Source code</a></li>
+<li><a href="https://github.com/saurabhhbansal/homeroll-drime/issues">Contact: GitHub issues</a></li>
+<li data-support hidden><a data-donate href="#" rel="noopener">Support the developer</a></li>
+</ul>
+<p>An independent open-source project, a fork of <a href="https://github.com/silentprovider423/HomeRoll">HomeRoll</a>, under the GPL-3.0 licence. Not affiliated with, endorsed by or sponsored by Apple, Immich, Drime, Cloudflare or Anthropic. Their names are used only to say what the app works with.</p>
+</div></footer>
+</body>
+</html>
