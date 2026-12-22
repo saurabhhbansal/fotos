@@ -4,7 +4,9 @@ import CoreImage
 struct LibraryView: View {
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
-    @State private var gridSubtitle = ""
+    /// Text over the grid. An object of its own: only the two texts are drawn again when a row scrolls by, not the
+    /// Library with its grid (that configured every visible tile once more per row).
+    @State private var caption = GridCaption()
     /// Monate/Jahre werden beim ersten Öffnen gebaut und danach wie das Raster nur ausgeblendet (GitHub #44)
     @State private var monthsBuilt = false
     @State private var yearsBuilt = false
@@ -26,7 +28,7 @@ struct LibraryView: View {
                 .opacity(current == .all ? 0 : 1)
             // Das Raster bleibt bestehen und wird nur ausgeblendet: es jedes Mal neu aufzubauen (80 000 Kacheln) ließ
             // das Umschalten Jahre/Monate/Alle ruckeln (GitHub #37) – und so bleibt auch die Scrollposition erhalten
-            AllGrid(subtitle: $gridSubtitle)
+            AllGrid(caption: caption)
                 .modifier(look(.all))
                 .allowsHitTesting(current == .all)
                 .accessibilityHidden(current != .all)
@@ -48,7 +50,7 @@ struct LibraryView: View {
             }
             // Photos shows no header over Months and Years; leaving "All" it is gone in ≈ 50 ms
             if current == .all {
-                LibraryHeader(subtitle: gridSubtitle)
+                LibraryHeader(caption: caption)
                     .transition(AnyTransition.asymmetric(insertion: AnyTransition.opacity.animation(.easeOut(duration: 0.2)),
                                                          removal: AnyTransition.opacity.animation(.linear(duration: 0.05))))
             }
@@ -136,12 +138,19 @@ struct ScaleLook: ViewModifier {
     }
 }
 
-/// Großer Titel über den Fotos mit weichem Verlauf – wie in Apple Fotos (iOS 26).
-struct LibraryHeader: View {
-    let subtitle: String
+/// What the grid says about the rows in view: dates or item count under "Library", month or year of the dense steps.
+@MainActor @Observable
+final class GridCaption {
+    private(set) var subtitle = ""
+    private(set) var capsule = ""
+    func show(subtitle s: String) { if s != subtitle { subtitle = s } }
+    func show(capsule c: String) { if c != capsule { capsule = c } }
+}
+
+/// The line under "Library" (swaps without animation, like Photos).
+private struct LibrarySubtitle: View {
+    let caption: GridCaption
     @Environment(AppModel.self) private var app
-    @Environment(TimelineStore.self) private var timeline
-    @State private var confirmSignOut = false
 
     /// Wie Apple („2 Objekte synchronisieren …“): Backup bzw. fehlende Verbindung statt Datum.
     private var status: String? {
@@ -152,14 +161,40 @@ struct LibraryHeader: View {
     }
 
     var body: some View {
+        Text(app.filter != .all ? app.filter.title : status ?? caption.subtitle)
+            .font(.system(size: 15, weight: .semibold))
+    }
+}
+
+/// Month or year of the dense steps, as a glass capsule.
+private struct GridCapsule: View {
+    let caption: GridCaption
+    var body: some View {
+        if !caption.capsule.isEmpty {
+            Text(caption.capsule).font(.system(size: 30, weight: .bold)).foregroundStyle(.primary)
+                .padding(.horizontal, 16).padding(.vertical, 6)
+                .glassEffect(.regular, in: .capsule)
+                .padding(.leading, 14).padding(.top, 118)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+        }
+    }
+}
+
+/// Großer Titel über den Fotos mit weichem Verlauf – wie in Apple Fotos (iOS 26).
+struct LibraryHeader: View {
+    let caption: GridCaption
+    @Environment(AppModel.self) private var app
+    @Environment(TimelineStore.self) private var timeline
+    @State private var confirmSignOut = false
+
+    var body: some View {
         @Bindable var app = app
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(String(localized: "Mediathek"))
                     .font(.system(size: 34, weight: .bold))
-                // swaps without animation, like Photos
-                Text(app.filter != .all ? app.filter.title : status ?? subtitle)
-                    .font(.system(size: 15, weight: .semibold))
+                LibrarySubtitle(caption: caption)
             }
             .lineLimit(1).minimumScaleFactor(0.7)
             .foregroundStyle(.primary)
@@ -267,12 +302,11 @@ struct BottomBlur: View {
 // MARK: - Alle
 
 struct AllGrid: View {
-    @Binding var subtitle: String
+    let caption: GridCaption
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
     @State private var query = LibraryQuery()
     @State private var highlight: String?
-    @State private var capsule = ""
 
     /// Durchgehendes Raster über alle Monate (wie Apple): geladene Fotos oder Platzhalter je Monat.
     /// Mit Filter/Sortierung: die gefilterte Liste (dafür wird alles geladen). Beides ist vorberechnet –
@@ -322,20 +356,19 @@ struct AllGrid: View {
 
     var body: some View {
         let items = cells
-        let app = self.app, timeline = self.timeline, query = self.query
+        let app = self.app, timeline = self.timeline, query = self.query, caption = self.caption
         PhotoGrid(items: items, columns: app.columns,
                   topInset: 120, bottomInset: 95, controller: grid,
                   fit: app.aspectGrid, selection: app.selecting ? app.selected : nil, highlight: highlight,
                   hiddenID: app.viewer != nil ? app.zoomID : nil, me: app.userID,
                   onTop: { i in
                       guard i < items.count else { return }
-                      let date = date(items[i])
                       // dense steps: month or year as a capsule; the others show a date range (onRange)
-                      switch app.columns {
-                      case GridZoom.steps.last!: subtitle = ""; capsule = String(Calendar.wall.component(.year, from: date))
-                      case GridZoom.dense: subtitle = ""; capsule = Fmt.monthShortYear.string(from: date)
-                      default: capsule = ""
-                      }
+                      guard app.columns >= GridZoom.dense else { caption.show(capsule: ""); return }
+                      let date = date(items[i])
+                      caption.show(subtitle: "")
+                      caption.show(capsule: app.columns == GridZoom.dense ? Fmt.monthShortYear.string(from: date)
+                                   : String(Calendar.wall.component(.year, from: date)))
                   },
                   onShow: { item in
                       switch item {
@@ -350,7 +383,12 @@ struct AllGrid: View {
                       // noch nicht gesicherte iPhone-Fotos stehen hinter der Server-Zeitleiste
                       let all = app.libraryCustomized ? (query.list ?? []) : timeline.allLoaded + timeline.localAssets.sorted { $0.date < $1.date }
                       // The grid snapshot can be ahead of the backing list during a refresh.
-                      guard let index = all.firstIndex(where: { $0.id == a.id }) else { return }
+                      guard let index = all.firstIndex(where: { $0.id == a.id }) else {
+                          // tapped in the first moments: swipe through the rows remembered from the last use
+                          let rows = items.suffix(200).compactMap { c -> Asset? in if case .asset(let x, _) = c { x } else { nil } }
+                          if let at = rows.firstIndex(where: { $0.id == a.id }) { app.open(rows, at: at, from: rect) }
+                          return
+                      }
                       app.open(all, at: index, from: rect)
                   },
                   onToggle: { app.toggle($0) },
@@ -374,9 +412,10 @@ struct AllGrid: View {
                       guard app.columns < GridZoom.dense else { return }
                       // like Photos: "4,600 Items" at the newest end, the dates of the visible rows while scrolling
                       if scroll.atEnd, !app.libraryCustomized {
-                          subtitle = String(localized: "\(timeline.totalCount.formatted()) Items")
+                          caption.show(subtitle: String(localized: "\(timeline.totalCount.formatted()) Items"))
                       } else {
-                          subtitle = Self.range.string(from: min(date(items[lo]), date(items[hi])), to: max(date(items[lo]), date(items[hi])))
+                          let a = date(items[lo]), b = date(items[hi])
+                          caption.show(subtitle: Self.range.string(from: min(a, b), to: max(a, b)))
                       }
                   },
                   // Apple shows no footer; ours only when the backup needs a tap (paused, failed)
@@ -423,16 +462,7 @@ struct AllGrid: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            .overlay(alignment: .topLeading) {
-                if !capsule.isEmpty {
-                    Text(capsule).font(.system(size: 30, weight: .bold)).foregroundStyle(.primary)
-                        .padding(.horizontal, 16).padding(.vertical, 6)
-                        .glassEffect(.regular, in: .capsule)
-                        .padding(.leading, 14).padding(.top, 118)
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
-                }
-            }
+            .overlay(alignment: .topLeading) { GridCapsule(caption: caption) }
             .onAppear {
                 if let t = app.scrollTarget, let first = items.firstIndex(where: { $0.bucket == t }) {
                     grid.scroll(to: first, anchor: .top); app.scrollTarget = nil
@@ -512,6 +542,11 @@ enum GridItemRef: Identifiable, Sendable {
         switch self {
         case .asset(_, let b), .placeholder(let b, _): b
         }
+    }
+    /// Width to height of its row at one photo per row
+    var rowRatio: CGFloat {
+        if case .asset(let a, _) = self { return a.ratio }
+        return 1
     }
 }
 
@@ -627,6 +662,10 @@ struct MonthsList: View {
                 Task { await arrive(proxy, first: false) }
             }
             .onChange(of: wanted, initial: true) { _, id in if let id, id != backdrop { backdrop = id } }
+            .onReceive(NotificationCenter.default.publisher(for: .scaleReselected)) { n in
+                guard n.object as? LibraryScale == .months else { return }
+                withAnimation(.smooth(duration: 0.4)) { proxy.scrollTo("ende", anchor: .bottom) }
+            }
         }
     }
 
@@ -885,6 +924,16 @@ struct YearsList: View {
     private static let top: CGFloat = 40
 
     var body: some View {
+        ScrollViewReader { proxy in
+            cards
+                .onReceive(NotificationCenter.default.publisher(for: .scaleReselected)) { n in
+                    guard n.object as? LibraryScale == .years else { return }
+                    withAnimation(.smooth(duration: 0.4)) { proxy.scrollTo("ende", anchor: .bottom) }
+                }
+        }
+    }
+
+    @ViewBuilder private var cards: some View {
         // iPad: zwei Spalten statt bildschirmbreiter Karten (GitHub #47); Reihen von oben, das neueste Jahr unten rechts
         let n = width > 700 ? 2 : 1
         let cardHeight: CGFloat = n == 2 ? 340 : 270
@@ -917,6 +966,7 @@ struct YearsList: View {
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 60)
+            .id("ende")
         }
         .defaultScrollAnchor(.bottom)
         .onScrollPhaseChange { _, phase in OfflineSync.shared.userBusy(phase != .idle) }
