@@ -40,7 +40,7 @@ final class OptimizeStorage {
         didSet { UserDefaults.standard.set(minimumMB, forKey: "optimize.minimumMB") }
     }
 
-    /// Proven in Drime and previews stored, still on the iPhone (localIdentifiers).
+    /// Proven in Drime, still on the iPhone (localIdentifiers).
     private(set) var ready: [String] = UserDefaults.standard.stringArray(forKey: "optimize.ready") ?? [] {
         didSet { UserDefaults.standard.set(ready, forKey: "optimize.ready") }
     }
@@ -57,7 +57,16 @@ final class OptimizeStorage {
     private var days: Int { UserDefaults.standard.object(forKey: "freeup.days") as? Int ?? 30 }
     private var keepFavorites: Bool { UserDefaults.standard.object(forKey: "freeup.keepFavorites") as? Bool ?? true }
 
-    private init() {}
+    private init() {
+        #if DEBUG && targetEnvironment(simulator)
+        // Smoke test: a batch to review without a Drime account (nothing is stored, nothing removed)
+        if ProcessInfo.processInfo.environment["HR_REVIEW_SAMPLE"] != nil {
+            var lids: [String] = []
+            PHAsset.fetchAssets(with: PhotoIndex.fetchOptions(hidden: false)).enumerateObjects { a, _, _ in lids.append(a.localIdentifier) }
+            auto = true; ready = lids; readyBytes = Int64(lids.count) * 3_000_000
+        }
+        #endif
+    }
 
     /// Would Optimize free this item (original in Drime, compressed copy in Photos)? Used for unhidden items, so
     /// they end up where any other photo of that age would be.
@@ -76,12 +85,14 @@ final class OptimizeStorage {
 
     // MARK: Preparing (background)
 
-    /// Verifies the next candidates in Drime and stores their previews. `limit` keeps a run short on battery.
+    /// Verifies the next candidates in Drime. Their previews are only made when they are removed (`FreeUp.remove`):
+    /// until then the originals are here, and previews of thousands of waiting items would take the space to be freed.
+    /// `limit` keeps a run short on battery.
     func prepare(limit: Int) async {
         guard auto, !preparing, DrimeAPI.shared.token != nil else { return }
         preparing = true
         defer { preparing = false }
-        guard let plan = await FreeUp.shared.plan(olderThan: days, keepFavorites: keepFavorites) else { return }
+        guard let plan = await FreeUp.shared.plan(olderThan: days, keepFavorites: keepFavorites, quiet: true) else { return }
         let have = Set(ready)
         // drop what no longer qualifies (deleted, edited since, made a favorite …)
         let qualifying = Set(plan.assets.map(\.localIdentifier))
@@ -89,7 +100,7 @@ final class OptimizeStorage {
         var done = 0
         for a in plan.assets where !have.contains(a.localIdentifier) {
             if done >= limit || Task.isCancelled { break }
-            if await FreeUp.shared.prepare(a) { list.append(a.localIdentifier) }
+            if await FreeUp.shared.prepare(a, storePreviews: false) { list.append(a.localIdentifier) }
             done += 1
         }
         let set = Set(list)
@@ -129,9 +140,10 @@ final class OptimizeStorage {
         let cutoff = Calendar.current.date(byAdding: .day, value: -age, to: Date()) ?? Date()
         PHAsset.fetchAssets(withLocalIdentifiers: ids, options: PhotoIndex.fetchOptions(hidden: true)).enumerateObjects { a, _, _ in
             guard !protectFavorites || !a.isFavorite, age == 0 || (a.creationDate ?? Date()) <= cutoff else { return }
-            if BackupEngine.shared.currentVersionBackedUp(a), Ledger.shared.record(local: a.localIdentifier)?.verified == true {
-                assets.append(a)
-            }
+            // hidden since: Hide removes it without a copy (which would show it in Photos)
+            guard BackupEngine.shared.currentVersionBackedUp(a), let r = Ledger.shared.record(local: a.localIdentifier), r.verified,
+                  !a.isHidden, Ledger.shared.extra(r.assetID).hidden != true, r.alternateOnly != true else { return }
+            assets.append(a)
         }
         let removed = await FreeUp.shared.remove(assets, estimate: readyBytes)
         if removed > 0 {
@@ -203,49 +215,78 @@ struct OptimizeCard: View {
     }
 }
 
-/// What will be removed, then iOS' prompt.
+/// The review as a sheet (from the card in the library or a tapped notification).
 struct OptimizeReview: View {
-    @State private var store = OptimizeStorage.shared
     @Environment(\.dismiss) private var dismiss
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 5)
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 14) {
-                    Image(systemName: "externaldrive.badge.checkmark").font(.system(size: 44)).foregroundStyle(.tint).padding(.top, 8)
-                    Text(ByteCountFormatter.string(fromByteCount: store.readyBytes, countStyle: .file))
-                        .font(.system(size: 34, weight: .bold)).monospacedDigit()
-                    Text(String(localized: "\(store.ready.count.formatted()) photos and videos are stored in Drime, checked byte for byte. They stay in your library as previews; opening, zooming, sharing or editing loads the original from Drime. iOS asks once more, and Recently Deleted keeps them for 30 days."))
-                        .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 24)
-                    LazyVGrid(columns: columns, spacing: 2) {
-                        ForEach(store.readyIDs.prefix(60), id: \.self) { id in
-                            AssetThumb(id: id).aspectRatio(1, contentMode: .fill).clipped()
-                        }
-                    }
-                    if store.ready.count > 60 {
-                        Text(String(localized: "and \((store.ready.count - 60).formatted()) more")).font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.bottom, 110)
-            }
-            .safeAreaInset(edge: .bottom) {
-                VStack(spacing: 8) {
-                    Button {
-                        dismiss()
-                        Task { await store.freeUp() }
-                    } label: {
-                        Text(String(localized: "Remove from iPhone")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
-                    }
-                    .buttonStyle(.glassProminent)
-                    Button(String(localized: "Not Now")) { store.later(days: 1); dismiss() }
-                        .font(.subheadline)
-                }
-                .padding(.horizontal, 20).padding(.bottom, 8)
-            }
-            .navigationTitle(String(localized: "Free Up Space"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } } }
+            OptimizeReviewPage()
+                .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } } }
         }
+    }
+}
+
+/// What will be removed, then iOS' prompt. In Backup & Offline it is pushed like any other page.
+struct OptimizeReviewPage: View {
+    @State private var store = OptimizeStorage.shared
+    /// Taken once when the page opens: the background check goes on replacing `ready`, and a lazy grid must not
+    /// change under its own layout (nor get an ID twice).
+    @State private var batch: Batch?
+    @Environment(\.dismiss) private var dismiss
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 5)
+    private static let shown = 60
+
+    private struct Batch { let ids: [String]; let count: Int; let bytes: Int64 }
+
+    var body: some View {
+        ScrollView {
+            if let batch { summary(batch) }
+        }
+        .safeAreaInset(edge: .bottom) { buttons }
+        .navigationTitle(String(localized: "Free Up Space"))
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            guard batch == nil else { return }
+            var seen = Set<String>(), ids: [String] = []
+            for id in store.readyIDs where ids.count < Self.shown && seen.insert(id).inserted { ids.append(id) }
+            batch = Batch(ids: ids, count: store.ready.count, bytes: store.readyBytes)
+        }
+    }
+
+    private func summary(_ batch: Batch) -> some View {
+        VStack(spacing: 14) {
+            Image(systemName: "externaldrive.badge.checkmark").font(.system(size: 44)).foregroundStyle(.tint).padding(.top, 8)
+            Text(ByteCountFormatter.string(fromByteCount: batch.bytes, countStyle: .file))
+                .font(.system(size: 34, weight: .bold)).monospacedDigit()
+            Text(String(localized: "\(batch.count.formatted()) photos and videos are stored in Drime, checked byte for byte. They stay in your library as previews; opening, zooming, sharing or editing loads the original from Drime. iOS asks once more, and Recently Deleted keeps them for 30 days."))
+                .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 24)
+            LazyVGrid(columns: columns, spacing: 2) {
+                ForEach(batch.ids, id: \.self) { id in
+                    Color.clear.aspectRatio(1, contentMode: .fit).overlay { AssetThumb(id: id) }.clipped()
+                }
+            }
+            if batch.count > Self.shown {
+                Text(String(localized: "and \((batch.count - Self.shown).formatted()) more")).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.bottom, 24)
+    }
+
+    private var buttons: some View {
+        VStack(spacing: 8) {
+            Button {
+                dismiss()
+                Task { await store.freeUp() }
+            } label: {
+                Text(String(localized: "Remove from iPhone")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
+            }
+            .buttonStyle(.glassProminent)
+            .disabled(store.ready.isEmpty)
+            .accessibilityIdentifier("optimize.remove")
+            Button(String(localized: "Not Now")) { store.later(days: 1); dismiss() }
+                .font(.subheadline).buttonStyle(.glass)   // photos scroll below it
+        }
+        .padding(.horizontal, 20).padding(.bottom, 8)
     }
 }

@@ -211,7 +211,7 @@ final class Ledger {
     func reset() {
         exec("DELETE FROM backup; DELETE FROM cloud;")
         records = [:]; byAsset = [:]; cloud = [:]; standIns = [:]
-        UserDefaults.standard.removeObject(forKey: "hidden.manifestRestored")   // read Drime's hidden list again
+        HiddenSync.reset()   // read Drime's hidden list again
         revision += 1
     }
 
