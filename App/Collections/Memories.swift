@@ -82,7 +82,7 @@ enum SensitiveFilter {
                         "Brief", "Dokument", "Formular", "Rechnung", "QR-Code"]
     private static var cache: (String, Set<String>)?
     static func ids() async -> Set<String> {
-        let account = ImmichClient.shared.token ?? ""
+        let account = DrimeAPI.shared.accountSession.uuidString   // a sign-in's token changes every hour
         if let cache, cache.0 == account { return cache.1 }
         let api = ImmichClient.shared
         var out = Set<String>()
