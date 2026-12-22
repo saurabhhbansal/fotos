@@ -64,6 +64,10 @@ final class SharedAlbums {
         /// Drime has told who has access (an empty `people` then means nobody)
         var peopleKnown: Bool?
         var rows: [SharedRow]
+        /// The public link made here, the library album it was made from, and the items of that album that are in it
+        var link: DrimeLink?
+        var source: String?
+        var copied: [String]?
         var id: String { SharedAlbums.albumID(folderID) }
         var folder: DrimeEntry {
             DrimeEntry(id: folderID, name: name, type: "folder", hash: hash, parentId: nil, fileSize: nil, fileHash: nil,
@@ -142,6 +146,20 @@ final class SharedAlbums {
         return id
     }
 
+    // MARK: Sample for the walkthrough
+
+    #if DEBUG && targetEnvironment(simulator)
+    private(set) var isSample = false
+    func sample(linked: Bool) {
+        isSample = true; account = 1
+        guard linked else { return }
+        albums = [Album(folderID: 1, hash: "x", name: "Summer", mine: true, canAdd: true, owner: nil, people: [], peopleKnown: true, rows: [],
+                        link: DrimeLink(hash: "sample", download: true, expires: nil, locked: false), source: "sample-album", copied: [])]
+    }
+    #else
+    let isSample = false
+    #endif
+
     // MARK: What the screens ask
 
     func album(_ id: String) -> Album? { visible.first { $0.id == id } }
@@ -151,6 +169,7 @@ final class SharedAlbums {
     var withMe: [Album] { visible.filter { !$0.mine } }
     /// Nothing of an account that is no longer connected
     private var visible: [Album] {
+        if isSample { return albums }
         guard api.isConnected || api.needsReconnect, let account, DrimeAccountStore.account.map({ $0.id == account }) ?? true else { return [] }
         return albums
     }
@@ -193,14 +212,15 @@ final class SharedAlbums {
         try? FileManager.default.removeItem(at: Self.store)
     }
 
-    private func publish() async {
+    /// The rest of the app follows a moment later: with a big library, or while a backup runs, that takes a while, and
+    /// nobody should wait for it to see that an album was made.
+    private func publish() {
         save()
         let now = Set(albums.flatMap(\.rows).map { Self.itemID($0.file.id) })
         for id in published.subtracting(now) { OfflineStore.shared.remove(id) }
         published = now
         PhotoIndex.shared.rebuild()
-        await PhotoIndex.shared.settled()
-        AlbumActions.changed()
+        Task { await PhotoIndex.shared.settled(); AlbumActions.changed() }
     }
 
     // MARK: Reading
@@ -239,7 +259,7 @@ final class SharedAlbums {
             albums = list
             folders.formUnion(list.map(\.folderID))
             refreshed = Date()
-            await publish()
+            publish()
         } catch {
             trouble = SharingError.text(error)
             Log.note("shared albums: not refreshed")
@@ -325,7 +345,8 @@ final class SharedAlbums {
         return Album(folderID: f.id, hash: f.hash, name: SharedText.title(f.name, fallback: String(localized: "Shared Album")), mine: mine,
                      canAdd: mine ? true : old?.canAdd, owner: users?.first { $0.owns == true }.flatMap(Self.label) ?? old?.owner,
                      people: users.map { Self.people($0, me: me, known: old?.people ?? []) } ?? old?.people ?? [],
-                     peopleKnown: users != nil ? true : old?.peopleKnown, rows: rows)
+                     peopleKnown: users != nil ? true : old?.peopleKnown, rows: rows,
+                     link: old?.link, source: old?.source, copied: old?.copied)
     }
 
     private static func label(_ u: DrimeUser) -> String? {
@@ -343,7 +364,13 @@ final class SharedAlbums {
 
     // MARK: Own albums
 
-    func create(_ rawName: String) async throws -> String {
+    /// `plain`: for a link. Its visitors see every file, so this app's own notes stay out.
+    func create(_ rawName: String, plain: Bool = false) async throws -> String {
+        if isSample {
+            try await Task.sleep(for: .seconds(1))
+            albums.append(Album(folderID: 2, hash: "y", name: rawName, mine: true, canAdd: true, owner: nil, people: [], peopleKnown: true, rows: []))
+            return Self.albumID(2)
+        }
         let me = try await user()
         guard let r = try await root(create: true) else { throw DrimeError.invalidResponse }
         let taken = Set(try await api.children(of: r, type: "folder").map { $0.name.lowercased() })
@@ -355,9 +382,53 @@ final class SharedAlbums {
         folders.insert(f.id)
         albums.append(Album(folderID: f.id, hash: f.hash, name: name, mine: true, canAdd: true, owner: nil, people: [], peopleKnown: true, rows: []))
         // marks the folder as an album of this app for the people it is shared with, even while it is empty
-        try? await write(SharedManifest(writer: me, writerName: Self.myName), to: f, me: me, replacing: [])
-        await publish()
+        if !plain { Task { try? await write(SharedManifest(writer: me, writerName: Self.myName), to: f, me: me, replacing: []) } }
+        publish()
         return Self.albumID(f.id)
+    }
+
+    // MARK: From a library album
+
+    /// The shared album that holds the copies of a library album, for its link and for the people invited to it. Made
+    /// once; after that only what is missing goes in.
+    func folder(for source: String, named name: String, plain: Bool) async throws -> String {
+        if let a = album(source), a.mine { return source }
+        _ = try await user()
+        let there = Set(try await ownFolders().map(\.id))
+        if let a = mine.first(where: { $0.source == source && there.contains($0.folderID) }) { return a.id }
+        let id = try await create(name, plain: plain)
+        change(id) { $0.source = source; $0.copied = [] }
+        save()
+        return id
+    }
+    func copies(of source: String) -> Album? { album(source).flatMap { $0.mine ? $0 : nil } ?? mine.first { $0.source == source } }
+    /// Items of the library album that are not in it yet. An album that was not made from one is complete.
+    func missing(_ ids: [String], in id: String) -> [String] {
+        guard let a = album(id), a.source != nil else { return [] }
+        let there = Set(a.copied ?? [])
+        return ids.filter { !there.contains($0) }
+    }
+
+    /// Asks Drime, which may have been told something else in the meantime.
+    func readLink(_ id: String) async throws -> DrimeLink? {
+        let a = try own(id)
+        var l = try await api.link(of: a.folderID)
+        if l?.hash == a.link?.hash, l?.locked == nil { l?.locked = a.link?.locked }   // not told: what was set here
+        change(id) { $0.link = l }
+        save()
+        return l
+    }
+    func setLink(_ id: String, password: String?, expires: Date?, download: Bool) async throws -> DrimeLink {
+        let a = try own(id)
+        let l = try await api.setLink(of: a.folderID, exists: try await api.link(of: a.folderID) != nil, password: password, expires: expires, download: download)
+        change(id) { $0.link = l }
+        save()
+        return l
+    }
+    func removeLink(_ id: String) async throws {
+        try await api.removeLink(of: try own(id).folderID)
+        change(id) { $0.link = nil }
+        save()
     }
 
     private static var myName: String? {
@@ -380,7 +451,7 @@ final class SharedAlbums {
         guard name != a.name else { return }
         try await api.rename(a.folderID, to: name)
         change(id) { $0.name = name }
-        await publish()
+        publish()
     }
 
     /// Shares the album with one person. The screens call this only after the address and permission were confirmed.
@@ -440,7 +511,7 @@ final class SharedAlbums {
         if a.peopleKnown == true { try await stopSharing(id) }
         try await api.trash([a.folderID])
         albums.removeAll { $0.id == id }
-        await publish()
+        publish()
     }
 
     /// Gives up access to somebody else's album.
@@ -449,7 +520,7 @@ final class SharedAlbums {
         guard !a.mine else { throw SharingError.notOwner }
         try await api.leaveShare(a.folderID)
         albums.removeAll { $0.id == id }
-        await publish()
+        publish()
     }
 
     // MARK: Photos
@@ -459,38 +530,102 @@ final class SharedAlbums {
 
     struct Added { var done = 0, notBackedUp = 0, failed = 0; var reason: String? }
 
+    /// Copied by Drime in one request
+    private static let batch = 20
+
     /// Adds library items as copies made by Drime. Items not in Drime yet go through the normal backup first, so the
-    /// album never holds the only copy. `progress`: finished items.
-    func add(_ ids: [String], to id: String, progress: @MainActor (Int) -> Void) async -> Added {
+    /// album never holds the only copy. `progress`: finished items. `plain`: only the pictures and videos themselves,
+    /// for the visitors of a link.
+    func add(_ ids: [String], to id: String, plain: Bool = false, progress: @MainActor (Int) -> Void) async -> Added {
         var result = Added()
         do {
             let me = try await user()
             guard let a = album(id) else { throw SharingError.unknownAlbum }
             let folder = a.folder
             let before = try await api.children(of: folder)
-            let mine = try await ownNotes(before, me: me)
+            let mine = plain ? nil : try await ownNotes(before, me: me)
             var new: [SharedManifest.Item] = []
-            for (n, assetID) in ids.enumerated() {
-                progress(n)
+            var at = 0
+            while at < ids.count {
+                let part = ids[at..<min(ids.count, at + Self.batch)]
                 do {
-                    try Task.checkCancellation()
-                    guard let s = await source(assetID) else { result.notBackedUp += 1; continue }
-                    new.append(try await place(s, in: folder, own: a.mine))
-                    result.done += 1
+                    var sources: [Source] = []
+                    for (n, assetID) in part.enumerated() {
+                        progress(at + n)
+                        try Task.checkCancellation()
+                        if let s = await source(assetID) { sources.append(s) } else { result.notBackedUp += 1 }
+                    }
+                    let r = try await place(sources, in: folder, own: a.mine, plain: plain)
+                    new += r.notes
+                    result.done += r.done.count; result.failed += sources.count - r.done.count
+                    if let e = r.error { result.reason = SharingError.text(e) }
+                    if a.source != nil {
+                        change(id) { $0.copied = ($0.copied ?? []) + r.done }
+                        save()
+                    }
+                    if let e = r.error, BackupEngine.stops(e) { throw e }
                 } catch {
-                    result.failed += 1; result.reason = SharingError.text(error)
-                    if error is CancellationError || BackupEngine.stops(error) { result.failed += ids.count - n - 1; break }
+                    result.reason = SharingError.text(error)
+                    if error is CancellationError || BackupEngine.stops(error) { break }
                 }
+                at += Self.batch
             }
-            if !new.isEmpty {
+            result.failed = ids.count - result.done - result.notBackedUp
+            if result.done > 0 {
                 // capture times and Live Photo pairs; without them the photos are still in the album
-                try? await write(mine.manifest.updated(adding: new, present: Set(before.map(\.id))), to: folder, me: me, replacing: mine.files)
+                if let mine, !new.isEmpty {
+                    try? await write(mine.manifest.updated(adding: new, present: Set(before.map(\.id))), to: folder, me: me, replacing: mine.files)
+                }
                 await reload(id)
             }
         } catch {
             result.failed = ids.count - result.done; result.reason = SharingError.text(error)
         }
         return result
+    }
+
+    /// Several items with as few requests as possible; one by one where Drime does not take them together.
+    private func place(_ list: [Source], in folder: DrimeEntry, own: Bool, plain: Bool) async throws -> (done: [String], notes: [SharedManifest.Item], error: Error?) {
+        if own, list.count > 1, Set(list.map(\.main)).count == list.count {
+            do {
+                let main = try await copies(list.map(\.main), into: folder)
+                var live: [Int64: Int64] = [:]
+                let motions = plain ? [] : Array(Set(list.compactMap(\.live)))
+                if !motions.isEmpty, let m = try? await copies(motions, into: folder) { live = m }
+                return (list.map(\.item.asset.id), list.compactMap { s in main[s.main].map { note(s, $0, s.live.flatMap { live[$0] }) } }, nil)
+            } catch let e where Self.refused(e) {}    // nothing was copied
+        }
+        var done: [String] = [], notes: [SharedManifest.Item] = [], problem: Error?
+        for s in list {
+            do {
+                try Task.checkCancellation()
+                notes.append(try await place(plain ? Source(item: s.item, main: s.main, live: nil) : s, in: folder, own: own))
+                done.append(s.item.asset.id)
+            } catch {
+                problem = error
+                if error is CancellationError || BackupEngine.stops(error) { break }
+            }
+        }
+        return (done, notes, problem)
+    }
+
+    /// Copies several files at once: original → copy, as far as that is certain. Drime answers in the order it was asked;
+    /// a size that does not fit shows that it did not this time, and then the copies are there without a note.
+    private func copies(_ entries: [Int64], into folder: DrimeEntry) async throws -> [Int64: Int64] {
+        let made = try await api.duplicate(entries, into: folder.id)
+        switch SharedSafety.check(sources: Set(entries), copies: made.map { (id: $0.id, parent: $0.parentId) }, folder: folder.id) {
+        case .ok(let ids):
+            let known = Ledger.shared.cloud
+            let fits = zip(entries, made).allSatisfy { e, m in
+                guard let a = known[e]?.size, let b = m.fileSize else { return true }
+                return a == b
+            }
+            return fits ? Dictionary(zip(entries, ids), uniquingKeysWith: { a, _ in a }) : [:]
+        case .elsewhere(let ids):
+            try? await api.trash(ids.filter { !Self.backupEntries.contains($0) })
+            throw SharingError.wrongFolder
+        case .none: throw SharingError.wrongFolder
+        }
     }
 
     private struct Source { let item: CatalogItem; let main: Int64; let live: Int64? }
@@ -632,6 +767,6 @@ final class SharedAlbums {
     private func reload(_ id: String) async {
         guard let a = album(id), let me = account else { return }
         if let fresh = try? await read(a.folder, mine: a.mine, me: me) { change(id) { $0 = fresh } }
-        await publish()
+        publish()
     }
 }

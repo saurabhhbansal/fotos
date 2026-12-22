@@ -44,12 +44,21 @@ enum ShareService {
         return FileManager.default.temporaryDirectory.appendingPathComponent("teilen", isDirectory: true)
     }
 
+    private nonisolated static let lock = NSLock()
+    /// The folder in use, however old it gets
+    nonisolated(unsafe) private static var kept: String?
+
+    private static var freeSpace: Int64 {
+        (try? FileManager.default.temporaryDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+            .volumeAvailableCapacityForImportantUsage ?? .max
+    }
+
     /// Leftovers of earlier shares (folders not changed for `age` seconds).
     nonisolated static func removeStaleFiles(olderThan age: TimeInterval) {
         let fm = FileManager.default
         guard let list = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
-        let now = Date()
-        for u in list {
+        let now = Date(), inUse: String? = lock.withLock { Self.kept }
+        for u in list where u.lastPathComponent != inUse {
             let d = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
             if now.timeIntervalSince(d) > age { try? fm.removeItem(at: u) }
         }
@@ -58,9 +67,21 @@ enum ShareService {
     static func share(_ ids: [String], app: AppModel) async {
         guard !ids.isEmpty else { return }
         guard current == nil else { return }   // the progress sheet of the running share is on screen
+        // every copy lies on this iPhone until it is handed over
+        let need = AlbumShare.bytes(ids), free = Self.freeSpace
+        guard need + 500_000_000 < free else {
+            Haptics.error()
+            app.toast(String(localized: "The copies need \(need.formatted(.byteCount(style: .file))), and only \(free.formatted(.byteCount(style: .file))) are free on this iPhone. Share a link instead, or fewer photos."))
+            return
+        }
         let o = ShareOptions.saved
         let dir = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        lock.withLock { kept = dir.lastPathComponent }
+        // the iPhone must not fall asleep over a big album
+        let awake = UIApplication.shared.isIdleTimerDisabled
+        UIApplication.shared.isIdleTimerDisabled = true
+        defer { UIApplication.shared.isIdleTimerDisabled = awake }
         let progress = ShareProgress(total: ids.count)
         let work = Task { await Self.prepareAll(ids, o, dir, progress) }
         current = work
@@ -117,9 +138,7 @@ enum ShareService {
         let report: @Sendable (Double) -> Void = { fraction in
             Task { @MainActor in progress.received(fraction, for: n) }
         }
-        guard let (source, name, temporary) = try? await MediaSource.shared.namedOriginal(
-            id, edited: !o.unedited, progress: report
-        ) else { return nil }
+        guard let (source, name, temporary) = await original(id, edited: !o.unedited, report) else { return nil }
         let fm = FileManager.default
         guard !Task.isCancelled else {
             if temporary { try? fm.removeItem(at: source) }
@@ -153,6 +172,33 @@ enum ShareService {
             return done
         }
         return file
+    }
+
+    /// The original, however long it takes. A connection that breaks, or an app that was in the background for a while,
+    /// is no reason to leave a photo out: it waits and goes on (big files where they stopped).
+    private static func original(_ id: String, edited: Bool, _ report: @escaping @Sendable (Double) -> Void) async -> (url: URL, name: String, temporary: Bool)? {
+        var tries = 0
+        while !Task.isCancelled {
+            do { return try await MediaSource.shared.namedOriginal(id, edited: edited, progress: report) } catch {
+                let away = UIApplication.shared.applicationState != .active || Connectivity.shared.serverOffline
+                if !away {
+                    tries += 1
+                    switch error {
+                    case DrimeError.http(429, _), DrimeError.http(408, _): break
+                    case DrimeError.http(let c, _) where c < 500: return nil
+                    case DrimeError.invalidResponse, DrimeError.notConnected: return nil
+                    case let e as CocoaError where e.code == .fileWriteOutOfSpace: return nil
+                    default: break
+                    }
+                    if tries >= 5 { return nil }
+                }
+                try? await Task.sleep(for: .seconds(away ? 1 : min(10, 1 << tries)))
+                while !Task.isCancelled, UIApplication.shared.applicationState != .active || Connectivity.shared.serverOffline {
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+        }
+        return nil
     }
 
     /// Rewriting decodes the whole picture: one at a time
@@ -242,11 +288,10 @@ enum ShareService {
         top.present(vc, animated: true)
     }
 
-    /// Deletes a share folder once its share sheet is gone (checked every 2 s, at most half an hour; leftovers
-    /// go with `removeStaleFiles`).
-    private static func removeWhenClosed(_ vc: UIViewController?, _ dir: URL, checks: Int = 0) {
-        if let vc, vc.presentingViewController != nil, checks < 900 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak vc] in Self.removeWhenClosed(vc, dir, checks: checks + 1) }
+    /// Deletes a share folder once its share sheet is gone (checked every 2 s; leftovers go with `removeStaleFiles`).
+    private static func removeWhenClosed(_ vc: UIViewController?, _ dir: URL) {
+        if let vc, vc.presentingViewController != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak vc] in Self.removeWhenClosed(vc, dir) }
             return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { try? FileManager.default.removeItem(at: dir) }
