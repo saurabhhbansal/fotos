@@ -13,7 +13,6 @@ final class MediaSource: @unchecked Sendable {
 
     private let lock = NSLock()
     private var items: [String: CatalogItem] = [:]
-    private let manager = PHCachingImageManager()
     /// Downloaded Drime originals (sharing, editing, exporting, copying items not on this iPhone – viewing uses
     /// previews). A small, short-lived cache: at most `originalsLimit`, nothing older than `originalsMaxAge`.
     let originals: URL = {
@@ -56,7 +55,7 @@ final class MediaSource: @unchecked Sendable {
     func update(_ items: [String: CatalogItem], shared: [String: CatalogItem] = [:], sharedAssets: SharedAssets = SharedAssets()) {
         let all = shared.isEmpty ? items : items.merging(shared) { library, _ in library }
         let ids = Set(shared.keys.filter { items[$0] == nil })
-        lock.withLock { self.items = all; self.sharedIDs = ids; self.sharedAssets = sharedAssets }
+        lock.withLock { self.items = all; self.sharedIDs = ids; self.sharedAssets = sharedAssets; self.early = [:] }
     }
     func item(_ id: String) -> CatalogItem? { lock.withLock { items[id] } }
     /// In an iCloud Shared Album: view-only, may need the network (Apple keeps only small copies on the iPhone).
@@ -100,45 +99,77 @@ final class MediaSource: @unchecked Sendable {
         return box.av
     }
 
+    /// Always answers: with the picture, nil when the task is cancelled, or nil after a while. PhotoKit does not promise
+    /// a callback for a cancelled request, nor for one that was under way when iOS suspended the app.
     private func request(_ a: PHAsset, edge: CGFloat, network: Bool) async -> UIImage? {
         let o = PHImageRequestOptions()
         o.deliveryMode = .highQualityFormat
         o.resizeMode = .fast
         o.isNetworkAccessAllowed = network
         o.isSynchronous = false
-        let holder = RequestHolder()
-        let manager = self.manager
-        let box: UIImage? = await withTaskCancellationHandler {
+        let answer = OneAnswer()
+        let manager = PHImageManager.default()
+        let img: UIImage? = await withTaskCancellationHandler {
             await withCheckedContinuation { (c: CheckedContinuation<UIImage?, Never>) in
-                // highQualityFormat: exactly one callback, also when cancelled (image nil)
+                guard answer.wait(c) else { return }
                 let rid = manager.requestImage(for: a, targetSize: CGSize(width: edge, height: edge), contentMode: .aspectFill,
-                                               options: o) { img, _ in c.resume(returning: img) }
-                holder.set(rid, manager)
+                                               options: o) { img, _ in answer.give(img) }
+                answer.onCancel { manager.cancelImageRequest(rid) }
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + (network ? 60 : 10)) { answer.cancel() }
             }
         } onCancel: {
-            holder.cancel(manager)
+            answer.cancel()
         }
         // decode now, off the main thread, so the grid only has to draw
-        return await box?.byPreparingForDisplay() ?? box
+        return await img?.byPreparingForDisplay() ?? img
     }
 
-    /// Keeps the next screens of grid tiles ready (Apple's own prefetch for PhotoKit).
-    func startCaching(_ ids: [String]) {
-        let (lids, shared) = lock.withLock { () -> ([String], [PHAsset]) in
-            var lids: [String] = [], shared: [PHAsset] = []
+    // MARK: Grid tiles (ImageLoader, MicroThumbs)
+
+    /// PhotoKit objects of tiles seen lately. Looking one up is a round trip to the Photos database (milliseconds), so
+    /// they are fetched many at a time and kept; the token tells when a photo changed since.
+    private var known: [String: (asset: PHAsset, token: String)] = [:]
+    /// Tiles shown at launch before the catalog is built: ID → localIdentifier (`LaunchSnapshot`)
+    private var early: [String: String] = [:]
+    func seed(_ lids: [String: String]) { lock.withLock { early = lids } }
+
+    /// localIdentifier in Photos of the picture an item is drawn from: itself, or a freed item's compressed copy.
+    private func photoID(_ id: String) -> (lid: String, token: String?)? {     // call with `lock` held
+        guard let it = items[id] else { return early[id].map { ($0, nil) } }
+        if case .local(let l) = it.source { return (l, it.token) }
+        return it.standIn.map { ($0, nil) }
+    }
+
+    /// The PhotoKit objects behind these items, fetched together (items only in Drime are left out). Not on the main thread.
+    func tileAssets(_ ids: [String]) -> [String: PHAsset] {
+        var out: [String: PHAsset] = [:]
+        var missing: [String: String] = [:]      // localIdentifier → ID
+        lock.withLock {
             for id in ids {
-                guard case .local(let l) = items[id]?.source else { continue }
-                if let a = sharedAssets.map[l] { shared.append(a) } else { lids.append(l) }
+                guard let p = photoID(id) else { continue }
+                if let a = sharedAssets.map[p.lid] { out[id] = a }
+                else if let k = known[p.lid], p.token == nil || p.token == k.token { out[id] = k.asset }
+                else { missing[p.lid] = id }
             }
-            return (lids, shared)
         }
-        guard !lids.isEmpty || !shared.isEmpty else { return }
-        var assets: [PHAsset] = shared
-        if !lids.isEmpty {
-            PHAsset.fetchAssets(withLocalIdentifiers: lids, options: nil).enumerateObjects { a, _, _ in assets.append(a) }
+        guard !missing.isEmpty else { return out }
+        var fetched: [PHAsset] = []
+        PHAsset.fetchAssets(withLocalIdentifiers: Array(missing.keys), options: PhotoIndex.fetchOptions(hidden: true))
+            .enumerateObjects { a, _, _ in fetched.append(a) }
+        lock.withLock {
+            if known.count > 12_000 { known.removeAll() }
+            for a in fetched {
+                let changed = a.modificationDate ?? a.creationDate ?? Date(timeIntervalSince1970: 0)
+                known[a.localIdentifier] = (a, PhotoIndex.token(modified: changed.timeIntervalSince1970))
+                if let id = missing[a.localIdentifier] { out[id] = a }
+            }
         }
-        let o = PHImageRequestOptions(); o.deliveryMode = .highQualityFormat; o.resizeMode = .fast
-        manager.startCachingImages(for: assets, targetSize: CGSize(width: 400, height: 400), contentMode: .aspectFill, options: o)
+        return out
+    }
+
+    /// Edited a moment ago: look the photo up again.
+    func forgetAsset(_ id: String) {
+        lock.withLock { if let p = photoID(id) { known[p.lid] = nil } }
     }
 
     // MARK: Images
@@ -449,18 +480,42 @@ extension Ledger {
     }
 }
 
-/// Lets a cancelled grid tile cancel its PhotoKit request (no decoding for tiles already scrolled past).
-final class RequestHolder: @unchecked Sendable {
+/// One answer for one waiting task, whoever comes first: the picture, a cancellation or a timeout.
+final class OneAnswer: @unchecked Sendable {
     private let lock = NSLock()
-    private var id: PHImageRequestID?
-    private var cancelled = false
-    func set(_ r: PHImageRequestID, _ m: PHImageManager) {
-        let c = lock.withLock { id = r; return cancelled }
-        if c { m.cancelImageRequest(r) }
+    private var waiting: CheckedContinuation<UIImage?, Never>?
+    private var stop: (() -> Void)?
+    private var done = false
+
+    /// False when it is cancelled already (the continuation is answered then).
+    func wait(_ c: CheckedContinuation<UIImage?, Never>) -> Bool {
+        let late = lock.withLock { () -> Bool in
+            if !done { waiting = c }
+            return done
+        }
+        if late { c.resume(returning: nil) }
+        return !late
     }
-    func cancel(_ m: PHImageManager) {
-        let r = lock.withLock { cancelled = true; return id }
-        if let r { m.cancelImageRequest(r) }
+    /// How to stop the work when nobody waits any more; runs at once if that is the case already.
+    func onCancel(_ f: @escaping () -> Void) {
+        let late = lock.withLock { () -> Bool in
+            if !done { stop = f }
+            return done
+        }
+        if late { f() }
+    }
+    func give(_ img: UIImage?) {
+        let c = lock.withLock { () -> CheckedContinuation<UIImage?, Never>? in
+            done = true; stop = nil
+            defer { waiting = nil }
+            return waiting
+        }
+        c?.resume(returning: img)
+    }
+    func cancel() {
+        let f = lock.withLock { () -> (() -> Void)? in defer { stop = nil }; return done ? nil : stop }
+        give(nil)
+        f?()
     }
 }
 
