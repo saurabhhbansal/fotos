@@ -9,6 +9,8 @@ import UIKit
 enum PhotoEdits {
     static let format = "org.homeroll.edit"
     static let version = "1"
+    /// With AI edits. Up to 2.1 beta 4 the app does not know them: it then takes the finished photo instead of dropping them.
+    static let patchedVersion = "2"
 
     struct Input: @unchecked Sendable {
         let input: PHContentEditingInput
@@ -20,8 +22,9 @@ enum PhotoEdits {
 
     /// Our own settings inside Photos' adjustment data; nil = none, or made by another app or in a way we can't read.
     private static func state(_ d: PHAdjustmentData?, _ format: String, _ version: String) -> EditState? {
-        guard let d, d.formatIdentifier == format, d.formatVersion == version else { return nil }
-        return try? JSONDecoder().decode(EditState.self, from: d.data)
+        guard let d, d.formatIdentifier == format, d.formatVersion == version || (format == Self.format && d.formatVersion == patchedVersion),
+              let s = try? JSONDecoder().decode(EditState.self, from: d.data) else { return nil }
+        return AIPatchStore.has(s.patches) ? s : nil
     }
 
     /// Only what we can really read counts as ours: otherwise Photos would hand out the unedited original and
@@ -75,7 +78,7 @@ enum PhotoEdits {
     /// Writes a still edit.
     static func save(_ a: PHAsset, _ input: Input, state: EditState, jpeg: Data) async throws {
         let output = PHContentEditingOutput(contentEditingInput: input.input)
-        output.adjustmentData = PHAdjustmentData(formatIdentifier: format, formatVersion: version,
+        output.adjustmentData = PHAdjustmentData(formatIdentifier: format, formatVersion: state.hasPatches ? patchedVersion : version,
                                                  data: try JSONEncoder().encode(state))
         try jpeg.write(to: output.renderedContentURL, options: .atomic)
         try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest(for: a).contentEditingOutput = output }

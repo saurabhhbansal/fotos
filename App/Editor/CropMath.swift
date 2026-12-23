@@ -255,4 +255,14 @@ extension EditState {
         if mirrored { t = t.then(.scale(-1, 1)) }
         return t.then(.move(-f.center.x, -f.center.y)).then(.turn(f.turn)).then(.move(f.a, f.b))
     }
+
+    /// Points of the picture as it is shown (0…1 of the cropped, turned photo) → the unedited photo (0…1), and back.
+    /// Perspective left out. `scale`: a length as part of the shown width → as part of the photo's width.
+    func shown(_ size: CGSize) -> (toPhoto: (CGPoint) -> CGPoint, fromPhoto: (CGPoint) -> CGPoint, scale: Double) {
+        let f = cropFrame(size), t = Self.placement(crop: crop, angle: angle, mirrored: mirrored, straighten: straighten, size), back = t.inverse
+        let w = Double(size.width), h = Double(size.height), a = 2 * f.a, b = 2 * f.b
+        return ({ let q = back.apply(CropPoint(Double($0.x) * a, Double($0.y) * b)); return CGPoint(x: q.x / w, y: q.y / h) },
+                { let q = t.apply(CropPoint(Double($0.x) * w, Double($0.y) * h)); return CGPoint(x: q.x / a, y: q.y / b) },
+                a / w)
+    }
 }

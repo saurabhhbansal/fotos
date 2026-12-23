@@ -9,7 +9,7 @@ The owner uses the app daily; an update must never lose backup progress, preview
 - Never change the bundle IDs (`org.homeroll.drime`, `.share`, `.widget`) or the app group (`group.org.homeroll.drime`):
   the app container (ledger, previews, analysis) belongs to them.
 - Persisted data lives in `Application Support/Drime/`: `library.sqlite` (Ledger: backup records, Drime listing,
-  extras), `analysis.sqlite` (VisionStore), `faces.sqlite` (FaceStore), `video-copies/`, the OfflineStore previews,
+  extras), `analysis.sqlite` (VisionStore), `faces.sqlite` (FaceStore), `video-copies/`, `ai-edits/` (pictures that saved edits need), the OfflineStore previews,
   plus UserDefaults keys (`backup.*`, `optimize.*`, `freeup.*`, `analysis.*`). Never move, rename or wipe them
   on upgrade, with two exceptions asked for by the owner (no double storage):
   1. a freed item's OfflineStore previews and `video-copies/` file are removed once its compressed copy is in Photos (`StandIn`);
@@ -20,7 +20,7 @@ The owner uses the app daily; an update must never lose backup progress, preview
   Never removed: small previews, and the large preview of a freed or hidden item without a compressed copy (its only
   offline picture). `Ledger.reset()` only on an explicit Disconnect.
 - `backup-issues.json` (same folder) holds why items are not backed up yet.
-- Codable structs stored there (BackupRecord, CloudItem, ItemExtra, ItemSnapshot, ContentAnalysis, DetectedFace,
+- Codable structs stored there (BackupRecord, CloudItem, ItemExtra, ItemSnapshot, ContentAnalysis, EditState, DetectedFace,
   FaceRecord, PersonRecord, AnalysisFile.*): **new fields must be Optional** (synthesized decoding ignores defaults
   of non-optional fields, and a row that fails to decode is silently skipped). Never rename or retype fields.
 - SQLite: only `CREATE TABLE IF NOT EXISTS` / additive `ALTER TABLE … ADD COLUMN`; never drop tables or columns.

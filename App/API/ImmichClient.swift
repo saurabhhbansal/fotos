@@ -210,7 +210,6 @@ final class ImmichClient: @unchecked Sendable {
     func assignFace(_ faceId: String, to personId: String) async throws {
         try await raw("faces/\(personId)", method: "PUT", body: json(["id": faceId]))
     }
-    func cleanup(image: Data, mask: Data) async -> Data? { nil }
 
     func tags() async throws -> [TagDTO] { try await request("tags") }
     func tag(_ ids: [String], with path: String) async throws {
