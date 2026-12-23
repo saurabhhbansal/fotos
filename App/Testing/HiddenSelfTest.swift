@@ -180,7 +180,7 @@ enum HiddenSelfTest {
         begin("Browse only")
         let a = await photo(), before = drime.files.count
         count += 1
-        let e = drime.add("FROM_IPHONE.JPG", picture(count), mime: "image/jpeg", in: camera())
+        let e = drime.add("FROM_IPHONE.JPG", picture(count), mime: "image/jpeg", in: camera()).id
         BackupEngine.browses = true
         BackupEngine.shared.browse()
         try? await Task.sleep(for: .seconds(2))
