@@ -342,6 +342,8 @@ final class OfflineSync {
     @ObservationIgnored private var skippedLarge = Set<String>()
     private(set) var largeProgress: String?
     private(set) var fetchingLarge = false
+    /// Of this batch, once it is known how much there is
+    private(set) var largeFraction: Double?
     @ObservationIgnored private var largeTask: Task<Void, Never>?
     @ObservationIgnored private var largeID = UUID()
 
@@ -360,6 +362,7 @@ final class OfflineSync {
         largeID = UUID()
         let token = largeID
         fetchingLarge = true
+        largeFraction = nil
         largeProgress = "Finding missing previews…"
         largeTask = Task {
             defer {
@@ -379,6 +382,8 @@ final class OfflineSync {
                 return Array((missing.filter { !skipped.contains($0) } + missing.filter { skipped.contains($0) }).prefix(limit))
             }.value
             guard token == largeID else { return }
+            largeFraction = 0
+            LongWork.shared.begin(ids.count)
             var next = 0, added = 0, finished = 0
             var reason: String?
             await withTaskGroup(of: String.self) { group in
@@ -404,6 +409,7 @@ final class OfflineSync {
                     largeProgress = "\(finished) of \(ids.count) processed · \(added) saved"
                     guard let asset = await group.next(), token == largeID else { return }
                     finished += 1
+                    largeFraction = Double(finished) / Double(max(ids.count, 1))
                     if OfflineStore.shared.has(.preview, asset) {
                         added += 1
                         skippedLarge.remove(asset)
