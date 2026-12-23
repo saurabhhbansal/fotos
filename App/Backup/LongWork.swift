@@ -101,7 +101,8 @@ final class LongWork {
             } else {
                 // between two jobs (a second run, the next part) there is a moment without any
                 idle += 1
-                if idle > 5 { break }
+                // (looking for new photos before the second run can take longer than that)
+                if idle > (WorkStatus.current == nil ? 5 : 45) { break }
             }
             WorkStatus.publish()
             try? await Task.sleep(for: .seconds(1))
