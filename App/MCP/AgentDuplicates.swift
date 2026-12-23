@@ -28,9 +28,9 @@ enum AgentDuplicates {
     static func groups(_ all: [Candidate], similarity: (String, String) -> Float?) -> [AgentDuplicateGroup] {
         let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var out: [AgentDuplicateGroup] = []
-        // identical: the same bytes
+        // identical: the same bytes, shown in the same size (one of them may be cropped)
         var bySHA: [String: [Candidate]] = [:]
-        for c in all { if let s = c.sha { bySHA[s, default: []].append(c) } }
+        for c in all { if let s = c.sha { bySHA["\(s) \(c.pixels)", default: []].append(c) } }
         var shown = Set<String>()     // members of an identical group other than its keeper
         for (_, l) in bySHA.sorted(by: { $0.key < $1.key }) where l.count > 1 {
             let (keep, why) = keeper(l)
