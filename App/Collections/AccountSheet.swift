@@ -73,6 +73,7 @@ struct AccountSheet: View {
                     row(String(localized: "Backup")) { showBackup = true }
                     row(String(localized: "Geteilte Mediathek")) { showShared = true }
                     AgentRow()
+                    AIEditingRow()
                 }
                 AppearanceSection()
                 ViewOptionsSection()

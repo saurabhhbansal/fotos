@@ -125,6 +125,7 @@ final class SmokeTests: XCTestCase {
     func testWalkthrough() throws {
         try? FileManager.default.removeItem(atPath: statusFile)
         let app = XCUIApplication()
+        app.launchEnvironment["HR_TEST_AI"] = "sample"      // the answer of the AI service comes from the app itself
         app.launch()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         func applyAuto() {
@@ -237,9 +238,40 @@ final class SmokeTests: XCTestCase {
                 try checkPicture("5b-crop")
                 app.buttons["editor.reset"].tap()
                 app.buttons["editor.mode.adjust"].tap()
-                XCTAssertTrue(app.images["editor.ready"].waitForExistence(timeout: 5), "Back from Crop the edited photo is shown")
+                let photo = app.images["editor.ready"]
+                XCTAssertTrue(photo.waitForExistence(timeout: 5), "Back from Crop the edited photo is shown")
+                // Clean Up: mark, undo the mark, mark again, remove
+                app.buttons["editor.mode.clean"].tap()
+                let go = app.buttons["editor.clean.go"]
+                XCTAssertTrue(go.waitForExistence(timeout: 5) && !go.isEnabled, "Nothing to remove yet")
+                func at(_ x: Double, _ y: Double) -> XCUICoordinate { photo.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
+                at(0.3, 0.4).press(forDuration: 0.05, thenDragTo: at(0.6, 0.45), withVelocity: .slow, thenHoldForDuration: 0.1)
+                sleep(1)
+                XCTAssertEqual(photo.value as? String, "1 marked", "One finger marks")
+                app.buttons["editor.undo"].tap(); sleep(1)
+                XCTAssertFalse(go.isEnabled, "Undo takes the mark back")
+                at(0.3, 0.4).press(forDuration: 0.05, thenDragTo: at(0.6, 0.45), withVelocity: .slow, thenHoldForDuration: 0.1)
+                at(0.5, 0.7).tap()
+                sleep(3)
+                shot("5d-marked")
+                XCTAssertEqual(photo.value as? String, "2 marked", "A tap marks too")
+                go.tap(); usleep(700_000)
+                shot("5d-cleaning")
+                XCTAssertTrue(go.waitForExistence(timeout: 30), "The answer arrives")
+                sleep(1)
+                shot("5d-cleaned")
+                XCTAssertFalse(app.alerts.firstMatch.exists, "Clean Up must not fail")
+                XCTAssertFalse(go.isEnabled, "The marks are used up")
                 saveEdit()
                 shot("5c-saved")
+                edit.tap()
+                XCTAssertTrue(photo.waitForExistence(timeout: 15), "An item with an AI edit opens again")
+                sleep(1)
+                shot("5d-again")
+                XCTAssertFalse(app.buttons["editor.done"].isEnabled, "Nothing changed yet")
+                app.buttons["editor.cancel"].tap()
+                XCTAssertTrue(edit.waitForExistence(timeout: 10))
+                sleep(1)
             }
             app.swipeDown(velocity: .fast)
             usleep(150_000)
@@ -338,6 +370,7 @@ final class SmokeTests: XCTestCase {
         // Pin both protected albums so these checks do not depend on scroll position.
         app.terminate()
         app.launchArguments = ["-pinned", "hidden,trash,favorites"]
+        app.launchEnvironment["HR_TEST_AI"] = nil
         app.launchEnvironment["HR_TEST_ALBUM_AUTH"] = "manual"
         app.launchEnvironment["HR_TEST_TRASH"] = "sample"
         app.launchEnvironment["HR_AGENTS_DEMO"] = "1"
@@ -360,6 +393,13 @@ final class SmokeTests: XCTestCase {
                 sleep(1)
                 note("AI Assistants: \(app.buttons["agents.local"].exists ? "opened" : "not found")")
                 shot("10-agents")
+                _ = tapFirst([app.navigationBars.buttons["BackButton"], app.navigationBars.buttons.element(boundBy: 0)], timeout: 3)
+                sleep(1)
+            }
+            if tapFirst([app.buttons["account.ai"]], timeout: 3) {
+                sleep(1)
+                shot("10-ai")
+                XCTAssertTrue(app.secureTextFields["ai.key"].exists, "Without a key there is a field for one")
                 _ = tapFirst([app.navigationBars.buttons["BackButton"], app.navigationBars.buttons.element(boundBy: 0)], timeout: 3)
                 sleep(1)
             }

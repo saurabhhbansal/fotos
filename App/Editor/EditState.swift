@@ -94,6 +94,18 @@ enum SelectiveHue: String, CaseIterable, Identifiable {
 struct CleanStroke: Equatable, Codable, Hashable {
     var points: [CGPoint]
     var width: Double
+    /// Drawn around something: everything inside counts too (nil = only the line)
+    var filled: Bool?
+}
+
+/// One finished edit by an AI service (`AIEdit`). Its picture is a file of its own (`AIPatchStore`): far too large for the
+/// settings Photos keeps. Laid over the unedited photo before everything else.
+struct AIPatch: Equatable, Codable, Hashable {
+    var id: String
+    /// The part of the unedited photo it shows (0…1, y runs down; may reach over the edge)
+    var area: CGRect
+    /// Only what was marked is taken from it. Empty = all of it
+    var strokes: [CleanStroke]
 }
 
 /// What the Video tab changes: the kept part, sound, the slow part of a slo-mo clip. Seconds of the unedited video.
@@ -168,11 +180,13 @@ struct EditState: Equatable, Codable {
     var colorVersion: Int? = 2
     /// Red pupils of the flash are darkened (nil = never asked)
     var redEye: Bool?
+    /// What an AI service changed, in the order it was made (nil = nothing)
+    var patches: [AIPatch]?
 
     enum CodingKeys: String, CodingKey {
         case values, auto, autoValues, autoStrength, disabled, filter, angle, mirrored, crop, straighten, perspV, perspH
         case filterAmount, style, styleTone, styleColor, stylePalette, styleTexture, styleGrain, aperture, portraitOff, focus, light, lightStrength, markup, markupCanvas, keyFrame, cleanup
-        case curves, levels, selective, video, markupFrame, geometryVersion, colorVersion, redEye
+        case curves, levels, selective, video, markupFrame, geometryVersion, colorVersion, redEye, patches
     }
     init() {}
     init(from d: Decoder) throws {
@@ -213,6 +227,7 @@ struct EditState: Equatable, Codable {
         geometryVersion = try c.decodeIfPresent(Int.self, forKey: .geometryVersion)
         colorVersion = try c.decodeIfPresent(Int.self, forKey: .colorVersion)
         redEye = try c.decodeIfPresent(Bool.self, forKey: .redEye)
+        patches = try c.decodeIfPresent([AIPatch].self, forKey: .patches)
         if colorVersion == nil { upgradeColor() }
         if geometryVersion == nil, straighten == 0, perspV == 0, perspH == 0 { geometryVersion = 2 }   // same thing in both
     }
@@ -246,6 +261,7 @@ struct EditState: Equatable, Codable {
         s.crop = crop; s.angle = angle; s.mirrored = mirrored; s.straighten = straighten; s.perspV = perspV; s.perspH = perspH
         s.geometryVersion = geometryVersion
         s.aperture = aperture; s.portraitOff = portraitOff; s.focus = focus; s.light = light; s.lightStrength = lightStrength; s.redEye = redEye
+        s.patches = patches
         return s
     }
     /// Everything but crop, turns, drawing and cut: how the whole photo looks behind the crop frame
@@ -277,7 +293,8 @@ struct EditState: Equatable, Codable {
     /// Something Crop's “Reset” would undo
     var croppedOrTurned: Bool { hasGeometry || straighten != 0 || perspV != 0 || perspH != 0 }
     var hasGeometry: Bool { angle % 360 != 0 || mirrored || !crop.isApprox(Self.unit) }
-    var isIdentity: Bool { !hasColor && !hasGeometry && video == nil }
+    var isIdentity: Bool { !hasColor && !hasGeometry && video == nil && !hasPatches }
+    var hasPatches: Bool { patches?.isEmpty == false }
 
     /// Wirksamer Wert: ausgeschaltet → 0, sonst Nutzerwert, sonst Auto-Vorschlag.
     func value(_ a: Adjust) -> Double {
@@ -335,3 +352,12 @@ enum PortraitLight: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+enum EditError: LocalizedError {
+    case render, keyFrame
+    var errorDescription: String? {
+        switch self {
+        case .render: String(localized: "Bild konnte nicht berechnet werden")
+        case .keyFrame: "The chosen key photo couldn’t be loaded. Nothing was changed."
+        }
+    }
+}

@@ -25,7 +25,7 @@ struct EditorView: View {
     @Environment(AppModel.self) private var app
     @AppStorage(EditorLook.key) private var look: EditorLook = .system
 
-    enum Mode: String, CaseIterable { case video = "Video", live = "Live", portrait = "Porträt", adjust = "Anpassen", filter = "Filter", styles = "Stile", crop = "Zuschneiden" }
+    enum Mode: String, CaseIterable { case video = "Video", live = "Live", portrait = "Porträt", adjust = "Anpassen", filter = "Filter", styles = "Stile", crop = "Zuschneiden", clean = "Clean Up" }
     enum Geo: String, CaseIterable { case straighten = "Begradigen", vertical = "Vertikal", horizontal = "Horizontal" }
     enum StyleTool: String, CaseIterable { case palette, texture, grain }
     struct MarkupSheet: Identifiable { let id = UUID(); let image: UIImage; let drawing: Data?; let canvas: CGSize? }
@@ -48,11 +48,11 @@ struct EditorView: View {
                     .opacity(scrubbing ? 0 : 1)
             }
             layout {
-                EditorStage(session: session, playing: mode == .video, focusing: mode == .portrait && portraitActive,
+                EditorStage(session: session, playing: mode == .video, focusing: mode == .portrait && portraitActive, marking: mode == .clean && AIEditor.shared.hasKey,
                             ratio: fixedRatio, dialing: mode == .crop && scrubbing)
                 VStack(spacing: 0) {
                     controls.transition(.opacity)
-                    modeBar.opacity(scrubbing ? 0 : 1)
+                    modeBar.opacity(scrubbing ? 0 : 1).disabled(session.cleaning)
                 }
                 .frame(maxWidth: sideways ? 380 : .infinity)
                 .disabled(!session.ready)
@@ -89,6 +89,7 @@ struct EditorView: View {
 
     private func modeChanged(_ m: Mode) {
         session.wantsCrop = m == .crop
+        session.marking = m == .clean
         if m != .video { session.video?.pause() }
         levelNote = nil
     }
@@ -133,7 +134,7 @@ struct EditorView: View {
         .buttonStyle(.plain)
         .glassEffect(.regular.tint(session.changed ? .yellow : nil).interactive(session.changed), in: .circle)
         .accessibilityLabel(String(localized: "Fertig")).accessibilityIdentifier("editor.done")
-        .disabled(!session.changed || !session.ready || session.saving)
+        .disabled(!session.changed || !session.ready || session.saving || session.cleaning)
     }
 
     /// Height of the bar's buttons
@@ -141,9 +142,9 @@ struct EditorView: View {
 
     @ViewBuilder private var editTools: some View {
         HStack(spacing: 8) {
-            capsuleItem("arrow.uturn.backward", disabled: !session.canUndo) { undo() }
+            capsuleItem("arrow.uturn.backward", disabled: !session.canUndo || session.cleaning) { undo() }
                 .accessibilityLabel(String(localized: "Widerrufen")).accessibilityIdentifier("editor.undo")
-            capsuleItem("arrow.uturn.forward", disabled: !session.history.canRedo) { redo() }
+            capsuleItem("arrow.uturn.forward", disabled: !session.history.canRedo || session.cleaning) { redo() }
                 .accessibilityLabel("Redo").accessibilityIdentifier("editor.redo")
         }
         .glassEffect(.regular.interactive(), in: .capsule)
@@ -151,7 +152,7 @@ struct EditorView: View {
         Menu { moreMenu } label: { capsuleLabel("ellipsis") }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .circle)
-            .disabled(!session.ready)
+            .disabled(!session.ready || session.cleaning)
             .accessibilityLabel("More").accessibilityIdentifier("editor.more")
     }
 
@@ -290,6 +291,7 @@ struct EditorView: View {
         case .filter: FilterPane(session: session, scrubbing: $scrubbing)
         case .styles: styleControls
         case .crop: cropControls
+        case .clean: CleanUpPane(session: session)
         }
     }
 
@@ -299,6 +301,7 @@ struct EditorView: View {
             case .video: asset.isVideo
             case .live: asset.isLivePhoto
             case .portrait: session.hasDepth
+            case .clean: !asset.isVideo
             default: true
             }
         }
@@ -353,6 +356,7 @@ struct EditorView: View {
         case .filter: "camera.filters"
         case .styles: "square.grid.2x2.fill"
         case .crop: "crop.rotate"
+        case .clean: "eraser.fill"
         }
     }
 
@@ -741,7 +745,7 @@ private struct LivePane: View {
             Text(session.state.keyFrame == nil ? String(localized: "SCHLÜSSELBILD: ORIGINAL") : String(localized: "NEUES SCHLÜSSELBILD"))
                 .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
             GeometryReader { g in strip(g.size.width) }.frame(height: 60).padding(.horizontal, 20)
-            Button(String(localized: "Original-Schlüsselbild")) { Haptics.light(); session.state.keyFrame = nil }
+            Button(String(localized: "Original-Schlüsselbild")) { Haptics.light(); session.setKeyFrame(nil) }
                 .font(.system(size: 13, weight: .semibold)).foregroundStyle(.yellow)
                 .opacity(session.state.keyFrame == nil ? 0 : 1).disabled(session.state.keyFrame == nil)
             Text("With a new key photo the item is saved as a still photo.").font(.system(size: 12)).foregroundStyle(.secondary)
@@ -773,7 +777,7 @@ private struct LivePane: View {
                 session.interacting = true
                 // in steps of a frame: that is what can be told apart, and felt
                 let t = (max(0, min(d, Double((v.location.x - 17) / max(1, w - 34)) * d)) * 30).rounded() / 30
-                if t != session.state.keyFrame { Haptics.selection(); session.state.keyFrame = min(t, max(0, d - 0.04)) }
+                if t != session.state.keyFrame { Haptics.selection(); session.setKeyFrame(min(t, max(0, d - 0.04))) }
             }
             .onEnded { _ in session.interacting = false })
         .accessibilityElement(children: .ignore).accessibilityLabel(String(localized: "NEUES SCHLÜSSELBILD"))

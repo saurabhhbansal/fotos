@@ -57,7 +57,8 @@ final class EditRenderer: @unchecked Sendable {
     /// edge: preview only – the longest side the result needs, the photo is made smaller first.
     /// geometry=false: the whole photo without crop and turns (the crop view does those itself).
     func prepare(_ base: CIImage, _ s: EditState, disparity: DepthMaps? = nil, edge: CGFloat? = nil, geometry: Bool = true) -> Prepared {
-        var img = s.redEye == true ? withoutRedEyes(base) ?? base : base
+        let start = patched(base, s)
+        var img = s.redEye == true ? withoutRedEyes(start) ?? start : start
         if let edge {
             let e = img.extent, f = s.cropFrame(e.size)
             let long = geometry ? CGFloat(2 * max(f.a, f.b)) : max(e.width, e.height)
@@ -79,6 +80,18 @@ final class EditRenderer: @unchecked Sendable {
         if s.hasPro { img = pro(img, s) }
         if drawn, let m = s.markup, let size = s.markupCanvas { img = markup(img, data: m, canvas: size, s, photo: p.photo) }
         return img
+    }
+
+    /// The last photo with its AI edits: the same object again, so that `withoutRedEyes` knows it
+    private let patchLock = NSLock()
+    private var patchedLast: (of: CIImage, with: [AIPatch], result: CIImage)?
+    func patched(_ img: CIImage, _ s: EditState) -> CIImage {
+        guard let list = s.patches, !list.isEmpty else { return img }
+        patchLock.lock(); defer { patchLock.unlock() }
+        if let p = patchedLast, p.of === img, p.with == list { return p.result }
+        let result = AIPicture.laid(list, on: img)
+        patchedLast = (img, list, result)
+        return result
     }
 
     /// The last photo without red eyes: looking for faces takes far longer than a frame
