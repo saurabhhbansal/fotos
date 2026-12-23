@@ -270,6 +270,38 @@ do {
             check("a piece of a file", (a as? HTTPURLResponse)?.statusCode == 206 && d == big[1000..<2000])
         }
 
+        // ---- the app's own replaced lists: only a file of this run, in the temporary folder ----
+        do {
+            func put(_ name: String, _ d: Data) async throws -> DrimeEntry {
+                let f = tmp.appendingPathComponent("own-list"), b = tmp.appendingPathComponent("own-body"); try d.write(to: f)
+                let u = DrimeAPI.Upload(file: f, name: name, size: Int64(d.count), mime: "application/octet-stream", parentID: folder.id, sha256: sha(d), lastModified: taken)
+                let (a, r) = try await URLSession.shared.upload(for: try api.directUploadRequest(u, body: b), fromFile: b)
+                return try DrimeAPI.uploadResult(a, r)
+            }
+            func status(_ e: DrimeEntry) async throws -> Int {
+                (try await URLSession.shared.data(for: try api.downloadRequest(e.hash)).1 as? HTTPURLResponse)?.statusCode ?? 0
+            }
+            let old = try await put("agent-results-v1.json", Data(UUID().uuidString.utf8)), new = try await put("agent-results-v1.json", Data(UUID().uuidString.utf8))
+            created += [old.id, new.id]
+            print("INFO name on a clash: \(new.name == old.name ? "the same" : new.name.replacingOccurrences(of: "agent-results-v1", with: "…"))")
+            try await api.eraseReplaced([old], in: folder)
+            let left = try await api.children(of: folder).map(\.id)
+            check("a replaced list is gone, the new one stays", !left.contains(old.id) && left.contains(new.id))
+            let inTrash = try await api.trashedMedia(all: true).contains { $0.id == old.id }
+            check("it is not in the trash either", !inTrash)
+            var known = true
+            do { _ = try await api.entry(old.id) } catch DrimeError.http(404, _) { known = false }
+            check("Drime does not know it any more", !known)
+            // Drime's own storage: the app can only say so (docs/mcp-format.md, 10.2)
+            print("INFO the old address answers with \(try await status(old)) after deleting for good")
+            let stays = try await status(new)
+            check("the new one can", stays == 200)
+            // a file that lies elsewhere only goes to the trash
+            try await api.eraseReplaced([new], in: album)
+            print("INFO in the trash a file answers with \(try await status(new))")
+            created.removeAll { $0 == old.id || $0 == new.id }
+        }
+
         try await api.trash(created)
         created = []
         check("cleanup to trash", true)

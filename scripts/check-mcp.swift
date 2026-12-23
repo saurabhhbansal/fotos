@@ -281,6 +281,10 @@ func checkExport() {
     // what may be moved to the trash
     let files: [(id: Int64, name: String)] = [(1, "agent-index-v1.json.deflate"), (2, "agent-index-v1 (1).json.deflate"), (3, "IMG_1.HEIC"), (4, "agent-changes"), (5, "agent-pictures"), (6, "agent-items-v1-2024-abc.json.deflate"), (7, "notes.txt")]
     check(AgentExport.stale(files, used: [2]) == [1, 6], "only replaced files of this export are cleared away")
+    let erase = ["agent-index-v1.json.deflate", "agent-index-v1 (1).json.deflate", "agent-index-v1.json (2).deflate", "agent-results-v1.json", "agent-results-v1 (3).json", "agent-items-v1-2024-0123456789ab.json.deflate",
+                 "agent-text-v1-2023.2-0123456789ab.json.deflate", "agent-duplicates-v1-0123456789ab.json.deflate"]
+    let keep = ["IMG_1.HEIC", "agent-changes", "agent-pictures", "agent-index-v1.jpg", "agent-items-v1-2024.HEIC", "agent-results-v1.json.mov", "my agent-results-v1.json", "a.1-0.bin", "chg_abc.json", "agent-items-v1-", "agent-index-v1\n.json.deflate", ""]
+    check(erase.allSatisfy(AgentExport.erasable) && !keep.contains(where: AgentExport.erasable), "only the app's own lists are deleted for good")
 
     // pictures: only for new or changed photos, away when hidden
     let v = ["a": "1-0", "b": "2-0", "c": "3-0"], have: [(id: Int64, name: String)] = [(10, "a.1-0.bin"), (11, "b.2-0.bin"), (12, "secret.9-0.bin"), (13, "c.2-0.bin")]
@@ -310,6 +314,7 @@ func checkDuplicates() {
     var scale: Float = 1 / 127
     withUnsafeBytes(of: &scale) { x.append(contentsOf: $0); y.append(contentsOf: $0) }
     x.append(contentsOf: [127, 0]); y.append(contentsOf: [0x81, 0])
+    check(AgentDuplicates.groups([c("a", 0, sha: "x"), c("b", 0, sha: "x") { $0.pixels = 50 }], similarity: { _, _ in nil }).isEmpty, "a cropped copy of the same file is not identical")
     check(abs((AgentDuplicates.cosine(x, x) ?? 0) - 1) < 0.01 && abs((AgentDuplicates.cosine(x, y) ?? 0) + 1) < 0.01, "picture vectors")
 }
 

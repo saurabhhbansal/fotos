@@ -510,6 +510,16 @@ final class DrimeAPI: @unchecked Sendable {
         guard response.status == "success" else { throw DrimeError.invalidResponse }
     }
 
+    /// The app's own small files after it replaced them: to the trash like everything, then out of it for good. Only plain
+    /// files that lie in `folder`, one of the app's own. What Drime does not delete stays in its trash; nothing is tried twice.
+    func eraseReplaced(_ files: [DrimeEntry], in folder: DrimeEntry) async throws {
+        try await trash(files.map(\.id))
+        let sure = files.filter { !$0.isFolder && $0.id > 0 && $0.id != folder.id && $0.parentId == folder.id }.map(\.id)
+        guard folder.isFolder, folder.id > 0, !sure.isEmpty else { return }
+        struct Response: Decodable { let status: String }
+        let _: Response? = try? await json("file-entries/delete", method: "POST", body: ["entryIds": sure, "deleteForever": true], retries: 0)
+    }
+
     /// The personal trash spans the entire workspace, including files outside Camera uploads.
     /// `all`: every file, not only photos and videos.
     func trashedMedia(all: Bool = false) async throws -> [DrimeEntry] {
