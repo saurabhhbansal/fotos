@@ -57,7 +57,7 @@ final class EditRenderer: @unchecked Sendable {
     /// edge: preview only – the longest side the result needs, the photo is made smaller first.
     /// geometry=false: the whole photo without crop and turns (the crop view does those itself).
     func prepare(_ base: CIImage, _ s: EditState, disparity: DepthMaps? = nil, edge: CGFloat? = nil, geometry: Bool = true) -> Prepared {
-        var img = base
+        var img = s.redEye == true ? withoutRedEyes(base) ?? base : base
         if let edge {
             let e = img.extent, f = s.cropFrame(e.size)
             let long = geometry ? CGFloat(2 * max(f.a, f.b)) : max(e.width, e.height)
@@ -79,6 +79,21 @@ final class EditRenderer: @unchecked Sendable {
         if s.hasPro { img = pro(img, s) }
         if drawn, let m = s.markup, let size = s.markupCanvas { img = markup(img, data: m, canvas: size, s, photo: p.photo) }
         return img
+    }
+
+    /// The last photo without red eyes: looking for faces takes far longer than a frame
+    private let eyes = NSLock()
+    private var eyesDone: (of: CIImage, result: CIImage?)?
+    /// Core Image finds the red eyes itself. nil = there are none.
+    func withoutRedEyes(_ img: CIImage) -> CIImage? {
+        eyes.lock(); defer { eyes.unlock() }
+        if let d = eyesDone, d.of === img { return d.result }
+        var out = img
+        let found = img.autoAdjustmentFilters(options: [.redEye: true, .enhance: false])
+        for f in found { f.setValue(out, forKey: kCIInputImageKey); out = f.outputImage ?? out }
+        let result = found.isEmpty ? nil : out.cropped(to: img.extent)
+        eyesDone = (img, result)
+        return result
     }
 
     private static func toOrigin(_ img: CIImage) -> CIImage {

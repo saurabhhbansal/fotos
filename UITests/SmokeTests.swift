@@ -129,9 +129,7 @@ final class SmokeTests: XCTestCase {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         func applyAuto() {
             let auto = app.buttons["Auto"]
-            XCTAssertTrue(tapFirst([auto]))
-            sleep(1)
-            XCTAssertTrue(tapFirst([auto]))  // once centred, tap again to enable Auto
+            XCTAssertTrue(tapFirst([auto]))      // the first button and in the middle from the start, like in Photos
             sleep(1)
         }
         func saveEdit() {
@@ -203,6 +201,11 @@ final class SmokeTests: XCTestCase {
             shot("4a-info")
             _ = tapFirst([app.buttons["Info"]], timeout: 3)
             sleep(1)
+            let away = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95))
+            if tapFirst([app.buttons["viewer.more"]], timeout: 5) {
+                XCTAssertTrue(app.buttons["Adjust Location"].waitForExistence(timeout: 4), "Photos' rows stand in the menu itself")
+                shot("4b-menu"); away.tap(); sleep(1)
+            }
             let edit = app.buttons["viewer.edit"]
             XCTAssertTrue(edit.waitForExistence(timeout: 8), "Viewer must offer Edit")
             if edit.exists {
@@ -210,6 +213,14 @@ final class SmokeTests: XCTestCase {
                 XCTAssertTrue(app.images["editor.ready"].waitForExistence(timeout: 15), "Local photo must render in Edit")
                 sleep(1)
                 shot("5-editor")
+                func menu() { XCTAssertTrue(tapFirst([app.buttons["editor.more"]])); sleep(1) }
+                func look(_ name: String) {
+                    menu()
+                    XCTAssertTrue(tapFirst([app.buttons["Appearance"]], timeout: 4)); sleep(1)
+                    XCTAssertTrue(tapFirst([app.buttons[name]], timeout: 4)); sleep(1)
+                }
+                menu(); shot("5-editor-menu"); away.tap(); sleep(1)
+                look("Light"); shot("5-editor-light"); look("Dark"); shot("5-editor-dark")
                 applyAuto()
                 shot("5a-auto")
                 XCTAssertTrue(app.buttons["editor.undo"].isEnabled, "One finished change is one undo step")
