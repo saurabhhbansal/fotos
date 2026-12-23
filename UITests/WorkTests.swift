@@ -18,7 +18,7 @@ final class WorkTests: XCTestCase {
         if later.waitForExistence(timeout: 6) { later.tap() }
         let line = app.staticTexts["library.subtitle"]
         XCTAssertTrue(line.waitForExistence(timeout: 20))
-        let says = NSPredicate(format: "label CONTAINS 'Backing Up'")
+        let says = NSPredicate(format: "label CONTAINS[c] 'Backing Up'")
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: says, evaluatedWith: line)], timeout: 15), .completed, "the running backup should be named: \(line.label)")
         shot("20-status-line")
         sleep(6)   // the app's own Live Activity (the simulator has no continued processing)
