@@ -247,7 +247,7 @@ final class SmokeTests: XCTestCase {
             return tabs.matching(NSPredicate(format: "label == %@ AND NOT (identifier IN {'library.search', 'library.newest'})", title)).firstMatch
         }
         let collectionTab = tab("tabs.collections", "Collections")
-        let scale = app.otherElements["library.scale"]
+        let scale = app.tabBars["library.scale"]
         let years = scale.buttons.element(boundBy: 0)
         XCTAssertTrue(collectionTab.waitForExistence(timeout: 5))
         let nativeSearch = tab("tabs.search", "Search")
