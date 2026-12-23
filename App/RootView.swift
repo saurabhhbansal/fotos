@@ -371,6 +371,8 @@ private struct LibraryScaleBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The tab under the selection pill: like Photos, the pill slides to Collections before the screen changes.
     @State private var highlighted: RootTab = .library
+    /// The fold is over
+    @State private var folded = false
     private var height: CGFloat { compact ? 48 : 62 }
     private let tabWidth: CGFloat = 95
 
@@ -410,8 +412,7 @@ private struct LibraryScaleBar: View {
 
                 ZStack {
                     if compact {
-                        // only the place: the control lies above the bar's glass (glass cannot show other glass
-                        // of the same container through, and its lens must be able to leave the bar)
+                        // only the place: the system's control lies above it, with glass of its own
                         Color.clear
                             .anchorPreference(key: ScaleFrame.self, value: .bounds) { $0 }
                     } else {
@@ -427,7 +428,8 @@ private struct LibraryScaleBar: View {
                     }
                 }
                 .frame(width: compact ? nil : tabWidth, height: height)
-                .glassEffect(.regular, in: .capsule)
+                // the bar's glass carries the fold; then the control's own takes over (one glass, not two)
+                .glassEffect(folded ? .identity : .regular, in: .capsule)
                 .glassEffectID("collections-scale", in: glass)
                 .glassEffectUnion(id: compact ? nil : "tabs", namespace: glass)
                 .padding(.leading, compact ? 14 : 0)
@@ -463,12 +465,16 @@ private struct LibraryScaleBar: View {
             GeometryReader { g in
                 if compact, let anchor {
                     let r = g[anchor]
-                    ScaleSegments(scale: $app.scale)
-                        .frame(width: r.width, height: r.height)
+                    ScalePill(scale: $app.scale, size: r.size)
                         .offset(x: r.minX, y: r.minY)
                         .transition(.opacity)
                 }
             }
+        }
+        .task(id: compact) {
+            guard compact else { folded = false; return }
+            try? await Task.sleep(for: .milliseconds(reduceMotion ? 50 : 450))
+            if !Task.isCancelled { folded = true }
         }
         .onChange(of: selection) { _, tab in
             if tab == .library { highlighted = .library }   // back in the Library: the pill rests on it again
@@ -507,125 +513,79 @@ private struct ScaleFrame: PreferenceKey {
     static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
 }
 
-/// Years · Months · All, behaving like the system tab bar's pill: at rest a flat pill in the bar; touched, it lifts off
-/// as a glass lens larger than the bar, follows the finger and enlarges the word below it; let go, it settles there.
-/// (The system's segmented control has this lens too, but always draws its own grey track, which cannot be removed
-/// without losing the lens – inside the glass bar that looked like a bar in a bar.)
-private struct ScaleSegments: View {
+/// Years · Months · All in the system's own glass: a tab bar with words for icons (`UITabBar`), the control Library and
+/// Collections sit in. Glass, the lens that follows the finger and its feel all come from iOS.
+/// The system always draws it 62 points high, 21 in from each side; it is laid out like that and scaled to the folded bar.
+private struct ScalePill: View {
     @Binding var scale: LibraryScale
+    let size: CGSize
     @Environment(AppModel.self) private var app
-    @GestureState private var finger: CGFloat?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private let cases = LibraryScale.allCases
 
     var body: some View {
-        GeometryReader { g in
-            let size = g.size
-            let held = finger != nil
-            let x = center(size.width)
-            ZStack {
-                Capsule().fill(Color.primary.opacity(0.14))
-                    .frame(width: segment(size.width) - 6, height: size.height - 6)
-                    .position(x: x, y: size.height / 2)
-                    .opacity(held ? 0 : 1)
-                labels(size, buttons: true)
-                    .mask { outside(size, x: x, held: held) }
-                if held {
-                    lens(size, x: x)
-                        .transition(.scale(scale: 0.85, anchor: UnitPoint(x: x / max(size.width, 1), y: 0.5)).combined(with: .opacity))
-                }
-            }
-            .animation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.3), value: held)
-            .animation(reduceMotion ? nil : .spring(duration: held ? 0.18 : 0.35, bounce: 0.2), value: x)
-            .contentShape(Rectangle())
-            .gesture(drag(size.width))
+        let k = size.height / ScaleTabBar.glass
+        ScaleTabBar(scale: scale, fontSize: 17 / k) { s in
+            if s == scale { app.reselect(s) } else { scale = s }
         }
-        .onChange(of: under) { if finger != nil { Haptics.selection() } }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("library.scale")
+        .frame(width: size.width / k + 2 * ScaleTabBar.side, height: ScaleTabBar.height)
+        .scaleEffect(k, anchor: .top)
+        .frame(width: size.width, height: size.height, alignment: .top)
     }
+}
 
-    // MARK: Geometry
+private struct ScaleTabBar: UIViewRepresentable {
+    static let glass: CGFloat = 62, side: CGFloat = 21, height: CGFloat = 83
+    let scale: LibraryScale
+    let fontSize: CGFloat
+    let choose: (LibraryScale) -> Void
 
-    private func segment(_ width: CGFloat) -> CGFloat { width / CGFloat(cases.count) }
-    /// The scale below the finger, else the selected one. (`finger`: 0 … 1 across the control)
-    private var under: LibraryScale { finger.map { at($0) } ?? scale }
-    private func at(_ f: CGFloat) -> LibraryScale {
-        cases[min(max(Int(f * CGFloat(cases.count)), 0), cases.count - 1)]
-    }
-    /// Middle of the pill: under the finger, but never past the ends
-    private func center(_ width: CGFloat) -> CGFloat {
-        let w = segment(width)
-        if let finger { return min(max(finger * width, w / 2), width - w / 2) }
-        return (CGFloat(cases.firstIndex(of: scale) ?? 0) + 0.5) * w
-    }
-    private func lensSize(_ size: CGSize) -> CGSize {
-        reduceMotion ? CGSize(width: segment(size.width) - 6, height: size.height - 6)
-            : CGSize(width: segment(size.width) + 16, height: size.height + 14)
-    }
-
-    // MARK: Parts
-
-    private func labels(_ size: CGSize, buttons: Bool) -> some View {
-        HStack(spacing: 0) {
-            ForEach(cases) { s in
-                Text(L(s.rawValue))
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1).minimumScaleFactor(0.8)
-                    .frame(width: segment(size.width), height: size.height)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(L(s.rawValue))
-                    .accessibilityAddTraits(s == scale ? [.isButton, .isSelected] : .isButton)
-                    .accessibilityAction { choose(s) }
-                    .accessibilityHidden(!buttons)
-            }
+    /// Takes touches only where its glass is: the rest of its frame lies over photos and the neighbouring buttons.
+    final class Bar: UITabBar {
+        private var pill: CGRect { CGRect(x: ScaleTabBar.side, y: 0, width: bounds.width - 2 * ScaleTabBar.side, height: ScaleTabBar.glass) }
+        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { pill.insetBy(dx: -4, dy: -4).contains(point) }
+        /// It hangs above the edge of the screen already; the bar must not make room for the home indicator as well.
+        override var safeAreaInsets: UIEdgeInsets { .zero }
+        override var accessibilityFrame: CGRect {
+            get { UIAccessibility.convertToScreenCoordinates(pill, in: self) }
+            set {}
         }
     }
 
-    /// Everything but the lens (it shows its own, larger words).
-    private func outside(_ size: CGSize, x: CGFloat, held: Bool) -> some View {
-        let l = lensSize(size)
-        return Rectangle()
-            .overlay {
-                Capsule().frame(width: l.width, height: l.height)
-                    .position(x: x, y: size.height / 2)
-                    .opacity(held ? 1 : 0)
-                    .blendMode(.destinationOut)
-            }
-            .compositingGroup()
-    }
-
-    private func lens(_ size: CGSize, x: CGFloat) -> some View {
-        let l = lensSize(size)
-        return ZStack {
-            Color.clear
-                .frame(width: l.width, height: l.height)
-                .glassEffect(.clear.interactive(), in: .capsule)
-                .overlay { Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 0.5) }
-                .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
-                .position(x: x, y: size.height / 2)
-            labels(size, buttons: false)
-                .scaleEffect(reduceMotion ? 1 : 1.16, anchor: UnitPoint(x: x / max(size.width, 1), y: 0.5))
-                .mask { Capsule().frame(width: l.width, height: l.height).position(x: x, y: size.height / 2) }
+    final class Coordinator: NSObject, UITabBarDelegate {
+        var choose: (LibraryScale) -> Void = { _ in }
+        func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
+            let all = LibraryScale.allCases
+            if all.indices.contains(item.tag) { choose(all[item.tag]) }
         }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+    }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> Bar {
+        let bar = Bar()
+        bar.traitOverrides.horizontalSizeClass = .compact   // side by side words need no iPad layout
+        bar.tintColor = .label
+        bar.delegate = context.coordinator
+        bar.accessibilityIdentifier = "library.scale"
+        let font = UIFont.systemFont(ofSize: fontSize, weight: .medium)
+        bar.items = LibraryScale.allCases.enumerated().map { n, s in
+            let word = L(s.rawValue)
+            let item = UITabBarItem(title: nil, image: Self.picture(word, font), tag: n)
+            item.accessibilityLabel = word
+            item.accessibilityIdentifier = "scale.\(s)"
+            return item
+        }
+        return bar
     }
 
-    // MARK: Touch
-
-    private func drag(_ width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 0)
-            .updating($finger) { v, f, _ in f = v.location.x / max(width, 1) }
-            .onEnded { v in
-                let s = at(v.location.x / max(width, 1))
-                // back where it started after a detour is no tap on the selected one
-                if s != scale || abs(v.translation.width) < 12 { choose(s) }
-            }
+    func updateUIView(_ bar: Bar, context: Context) {
+        context.coordinator.choose = choose
+        let n = LibraryScale.allCases.firstIndex(of: scale) ?? 0
+        if let item = bar.items?[n], bar.selectedItem !== item { bar.selectedItem = item }
     }
 
-    private func choose(_ s: LibraryScale) {
-        if s == scale { app.reselect(s) } else { scale = s }
+    private static func picture(_ word: String, _ font: UIFont) -> UIImage {
+        let text = NSAttributedString(string: word, attributes: [.font: font, .foregroundColor: UIColor.black])
+        let s = text.size()
+        return UIGraphicsImageRenderer(size: CGSize(width: ceil(s.width), height: ceil(s.height)))
+            .image { _ in text.draw(at: .zero) }.withRenderingMode(.alwaysTemplate)
     }
 }
