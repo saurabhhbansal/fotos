@@ -102,11 +102,27 @@ extension View {
     func sharedAlbumSteps(_ id: String, step: Binding<SharedAlbumStep?>, gone: @escaping () -> Void) -> some View {
         modifier(SharedAlbumSteps(id: id, step: step, gone: gone))
     }
+    /// Touch and hold on a shared album: people, add, rename, delete (or leave).
+    func sharedAlbumContextMenu(_ id: String) -> some View { modifier(SharedAlbumHold(id: id)) }
+}
+
+private struct SharedAlbumHold: ViewModifier {
+    let id: String
+    @State private var step: SharedAlbumStep?
+
+    func body(content: Content) -> some View {
+        // an album from iCloud can't be changed by apps: no menu
+        if SharedAlbums.shared.album(id) != nil || step != nil {
+            content.contextMenu { SharedAlbumMenu(id: id, step: $step) }
+                .modifier(SharedAlbumSteps(id: id, step: $step, refreshes: false, gone: {}))
+        } else { content }
+    }
 }
 
 private struct SharedAlbumSteps: ViewModifier {
     let id: String
     @Binding var step: SharedAlbumStep?
+    var refreshes = true
     let gone: () -> Void
     @Environment(AppModel.self) private var app
 
@@ -120,7 +136,7 @@ private struct SharedAlbumSteps: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .task { if SharedAlbums.shared.album(id) != nil { await SharedAlbums.shared.refresh() } }
+            .task { if refreshes, SharedAlbums.shared.album(id) != nil { await SharedAlbums.shared.refresh() } }
             .sheet(item: sheet) { s in sheetContent(s) }
             .alert(title, isPresented: asking, presenting: step) { s in
                 Button(String(localized: "Abbrechen"), role: .cancel) {}
@@ -295,6 +311,7 @@ struct SharedPeopleView: View {
     @State private var removing: SharedAlbums.Person?
     @State private var working = false
     @State private var message: String?
+    @State private var step: SharedAlbumStep?
 
     var body: some View {
         let album = SharedAlbums.shared.album(id)
@@ -302,6 +319,12 @@ struct SharedPeopleView: View {
             if let album {
                 peopleSection(album)
                 if album.mine { inviteSection }
+                Section {
+                    Button(album.mine ? String(localized: "Delete Shared Album") : String(localized: "Leave Shared Album"), role: .destructive) {
+                        step = album.mine ? .delete : .leave
+                    }
+                    .accessibilityIdentifier("sharedAlbum.delete")
+                }
             } else {
                 Text(SharingError.unknownAlbum.localizedDescription).foregroundStyle(.secondary)
             }
@@ -310,6 +333,7 @@ struct SharedPeopleView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { if !embedded { ToolbarItem(placement: .topBarTrailing) { Button(String(localized: "Fertig")) { dismiss() }.bold() } } }
         .disabled(working)
+        .modifier(SharedAlbumSteps(id: id, step: $step, refreshes: false, gone: { dismiss() }))
         .alert(String(localized: "Send this invitation?"), isPresented: $confirmInvite) {
             Button(String(localized: "Abbrechen"), role: .cancel) {}
             Button(String(localized: "Invite")) { invite() }

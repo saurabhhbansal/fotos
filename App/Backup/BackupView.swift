@@ -92,7 +92,7 @@ struct BackupView: View {
 
     private var details: some View {
         Section {
-            if connected || drime.needsReconnect { NavigationLink("Drime") { DrimePage() } }
+            if connected || drime.needsReconnect { NavigationLink("Account") { DrimePage() } }
             NavigationLink { SearchAnalysisPage() } label: {
                 LabeledContent(String(localized: "On-Device Search"), value: searchState)
             }
@@ -100,8 +100,8 @@ struct BackupView: View {
                 LabeledContent("Background Activity", value: LongWork.shared.enabled ? String(localized: "On") : String(localized: "Off"))
             }
             .accessibilityIdentifier("backup.background")
-            NavigationLink("Advanced") { AdvancedPage() }
-            NavigationLink(String(localized: "Help")) { HelpPage() }
+            ShareLink(item: PerfLog.url, preview: SharePreview("Performance Log")) { Text("Share Performance Log") }
+                .accessibilityIdentifier("backup.log")
         } footer: {
             // installierte Version, zum Vergleich mit dem neuesten Release (GitHub-Issue #12)
             Text(verbatim: "Fotos \(AppInfo.version)").frame(maxWidth: .infinity).padding(.top, 8)
@@ -113,22 +113,6 @@ struct BackupView: View {
         guard indexer.total > 0 else { return "" }
         return indexer.analyzed >= indexer.total ? String(localized: "Up to Date")
             : String(localized: "\(indexer.analyzed.formatted()) of \(indexer.total.formatted())")
-    }
-}
-
-/// Performance log (Advanced)
-private struct AdvancedPage: View {
-    var body: some View {
-        List {
-            Section {
-                ShareLink(item: PerfLog.url, preview: SharePreview("Leistungsprotokoll")) {
-                    Label(String(localized: "Leistungsprotokoll teilen"), systemImage: "waveform.path.ecg")
-                }
-                Button(String(localized: "Protokoll leeren"), role: .destructive) { PerfLog.clear() }
-            } header: { Text(String(localized: "Leistung")) } footer: { Text(HelpTopic.performance.text) }
-        }
-        .navigationTitle("Advanced")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -370,7 +354,7 @@ private struct DrimePage: View {
             DrimeSection()
             DrimeSignInSection()
         }
-            .navigationTitle("Drime")
+            .navigationTitle("Account")
             .navigationBarTitleDisplayMode(.inline)
     }
 }

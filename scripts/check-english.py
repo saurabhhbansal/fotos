@@ -5,7 +5,7 @@ import glob, json, re, sys
 
 bad = []
 keys = set()
-norm = lambda k: re.sub(r'%(\d+\$)?(lld|ld|d|@|lf|f|\.\d+f|u|llu)', '%', k).replace('%%', '%')
+norm = lambda k: re.sub(r'%()(lld|ld|d|@|lf|f|\.\d+f|u|llu)', '%', k).replace('%%', '%')
 german = re.compile(r'[äöüßÄÖÜ„]|\b(und|oder|nicht|kein|keine|der|das|den|dem|ein|eine|einen|von|vom|mit|für|zu|zum|zur|auf|aus|bei|nach|wird|werden|ist|sind|'
                     r'Bild|Bilder|Alben|Suche|Suchen|Fertig|Abbrechen|Sichern|Teilen|Bearbeiten|Auswählen|Objekt|Objekte|Mehr|Heute|Gestern|Ort|Orte|Datum|Zeit|'
                     r'Datei|Alle|Neue|Neuer|Neues|Fehler|Personen|Reise|Reisen|Erinnerungen|Sammlung|Papierkorb|Ausgeblendet|Uhr|Tage|Monat|Jahr|Woche|Laden|Weiter)\b')
@@ -47,6 +47,7 @@ for f in glob.glob('**/*.xcstrings', recursive=True):
     if d['sourceLanguage'] != 'en': bad.append(f'{f}: source language {d["sourceLanguage"]}')
     for k, v in d['strings'].items():
         keys.add(norm(k))
+        if re.search(r'%\d+\$', k): bad.append(f'{f}: {k[:60]!r}: a key has no positions (iOS would not find it)')
         l = v.get('localizations', {})
         if set(l) - {'en'}: bad.append(f'{f}: {k[:60]!r} in {sorted(set(l) - {"en"})}')
         shown = list(values(l.get('en', {}))) or [k]

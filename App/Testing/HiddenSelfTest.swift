@@ -158,6 +158,7 @@ enum HiddenSelfTest {
             await declined()
             await many()
             await noAnswer()
+            hdr()
             await missingInDrime()
             await unreachable()
             await interrupted()
@@ -276,6 +277,22 @@ enum HiddenSelfTest {
         expect(there() == 6, "not asked again by itself")
         let s = await finishPending()
         expect(s.removed == 6 && there() == 0, "removed when Hidden opens: \(s)")
+    }
+
+    /// The original of an HDR photo, also a large one, keeps its brightness when it is read for the viewer
+    static func hdr() {
+        begin("HDR")
+        guard let space = CGColorSpace(name: CGColorSpace.extendedLinearSRGB), let bright = CIColor(red: 4, green: 4, blue: 4, colorSpace: space),
+              let p3 = CGColorSpace(name: CGColorSpace.displayP3) else { expect(false, "colours"); return }
+        for width in [600, 5_000] {
+            let frame = CGRect(x: 0, y: 0, width: width, height: 400), half = CGRect(x: 0, y: 0, width: width / 2, height: 400)
+            let sdr = CIImage(color: CIColor(red: 1, green: 1, blue: 1)).cropped(to: half).composited(over: CIImage(color: .gray).cropped(to: frame))
+            let hdr = CIImage(color: bright).cropped(to: half).composited(over: CIImage(color: .gray).cropped(to: frame))
+            guard let d = CIContext().jpegRepresentation(of: sdr, colorSpace: p3, options: [.hdrImage: hdr]) else { expect(false, "an HDR photo is made"); continue }
+            let img = OriginalImages.decode(d, hdr: true)
+            expect(img?.isHighDynamicRange == true, "\(width) px: shown in HDR")
+            expect(OriginalImages.decode(d, hdr: false)?.isHighDynamicRange == false, "\(width) px: not when it isn't wanted")
+        }
     }
 
     /// One check that never ends holds up nobody, and what was proven once is not asked about one by one again
