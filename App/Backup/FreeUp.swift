@@ -1,6 +1,7 @@
 import SwiftUI
 import Photos
 import AVFoundation
+import CryptoKit
 
 /// "Free Up Space" – like iCloud's "Optimize iPhone Storage": the original stays in Drime, the iPhone keeps a
 /// small and a screen-size preview so the library looks exactly the same; zooming, sharing or editing downloads the
