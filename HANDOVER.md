@@ -517,5 +517,5 @@ review at most 25 people can sign in; the access token has no such limit.
   Before, `waitsForConnectivity` with URLSession's resource limit let one request wait for a day.
 - **Grey buttons after Face ID** came from `.privacySensitive()`: iOS redacts such views while the app is inactive, as it is during Face ID. Do not put it on views behind the lock again.
 - **Texts:** catalog keys must not have positions (`%1$lld`): iOS asks for `%lld … %@`, finds nothing and showed the German source text. `check-english.py` refuses them.
-- **Auto-Play** also decides in the viewer (videos, the short motion of Live Photos). **HDR**: an "HDR" mark in the info panel says that the original with its brightness is shown; only originals have it, not previews from Drime.
+- **Autoplay** also decides in the viewer (videos, the short motion of Live Photos). **HDR** (`HDRPhoto`, `scripts/check-hdr.swift` on macOS; the simulator never applies gain maps): an "HDR" mark in the info panel says that the original with its brightness is shown; only originals have it, not previews from Drime.
 - Drime's page is called Account; Advanced and Help are gone, Share Performance Log is its last button. Shared albums can be deleted from Collections and the list, too.
