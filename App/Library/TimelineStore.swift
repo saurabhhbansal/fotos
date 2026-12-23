@@ -452,10 +452,12 @@ final class TimelineStore {
         }
     }
 
-    func remove(_ id: String) {
-        tail = tail.mapValues { $0.filter { $0.id != id } }
-        for (k, d) in data where d.assets?.contains(where: { $0.id == id }) == true {
-            d.set(d.assets!.filter { $0.id != id }); forget(k)
+    func remove(_ ids: [String]) {
+        let ids = Set(ids)
+        guard !ids.isEmpty else { return }
+        tail = tail.mapValues { $0.filter { !ids.contains($0.id) } }
+        for (k, d) in data where d.assets?.contains(where: { ids.contains($0.id) }) == true {
+            d.set(d.assets!.filter { !ids.contains($0.id) }); forget(k)
         }
         scheduleRebuild()
     }

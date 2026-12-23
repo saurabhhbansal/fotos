@@ -127,20 +127,22 @@ struct RecentlyDeletedAlbum: View {
         }
         .fullScreenCover(item: $preview) { entry in
             if app.privateUnlocked {
-                NavigationStack {
-                    TrashMedia(entry: entry, preview: true)
-                        .safeAreaInset(edge: .bottom) { actionButton([entry]).padding(.vertical) }
-                        .privacySensitive()
-                        .overlay { if phase != .active { Color.black.ignoresSafeArea() } }
-                        .toolbar {
-                            ToolbarItem(placement: .topBarTrailing) {
-                                Button(role: .close) { preview = nil }
-                                    .disabled(busy)
+                TrashPreview(close: { withoutAnimation { preview = nil } }) { leave in
+                    NavigationStack {
+                        TrashMedia(entry: entry, preview: true)
+                            .safeAreaInset(edge: .bottom) { actionButton([entry]).padding(.vertical) }
+                            .privacySensitive()
+                            .overlay { if phase != .active { Color.black.ignoresSafeArea() } }
+                            .toolbar {
+                                ToolbarItem(placement: .topBarTrailing) {
+                                    Button(role: .close, action: leave).disabled(busy)
+                                }
                             }
-                        }
+                    }
                 }
                 .interactiveDismissDisabled(busy)
                 .preferredColorScheme(.dark)
+                .presentationBackground(.clear)
             }
         }
         .task(id: app.showSettings) {
@@ -238,30 +240,7 @@ struct RecentlyDeletedAlbum: View {
             .disabled(busy)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: 5), spacing: 1) {
                 ForEach(items, id: \.id) { entry in
-                    let checked = selected.contains(entry.id)
-                    Button {
-                        if !selecting { preview = entry }
-                        else if checked { selected.remove(entry.id) }
-                        else { selected.insert(entry.id) }
-                    } label: {
-                        Color.clear.aspectRatio(1, contentMode: .fit)
-                            .overlay { TrashMedia(entry: entry, preview: false, checked: checked) }
-                            .clipped()
-                            .overlay(alignment: .bottomTrailing) {
-                                if checked {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .symbolRenderingMode(.palette)
-                                        .foregroundStyle(.white, Color.accentColor)
-                                        .font(.system(size: 18)).background(.white, in: .circle)
-                                        .shadow(radius: 2).padding(5)
-                                }
-                            }
-                            .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(entry.trashVideo ? String(localized: "Video") : String(localized: "Foto"))
-                    .accessibilityAddTraits(checked ? .isSelected : [])
-                    .accessibilityIdentifier("trash.item")
+                    TrashTile(entry: entry, checked: selected.contains(entry.id)) { tap(entry) }.equatable()
                 }
             }
             .disabled(busy)
@@ -273,6 +252,21 @@ struct RecentlyDeletedAlbum: View {
         }
         .scrollDisabled(busy)
         .refreshable { await store.refresh() }
+    }
+
+    private func tap(_ entry: DrimeEntry) {
+        if selecting {
+            if selected.remove(entry.id) == nil { selected.insert(entry.id) }
+        } else {
+            // the page fades in by itself (`TrashPreview`), no sheet sliding up
+            withoutAnimation { preview = entry }
+        }
+    }
+
+    private func withoutAnimation(_ change: () -> Void) {
+        var t = Transaction(animation: nil)
+        t.disablesAnimations = true
+        withTransaction(t, change)
     }
 
     private func actionButton(_ items: [DrimeEntry], menu: Bool = false) -> some View {
@@ -308,10 +302,57 @@ struct RecentlyDeletedAlbum: View {
         guard app.privateUnlocked else { return }
         Haptics.success()
         if filter.apply(entries ?? []).isEmpty { filter = .all }
-        preview = nil
+        withoutAnimation { preview = nil }
         selecting = false
         selected.removeAll()
         if !permanent { app.toast(String(localized: "Restored to Drime")) }
+    }
+}
+
+/// Fades in and out over the grid.
+private struct TrashPreview<Content: View>: View {
+    let close: () -> Void
+    @ViewBuilder let content: (_ leave: @escaping () -> Void) -> Content
+    @State private var shown = false
+
+    var body: some View {
+        content {
+            withAnimation(.easeOut(duration: 0.18)) { shown = false } completion: { close() }
+        }
+        .scaleEffect(shown ? 1 : 0.96)
+        .opacity(shown ? 1 : 0)
+        .onAppear { withAnimation(.easeOut(duration: 0.2)) { shown = true } }
+    }
+}
+
+/// One tile; drawn again only when it changes, not with every tap of a selection.
+private struct TrashTile: View, Equatable {
+    let entry: DrimeEntry
+    let checked: Bool
+    let tap: () -> Void
+
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.entry.id == b.entry.id && a.checked == b.checked }
+
+    var body: some View {
+        Button(action: tap) {
+            Color.clear.aspectRatio(1, contentMode: .fit)
+                .overlay { TrashMedia(entry: entry, preview: false, checked: checked) }
+                .clipped()
+                .overlay(alignment: .bottomTrailing) {
+                    if checked {
+                        Image(systemName: "checkmark.circle.fill")
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, Color.accentColor)
+                            .font(.system(size: 18)).background(.white, in: .circle)
+                            .shadow(radius: 2).padding(5)
+                    }
+                }
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(entry.trashVideo ? String(localized: "Video") : String(localized: "Foto"))
+        .accessibilityAddTraits(checked ? .isSelected : [])
+        .accessibilityIdentifier("trash.item")
     }
 }
 
@@ -413,8 +454,9 @@ private struct TrashMedia: View {
                     VideoPlayer(player: player)
                 } else if let image {
                     Image(uiImage: image).resizable().aspectRatio(contentMode: preview ? .fit : .fill)
+                        .overlay { if preview && !finished { LoadingIndicator(diameter: 22) } }
                 } else if !finished {
-                    LoadingIndicator(diameter: 22)
+                    if preview { LoadingIndicator(diameter: 22) }   // a grid full of them made scrolling stutter
                 } else if preview {
                     ContentUnavailableView(String(localized: "Preview Unavailable"), systemImage: "icloud.slash")
                 } else {
@@ -437,8 +479,9 @@ private struct TrashMedia: View {
 
     private func load() async {
         guard image == nil, player == nil else { return }
-        if !preview {
-            let store = TrashStore.shared
+        let store = TrashStore.shared
+        // opened: the small picture at once, the large one when it is there
+        if preview { image = store.images.object(forKey: NSNumber(value: entry.id)) } else {
             duration = store.durations[entry.id]
             if let known = store.images.object(forKey: NSNumber(value: entry.id)) {
                 image = known
@@ -464,12 +507,17 @@ private struct TrashMedia: View {
             if !preview {
                 if image == nil { image = await thumbnail() }
                 // the length needs a stream of its own: only for tiles that stay on screen, after the pictures
-                do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+                do {
+                    try await Task.sleep(for: .milliseconds(500))
+                    while store.measuring { try await Task.sleep(for: .milliseconds(300)) }   // one after the other
+                } catch { return }
+                store.measuring = true
             }
+            defer { if !preview { store.measuring = false } }
             guard !Task.isCancelled, let asset = await MediaSource.shared.stream(entry.hash, filename: entry.name) else { return }
             if preview {
                 guard (try? await asset.load(.isPlayable)) == true, !Task.isCancelled else {
-                    image = await thumbnail()
+                    if image == nil { image = await thumbnail() }
                     return
                 }
                 let video = AVPlayer(playerItem: AVPlayerItem(asset: asset))
@@ -489,7 +537,8 @@ private struct TrashMedia: View {
             }
         } else {
             if !preview { image = await thumbnail() }
-            if image == nil { image = await TrashPhoto.load(entry, preview: preview) }
+            if preview, let large = await TrashPhoto.load(entry, preview: true) { image = large }
+            else if image == nil { image = await TrashPhoto.load(entry, preview: false) }
             if preview && image == nil { image = await thumbnail() }
         }
     }

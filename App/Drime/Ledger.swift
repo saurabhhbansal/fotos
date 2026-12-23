@@ -274,6 +274,16 @@ final class Ledger {
     }
     func isHidden(_ r: BackupRecord) -> Bool { isHidden(r.assetID, entries: r.entries) }
 
+    /// Many changes as one write: each on its own waits for the disk, and a thousand of them held the app for seconds.
+    func together(_ work: () -> Void) {
+        guard !writingTogether else { return work() }
+        writingTogether = true
+        exec("BEGIN")
+        work()
+        exec("COMMIT")
+        writingTogether = false
+    }
+
     /// The only place that changes the flag. `at`: when it was changed on another iPhone; nil: now, on this one.
     @discardableResult
     func setHidden(_ id: String, _ on: Bool, at: Double? = nil) -> Bool {
@@ -289,7 +299,7 @@ final class Ledger {
     /// Flags of earlier versions have no time. Hidden ones count as hidden now, so nothing an iPhone wrote before shows them.
     func dateHidden() {
         let now = Date().timeIntervalSince1970
-        for (id, x) in extras where x.hidden == true && x.hiddenAt == nil { updateExtra(id) { $0.hiddenAt = now } }
+        together { for (id, x) in extras where x.hidden == true && x.hiddenAt == nil { updateExtra(id) { $0.hiddenAt = now } } }
     }
 
     /// Disconnect: forget everything about the Drime account.
@@ -304,6 +314,7 @@ final class Ledger {
 
     private var transient: sqlite3_destructor_type { unsafeBitCast(-1, to: sqlite3_destructor_type.self) }
 
+    private var writingTogether = false
     private func exec(_ sql: String) { if let db { sqlite3_exec(db, sql, nil, nil, nil) } }
 
     private func rows(_ sql: String) -> [(String, Data)] {

@@ -59,7 +59,7 @@ enum PrivateHide {
         let items = ids.compactMap { index.ownItem($0) }
         // hidden in this app at once, whatever happens to the Photos copy below
         let gone = Set(items.map(\.asset.id)).union(burstMates(of: items))
-        for id in gone { Ledger.shared.setHidden(id, true) }
+        Ledger.shared.together { for id in gone { Ledger.shared.setHidden(id, true) } }
         LaunchSnapshot.forget(gone)
         WidgetFeeder.remove(gone)
         index.rebuild()
@@ -123,7 +123,8 @@ enum PrivateHide {
             UserDefaults.standard.set(false, forKey: "hidden.unfinished")
             return Report()
         }
-        for id in Set(pending.map(\.asset.id)).union(burstMates(of: pending)) { Ledger.shared.setHidden(id, true) }
+        let all = Set(pending.map(\.asset.id)).union(burstMates(of: pending))
+        Ledger.shared.together { for id in all { Ledger.shared.setHidden(id, true) } }
         let report = await finish(pending)
         HiddenSync.changed()   // items backed up just now can be listed in Drime's hidden list
         if report.removed > 0 { index.rebuild(); await index.settled() }
@@ -151,6 +152,8 @@ enum PrivateHide {
         if list.count >= large { progress.start(list.count) }
         var report = Report(), at = 0
         while at < list.count {
+            // the question for the part before is closing: until then uploads would be handed to iOS
+            if at > 0 { _ = await inFront() }
             let part = Array(list[at..<min(list.count, at + batch)])
             let base = at
             let r = await finish(part, of: items) { n in if progress.running { progress.done = max(progress.done, min(list.count, base + n)) } }
@@ -294,14 +297,8 @@ enum PrivateHide {
         copies.removeAll { !(ledger.isHidden($0.record) || $0.copy.isHidden) }
         guard !originals.isEmpty || !copies.isEmpty else { return report }
 
-        // 3. further compressed copies of these photos (left by an earlier run): they go with the original or the first
-        // copy, never on their own – whatever could not be proven above keeps them
-        let leaving = Set(originals.map(\.localIdentifier) + copies.map(\.record.localID))
-        let extra = photos(all.filter { it in
-            leaving.contains(it.localID ?? ledger.record(asset: it.asset.id)?.localID ?? "")
-        }.flatMap(\.copies)).filter { ledger.isStandIn($0.localIdentifier) }
-
-        for a in originals {
+        for (n, a) in originals.enumerated() {
+            if n % 8 == 7 { await Task.yield() }   // Photos is asked about each: the screen goes on in between
             guard var r = ledger.record(local: a.localIdentifier) else { continue }
             // noted before the removal: if iOS ends the app right after it, the next start still knows the photo
             // (`HiddenRules.leftUnnoted`); as long as it is in Photos this changes nothing
@@ -312,6 +309,16 @@ enum PrivateHide {
             // while it was in Photos, Photos had the say; from here on the app keeps it
             if ledger.extra(r.assetID).favorite != nil { ledger.updateExtra(r.assetID) { $0.favorite = nil } }
         }
+        // shown again in that moment
+        originals.removeAll { a in !a.isHidden && ledger.record(local: a.localIdentifier).map { !ledger.isHidden($0) } ?? true }
+        guard !originals.isEmpty || !copies.isEmpty else { return report }
+
+        // 3. further compressed copies of these photos (left by an earlier run): they go with the original or the first
+        // copy, never on their own – whatever could not be proven above keeps them
+        let leaving = Set(originals.map(\.localIdentifier) + copies.map(\.record.localID))
+        let extra = photos(all.filter { it in
+            leaving.contains(it.localID ?? ledger.record(asset: it.asset.id)?.localID ?? "")
+        }.flatMap(\.copies)).filter { ledger.isStandIn($0.localIdentifier) }
         let frames = originals.flatMap { wholes[$0.localIdentifier]?.others ?? [] }
         // other iPhones must not take the frames and the RAW for photos of their own
         if originals.contains(where: { ledger.record(local: $0.localIdentifier)?.files != nil }) { HiddenSync.changed() }
@@ -323,27 +330,29 @@ enum PrivateHide {
             report.declined = true
             return report
         }
-        for a in originals {
-            guard var r = ledger.record(local: a.localIdentifier) else { continue }
-            r.freed = true
-            r.standIn = nil; r.standInSize = nil
-            // frames that Photos showed as photos of their own were backed up, too: part of this one now
-            for f in wholes[a.localIdentifier]?.others ?? [] {
-                let own = ledger.record(local: f.localIdentifier), id = own?.assetID ?? PhotoIndex.assetID(forLocal: f.localIdentifier)
-                if id != r.assetID, ledger.extras[id] != nil { ledger.updateExtra(id) { $0 = ItemExtra() } }
-                guard let own else { continue }
-                r.alternates = Array(Set((r.alternates ?? []) + own.entries).subtracting([r.entryID])).sorted()
-                OfflineStore.shared.remove(own.assetID)
-                ledger.remove(local: own.localID)
+        ledger.together {
+            for a in originals {
+                guard var r = ledger.record(local: a.localIdentifier) else { continue }
+                r.freed = true
+                r.standIn = nil; r.standInSize = nil
+                // frames that Photos showed as photos of their own were backed up, too: part of this one now
+                for f in wholes[a.localIdentifier]?.others ?? [] {
+                    let own = ledger.record(local: f.localIdentifier), id = own?.assetID ?? PhotoIndex.assetID(forLocal: f.localIdentifier)
+                    if id != r.assetID, ledger.extras[id] != nil { ledger.updateExtra(id) { $0 = ItemExtra() } }
+                    guard let own else { continue }
+                    r.alternates = Array(Set((r.alternates ?? []) + own.entries).subtracting([r.entryID])).sorted()
+                    OfflineStore.shared.remove(own.assetID)
+                    ledger.remove(local: own.localID)
+                }
+                ledger.save(r)
+                report.removed += 1
             }
-            ledger.save(r)
-            report.removed += 1
-        }
-        for (old, _) in copies {
-            guard var r = ledger.record(local: old.localID) else { continue }
-            r.standIn = nil; r.standInSize = nil
-            ledger.save(r)
-            report.removed += 1
+            for (old, _) in copies {
+                guard var r = ledger.record(local: old.localID) else { continue }
+                r.standIn = nil; r.standInSize = nil
+                ledger.save(r)
+                report.removed += 1
+            }
         }
         return report
     }
@@ -420,12 +429,15 @@ enum PrivateHide {
         var report = Report()
         let index = PhotoIndex.shared
         let items = ids.compactMap { index.item($0) }
-        for id in burstMates(of: items) where Ledger.shared.extra(id).hidden == true { Ledger.shared.setHidden(id, false) }
-        for it in items {
-            // also under the photo's other IDs (it came back to the iPhone under a new identifier, or was listed as a
-            // file in Drime before); only where there is a flag, so the ledger does not fill with rows
-            Ledger.shared.setHidden(it.asset.id, false)
-            for id in knownIDs(of: it) where Ledger.shared.extra(id).hidden == true { Ledger.shared.setHidden(id, false) }
+        let mates = burstMates(of: items)
+        Ledger.shared.together {
+            for id in mates where Ledger.shared.extra(id).hidden == true { Ledger.shared.setHidden(id, false) }
+            for it in items {
+                // also under the photo's other IDs (it came back to the iPhone under a new identifier, or was listed as a
+                // file in Drime before); only where there is a flag, so the ledger does not fill with rows
+                Ledger.shared.setHidden(it.asset.id, false)
+                for id in knownIDs(of: it) where Ledger.shared.extra(id).hidden == true { Ledger.shared.setHidden(id, false) }
+            }
         }
         // hidden in Apple's Photos (from an earlier version, or by hand while it was unlocked)
         let lids = items.compactMap(\.localID) + items.compactMap(\.standIn) + items.flatMap(\.copies)
