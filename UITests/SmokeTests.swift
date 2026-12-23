@@ -47,6 +47,17 @@ final class SmokeTests: XCTestCase {
     }
 
     /// One line for the workflow log (written to /tmp/hr-shots/summary.txt, printed with the screenshots).
+    /// How different the brightness of a picture's points is (0: one grey area)
+    private func spread(_ picture: UIImage) -> Double {
+        guard let img = picture.cgImage, let ctx = CGContext(data: nil, width: 32, height: 32, bitsPerComponent: 8, bytesPerRow: 32,
+                                                             space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0) else { return 0 }
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: 32, height: 32))
+        guard let p = ctx.data?.bindMemory(to: UInt8.self, capacity: 1024) else { return 0 }
+        // the upper half: without the name
+        let v = (0..<512).map { Double(p[$0]) }, mean = v.reduce(0, +) / 512
+        return (v.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / 512).squareRoot()
+    }
+
     private func note(_ line: String) {
         summary.append(line)
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
@@ -354,6 +365,18 @@ final class SmokeTests: XCTestCase {
         }
         // pushed pages keep the system's back button: without it there is no swipe back either
         let back = [app.navigationBars.buttons["BackButton"], app.navigationBars.buttons.element(boundBy: 0)]
+        // The page behind a section's title: cards as wide as the screen allows, not wider
+        if tapFirst([app.buttons["section.memories"]]) {
+            let card = app.buttons["memories.card"].firstMatch
+            if card.waitForExistence(timeout: 6) {
+                sleep(2)
+                XCTAssertGreaterThanOrEqual(card.frame.minX, 8, "A memory's card stays on the screen")
+                XCTAssertLessThanOrEqual(card.frame.maxX, app.frame.width - 8, "A memory's card stays on the screen")
+            } else { note("Memories: no cards on the page") }
+            shot("10a-memories")
+            XCTAssertTrue(tapFirst(back))
+            sleep(1)
+        } else { XCTFail("Memories' title opens its page") }
         for key in ["hidden", "trash"] {
             let pin = app.buttons["pin.\(key)"]
             guard tapFirst([pin]) else { XCTFail("Missing private album \(key)"); continue }
@@ -463,16 +486,22 @@ final class SmokeTests: XCTestCase {
             }
         }
         shot("10b-people")
+        if tile != nil, tapFirst([app.buttons["section.people"]]) {
+            // all People: every tile carries its picture
+            let first = app.buttons["people.tile"].firstMatch
+            XCTAssertTrue(first.waitForExistence(timeout: 8), "The page of all people shows them")
+            sleep(3)
+            shot("11-people-all")
+            XCTAssertGreaterThan(spread(first.screenshot().image), 20, "A person's tile shows their picture")
+            XCTAssertTrue(tapFirst(back))
+            sleep(1)
+        }
         note("people in the analysis: \(people), person tile on screen: \(tile != nil ? "yes" : "no")")
         if let tile {
             tile.tap()
             sleep(4)   // the person's photos and their face picture
             shot("11-person")
             note("person page header: \(app.staticTexts["collection.count"].exists ? "yes" : "no")")
-        } else if tapFirst(labelled(app.buttons, ["People", "Personen"]), timeout: 2) {
-            // the section header opens all People
-            sleep(3)
-            shot("11-people-all")
         }
 
         // A cached cloud file, never imported into PhotoKit, exercises a different code path

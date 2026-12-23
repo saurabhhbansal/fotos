@@ -348,7 +348,7 @@ Albums shared between people who use this app, with Drime's own accounts and per
 - **Photos from small rows and grids** (Featured, Duplicates, Large Videos, search) fly from their tile through
   `PhotoTiles`; the big grids answer through `GridController`.
 - **Sections**: the page and "Reorder" read one list (`SectionOrder`, checked by `scripts/check-collections.swift`). Drime's
-  folders are a tile under Albums; the section is a switch in Reorder (`collections.showFolders`, off).
+  folders are a tile under Albums; the section is never shown (its switch in Reorder went on 23 Dec 2026); it can still be pinned.
 - **Recently Deleted**: `TrashStore` lists Drime's trash ahead (first page at once, then four at a time), in memory only.
 - **The locked folder is gone.** It never could hold anything: it needed Immich's PIN session. A row that still said
   "locked" would show in the Library, never nowhere. Hidden is something else and unchanged.
@@ -399,7 +399,7 @@ would mean access token only. Debug builds take `DRIME_OAUTH_CLIENT_ID` from the
 review at most 25 people can sign in; the access token has no such limit.
 
 - **Registering**: a desktop or mobile app (no secret), redirect `http://127.0.0.1/oauth/callback`, reach "The whole Drive", scopes
-  `files.write folders.write sharing.write`. `analytics.read` is not needed: only LiveCheck asks for the space used. Drime
+  `files.write folders.write sharing.write`. `analytics.read` is not requested: with "Sign in with Drime" the app does not ask for the space used (`DrimeAPI.usage`). Drime
   refuses names containing "Drime".
 - **Sign-in** (`DrimeSignIn`, `OAuthLoopback`): Drime's page in the system's sheet, the answer on 127.0.0.1, PKCE. One valid callback;
   the listener is open only during a sign-in, and is opened again on the same port when the user comes back from another app.

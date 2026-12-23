@@ -745,7 +745,8 @@ struct MemoryCard: View {
     var height: CGFloat = 270
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        AssetThumb(id: memory.key.id, size: .preview).scaledToFill()
+        // no scaledToFill() here: it makes the tile as wide as it is high, wider than the screen
+        AssetThumb(id: memory.key.id, size: .preview)
             .frame(maxWidth: .infinity).frame(height: height)
             .clipShape(shape)
             .overlay {
@@ -792,6 +793,7 @@ struct MemoriesScreen: View {
                         MemoryCard(memory: m, height: 460).memoryCard(m, place: "list", radius: 20, in: space)
                     }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("memories.card")
                         .contextMenu { MemoryMenuItems(memory: m) }
                 }
                 if list.isEmpty {

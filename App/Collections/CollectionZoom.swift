@@ -111,7 +111,7 @@ private struct TilePicture: ViewModifier {
 }
 
 extension View {
-    /// The part of a `CollectionTile` that grows into the page, with its corner radius (large: a circle).
+    /// The part of a `CollectionTile` that grows into the page, with its corner radius (at most half the tile).
     func tilePicture(radius: CGFloat = 14) -> some View { modifier(TilePicture(radius: radius)) }
 
     /// The page a tile grew into
