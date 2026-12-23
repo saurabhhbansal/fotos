@@ -2,7 +2,7 @@ import Foundation
 
 /// Why a hidden photo is still in iPhone Photos
 enum HideTrouble: String {
-    case record, photos, drime, preview, missing, upload, files, burst, held
+    case record, photos, drime, preview, missing, upload, files, burst, held, wifi, compare
 
     var text: String {
         switch self {
@@ -14,6 +14,8 @@ enum HideTrouble: String {
         case .upload: String(localized: "The upload to Drime didn’t get on")
         case .files: String(localized: "An extra file (RAW, edit or burst) isn’t in Drime yet")
         case .burst: String(localized: "The burst isn’t complete on this iPhone")
+        case .wifi: String(localized: "A very large video: needs Wi-Fi once, to compare it with its copy in Drime")
+        case .compare: String(localized: "A very large video: comparing it with its copy in Drime isn’t finished")
         case .held: String(localized: "Not tried yet")
         }
     }
@@ -26,18 +28,20 @@ final class HideWatch: @unchecked Sendable {
     private static let key = "hidden.why"
     private let lock = NSLock()
     /// Photos being worked on: the step, how often something has moved, and whether it was given up
-    private var active: [String: (step: HideTrouble, moves: Int, late: Bool, patience: Double)] = [:]
+    private var active: [String: (step: HideTrouble, moves: Int, late: Bool, part: Double?)] = [:]
     /// localIdentifier → `HideTrouble`, or "=" and a sentence
     private var why = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
 
-    func begin(_ id: String) { lock.withLock { active[id] = (.drime, 0, false, 0) } }
+    struct Reason: Error { let trouble: HideTrouble; init(_ t: HideTrouble) { trouble = t } }
+
+    func begin(_ id: String) { lock.withLock { active[id] = (.drime, 0, false, nil) } }
     func end(_ id: String, ok: Bool) { lock.withLock { active[id] = nil; if ok { why[id] = nil } } }
-    /// `patience`: seconds this step may take without a sign of life
-    func now(_ id: String, _ step: HideTrouble, patience: Double = 0) {
-        lock.withLock { active[id]?.step = step; active[id]?.moves += 1; active[id]?.patience = patience }
+    func now(_ id: String, _ step: HideTrouble) {
+        lock.withLock { active[id]?.step = step; active[id]?.moves += 1; active[id]?.part = nil }
     }
-    func patience(_ id: String) -> Int { lock.withLock { Int(active[id]?.patience ?? 0) } }
-    func moved(_ id: String) { lock.withLock { active[id]?.moves += 1 } }
+    func moved(_ id: String, part: Double? = nil) { lock.withLock { active[id]?.moves += 1; if let part { active[id]?.part = part } } }
+    /// How far the comparison of a very large video is
+    var comparing: Double? { lock.withLock { active.values.filter { $0.step == .compare }.compactMap(\.part).max() } }
     func moves(_ id: String) -> Int { lock.withLock { active[id]?.moves ?? 0 } }
 
     /// Given up: the step it was in is the reason, whatever its cancelled work still reports.
@@ -47,6 +51,7 @@ final class HideWatch: @unchecked Sendable {
     func failed(_ id: String, _ e: Error) {
         if e is CancellationError || (e as? URLError)?.code == .cancelled { return }
         let known: HideTrouble? = switch e {
+        case let r as Reason: r.trouble
         case BackupEngine.BackupError.onlyInICloud, BackupEngine.BackupError.stalled, BackupEngine.BackupError.noOriginal: .photos
         case let u as URLError where u.code == .timedOut: .drime
         default: nil

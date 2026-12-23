@@ -354,6 +354,27 @@ enum HiddenSelfTest {
         drime.silent = nil
         let v = await finishPending()
         expect(v.removed == 1 && PrivateHide.leftovers().isEmpty, "left later: \(v)")
+
+        begin("Too large for Drime to check")
+        let size = FreeUp.large
+        FreeUp.large = 1
+        defer { FreeUp.large = size; drime.tooLarge = [] }
+        PrivateHide.quickLimit = quick; PrivateHide.idleLimit = idle
+        let big = await photo(), other = await photo()
+        await backUp([big, other])
+        guard let one = ledger.record(local: big), let two = ledger.record(local: other) else { expect(false, "backed up"); return }
+        drime.tooLarge = [one.entryID, two.entryID]
+        let right = drime.file(two.entryID)?.data ?? Data()
+        drime.change(two.entryID) { $0.data = Data(right.reversed()) }   // same size, other content
+        drime.refuse = "uploads"
+        let x = await hide([id(big), id(other)])
+        drime.refuse = nil
+        expect(!inPhotos(big), "read back, compared, removed: \(x)")
+        expect(inPhotos(other) && x.waiting == 1, "not when Drime holds something else")
+        expect(ledger.record(local: big)?.proven?.first?.sha == one.sha256, "the proof is kept")
+        drime.tooLarge = []
+        let y = await finishPending()
+        expect(y.removed == 1 && !inPhotos(other), "sent again, then removed: \(y)")
     }
 
     static func missingInDrime() async {

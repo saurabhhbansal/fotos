@@ -525,8 +525,9 @@ review at most 25 people can sign in; the access token has no such limit.
 
 - **Why hiding stood still** ("Moving 3 …", 220 or 640 before): iOS' question for a part came only when *every* photo of it was checked, so the few slowest kept all others in Photos,
   and closing the app meanwhile started the wait again. Measured with the owner's account (counts only): Drime confirms a photo in 0.6 s, no refusals, limit 10 000 requests;
-  but it reads the whole file, so videos of several GB take one to several minutes, and listing the library (asked for before every larger hide, with the bar at 0) took 133 s.
-- Now: no listing. First round 45 s per photo, then iOS' question for all that are ready. Second round for the rest: as long as something moves (`HideWatch.moves`), large files longer
-  (`DrimeAPI.verifyTime`). Whatever fails is left alone for 6 h (`hidden.slowAt`) unless somebody taps Try Again. After ten in a row that lead nowhere the rest is not tried.
+  but it reads the whole file: 35–90 s for 0.8–4.5 GB, and **from about 5 GB on its server gives up after 120 s (504), every time**. Such a video could never leave. Listing the library (asked for before every larger hide, with the bar at 0) took 133 s.
+- Now: no listing. First round 45 s per photo, then iOS' question for all that are ready. Second round for the rest: as long as something moves (`HideWatch.moves`). Whatever fails is left alone for 6 h (`hidden.slowAt`) unless somebody taps Try Again. After ten in a row that lead nowhere the rest is not tried.
+- **Very large videos**: when Drime gives up on a file of 1 GB or more, Hide reads it back from Drime in pieces (`DrimeAPI.readBack`, not on mobile data) and compares it itself
+  (`FreeUp.confirmed`); that proof is kept, later its entry and SHA-256 in Drime's list are enough. Free Up Space does not do this: such a video stays on the iPhone.
 - Files are hashed as PhotoKit hands them out (`BackupEngine.read`): no copy on the disk (a 14 GB video did not fit twice), and a request that takes too long is really cancelled.
 - **Share Performance Log** has a line every 30 s without progress (what it waits for) and the reasons at the end (`hide: …`), without names.
