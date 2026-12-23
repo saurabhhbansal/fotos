@@ -287,8 +287,20 @@ do {
             try await api.eraseReplaced([old], in: folder)
             let left = try await api.children(of: folder).map(\.id)
             check("a replaced list is gone, the new one stays", !left.contains(old.id) && left.contains(new.id))
-            let gone = try await status(old), stays = try await status(new)
-            check("its content cannot be loaded any more", gone == 404 || gone == 410, "status \(gone)")
+            let inTrash = try await api.trashedMedia(all: true).contains { $0.id == old.id }
+            check("it is not in the trash either", !inTrash)
+            var known = "yes"
+            do { _ = try await api.entry(old.id) } catch DrimeError.http(let c, _) { known = "no, \(c)" }
+            print("INFO Drime still knows the entry: \(known)")
+            // Drime may clear its storage a little later
+            var gone = 0, waited = 0
+            while true {
+                gone = try await status(old)
+                if gone == 404 || gone == 410 || waited >= 60 { break }
+                try await Task.sleep(for: .seconds(5)); waited += 5
+            }
+            let stays = try await status(new)
+            check("its content cannot be loaded any more", gone == 404 || gone == 410, "status \(gone) after \(waited) s")
             check("the new one can", stays == 200)
             // a file that lies elsewhere only goes to the trash
             try await api.eraseReplaced([new], in: album)
