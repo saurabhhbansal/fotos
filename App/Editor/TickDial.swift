@@ -114,7 +114,7 @@ final class TickDialView: UIView {
         scroll.contentInsetAdjustmentBehavior = .never; scroll.scrollsToTop = false
         ruler.addSubview(dot); scroll.addSubview(ruler); addSubview(scroll); addSubview(needle)
         dot.backgroundColor = UIColor(white: 0.6, alpha: 1); dot.layer.cornerRadius = 3
-        needle.isUserInteractionEnabled = false; needle.layer.cornerRadius = 1.25
+        needle.isUserInteractionEnabled = false; needle.layer.cornerRadius = 1
         fade.colors = [UIColor.clear, .black, .black, .clear].map(\.cgColor)
         fade.locations = [0, 0.12, 0.88, 1]
         fade.startPoint = CGPoint(x: 0, y: 0.5); fade.endPoint = CGPoint(x: 1, y: 0.5)
@@ -134,7 +134,7 @@ final class TickDialView: UIView {
         ruler.frame = CGRect(x: -edge, y: 0, width: length + 2 * edge, height: bounds.height)
         scroll.contentSize = CGSize(width: length, height: bounds.height)
         scroll.contentInset = UIEdgeInsets(top: 0, left: bounds.width / 2, bottom: 0, right: bounds.width / 2)
-        needle.frame = CGRect(x: bounds.midX - 1.25, y: 4, width: 2.5, height: bounds.height - 10)
+        needle.frame = CGRect(x: bounds.midX - 1, y: bounds.height - 6 - 27.4, width: 2, height: 27.4)
         show(value, home: home)
     }
 
@@ -142,7 +142,7 @@ final class TickDialView: UIView {
     func show(_ v: Double, home h: Double, animated: Bool = false) {
         value = v; home = h
         guard laid.width > 0 else { return }
-        dot.frame = CGRect(x: Ruler.edge + CGFloat(scale.offset(h)) - 3, y: 0, width: 6, height: 6)
+        dot.frame = CGRect(x: Ruler.edge + CGFloat(scale.offset(h)) - 3, y: max(0, bounds.height - 34), width: 6, height: 6)
         let x = CGFloat(scale.offset(v)) - scroll.contentInset.left
         if let g = gliding, abs(g - x) < 0.3 { return }
         gliding = nil
@@ -153,7 +153,7 @@ final class TickDialView: UIView {
     /// White line at the start value, yellow once something is set
     func paint(_ v: Double, home h: Double) {
         value = v
-        needle.backgroundColor = v == h ? .white : .systemYellow
+        needle.backgroundColor = v == h ? .label : .systemYellow
         dot.isHidden = v == h
     }
 
@@ -172,9 +172,9 @@ final class TickDialView: UIView {
         @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
         override func draw(_ rect: CGRect) {
             for i in scale.marks {
-                let x = Self.edge + CGFloat(scale.offset(Double(i) * scale.step)), major = i % 10 == 0, h: CGFloat = major ? 22 : 16
-                UIColor(white: 1, alpha: major ? 0.75 : 0.42).setFill()
-                UIBezierPath(roundedRect: CGRect(x: x - 0.9, y: bounds.height - 6 - h, width: 1.8, height: h), cornerRadius: 0.9).fill()
+                let x = Self.edge + CGFloat(scale.offset(Double(i) * scale.step)), major = i % 10 == 0, h: CGFloat = 14
+                UIColor.label.withAlphaComponent(major ? 0.75 : 0.42).setFill()
+                UIBezierPath(roundedRect: CGRect(x: x - 1, y: bounds.height - 6 - h, width: 2, height: h), cornerRadius: 1).fill()
             }
         }
     }

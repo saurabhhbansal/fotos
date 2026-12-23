@@ -166,11 +166,13 @@ struct EditState: Equatable, Codable {
     var geometryVersion: Int? = 2
     /// Meaning of warmth/tint: nil = saved up to 2.0.11, where both worked the wrong way round (fixed while decoding).
     var colorVersion: Int? = 2
+    /// Red pupils of the flash are darkened (nil = never asked)
+    var redEye: Bool?
 
     enum CodingKeys: String, CodingKey {
         case values, auto, autoValues, autoStrength, disabled, filter, angle, mirrored, crop, straighten, perspV, perspH
         case filterAmount, style, styleTone, styleColor, stylePalette, styleTexture, styleGrain, aperture, portraitOff, focus, light, lightStrength, markup, markupCanvas, keyFrame, cleanup
-        case curves, levels, selective, video, markupFrame, geometryVersion, colorVersion
+        case curves, levels, selective, video, markupFrame, geometryVersion, colorVersion, redEye
     }
     init() {}
     init(from d: Decoder) throws {
@@ -210,6 +212,7 @@ struct EditState: Equatable, Codable {
         markupFrame = try c.decodeIfPresent(MarkupFrame.self, forKey: .markupFrame)
         geometryVersion = try c.decodeIfPresent(Int.self, forKey: .geometryVersion)
         colorVersion = try c.decodeIfPresent(Int.self, forKey: .colorVersion)
+        redEye = try c.decodeIfPresent(Bool.self, forKey: .redEye)
         if colorVersion == nil { upgradeColor() }
         if geometryVersion == nil, straighten == 0, perspV == 0, perspH == 0 { geometryVersion = 2 }   // same thing in both
     }
@@ -242,7 +245,7 @@ struct EditState: Equatable, Codable {
         var s = EditState()
         s.crop = crop; s.angle = angle; s.mirrored = mirrored; s.straighten = straighten; s.perspV = perspV; s.perspH = perspH
         s.geometryVersion = geometryVersion
-        s.aperture = aperture; s.portraitOff = portraitOff; s.focus = focus; s.light = light; s.lightStrength = lightStrength
+        s.aperture = aperture; s.portraitOff = portraitOff; s.focus = focus; s.light = light; s.lightStrength = lightStrength; s.redEye = redEye
         return s
     }
     /// Everything but crop, turns, drawing and cut: how the whole photo looks behind the crop frame
@@ -260,7 +263,7 @@ struct EditState: Equatable, Codable {
     /// Alles, was die App selbst rechnen muss (Server kann nur Zuschnitt + 90°-Drehung + Spiegeln).
     var hasColor: Bool {
         filter != .original || Adjust.allCases.contains { abs(value($0)) > 0.005 } || straighten != 0 || perspV != 0 || perspH != 0
-            || hasStyle || hasPortrait || markup != nil || keyFrame != nil || !cleanup.isEmpty || hasPro
+            || hasStyle || hasPortrait || markup != nil || keyFrame != nil || !cleanup.isEmpty || hasPro || redEye == true
     }
     var hasPro: Bool {
         (curves.map { c in zip(c, [0, 0.25, 0.5, 0.75, 1]).contains { abs($0 - $1) > 0.003 } } ?? false)

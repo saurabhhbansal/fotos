@@ -256,7 +256,7 @@ struct VideoControlsPane: View {
                     session.trim { $0.muted = !$0.isMuted }
                 } label: {
                     Image(systemName: trim?.isMuted == true || !video.hasAudio ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .font(.system(size: 17, weight: .semibold)).foregroundStyle(trim?.isMuted == true ? Color.yellow : .white)
+                        .font(.system(size: 17, weight: .semibold)).foregroundStyle(trim?.isMuted == true ? Color.yellow : .primary)
                         .frame(width: 44, height: 44).contentShape(.circle)
                 }
                 .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .circle)
@@ -274,9 +274,9 @@ struct VideoControlsPane: View {
                     Image(systemName: video.playing ? "pause.fill" : "play.fill").font(.system(size: 20))
                         .frame(width: 50, height: 56).contentShape(.rect)
                 }
-                .buttonStyle(.plain).background(Color(white: 0.2))
+                .buttonStyle(.plain).background(Color.appFill3)
                 .accessibilityLabel(video.playing ? String(localized: "Pause") : String(localized: "Wiedergabe"))
-                TrimBar(session: session, video: video, range: video.range(trim)).frame(height: 56).background(Color(white: 0.2))
+                TrimBar(session: session, video: video, range: video.range(trim)).frame(height: 56).background(Color.appFill3)
             }
             .clipShape(.rect(cornerRadius: 10))
         }
@@ -308,7 +308,7 @@ private struct TrimBar: View {
                 .frame(width: w, height: 48, alignment: .leading).offset(x: handle, y: 4)
                 Color.black.opacity(0.6).frame(width: max(0, x0), height: 48).offset(x: handle, y: 4)
                 Color.black.opacity(0.6).frame(width: max(0, w + handle - x1), height: 48).offset(x: x1, y: 4)
-                TrimFrame(handle: handle).fill(cut ? Color.yellow : Color(white: 0.2), style: FillStyle(eoFill: true))
+                TrimFrame(handle: handle).fill(cut ? Color.yellow : Color.appFill3, style: FillStyle(eoFill: true))
                     .frame(width: x1 + handle - x0, height: 56).offset(x: x0)
                 chevron("chevron.compact.left", cut).offset(x: x0)
                 chevron("chevron.compact.right", cut).offset(x: x1)
@@ -329,7 +329,7 @@ private struct TrimBar: View {
     }
 
     private func chevron(_ name: String, _ on: Bool) -> some View {
-        Image(systemName: name).font(.system(size: 19, weight: .bold)).foregroundStyle(on ? Color.black : .white)
+        Image(systemName: name).font(.system(size: 19, weight: .bold)).foregroundStyle(on ? Color.black : .primary)
             .frame(width: handle, height: 56)
     }
 
@@ -387,7 +387,7 @@ private struct SlowMoBar: View {
                     while x < size.width - inset {
                         let slow = x >= x0 && x <= x1
                         let y: CGFloat = slow ? 4 : 8
-                        ctx.fill(Path(CGRect(x: x, y: y, width: 1.5, height: size.height - 2 * y)), with: .color(.white.opacity(slow ? 0.9 : 0.45)))
+                        ctx.fill(Path(CGRect(x: x, y: y, width: 1.5, height: size.height - 2 * y)), with: .color(.primary.opacity(slow ? 0.9 : 0.45)))
                         x += slow ? 9 : 3
                     }
                 }

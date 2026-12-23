@@ -50,7 +50,6 @@ struct ViewerView: View {
     @State private var toolbarHeight: CGFloat = 42
     private var safeTop: CGFloat { barTop > 0 ? barTop : safe.top }
     /// Albums for "Add To" in the "…" menu (most recently changed first)
-    @State private var albums: [AlbumDTO] = []
     @Environment(\.dismiss) private var dismiss
     @Environment(TimelineStore.self) private var timeline
     @Environment(AppModel.self) private var app
@@ -107,11 +106,6 @@ struct ViewerView: View {
             // not while someone leafs through, and not in the same moment as the original is decoded
             try? await Task.sleep(for: .milliseconds(700))
             if !Task.isCancelled { await analysis.analyze(a) }
-        }
-        .task {
-            // after the opening flight: albums for "Add To" in the "…" menu
-            try? await Task.sleep(for: .milliseconds(900))
-            albums = AlbumSort.modified.apply((try? await ImmichClient.shared.albums()) ?? [])
         }
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .actionSheets($sheet)
@@ -322,27 +316,7 @@ struct ViewerView: View {
             }
             if !a.isLocalOnly {
             Menu {
-                AssetMenu(assets: [a], style: .viewer, present: { sheet = $0 }, onDelete: { removeLocal(a) }, albums: albums)
-                if a.isVideo {
-                    Button(String(localized: "Videobild als Foto sichern"), systemImage: "photo.badge.plus") {
-                        let t = video.time
-                        Task { await AssetActions.saveVideoFrame(a, at: t, app: app, timeline: timeline) }
-                    }
-                }
-                if a.isLivePhoto && a.isImage {
-                    Button(String(localized: "Als Video sichern"), systemImage: "video.badge.plus") {
-                        Task { await AssetActions.saveLiveAsVideo(a, app: app, timeline: timeline) }
-                    }
-                }
-                if a.isVideo {
-                    // Für Fehlerberichte (GitHub-Issue #1): was die App angefragt hat, Antworten, Codec, Zeiten
-                    Button(String(localized: "Video-Diagnose kopieren"), systemImage: "stethoscope") {
-                        Task {
-                            UIPasteboard.general.string = await video.diagnostics(a)
-                            app.toast(String(localized: "Diagnose kopiert"))
-                        }
-                    }
-                }
+                AssetMenu(assets: [a], style: .viewer, present: { sheet = $0 }, onDelete: { removeLocal(a) }, extra: AnyView(moreFor(a)))
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(.white).frame(width: 32, height: 32).contentShape(.rect)
@@ -352,6 +326,27 @@ struct ViewerView: View {
             }
         }
         .padding(.horizontal, 16)
+    }
+
+    @ViewBuilder private func moreFor(_ a: Asset) -> some View {
+        if a.isVideo {
+            Button("Save Frame as Photo", systemImage: "photo.badge.plus") {
+                let t = video.time
+                Task { await AssetActions.saveVideoFrame(a, at: t, app: app, timeline: timeline) }
+            }
+            // for problem reports: what was asked for, answers, codec, times
+            Button("Copy Video Diagnostics", systemImage: "stethoscope") {
+                Task {
+                    UIPasteboard.general.string = await video.diagnostics(a)
+                    app.toast(String(localized: "Diagnose kopiert"))
+                }
+            }
+        }
+        if a.isLivePhoto && a.isImage {
+            Button("Save as Video", systemImage: "video.badge.plus") {
+                Task { await AssetActions.saveLiveAsVideo(a, app: app, timeline: timeline) }
+            }
+        }
     }
 
     /// „LIVE ⌄“ oben links wie bei Apple: Effekt wählen.
