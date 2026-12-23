@@ -13,7 +13,7 @@ Everything is **off** until you switch it on: Collections → your picture → *
 
 Your own Cloudflare: open **AI Assistants → Your Own Cloudflare**.
 
-1. **Set Up with Cloudflare**: sign in and allow it. (Not open to every Cloudflare account yet; if Cloudflare shows an error, take the second way.) Or **Use a Cloudflare Token**: Cloudflare opens with the form filled in; create the token, copy it, paste it into the app.
+1. **Set Up with Cloudflare**: sign in and allow it. (If Cloudflare shows an error, take the second way.) Or **Use a Cloudflare Token**: Cloudflare opens with the form filled in; create the token, copy it, paste it into the app.
    The app makes the server in your account and waits until its address answers, which can take a few minutes. You can leave the page; if the app is closed, it goes on later.
 2. **Allow Access to Drime**: Drime asks once more, this time for your server. Use the same Drime account as in the app. Or make a Drime token for the server (Drime → Settings → Developers: *Restricted*, *Files: Write*, everything else *No Access*) and paste it.
 

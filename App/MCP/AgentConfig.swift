@@ -7,9 +7,8 @@ enum AgentConfig {
     /// "Set Up with Cloudflare": the client ID of the OAuth client registered at Cloudflare (public client, no secret; the
     /// fields are in HANDOVER.md). Empty: the app asks for a Cloudflare token instead.
     static let cloudflareClientID = "9a7d3ae522a79402731d8a38b2a47072"
-    /// Is that client open to everyone? Until Cloudflare has verified a domain for it, only members of the developer's own
-    /// Cloudflare account can sign in; everybody else gets an error page there and uses a token.
-    static let cloudflareForEveryone = false
+    /// Is that client open to everyone? (public since 23 Dec 2026; Cloudflare doesn't let it be made private again)
+    static let cloudflareForEveryone = true
     /// "Allow Access to Drime" for the user's own server: the client ID of a second app registered at Drime (public client, no
     /// secret; HANDOVER.md). Never the app's own (`DrimeOAuth.registeredClientID`): a fault on the server could end the app's
     /// sign-in. Empty: only a pasted Drime token is offered.
