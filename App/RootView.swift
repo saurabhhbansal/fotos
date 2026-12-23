@@ -187,6 +187,7 @@ struct RootView: View {
                 try? await Task.sleep(for: .seconds(12))
                 await timeline.saveLaunchSnapshot(columns: app.columns)   // also when iOS ends the app without notice
                 await WidgetFeeder.update(timeline: timeline)
+                TrashStore.shared.prefetch()   // there when Recently Deleted opens
             }
             OfflineSync.shared.kick()
             fillSmallPictures()
