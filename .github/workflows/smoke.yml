@@ -77,6 +77,7 @@ jobs:
         run: |
           swiftc -D RENDER App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/DialScale.swift App/Editor/EditRenderer.swift scripts/check-editor.swift -o /tmp/check-editor-pictures
           /tmp/check-editor-pictures
+          swiftc -parse-as-library App/Viewer/HDRPhoto.swift scripts/check-hdr.swift -o /tmp/check-hdr && /tmp/check-hdr
           swiftc -O App/Viewer/SpatialFill.swift scripts/check-spatial.swift -o /tmp/check-spatial
           /tmp/check-spatial
           swiftc App/Collections/SectionOrder.swift scripts/check-collections.swift -o /tmp/check-collections && /tmp/check-collections

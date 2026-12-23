@@ -666,22 +666,12 @@ final class OriginalImages {
 
     /// Up to 4096 px, ready to draw. `hdr`: with the photo's gain map, so its bright parts shine as in Photos.
     nonisolated static func decode(_ data: Data, hdr: Bool) -> UIImage? {
+        if hdr, let bright = HDRPhoto.decode(data, maxPixels: 4096) { return UIImage(cgImage: bright) }
         var c = UIImageReader.Configuration()
         c.prefersHighDynamicRange = hdr
         c.preparesImagesForDisplay = true
         c.preferredThumbnailSize = CGSize(width: 4096, height: 4096)
-        let img = UIImageReader(configuration: c).image(data: data)
-        guard hdr, img?.isHighDynamicRange != true, let src = CGImageSourceCreateWithData(data as CFData, nil),
-              [kCGImageAuxiliaryDataTypeHDRGainMap, kCGImageAuxiliaryDataTypeISOGainMap].contains(where: { CGImageSourceCopyAuxiliaryDataInfoAtIndex(src, 0, $0) != nil }),
-              let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                                                                    kCGImageSourceCreateThumbnailWithTransform: true,
-                                                                    kCGImageSourceShouldCacheImmediately: true,
-                                                                    kCGImageSourceThumbnailMaxPixelSize: 4096,
-                                                                    kCGImageSourceDecodeRequest: kCGImageSourceDecodeToHDR] as CFDictionary)
-        else { return img }
-        // the reader made its smaller picture without the gain map
-        let full = UIImage(cgImage: cg)
-        return full.isHighDynamicRange ? full : img
+        return UIImageReader(configuration: c).image(data: data)
     }
 
     func load(_ id: String) async -> UIImage? {
