@@ -257,6 +257,7 @@ final class EditSession {
         ready = false
         for f in temporary { try? FileManager.default.removeItem(at: f) }
         temporary = []; liveFile = nil
+        AIPatchStore.delete(made.subtracting(kept)); made = []
     }
 
     // MARK: Undo
@@ -276,8 +277,11 @@ final class EditSession {
         setNeedsRender()
         video?.follow(state)
     }
-    var canUndo: Bool { history.canUndo || history.committed != state }
-    func undo() { if let s = history.undo(from: state) { state = s } }
+    var canUndo: Bool { !marks.isEmpty || history.canUndo || history.committed != state }
+    func undo() {
+        guard marks.isEmpty else { marks.removeLast(); return }
+        if let s = history.undo(from: state) { state = s }
+    }
     func redo() { if let s = history.redo() { state = s } }
 
     // MARK: Preview
@@ -309,12 +313,15 @@ final class EditSession {
 
     private func renderPreview() async {
         guard let base else { return }
-        let s = state, r = renderer, d = disparity, edge: CGFloat = interacting ? 1100 : 1600
+        var s = state
+        if marking { s.perspV = 0; s.perspH = 0 }       // what is marked must be where the finger is
+        let r = renderer, d = disparity, edge: CGFloat = interacting ? 1100 : 1600
         let key = s.geometryOnly
         if stage?.key != key || stage?.edge != edge || stage?.revision != baseRevision || stage?.depth != (d != nil) {
             let revision = baseRevision
+            let now = s
             let p = await EditWork.run { () -> EditRenderer.Prepared in
-                var p = r.prepare(base, s, disparity: d, edge: edge)
+                var p = r.prepare(base, now, disparity: d, edge: edge)
                 p.image = p.image.insertingIntermediate(cache: true)     // kept on the GPU while only colours change
                 return p
             }
@@ -322,7 +329,8 @@ final class EditSession {
             original = nil
         }
         guard let p = stage?.image else { return }
-        if let cg = await EditWork.run({ r.cgImage(r.finish(p, s)) }) { preview = UIImage(cgImage: cg) }
+        let look = s
+        if let cg = await EditWork.run({ r.cgImage(r.finish(p, look)) }) { preview = UIImage(cgImage: cg) }
     }
 
     private func renderFlat() async {
@@ -466,10 +474,83 @@ final class EditSession {
 
     /// Tapped point of the shown picture (0…1) → the same point of the unedited photo, for the focus.
     func setFocus(_ p: CGPoint) {
-        let size = photoSize, f = state.cropFrame(size)
-        let t = EditState.placement(crop: state.crop, angle: state.angle, mirrored: state.mirrored, straighten: state.straighten, size).inverse
-        let q = t.apply(CropPoint(Double(p.x) * 2 * f.a, Double(p.y) * 2 * f.b))
-        state.focus = CGPoint(x: min(1, max(0, q.x / Double(size.width))), y: min(1, max(0, q.y / Double(size.height))))
+        let q = state.shown(photoSize).toPhoto(p)
+        state.focus = CGPoint(x: min(1, max(0, q.x)), y: min(1, max(0, q.y)))
+    }
+
+    // MARK: Clean Up
+
+    /// Clean Up is on screen
+    var marking = false {
+        didSet {
+            guard marking != oldValue else { return }
+            if marking { state.upgradeGeometry(photoSize, force: true) } else { marks = [] }
+            setNeedsRender()
+        }
+    }
+    /// Marked, not sent yet. In the unedited photo, like everything in the settings.
+    private(set) var marks: [CleanStroke] = []
+    /// An AI service is at work
+    private(set) var cleaning = false
+    /// Files made since the editor was opened, and those the saved settings need
+    @ObservationIgnored private var made: Set<String> = []
+    @ObservationIgnored private var kept: Set<String> = []
+
+    /// The marks where they are on the shown picture
+    var shownMarks: [CleanStroke] {
+        guard !marks.isEmpty else { return [] }
+        let m = state.shown(photoSize)
+        return marks.map { CleanStroke(points: $0.points.map(m.fromPhoto), width: $0.width / m.scale, filled: $0.filled) }
+    }
+    /// Points and width as parts of the shown picture
+    func mark(_ points: [CGPoint], width: Double, closed: Bool) {
+        guard !cleaning, !points.isEmpty else { return }
+        let m = state.shown(photoSize)
+        func short(_ v: CGFloat) -> CGFloat { (v * 10_000).rounded() / 10_000 }       // the settings travel with the photo
+        marks.append(CleanStroke(points: points.map(m.toPhoto).map { CGPoint(x: short($0.x), y: short($0.y)) }, width: width * m.scale, filled: closed ? true : nil))
+    }
+    /// A tap means the thing under the finger; until it is found, or if nothing stands out there, a dot.
+    func mark(thingAt p: CGPoint, width: Double) {
+        mark([p], width: width, closed: false)
+        guard !cleaning, let dot = marks.last, let base else { return }
+        let at = state.shown(photoSize).toPhoto(p), img = renderer.patched(base, state)
+        Task {
+            guard let cg = await small(img, 1024), let outline = await VisionWork.run(.userInitiated, { ThingOutline.at(at, in: cg) }),
+                  let i = marks.lastIndex(of: dot) else { return }
+            marks[i] = outline
+        }
+    }
+
+    /// Sends what is marked (or the whole photo) and lays the answer over the photo.
+    func clean(_ wish: String) async throws {
+        let ai = AIEditor.shared, service = ai.service, quality = ai.quality
+        guard let key = ai.key else { throw AIFailure(kind: .key, text: "Add your key first.") }
+        guard !cleaning, !(marks.isEmpty && wish.isEmpty) else { return }
+        cleaning = true
+        defer { cleaning = false }
+        let time = BackgroundTime.begin("ai edit")
+        defer { time.end() }
+        let s = state, strokes = marks, r = renderer
+        let full = try await fullPicture(s).image
+        let job = try await EditWork.run { Result { try AIPicture.job(r.patched(full, s), strokes: strokes, text: wish, service: service, quality: quality, key: key, context: r.context) } }.get()
+        try Task.checkCancellation()
+        let answer = try await AIClient.send(job.call)
+        let picture = try AIEdit.picture(service, status: answer.status, answer.data)
+        try Task.checkCancellation()
+        let patch = try await EditWork.run { Result { try AIPicture.patch(picture, job, context: r.context) } }.get()
+        made.insert(patch.id)
+        try Task.checkCancellation()
+        marks = []
+        state.patches = (state.patches ?? []) + [patch]
+    }
+    private func keepPatches() { kept = Set((state.patches ?? []).map(\.id)) }
+
+    /// Another picture of the Live Photo: AI edits belonged to the one before.
+    func setKeyFrame(_ t: Double?) {
+        guard t != state.keyFrame else { return }
+        var s = state
+        s.keyFrame = t; s.patches = nil
+        state = s
     }
 
     // MARK: Live Photo
@@ -529,6 +610,7 @@ final class EditSession {
             try await PhotoEdits.saveVideo(a, input, state: state, movie: movie)
         } else {
             try await savePhoto(a, input)
+            keepPatches()
         }
         try? await ImmichClient.shared.tag([asset.id], with: "Kategorie/Bearbeitet")
         ImageCache.shared.bump(asset.id)
@@ -544,7 +626,7 @@ final class EditSession {
     private func saveCopy() async throws -> Asset {
         if let video { return try await saveVideoCopy(video) }
         let api = ImmichClient.shared
-        let jpeg = try await finalJPEG(try await fullResolutionData())
+        let jpeg = try await finalJPEG()
         let orig = try await api.asset(originalID)
         let name = ((orig.originalFileName ?? "IMG") as NSString).deletingPathExtension + "_kopie.jpg"
         let id = try await api.upload(jpeg, filename: name, created: orig.fileCreatedAt)
@@ -563,33 +645,37 @@ final class EditSession {
     }
 
     /// The picture in full resolution. Fails rather than saving something else than what was on screen.
-    private func finalJPEG(_ data: Data) async throws -> Data {
+    private func finalJPEG() async throws -> Data {
         let s = state, r = renderer
-        var key: CIImage?
-        if let t = s.keyFrame {
-            key = await liveFrame(at: t, preview: false)
-            if key == nil { throw EditError.keyFrame }
-        }
-        let frame = key
-        if s.hasPortrait && disparity == nil { throw EditError.render }
+        let (full, data) = try await fullPicture(s)
+        if s.hasPortrait && disparity == nil || !AIPatchStore.has(s.patches) { throw EditError.render }
         let depth = s.hasPortrait ? disparity : nil
-        let jpeg: Data? = await EditWork.run {
-            guard let full = frame ?? CIImage(data: data, options: [.applyOrientationProperty: true]) else { return nil }
-            return r.jpeg(r.apply(full, s, disparity: depth), originalData: data)
-        }
+        let jpeg: Data? = await EditWork.run { r.jpeg(r.apply(full, s, disparity: depth), originalData: data) }
         guard let jpeg else { throw EditError.render }
         return jpeg
+    }
+
+    /// The unedited picture in full resolution (the photo or the chosen frame of a Live Photo), and the photo's file.
+    private func fullPicture(_ s: EditState) async throws -> (image: CIImage, data: Data) {
+        let data = try await fullResolutionData()
+        if let t = s.keyFrame {
+            guard let f = await liveFrame(at: t, preview: false) else { throw EditError.keyFrame }
+            return (f, data)
+        }
+        guard let full = await EditWork.run({ CIImage(data: data, options: [.applyOrientationProperty: true]) }) else { throw EditError.render }
+        return (full, data)
     }
 
     /// Saves into Photos: same item, new rendition; Live Photos keep their motion.
     private func savePhoto(_ a: PHAsset, _ input: PhotoEdits.Input) async throws {
         let s = state, r = renderer
-        if a.mediaSubtypes.contains(.photoLive) && s.keyFrame == nil {
+        // an AI edit is one picture, it can't be made for every frame of the motion
+        if a.mediaSubtypes.contains(.photoLive) && s.keyFrame == nil && !s.hasPatches {
             if s.hasPortrait && disparity == nil { throw EditError.render }
             let maps = s.hasPortrait ? disparity : nil
             try await PhotoEdits.saveLive(a, input, state: s) { r.apply($0, s, disparity: maps) }
         } else {
-            try await PhotoEdits.save(a, input, state: s, jpeg: try await finalJPEG(try await fullResolutionData()))
+            try await PhotoEdits.save(a, input, state: s, jpeg: try await finalJPEG())
         }
     }
 
@@ -662,15 +748,5 @@ final class EditSession {
     private static func keepCaptureTime(_ id: String, of orig: AssetDTO) {
         guard let when = orig.captureTimeWithZone else { return }
         ImmichClient.shared.setCaptureTime(id, when)
-    }
-}
-
-enum EditError: LocalizedError {
-    case render, keyFrame
-    var errorDescription: String? {
-        switch self {
-        case .render: String(localized: "Bild konnte nicht berechnet werden")
-        case .keyFrame: "The chosen key photo couldn’t be loaded. Nothing was changed."
-        }
     }
 }

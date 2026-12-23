@@ -9,7 +9,7 @@ import PencilKit
 
 // The editor's maths, without a simulator:
 //   swiftc App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/DialScale.swift scripts/check-editor.swift
-// On a Mac add App/Editor/EditRenderer.swift and -D RENDER: then every slider's direction, the crop and the pictures
+// On a Mac add App/Editor/{EditRenderer,AIEdit,AIPatches}.swift and -D RENDER: then every slider's direction, the crop and the pictures
 // of edits saved by earlier versions are checked in real pixels too.
 
 #if !canImport(Darwin)

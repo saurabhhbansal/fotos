@@ -8,6 +8,8 @@ struct EditorStage: View {
     let playing: Bool
     /// Portrait tab: tapping the photo sets the focus
     let focusing: Bool
+    /// Clean Up: the finger marks
+    let marking: Bool
     let ratio: Double?
     let dialing: Bool
     @State private var comparing = false
@@ -27,7 +29,9 @@ struct EditorStage: View {
                     .accessibilityElement().accessibilityLabel(String(localized: "Video")).accessibilityIdentifier("editor.player")
             } else if let img = session.preview {
                 EditPhotoView(image: comparing ? session.original ?? img : img, ready: session.ready, focusing: focusing,
-                              onPress: { compare($0) }, onTap: { session.setFocus($0) })
+                              marking: marking && session.ready && !session.cleaning, marks: session.shownMarks, working: session.cleaning,
+                              onPress: { compare($0) }, onTap: { session.setFocus($0) },
+                              onMark: { session.mark($0, width: $1, closed: $2) }, onThing: { session.mark(thingAt: $0, width: $1) })
                     .overlay(alignment: .top) {
                         if comparing, session.original != nil {
                             Text(String(localized: "Original").uppercased()).font(.system(size: 12, weight: .semibold))
@@ -62,13 +66,20 @@ private struct EditPhotoView: UIViewRepresentable {
     let image: UIImage
     let ready: Bool
     let focusing: Bool
+    let marking: Bool
+    let marks: [CleanStroke]
+    let working: Bool
     let onPress: (Bool) -> Void
     let onTap: (CGPoint) -> Void
+    let onMark: ([CGPoint], Double, Bool) -> Void
+    let onThing: (CGPoint, Double) -> Void
 
     func makeUIView(context: Context) -> EditZoomView { EditZoomView() }
     func updateUIView(_ v: EditZoomView, context: Context) {
         v.onPress = onPress; v.onTap = onTap; v.focusing = focusing
+        v.onMark = onMark; v.onThing = onThing; v.marking = marking
         v.show(image)
+        v.show(marks: marks, working: working)
         v.picture.accessibilityIdentifier = ready ? "editor.ready" : "editor.loading"
     }
 }
@@ -78,6 +89,25 @@ final class EditZoomView: UIScrollView, UIScrollViewDelegate {
     var onPress: (Bool) -> Void = { _ in }
     var onTap: (CGPoint) -> Void = { _ in }
     var focusing = false
+    /// Points and width as parts of the picture; true = drawn around something
+    var onMark: ([CGPoint], Double, Bool) -> Void = { _, _, _ in }
+    var onThing: (CGPoint, Double) -> Void = { _, _ in }
+    /// One finger marks, two move and zoom.
+    var marking = false {
+        didSet {
+            guard marking != oldValue else { return }
+            brush.isEnabled = marking; hold.isEnabled = !marking
+            panGestureRecognizer.minimumNumberOfTouches = marking ? 2 : 1
+            if !marking { line = []; drawMarks() }
+        }
+    }
+    private let brush = UIPanGestureRecognizer(), hold = UILongPressGestureRecognizer()
+    private let marked = CAShapeLayer()
+    private var marks: [CleanStroke] = [], working = false
+    /// The line being drawn, in points of the picture
+    private var line: [CGPoint] = []
+    /// As wide as a fingertip on the screen, finer when zoomed in
+    private var brushWidth: CGFloat { 30 / max(1, zoomScale) }
     private let mark = UIView()
     private var laid = CGSize.zero, shape = CGSize.zero
 
@@ -93,10 +123,14 @@ final class EditZoomView: UIScrollView, UIScrollViewDelegate {
         mark.layer.borderColor = UIColor.systemYellow.cgColor; mark.layer.borderWidth = 1.5; mark.layer.cornerRadius = 4
         mark.alpha = 0; mark.isUserInteractionEnabled = false
         addSubview(mark)
-        let hold = UILongPressGestureRecognizer(target: self, action: #selector(held)); hold.minimumPressDuration = 0.18
+        hold.addTarget(self, action: #selector(held)); hold.minimumPressDuration = 0.18
+        brush.addTarget(self, action: #selector(brushed)); brush.maximumNumberOfTouches = 1; brush.isEnabled = false
+        marked.fillColor = UIColor.white.withAlphaComponent(0.6).cgColor
+        marked.shadowColor = UIColor.white.cgColor; marked.shadowOpacity = 0.9; marked.shadowRadius = 4; marked.shadowOffset = .zero
+        picture.layer.addSublayer(marked)
         let twice = UITapGestureRecognizer(target: self, action: #selector(tappedTwice)); twice.numberOfTapsRequired = 2
         let once = UITapGestureRecognizer(target: self, action: #selector(tapped)); once.require(toFail: twice)
-        for g in [hold, twice, once] { addGestureRecognizer(g) }
+        for g in [hold, twice, once, brush] { addGestureRecognizer(g) }
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
@@ -117,6 +151,7 @@ final class EditZoomView: UIScrollView, UIScrollViewDelegate {
         let k = min(box.width / shape.width, box.height / shape.height)
         picture.frame = CGRect(x: 0, y: 0, width: shape.width * k, height: shape.height * k)
         contentSize = picture.frame.size
+        drawMarks()
         center(); contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top)
     }
     private func center() {
@@ -139,10 +174,66 @@ final class EditZoomView: UIScrollView, UIScrollViewDelegate {
         let p = g.location(in: picture), w = bounds.width / 2.5, h = bounds.height / 2.5
         zoom(to: CGRect(x: p.x - w / 2, y: p.y - h / 2, width: w, height: h), animated: true)
     }
+    // MARK: Clean Up
+
+    func show(marks m: [CleanStroke], working w: Bool) {
+        guard m != marks || w != working else { return }
+        marks = m; working = w
+        picture.accessibilityValue = m.isEmpty ? nil : "\(m.count) marked"
+        drawMarks()
+    }
+    private func drawMarks() {
+        let b = picture.bounds, all = CGMutablePath()
+        func add(_ p: [CGPoint], _ width: CGFloat, _ filled: Bool) {
+            guard let first = p.first else { return }
+            let l = CGMutablePath()
+            l.move(to: first)
+            if p.count == 1 { l.addLine(to: CGPoint(x: first.x + 0.01, y: first.y)) }
+            for q in p.dropFirst() { l.addLine(to: q) }
+            if filled { l.closeSubpath() }
+            // one shape without overlaps: the same light everywhere
+            var shape = l.copy(strokingWithWidth: width, lineCap: .round, lineJoin: .round, miterLimit: 1).normalized()
+            if filled { shape = shape.union(l.normalized()) }
+            all.addPath(shape)
+        }
+        for m in marks { add(m.points.map { CGPoint(x: $0.x * b.width, y: $0.y * b.height) }, CGFloat(m.width) * b.width, m.filled == true) }
+        add(line, brushWidth, false)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        marked.frame = b; marked.path = working && marks.isEmpty ? CGPath(rect: b, transform: nil) : all
+        marked.masksToBounds = false
+        CATransaction.commit()
+        if working, marked.animation(forKey: "work") == nil {
+            let a = CABasicAnimation(keyPath: "opacity")
+            a.fromValue = 0.9; a.toValue = 0.25; a.duration = 0.8; a.autoreverses = true; a.repeatCount = .infinity
+            a.isRemovedOnCompletion = false
+            marked.add(a, forKey: "work")
+        } else if !working { marked.removeAnimation(forKey: "work") }
+    }
+    @objc private func brushed(_ g: UIPanGestureRecognizer) {
+        let b = picture.bounds, p = g.location(in: picture)
+        guard b.width > 0, b.height > 0 else { return }
+        switch g.state {
+        case .began:
+            let t = g.translation(in: picture)
+            line = [CGPoint(x: p.x - t.x, y: p.y - t.y), p]      // where the finger came down
+        case .changed:
+            if let l = line.last, hypot(l.x - p.x, l.y - p.y) < 1.5 / zoomScale { return }
+            line.append(p)
+        case .ended:
+            let l = line, w = brushWidth
+            line = []
+            if l.contains(where: { b.insetBy(dx: -w / 2, dy: -w / 2).contains($0) }) {
+                onMark(l.map { CGPoint(x: $0.x / b.width, y: $0.y / b.height) }, Double(w / b.width), CleanStroke.closes(l, width: Double(w)))
+            }
+        default: line = []
+        }
+        drawMarks()
+    }
+
     @objc private func tapped(_ g: UITapGestureRecognizer) {
-        guard focusing else { return }
         let p = g.location(in: picture), b = picture.bounds
-        guard b.contains(p), b.width > 0 else { return }
+        guard focusing || marking, b.contains(p), b.width > 0 else { return }
+        if marking { Haptics.selection(); return onThing(CGPoint(x: p.x / b.width, y: p.y / b.height), Double(brushWidth / b.width)) }
         onTap(CGPoint(x: p.x / b.width, y: p.y / b.height))
         Haptics.selection()
         mark.bounds = CGRect(x: 0, y: 0, width: 75, height: 75); mark.center = g.location(in: self)
