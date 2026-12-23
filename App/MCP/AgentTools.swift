@@ -36,6 +36,7 @@ actor AgentTools {
             case "get_photo_files": return AgentToolAnswer(json: try await files(a, view, caller.base))
             case "list_albums": return AgentToolAnswer(json: try albums(a, view))
             case "list_people": return AgentToolAnswer(json: try people(a, view))
+            case "review_person": return AgentToolAnswer(json: try review(a, view))
             case "find_duplicates": return AgentToolAnswer(json: try duplicates(a, view))
             case "storage_report": return AgentToolAnswer(json: storage(a, view))
             case "list_changes": return AgentToolAnswer(json: try changes(a, view))
@@ -313,6 +314,41 @@ actor AgentTools {
         let l = v.s.people.filter { named == nil || $0.name.isEmpty != named }.sorted { ($0.photos, $0.id) > ($1.photos, $1.id) }
         return try page(l, a, v, size: 200, "people") {
             .object(["id": .string($0.id), "name": $0.name.isEmpty ? .null : .string($0.name), "photos": .n($0.photos)!])
+        }
+    }
+
+    /// Which photos do not fit into a person's group, and which are missing
+    private func review(_ a: JSON, _ v: View) throws -> JSON {
+        let p = try v.person(a["person"]?.string ?? "")
+        guard let f = v.s.fits[p.id], !f.inside.isEmpty else { throw Problem(text: "The iPhone has not compared the faces of this person yet. Try again in a few minutes.") }
+        func who(_ id: String?, _ fit: Int?) -> JSON? {
+            id.flatMap { v.people[$0] }.map { .make(["id": .string($0.id), "name": $0.name.isEmpty ? .null : .string($0.name), "fit": .n(fit)]) }
+        }
+        let head: [String: JSON] = ["person": .object(["id": .string(p.id), "name": p.name.isEmpty ? .null : .string(p.name), "photos": .n(p.photos)!]),
+                                    "scale": .object(["same_person_from": .n(f.same)!, "hardly_the_same_below": .n(f.apart)!])]
+        let look = a["look"]?.int, most = a["max_fit"]?.int, least = a["min_fit"]?.int
+        func wanted(_ r: AgentFit.Row) -> Bool {
+            (look == nil || r.look == look) && (most == nil || (r.fit.map { $0 <= most! } ?? false)) && (least == nil || (r.fit.map { $0 >= least! } ?? false))
+        }
+        switch a["part"]?.string {
+        case "photos":
+            return try page(f.inside.filter(wanted), a, v, size: 200, "photos", more: head) { r in
+                .make(["id": .string(r.id), "look": .n(r.look), "fit": .n(r.fit), "resembles": who(r.near, r.nearFit), "confirmed": .flag(r.confirmed)])
+            }
+        case "missing":
+            return try page(f.missing.filter(wanted), a, v, size: 200, "missing", more: head) { r in
+                .make(["id": .string(r.id), "look": .n(r.look), "fit": .n(r.fit), "now_with": who(r.near, r.nearFit)])
+            }
+        default:
+            var out = head
+            out["looks"] = .array(f.looks.enumerated().filter { $0.element.photos > 0 }.map { n, l in
+                .make(["look": .n(n + 1), "photos": .n(l.photos), "fit": .n(l.fit), "resembles": who(l.near, l.nearFit), "examples": .ids(l.examples)])
+            })
+            out["photos_like_no_look"] = .n(f.inside.filter { $0.look == nil && $0.fit != nil }.count)
+            out["photos_not_compared"] = .n(f.inside.filter { $0.fit == nil }.count)
+            out["missing"] = .n(f.missing.count)
+            out["maybe_the_same_person"] = .array(f.alike.compactMap { who($0.id, $0.fit) })
+            return .object(out)
         }
     }
 

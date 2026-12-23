@@ -60,6 +60,58 @@ struct AgentItem: Codable, Sendable, Equatable {
 struct AgentAlbum: Codable, Sendable, Equatable { var id: String; var name: String; var count: Int }
 struct AgentPerson: Codable, Sendable, Equatable { var id: String; var name: String; var photos: Int }
 
+/// How well the faces of a person's group hang together (`review_person`), worked out on the iPhone. Similarities ×100;
+/// a face vector is never in here.
+struct AgentFit: Codable, Sendable, Equatable {
+    struct Look: Codable, Sendable, Equatable {
+        var photos: Int, fit: Int
+        var near: String?, nearFit: Int?
+        var examples: [String]
+        enum CodingKeys: String, CodingKey { case photos, fit, near, nearFit = "near_fit", examples }
+    }
+    struct Row: Codable, Sendable, Equatable {
+        var id: String
+        var year = ""
+        /// 1 = the biggest look
+        var look: Int?
+        var fit: Int?
+        var near: String?, nearFit: Int?
+        var confirmed: Bool?
+        enum CodingKeys: String, CodingKey { case id, year = "y", look = "l", fit = "f", near = "n", nearFit = "nf", confirmed = "c" }
+    }
+    struct Alike: Codable, Sendable, Equatable { var id: String; var fit: Int }
+    /// From here on two faces are taken for one person; below `apart` they hardly are
+    var same = 0, apart = 0
+    var looks: [Look] = []
+    /// Photos in the group, worst first
+    var inside: [Row] = []
+    /// Photos elsewhere that may show the person, best first
+    var missing: [Row] = []
+    var alike: [Alike] = []
+
+    /// Only what may be seen: `year` of each item, nil for those that may not, and the people of the list.
+    func shown(_ year: (String) -> String?, _ people: Set<String>) -> AgentFit {
+        var x = self
+        func rows(_ l: [Row]) -> [Row] {
+            l.compactMap { r in
+                guard let y = year(r.id) else { return nil }
+                var r = r
+                r.year = y
+                if let n = r.near, !people.contains(n) { r.near = nil; r.nearFit = nil }
+                return r
+            }
+        }
+        x.inside = rows(inside); x.missing = rows(missing)
+        x.alike = alike.filter { people.contains($0.id) }
+        for n in x.looks.indices {
+            x.looks[n].photos = x.inside.reduce(0) { $0 + ($1.look == n + 1 ? 1 : 0) }
+            x.looks[n].examples.removeAll { year($0) == nil }
+            if let p = x.looks[n].near, !people.contains(p) { x.looks[n].near = nil; x.looks[n].nearFit = nil }
+        }
+        return x
+    }
+}
+
 struct AgentDuplicateGroup: Codable, Sendable, Equatable {
     var kind: String            // identical | similar
     var keep: String
@@ -109,6 +161,8 @@ struct AgentSnapshot: Sendable {
     var items: [AgentItem] = []
     var albums: [AgentAlbum] = []
     var people: [AgentPerson] = []
+    /// person → how their group hangs together
+    var fits: [String: AgentFit] = [:]
     var duplicates: [AgentDuplicateGroup] = []
     var storage = AgentStorage()
     var stored: [String: AgentStored] = [:]

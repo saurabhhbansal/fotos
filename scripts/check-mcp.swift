@@ -284,6 +284,9 @@ func sample() -> AgentSnapshot {
     for id in ["a", "secret", "b"] { s.stored[id] = AgentStored(original: .init(hash: "hash-\(id)", name: "IMG.HEIC", bytes: 1, mime: "image/heic")) }
     s.albums = [AgentAlbum(id: "album-1", name: "Rome", count: 2), AgentAlbum(id: "album-2", name: "Only hidden", count: 1)]
     s.people = [AgentPerson(id: "person-1", name: "Ada", photos: 2)]
+    s.fits = ["person-1": AgentFit(same: 34, apart: 22, looks: [.init(photos: 2, fit: 100, near: "person-gone", nearFit: 25, examples: ["b", "secret"])],
+                                  inside: [.init(id: "secret", year: "2024", look: 1, fit: 40), .init(id: "b", year: "2025", look: 1, fit: 60, near: "person-gone", nearFit: 23)],
+                                  missing: [.init(id: "secret", year: "2024", look: 1, fit: 50), .init(id: "a", year: "2024", look: 1, fit: 45)], alike: [.init(id: "person-gone", fit: 30)])]
     s.duplicates = [AgentDuplicateGroup(kind: "identical", keep: "b", reason: "x", items: ["b", "secret"], bytes: 9_000),
                     AgentDuplicateGroup(kind: "similar", keep: "secret", reason: "x", items: ["a", "b", "secret"], bytes: 1_200)]
     return s
@@ -301,17 +304,19 @@ func checkCatalog() {
         Row(id: "bad id/..", taken: day(2)),
     ]
     let albums = [AgentCatalog.Album(id: "album-1", name: "One\nTwo", members: ["new", "secret", "shared-item"])]
-    let people = [AgentCatalog.Person(id: "person-1", name: "Ada", items: ["new", "secret"]), AgentCatalog.Person(id: "person-2", name: "Only hidden", items: ["secret"])]
+    let people = [AgentCatalog.Person(id: "person-1", name: "Ada", items: ["new", "secret"], fit: AgentFit(looks: [.init(photos: 9, fit: 100, near: "person-2", nearFit: 30, examples: ["secret", "new"])], inside: [.init(id: "secret", look: 1), .init(id: "new", look: 1, near: "person-2")], missing: [.init(id: "old"), .init(id: "secret")], alike: [.init(id: "person-2", fit: 40)])), AgentCatalog.Person(id: "person-2", name: "Only hidden", items: ["secret"])]
     func build(_ s: AgentSharing) -> AgentSnapshot { AgentCatalog.build(rows, albums: albums, people: people, sharing: s) { _, _ in 1 } }
     let all = build(AgentSharing(changes: true, people: true, locations: true))
     check(all.items.map(\.id) == ["old", "new"], "oldest first, without hidden items and odd IDs")
     check(all.albums == [AgentAlbum(id: "album-1", name: "One Two", count: 1)] && all.items[1].albums == ["album-1"], "albums count what is shown")
     check(all.people == [AgentPerson(id: "person-1", name: "Ada", photos: 1)] && all.items[1].people == ["person-1"], "someone only in hidden photos is not listed")
+    check(all.fits["person-1"] == AgentFit(looks: [.init(photos: 1, fit: 100, examples: ["new"])], inside: [.init(id: "new", year: "2023", look: 1)], missing: [.init(id: "old", year: "2023")]) && all.fits.count == 1,
+          "comparisons name no hidden photo and nobody who is not listed")
     check(all.duplicates.isEmpty, "a hidden copy makes no duplicate")
     check(all.items[1].tags == ["screenshot", "receipt"] && all.items[1].labels?.first == "sea" && all.items[1].labels?.count == 8 && all.items[1].text?.count == AgentFormat.maxText, "kinds in English, best labels, capped text")
     check(all.items[0].dur == 1.5 && all.items[0].cap == nil && all.items[1].lat == 1, "values")
     let less = build(AgentSharing())
-    check(less.people.isEmpty && less.items.allSatisfy { $0.people == nil && $0.lat == nil && $0.lon == nil }, "people and places only when shared")
+    check(less.people.isEmpty && less.fits.isEmpty && less.items.allSatisfy { $0.people == nil && $0.lat == nil && $0.lon == nil }, "people and places only when shared")
     check(!((try? AgentCoding.encode(less.items)).flatMap { String(data: $0, encoding: .utf8) } ?? "x").contains("secret"), "nothing of the hidden item")
 }
 
@@ -333,6 +338,10 @@ func checkExport() {
     let twins = String(data: (try? AgentExport.duplicates(s, slices: slices).json) ?? Data(), encoding: .utf8) ?? ""
     check(twins.contains("\"in\":[\"2024\",\"2025\"]"), "duplicates name their shards")
     written += twins
+    let fits = (try? AgentExport.fits(s)) ?? []
+    for f in fits { written += String(data: f.draft.json, encoding: .utf8) ?? "" }
+    check(fits.map(\.people) == [["person-1"]] && s.fits["person-1"]?.inside.map(\.id) == ["b"] && s.fits["person-1"]?.missing.map(\.id) == ["a"] && s.fits["person-1"]?.looks.first?.photos == 1
+          && !written.contains("person-gone"), "how well a group fits, without hidden items and people who are not listed")
     check(!written.contains("secret") && !written.contains("PIN") && !written.contains("h2") && !written.contains("9000"), "nothing of a hidden item is in any file")
     check(index.largest.map(\.id) == ["c", "b", "a"] && index.totals.items == 3 && index.totals.canBeFreed.bytes == 1_200, "largest and totals")
     check(index.albums.first?.in == ["2024"] && index.people.first?.in == ["2025"], "albums and people name their shards")
@@ -354,7 +363,7 @@ func checkExport() {
     let files: [(id: Int64, name: String)] = [(1, "agent-index-v1.json.deflate"), (2, "agent-index-v1 (1).json.deflate"), (3, "IMG_1.HEIC"), (4, "agent-changes"), (5, "agent-pictures"), (6, "agent-items-v1-2024-abc.json.deflate"), (7, "notes.txt")]
     check(AgentExport.stale(files, used: [2]) == [1, 6], "only replaced files of this export are cleared away")
     let erase = ["agent-index-v1.json.deflate", "agent-index-v1 (1).json.deflate", "agent-index-v1.json (2).deflate", "agent-results-v1.json", "agent-results-v1 (3).json", "agent-items-v1-2024-0123456789ab.json.deflate",
-                 "agent-text-v1-2023.2-0123456789ab.json.deflate", "agent-duplicates-v1-0123456789ab.json.deflate"]
+                 "agent-text-v1-2023.2-0123456789ab.json.deflate", "agent-fits-v1-1-0123456789ab.json.deflate", "agent-duplicates-v1-0123456789ab.json.deflate"]
     let keep = ["IMG_1.HEIC", "agent-changes", "agent-pictures", "agent-index-v1.jpg", "agent-items-v1-2024.HEIC", "agent-results-v1.json.mov", "my agent-results-v1.json", "a.1-0.bin", "chg_abc.json", "agent-items-v1-", "agent-index-v1\n.json.deflate", ""]
     check(erase.allSatisfy(AgentExport.erasable) && !keep.contains(where: AgentExport.erasable), "only the app's own lists are deleted for good")
 
@@ -444,6 +453,8 @@ struct MockHost: AgentToolHost {
     func link(_ wish: AgentFileWish, name: String) async -> String? { await f.core?.link(wish, name: name, now: 1_000) }
 }
 
+func listedIDs(_ j: JSON?) -> [String] { (j?.array ?? []).compactMap { $0["id"]?.string } }
+
 func checkMCP(_ set: AgentToolSet) async {
     let f = Flag()
     let tools = AgentTools(host: MockHost(f: f))
@@ -529,8 +540,11 @@ func checkMCP(_ set: AgentToolSet) async {
     check(await (await call("set_caption", #"{"captions":[{"id":"a","text":"New"}]}"#).0?["status"] == "applied") &&& f.applied.last?.captions?.first?.was == "Beach at sunset", "a change carries the value the agent saw")
 
     // not shared
-    f.library?.sharing.people = false; f.library?.sharing.locations = false; f.library?.people = []
-    check(await (await call("list_people").1 != nil) &&& (await call("search_photos", #"{"person":"Ada"}"#).1 != nil) &&& (await call("name_person", #"{"person":"person-1","name":"X"}"#).1 != nil), "people only when shared")
+    let group = await call("review_person", #"{"person":"Ada"}"#).0, worst = await call("review_person", #"{"person":"Ada","part":"photos","max_fit":60}"#).0
+    check(group?["looks"]?.array?.count == 1 && group?["looks"]?.array?.first?["resembles"] == nil && group?["maybe_the_same_person"]?.array?.isEmpty == true && group?["scale"]?["same_person_from"]?.int == 34, "review_person: the looks")
+    check(await listedIDs(worst?["photos"]) == ["b"] &&& (await listedIDs(call("review_person", #"{"person":"Ada","part":"missing"}"#).0?["missing"]) == ["a"]), "review_person: what does not fit, what is missing")
+    f.library?.sharing.people = false; f.library?.sharing.locations = false; f.library?.people = []; f.library?.fits = [:]
+    check(await (await call("list_people").1 != nil) &&& (await call("review_person", #"{"person":"person-1"}"#).1 != nil) &&& (await call("search_photos", #"{"person":"Ada"}"#).1 != nil) &&& (await call("name_person", #"{"person":"person-1","name":"X"}"#).1 != nil), "people only when shared")
     check(await call("search_photos", #"{"near":{"latitude":1,"longitude":1,"km":1}}"#).1 != nil, "places only when shared")
     f.library = nil
     check(await call("library_stats").1 != nil, "not ready")
@@ -664,6 +678,10 @@ func export(to folder: String, count: Int) throws {
                                   text: try d.text.map(store), pictures: try d.pictures.map(store), files: try d.files.map(store)))
     }
     index.duplicates = try store(AgentExport.duplicates(s, slices: slices))
+    for f in try AgentExport.fits(s) {
+        index.fits = (index.fits ?? []) + [.init(key: f.key, file: try store(f.draft))]
+        for n in index.people.indices where f.people.contains(index.people[n].id) { index.people[n].fit = f.key }
+    }
     _ = try store(.init(prefix: "agent-index-v1", json: try AgentCoding.encode(index)))
     try JSONEncoder().encode(names).write(to: dir.appendingPathComponent("manifest.json"))
 }
@@ -696,6 +714,10 @@ func fixture() -> AgentSnapshot {
     ]
     s.albums = [AgentAlbum(id: "album-1", name: "Rome", count: 3), AgentAlbum(id: "album-2", name: "Sea", count: 1), AgentAlbum(id: "album-3", name: "sea", count: 0)]
     s.people = [AgentPerson(id: "person-1", name: "Ada", photos: 2), AgentPerson(id: "person-2", name: "", photos: 1)]
+    s.fits = ["person-1": AgentFit(same: 34, apart: 22, looks: [.init(photos: 1, fit: 100, examples: ["p4"]), .init(photos: 1, fit: 8, near: "person-2", nearFit: 61, examples: ["p3"])],
+                                   inside: [.init(id: "p3", year: "2024", look: 2, fit: 8, near: "person-2", nearFit: 61), .init(id: "p4", year: "2024", look: 1, confirmed: true)],
+                                   missing: [.init(id: "p5", year: "2025", look: 1, fit: 52), .init(id: "p6", year: "2025", look: 1, fit: 36, near: "person-2", nearFit: 12)]),
+              "person-2": AgentFit(same: 34, apart: 22, looks: [.init(photos: 1, fit: 100, examples: ["p3"])], inside: [.init(id: "p3", year: "2024", look: 1)], alike: [.init(id: "person-1", fit: 24)])]
     s.duplicates = [AgentDuplicateGroup(kind: "identical", keep: "p1", reason: "is in more albums", items: ["p1", "p2"], bytes: 500),
                     AgentDuplicateGroup(kind: "similar", keep: "p5", reason: "is the larger file", items: ["d1", "p5", "p6"], bytes: 2_300)]
     s.storage = AgentStorage(phoneFree: 10_000, phoneTotal: 128_000)

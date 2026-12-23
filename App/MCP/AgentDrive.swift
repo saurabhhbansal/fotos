@@ -140,6 +140,12 @@ struct AgentDrive: Sendable {
         if !s.duplicates.isEmpty {
             index.duplicates = try await store(AgentExport.duplicates(s, slices: slices))
         }
+        for f in try AgentExport.fits(s) {
+            guard let file = try await store(f.draft) else { continue }
+            index.fits = (index.fits ?? []) + [.init(key: f.key, file: file)]
+            let who = Set(f.people)
+            for n in index.people.indices where who.contains(index.people[n].id) { index.people[n].fit = f.key }
+        }
         let print = try AgentExport.fingerprint(index)
         let current = known.values.filter { $0.name.hasPrefix(AgentFormat.indexPrefix) }.max { $0.id < $1.id }
         var wrote = false
