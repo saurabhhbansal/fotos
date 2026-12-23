@@ -115,6 +115,7 @@ Where a schema says "ID or exact name", the ID is tried first, then the name (up
 | `get_photo_files` | section 4 |
 | `list_albums` | page of `albums [{id, name, items, queued, delete_proposed}]` |
 | `list_people` | page of `people [{id, name|null, photos, queued}]` |
+| `review_person` | always `person {id, name, photos}`, `scale {same_person_from, hardly_the_same_below}`. Without `part`: `looks [{look, photos, fit, resembles {id, name, fit}, examples}]`, `photos_like_no_look`, `photos_not_compared`, `missing` (number), `maybe_the_same_person [{id, name, fit}]`. `part: photos`: page of `photos [{id, look, fit, resembles, confirmed}]`, worst fit first. `part: missing`: page of `missing [{id, look, fit, now_with}]`, best first |
 | `find_duplicates` | page of `groups [{kind, suggested_keep, because_it, bytes_in_extra_copies, items: [item without texts]}]`, `bytes_in_extra_copies` |
 | `storage_report` | `iphone {free_bytes, total_bytes, originals {items, bytes}, can_be_freed {items, bytes}}`, `drime {photos_of_this_library {items, bytes}, account_used_bytes, account_free_bytes}`, `by_type {photos, videos, screenshots}`, `extra_copies_bytes`, `largest [item]` |
 | `list_changes` | `changes [{change_id, status, at, note, operations [result, see 6.4]}]`, newest first |
@@ -127,6 +128,10 @@ and also on later pages. In its cursor for `search_photos`, `<offset>` counts th
 
 **Pictures** (`get_photo_image`) are for looking at in the chat: JPEG, no EXIF or other metadata, together at most 700 KB per answer. Long edge: `size` (256–2048, default 1024),
 at most 1024 while originals are not shared. A Worker gives what the app left (512 px) and says so in `note` when more was asked for.
+
+**Checking a group** (`review_person`). The iPhone compares the faces with its own face model and gives numbers only (similarity × 100), never a face vector; no
+assistant has to recognise anybody. A *look* is a set of alike faces inside the group; somebody grouped by mistake is usually a look with a low fit. Faces of
+hidden people and photos take no part.
 
 **People** (`create_person`, `add_to_person`, `remove_from_person`, `merge_people`, `hide_person`) work on the faces the iPhone recognised; the agent only says which items. In each item the app
 takes the one face that belongs to nobody in `list_people`; of several the one that clearly looks like the person, else none (a reason says so). What the owner marked as "not this person" is
@@ -234,7 +239,8 @@ Only for B. The app writes them into the **agent folder**, the server reads them
                 "items": FILE, "text": FILE, "pictures": FILE, "files": FILE } ],     // oldest first; only items is always there
   "duplicates": FILE, "duplicate_groups": 12, "extra_copies_bytes": 0,
   "albums": [ { "id": "album-…", "name": "…", "count": 12, "in": ["2024"] } ],   // in: shards that hold its items
-  "people": [ { "id": "person-…", "name": "", "photos": 9, "in": ["2024"] } ],   // empty unless shares_people
+  "people": [ { "id": "person-…", "name": "", "photos": 9, "in": ["2024"], "fit": "1" } ],   // empty unless shares_people; fit: key in `fits`
+  "fits": [ { "key": "1", "file": FILE } ],                                      // agent-fits, only with shares_people
   "largest": [ { "id": "…", "bytes": 1, "shard": "2024" } ],                      // up to 50
   "storage": { "phone_free": 0, "phone_total": 0, "drime_used": 0, "drime_available": 0 }
 }
@@ -276,6 +282,10 @@ STORED = `{ "hash": "<for GET file-entries/download/{hash}>", "name": "IMG_0001.
 
 `agent-duplicates`: `{ "format": "homeroll-agent-duplicates", "version": 1, "groups": [ { "kind": "identical|similar", "keep": "<id>", "reason": "is a favourite", "items": ["<id>"], "bytes": 0, "in": ["2024"] } ] }`
 (`bytes`: size of all but the kept one; `in`: shards that hold the items, may be missing)
+
+`agent-fits`: `{ "format": "homeroll-agent-fits", "version": 1, "people": { "<person>": { "same": 34, "apart": 22, "looks": [LOOK], "inside": [ROW], "missing": [ROW], "alike": [{ "id": "<person>", "fit": 40 }] } } }`,
+LOOK = `{ "photos": 12, "fit": 100, "near": "<person>", "near_fit": 30, "examples": ["<id>"] }` (biggest first), ROW = `{ "id": "<id>", "y": "2024", "l": 1, "f": 52, "n": "<person>", "nf": 40, "c": true }`
+(`l`: number of the look, `f`: fit, `n`/`nf`: in `inside` whom else it resembles, in `missing` who has it now; `c`: put or confirmed by hand). Several people per file, about 2000 rows. A person without `fit` in the index was not compared.
 
 ### 5.3 Size targets
 

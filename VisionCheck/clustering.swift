@@ -295,3 +295,44 @@ func peopleEditsChecks() {
     check("what undo needs survives saving", kept != nil && kept == merged.undo)
     store.reset()
 }
+
+/// What an assistant is told about a group that holds two people (PeopleFit).
+func peopleFitChecks() {
+    let store = FaceStore.shared
+    store.reset()
+    // around `i`, each a little different: about 0.74 alike among themselves, nothing in common with others
+    func face(_ i: Int, _ n: Int, _ x: Float = 0.1) -> DetectedFace {
+        var v = [Float](repeating: 0, count: 128); v[i] = 0.86; v[40 + n % 80] = 0.51
+        return DetectedFace(x: x, y: 0.3, w: 0.2, h: 0.2, quality: 0.9, embedding: PeopleClusterer.normalized(v))
+    }
+    let ada = store.createPerson("Ada"), bob = store.createPerson("Bob"), dora = store.createPerson(), ghost = store.createPerson("Ghost")
+    func put(_ a: String, _ f: DetectedFace, _ p: String?) { store.put(asset: a, [f]); if let p { var r = store.face(a + "#0")!; r.person = p; store.update([r]) } }
+    for n in 0..<10 { put("ada\(n)", face(1, n), ada.id) }
+    for n in 0..<4 { put("wrong\(n)", face(2, 20 + n), ada.id) }        // Bob's, in Ada's group
+    for n in 0..<6 { put("bob\(n)", face(2, 30 + n), bob.id) }
+    for n in 0..<3 { put("dora\(n)", face(1, 40 + n), dora.id) }        // Ada again, in a group of her own
+    put("stray", face(1, 50), bob.id)                                    // Ada's, in Bob's group
+    put("nobody", face(1, 51), nil); put("no", face(1, 52), ada.id); put("secret", face(1, 53), nil); put("ghost", face(1, 54), ghost.id)
+    store.reject(asset: "no", person: ada.id)
+    let blind = DetectedFace(x: 0.1, y: 0.3, w: 0.2, h: 0.2, quality: 0.9, embedding: nil)
+    put("blind", blind, ada.id)
+    let library = Set(store.allFaces().map(\.asset)).subtracting(["secret"])
+    let all = PeopleFit.review(store, library: library, people: [ada.id, bob.id, dora.id], hidden: [ghost.id], model: .sface)
+    let a = all[ada.id] ?? .init(), b = all[bob.id] ?? .init()
+    check("two people in one group are two looks", a.looks.map(\.photos) == [10, 4], "\(a.looks.map(\.photos))")
+    check("the second look does not fit, and says who it is", a.looks.count == 2 && a.looks[0].fit == 1 && a.looks[1].fit < 0.1 && a.looks[1].near == bob.id && a.looks[0].near == dora.id)
+    check("examples come from the look", a.looks.last.map { $0.examples.count == 4 && $0.examples.allSatisfy { $0.hasPrefix("wrong") } } == true)
+    check("the photos that do not fit come first", a.inside.count == 15 && a.inside.prefix(4).allSatisfy { $0.asset.hasPrefix("wrong") && $0.look == 1 && $0.near == bob.id })
+    check("a face that cannot be compared is last, without a number", a.inside.last.map { $0.asset == "blind" && $0.fit == nil && $0.look == nil } == true)
+    check("missing: hers with somebody else and with nobody", a.missing.map(\.asset).sorted() == ["dora0", "dora1", "dora2", "nobody", "stray"] && a.missing.first { $0.asset == "stray" }?.near == bob.id
+          && a.missing.first { $0.asset == "nobody" }?.near == nil, "\(a.missing.map(\.asset))")
+    check("Bob is missing those in Ada's group", b.missing.map(\.asset).sorted() == ["wrong0", "wrong1", "wrong2", "wrong3"] && b.missing.allSatisfy { $0.near == ada.id && ($0.nearFit ?? 1) < 0.1 },
+          "\(b.missing.map(\.asset))")
+    check("who may be the same person", a.alike.map(\.person) == [dora.id] && b.alike.isEmpty, "\(a.alike.count)")
+    let text = "\(all)"
+    check("hidden people and photos are nowhere", !text.contains("ghost") && !text.contains(ghost.id) && !text.contains("secret"))
+    check("it changes nothing", store.assets(of: ada.id).count == 15 && store.face("no#0")?.rejected == [ada.id] && store.face("nobody#0")?.person == nil)
+    check("no faces, no trouble", PeopleFit.review(store, library: [], people: [ada.id], hidden: [], model: .sface).isEmpty
+          && PeopleFit.review(store, library: ["blind"], people: [ada.id], hidden: [], model: .sface)[ada.id]?.inside.count == 1)
+    store.reset()
+}
