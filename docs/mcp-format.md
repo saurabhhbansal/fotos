@@ -95,7 +95,7 @@ Where a schema says "ID or exact name", the ID is tried first, then the name (up
 ```jsonc
 // item
 { "id", "type": "photo|video", "taken": "2026-07-15T15:30:00+02:00", "bytes", "width", "height", "seconds", "live_photo": true,
-  "favorite": true, "stored": "phone|freed|drime", "backed_up": true, "labels": [], "kinds": [], "people": ["person-…"],
+  "favorite": true, "stored": "phone|freed|drime", "backed_up": true, "labels": [], "kinds": [], "people": ["person-…"], "unknown_faces": 1,
   "untrusted": { "name", "caption", "text" },          // text: first 160 characters in lists
   "has_queued_changes": true, "proposed": ["delete"] }
 // page of a list
@@ -128,7 +128,11 @@ and also on later pages. In its cursor for `search_photos`, `<offset>` counts th
 **Pictures** (`get_photo_image`) are for looking at in the chat: JPEG, no EXIF or other metadata, together at most 700 KB per answer. Long edge: `size` (256–2048, default 1024),
 at most 1024 while originals are not shared. A Worker gives what the app left (512 px) and says so in `note` when more was asked for.
 
-Left out on purpose: merging people and "not this person" (cannot be undone simply; the app's own People page does it), keywords (the app has none).
+**People** (`create_person`, `add_to_person`, `remove_from_person`, `merge_people`, `hide_person`) work on the faces the iPhone recognised; the agent only says which items. In each item the app
+takes the one face that belongs to nobody in `list_people`; of several the one that clearly looks like the person, else none (a reason says so). What the owner marked as "not this person" is
+never put back. Faces moved this way count as put there by hand, so the automatic grouping leaves them. A server cannot see faces: what it shows while a change is queued is a guess until the next index.
+
+Left out on purpose: showing hidden people, keywords (the app has none).
 
 ## 4 Original photos and videos
 
@@ -260,6 +264,7 @@ Items are sorted by capture time and ID and cut per year of `taken`, at most 150
 | `where` | `phone`, `freed`, `drime` |
 | `backed_up`, `verified` | current version is in Drime; Drime confirmed the bytes |
 | `lat`, `lon` | only with `shares_locations` |
+| `unknown_faces` | recognised faces that belong to nobody in `people` of the index; left out when 0; only with `shares_people` |
 
 `agent-text`: `{ "format": "homeroll-agent-text", "version": 1, "text": { "<id>": "up to 1000 characters" } }`
 
@@ -317,6 +322,11 @@ Name `<id>.json`, `id` = `chg_` + 16–64 of `A–Z a–z 0–9 _ -`, unguessabl
 | `rename_album` | `album`, `was`, `name` | rename_album |
 | `add_to_album`, `remove_from_album` | `album`, `items` | same |
 | `name_person` | `person`, `was`, `name` (empty removes it) | name_person |
+| `create_person` | `person` = `person-ai-` + own ID, `name` (may be empty), `items` | create_person |
+| `add_to_person` | `person`, `items`, `from` (person the faces are taken from; may be missing) | add_to_person |
+| `remove_from_person` | `person`, `items` | remove_from_person |
+| `merge_people` | `person` (stays), `others: [{id, was}]`, at most 100 | merge_people |
+| `hide_person` | `person`, `was` | hide_person |
 | `delete_items` | `items` | propose_delete |
 | `free_up` | `items` | propose_free_up |
 | `delete_album` | `album`, `was` | propose_delete_album |
@@ -349,6 +359,9 @@ When it opens, every few minutes while open, and in background refreshes:
   "changes": [ { "id": "chg_…", "status": "applied", "generation": 1782060000, "at": "…", "note": "…",
                  "ops": [ { "op": "set_favorite", "status": "applied", "applied": 3, "already": 1, "skipped": 0, "rejected": 0, "reasons": ["…"] } ] } ] }
 ```
+
+The app can take back everything it applied except proposals; an album made by an agent only while its name is the same and nothing of the owner's is in it. The operations it uses
+for that (`restore_people`, `take_album_back`) are its own: in a change file they are unknown.
 
 The last 200 changes. `status`: `applied`, `partial`, `skipped`, `rejected`, `waiting_for_review`, `declined`, `cancelled`, `undone`, `failed`.
 `generation`: an index with this generation or a later one contains the change.

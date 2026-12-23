@@ -501,3 +501,11 @@ review at most 25 people can sign in; the access token has no such limit.
   so the other device's photos show. Nothing is uploaded. Without access to Photos the library holds only Drime's photos.
 - The first-start sheet offers "Just Browse My Drime Photos"; connecting later under Backup & Offline shows that sheet
   instead of switching the backup on. Not seen on a real iPad yet.
+
+## 23 Dec 2026: Assistants organise people, undo for everything applied
+
+- Tools `create_person`, `add_to_person`, `remove_from_person`, `merge_people`, `hide_person`, search filter `unknown_faces`, up to 1000 items in a call (docs/mcp-format.md, 3 and 6.2).
+  The face logic is `App/Intelligence/PeopleEdits.swift`, checked by `VisionCheck` (`peopleEditsChecks`); `AgentApply` only knows results, so `check-mcp` runs without it.
+- Undo of people: before each change `PeopleEdits.Undo` is written to `Application Support/Drime/agent/people/<id>.json` (at most 1000 files), the undo operation only holds the ID.
+  A face or a person changed since is left alone. An album made by an assistant is removed only while name and members are its own; iOS asks.
+- **After this update a server in the user's own Cloudflare account needs "Update Server"** to know the new tools.

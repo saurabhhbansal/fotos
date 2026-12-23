@@ -210,11 +210,16 @@ final class AgentCenter {
     }
 
     func undo(_ b: AgentBatch) async {
-        _ = await exclusive { [self] in
+        let n = await exclusive { [self] in
             await library.settle()
             let n = await applier.undo(b.id)
             await library.settle()
             return n
+        }
+        if n > 0 { Haptics.success() } else {
+            Haptics.warning()
+            // still there: iOS or the owner said no to taking it back
+            if state.batch(b.id)?.canUndo != true { tell?(String(localized: "Nothing to undo: it was changed again since.")) }
         }
         exportSoon(urgent: false, now: true)
     }

@@ -21,6 +21,24 @@ protocol AgentLibrary: AnyObject {
     func addToAlbum(_ album: String, _ items: [String]) async throws
     func removeFromAlbum(_ album: String, _ items: [String]) async throws
     func setPersonName(_ person: String, _ name: String) async throws
+
+    /// Takes back an album that was made here (its photos stay). iOS may ask.
+    func deleteAlbum(_ album: String) async throws
+    /// The face of `person` in these items is theirs. `new`: makes the person, with this name.
+    func addToPerson(_ person: String, _ items: [String], from: String?, new: String?) async throws -> AgentPeopleResult
+    func removeFromPerson(_ person: String, _ items: [String]) async throws -> AgentPeopleResult
+    func mergePeople(_ others: [String], into person: String) async throws -> AgentPeopleResult
+    func hidePerson(_ person: String) async throws -> AgentPeopleResult
+    /// Returns how much is as before again
+    func restorePeople(_ undo: String) async throws -> Int
+}
+
+struct AgentPeopleResult: Sendable, Equatable {
+    var applied = 0, already = 0
+    /// Why not → how many
+    var refused: [String: Int] = [:]
+    /// What `restorePeople` needs
+    var undo: String?
 }
 
 /// Applies the agent's change files. Every change can be applied twice with the same outcome: finished files are
@@ -137,6 +155,11 @@ final class AgentApplier {
         var r = AgentOpResult(op: op.op)
         var undo: AgentOp?
         func already(_ n: Int) { if n > 0 { r.already = (r.already ?? 0) + n } }
+        func take(_ x: AgentPeopleResult) {
+            r.applied = x.applied; already(x.already)
+            for (why, n) in x.refused.sorted(by: { $0.key < $1.key }) { r.reject(n, why) }
+            if let u = x.undo { undo = AgentOp("restore_people", undo: u) }
+        }
 
         switch op.op {
         case "set_favorite":
@@ -187,6 +210,15 @@ final class AgentApplier {
                 catch { b.creating = nil; throw error }
             }
             r.applied = 1
+            if let made = state.albumIDs[key] { undo = AgentOp("take_album_back", items: there, album: made, name: name) }
+
+        case "take_album_back":
+            guard let a = op.album, let now = library.albumName(a) else { r.skip(1, Self.albumGone); break }
+            // photos an assistant added in later changes went in for the same album; the owner's own keep it
+            let put = Set(state.batches.flatMap(\.undo).filter { $0.op == "remove_from_album" && $0.album == a }.flatMap { $0.items ?? [] } + (op.items ?? []))
+            guard now == op.name, library.albumMembers(a).isSubset(of: put) else { r.skip(1, Self.phoneWins); break }
+            try await library.deleteAlbum(a)
+            r.applied = 1
 
         case "rename_album":
             guard let a = album(op.album), let now = library.albumName(a) else { r.skip(1, Self.albumGone); break }
@@ -232,6 +264,38 @@ final class AgentApplier {
                 undo = AgentOp("name_person", person: p, was: want, name: now)
             }
 
+        case "create_person":
+            let there = present(op.items, &r)
+            guard let p = op.person, !there.isEmpty else { break }
+            take(try await library.addToPerson(p, there, from: nil, new: AgentText.name(op.name ?? "")))
+
+        case "add_to_person":
+            guard let p = op.person, library.personName(p) != nil, op.from.map({ library.personName($0) != nil }) ?? true else {
+                r.skip(op.items?.count ?? 1, Self.personGone); break
+            }
+            let there = present(op.items, &r)
+            if !there.isEmpty { take(try await library.addToPerson(p, there, from: op.from, new: nil)) }
+
+        case "remove_from_person":
+            guard let p = op.person, library.personName(p) != nil else { r.skip(op.items?.count ?? 1, Self.personGone); break }
+            let there = present(op.items, &r)
+            if !there.isEmpty { take(try await library.removeFromPerson(p, there)) }
+
+        case "merge_people":
+            guard let p = op.person, library.personName(p) != nil else { r.skip(op.others?.count ?? 1, Self.personGone); break }
+            var l: [String] = []
+            for o in op.others ?? [] where o.id != p && !l.contains(o.id) {
+                guard let now = library.personName(o.id) else { r.skip(1, Self.personGone); continue }
+                if now == o.was { l.append(o.id) } else { r.skip(1, Self.phoneWins) }
+            }
+            if !l.isEmpty { take(try await library.mergePeople(l, into: p)) }
+
+        case "hide_person":
+            guard let p = op.person, let now = library.personName(p) else { r.skip(1, Self.personGone); break }
+            if now == op.was { take(try await library.hidePerson(p)) } else { r.skip(1, Self.phoneWins) }
+
+        case "restore_people": r.applied = try await library.restorePeople(op.undo ?? "")
+
         case "delete_items", "free_up":
             let there = present(op.items, &r)
             guard !there.isEmpty else { break }
@@ -250,7 +314,7 @@ final class AgentApplier {
             let target = op.change ?? ""
             if withdraw(target) { r.applied = 1 }
             else if state.batch(target)?.status == .cancelled { already(1) }
-            else if isDone(target) { r.reject(1, "Already applied; it can be undone in the app under AI Agents.") }
+            else if isDone(target) { r.reject(1, "Already applied; the owner can undo it in the app under AI Assistants → Activity.") }
             else { r.reject(1, "No such change.") }
 
         default: return (.rejected("unknown", "This version of the app does not know this kind of change."), nil)
@@ -295,7 +359,7 @@ final class AgentApplier {
 
     // MARK: Undo
 
-    /// Takes back an applied batch (favourites, captions, names, album membership). Whatever was changed again since
+    /// Takes back an applied batch (favourites, captions, names, albums, people). Whatever was changed again since
     /// stays as it is. Returns how many things were taken back; the batch counts as undone either way.
     @discardableResult
     func undo(_ id: String) async -> Int {
