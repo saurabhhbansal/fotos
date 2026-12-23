@@ -199,7 +199,9 @@ final class BackupEngine {
         task = Task {
             phase = .scanning
             do {
-                try await DrimeLayout.shared.prepare(device: deviceFolder.isEmpty ? DrimeLayout.defaultDeviceName : deviceFolder)
+                // never another device's folder: photos hidden here are still sent to Drime first
+                let layout = DrimeLayout.shared
+                try await layout.prepare(device: !deviceFolder.isEmpty ? deviceFolder : layout.device.isEmpty ? DrimeLayout.defaultDeviceName : layout.device)
                 try await reconcileIfDue(force: true)
             } catch { Log.note("browse: Drime not listed – \((error as NSError).code)") }
             current = ""
