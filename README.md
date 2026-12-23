@@ -23,6 +23,7 @@ Fotos is a free, open-source app for iPhone and iPad. It shows your whole photo 
 | **Backup** | Full-size originals, Live Photos with their motion, and edits next to the original. What Drime already has is recognised and not uploaded again. |
 | **Free Up Space** | Like *Optimize iPhone Storage*: Drime first proves that it holds exactly the same file, then iOS asks you, and a small copy stays that opens offline. |
 | **Editing** | Light, filters, crop and markup. Non-destructive: *Revert to Original* works, in Apple's Photos too. |
+| **AI editing** | *Clean Up* in the editor removes what you mark, or changes what you describe, with your own key from Google or OpenAI. |
 | **Search and people** | Things, scenes, text in pictures and faces are recognised on the iPhone itself. |
 | **Hidden and shared albums** | Hidden photos stay behind Face ID and leave Apple's Photos. Albums can be shared with other Drime users. |
 | **AI assistants (MCP)** | See below. |

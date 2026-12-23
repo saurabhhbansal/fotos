@@ -21,7 +21,7 @@
 <nav aria-label="Pages"><a href="../setup/">Guide</a><a class="wide" href="https://github.com/saurabhhbansal/fotos">Source</a><a class="pill" data-download href="https://github.com/saurabhhbansal/fotos/releases">Download</a></nav>
 </div></header>
 <main id="main">
-<div class="title"><h1>Privacy Policy</h1><p>For the app Fotos, for its server for AI assistants, shown as “Fotos AI Assistants”, and for this website. As of 22 December 2026.</p></div>
+<div class="title"><h1>Privacy Policy</h1><p>For the app Fotos, for its server for AI assistants, shown as “Fotos AI Assistants”, and for this website. As of 23 December 2026.</p></div>
 <div class="doc">
 <nav class="toc" aria-label="On this page"><ul>
 <li><a href="#short">In short</a></li>
@@ -31,6 +31,7 @@
 <li><a href="#permissions">Drime permissions</a></li>
 <li><a href="#apple">What goes to Apple</a></li>
 <li><a href="#ai">AI assistants</a></li>
+<li><a href="#ai-editing">AI editing</a></li>
 <li><a href="#others">Other people</a></li>
 <li><a href="#website">This website</a></li>
 <li><a href="#delete">Keep, delete, take back</a></li>
@@ -42,6 +43,7 @@
 <li>The developer runs no server and receives none of your data. No photos, no account details, no usage figures, no crash reports.</li>
 <li>Your photos go from your iPhone to your own Drime account, and only after you have connected it and started the backup.</li>
 <li>The app contains no advertising, no tracking and no analytics service.</li>
+<li>AI editing works only with your own key. Then Google or OpenAI receives what you edit with it.</li>
 <li>AI assistants are off. If you switch them on, what they read goes to the company that runs the assistant.</li>
 </ul>
 
@@ -95,6 +97,9 @@
 <li><strong>Download links</strong> to originals work for 15 minutes, for anyone who has the link. Files that come through the Cloudflare server contain the place they were taken, if the camera saved it.</li>
 </ul>
 
+<h2 id="ai-editing">AI editing with your own key</h2>
+<p>This part concerns you only if you save a key from Google or OpenAI in the app. For every edit you start in <em>Clean Up</em>, the service you chose receives your words and the part of the photo around what you mark, or the whole photo if you mark nothing. The picture is made anew for this: place, date and file name are not in it. The app sends nothing by itself, and nothing passes through the developer. The key is kept in the Keychain of your iPhone and sent only to the service it belongs to. What the service does with the pictures is set out in <a href="https://ai.google.dev/gemini-api/terms">Google’s terms for the Gemini API</a> or <a href="https://openai.com/policies/">OpenAI’s policies</a>; free and paid use can differ there. The finished edit is saved in Photos; its picture also stays on the iPhone so that you can go on editing.</p>
+
 <h2 id="others">Other people</h2>
 <p>If you share an album with people, Drime gets the e-mail address you enter and informs that person. People in a shared album see its photos and who else is in it. If you share it as a link, anyone who has the link can see the photos until the link runs out or you end it; you can protect it with a password. Please think of the people in your pictures before you share them.</p>
 
@@ -106,7 +111,7 @@
 <ul>
 <li><strong>End the access:</strong> sign out in the app. You can also remove the app’s access, the access of your Cloudflare server, or a token you made, in your Drime account.</li>
 <li><strong>Delete in Drime:</strong> your files stay until you delete them there. Backups are in <code>Camera uploads</code>, the app’s own files in <code>HomeRoll Drime</code>. Deleted files stay in Drime’s trash until it is emptied.</li>
-<li><strong>Delete on the iPhone:</strong> deleting the app removes its previews, lists and results. iOS can keep a Keychain entry of a deleted app, so sign out first.</li>
+<li><strong>Delete on the iPhone:</strong> deleting the app removes its previews, lists and results. iOS can keep a Keychain entry of a deleted app, so sign out first, and remove the key for AI editing if you saved one.</li>
 <li><strong>Your Cloudflare server:</strong> <em>Disconnect</em> in the app wipes its access to Drime, the keys and all links on the server. Cloudflare’s own recovery copies can last up to 30 days; they contain that access only in encrypted form. <em>Remove Server</em> also deletes the server from your Cloudflare account, if the app made it; otherwise delete the Worker in Cloudflare. If you made a token for the server, delete it in Drime. An access you allowed on Drime’s page is ended by the server; you can also end it in Drime under Settings → Devices &amp; apps.</li>
 </ul>
 <p>Rights to information, correction or deletion have to be used with the service that holds the data. The developer has nothing to hand over or delete.</p>

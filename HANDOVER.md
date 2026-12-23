@@ -317,6 +317,21 @@ Albums shared between people who use this app, with Drime's own accounts and per
   without encoding. A new Live Photo key frame saves a still. Photographic Styles saved earlier that used warmth/tint look
   different when saved again. No Clean Up.
 
+### AI editing with the owner's own key (23 Dec 2026)
+
+- **Clean Up** tab: tap (Vision finds the thing under the finger, `ThingOutline`), brush or circle, then *Remove*; or type what should
+  change, for the marks or without marks for the whole photo. Nothing is sent before the button: every edit costs the owner money.
+- `AIEdit.swift` (Foundation only: services, models, which part is sent, requests, answers, error texts; `scripts/check-ai.swift`),
+  `AIPatches.swift` (masks, putting the answer into the photo; same check with `-D RENDER` on a Mac), `AIEditor.swift` (key in the
+  Keychain `ai.key.*`, UserDefaults `ai.service`/`ai.quality`, network, pane, settings page under Account → AI Editing).
+- The answer becomes `EditState.patches` (area, strokes) plus a JPEG in `Application Support/Drime/ai-edits/`, laid over the unedited
+  photo before everything else (`EditRenderer.patched`), only inside the marks. Such edits are written with format version "2"
+  (`PhotoEdits.patchedVersion`). If a file is missing (new iPhone) the settings do not count as ours: the finished photo is edited
+  on, *Revert to Original* still works. Never delete files of saved edits: a duplicate made in Photos may use the same one.
+- Google takes no mask of its own: it gets a second, black and white picture. OpenAI gets a PNG with a hole.
+- Model names are in `AIService.model`; they get old. `HR_TEST_AI=sample` (DEBUG): the app answers itself, nothing is sent.
+- **Not tested with a real key yet** (none was available): requests and answers follow the documentation of December 2026.
+
 ## Viewer (22 Dec 2026)
 
 - **Stage** (`App/Viewer/ViewerStage.swift`): pages, the flight from/to the grid tile, the info and the pull to close
