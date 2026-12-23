@@ -481,8 +481,8 @@ review at most 25 people can sign in; the access token has no such limit.
   and AltStore change: `LongWork.taskID` is made at run time, `BGTaskSchedulerPermittedIdentifiers` holds
   `org.homeroll.drime.*`. Not permitted or not taken → never submitted / no crash, and the app shows its own Live Activity
   (`WorkAttributes`, `Widget/StatusWidgets.swift`), which turns to "Open the app to continue" when iOS stops the app.
-  The simulator always goes this second way. **Not seen on a real iPhone yet**: Background Activity says "Works" or
-  "Refused by iOS" after the first try.
+  The simulator always goes this second way. **Not seen on a real iPhone yet**: Background Activity says "iOS Lets
+  Backups Continue: Yes / No" after the first try.
 - Hiding: Drime is asked and photos are proven in the background, the removal itself needs iOS' question, i.e. the app in
   front → notification "N Photos Need Your OK".
 - **Notifications** (`Notices`, off until switched on): backup finished with the app closed, photos need an OK, Drime full,
