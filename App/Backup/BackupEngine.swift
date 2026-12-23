@@ -442,7 +442,7 @@ final class BackupEngine {
             for lid in lids {
                 guard !Task.isCancelled, let a = fetch(lid), !currentVersionBackedUp(a) else { continue }
                 var waited = 0
-                while uploading[lid] != nil, waited < 1200 { try? await Task.sleep(for: .milliseconds(500)); waited += 1 }
+                while uploading[lid] != nil, waited < 1200, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(500)); waited += 1 }
                 if currentVersionBackedUp(a) { continue }
                 let res = PHAssetResource.assetResources(for: a)
                 uploading[lid] = 0
@@ -452,6 +452,7 @@ final class BackupEngine {
                     else { _ = try await backup(a, res, handOffAllowed: false) }
                     settled(lid); publishPending()
                 } catch {
+                    HideWatch.shared.failed(lid, error)
                     Log.note("backup now: not backed up – \(error.localizedDescription)")
                 }
             }
@@ -476,6 +477,7 @@ final class BackupEngine {
             }
             return true
         } catch {
+            HideWatch.shared.failed(a.localIdentifier, error)
             Log.note("backup again: not backed up – \(error.localizedDescription)")
             return false
         }
@@ -771,6 +773,34 @@ final class BackupEngine {
         } onCancel: { wait.end(CancellationError()) }
     }
 
+    /// The bytes of a file in Photos, piece by piece. Ends when nothing has come for `stall` seconds, and cancels the request then.
+    nonisolated static func read(_ res: PHAssetResource, network: Bool, stall: TimeInterval, moved: (@Sendable () -> Void)? = nil,
+                                 _ piece: @escaping @Sendable (Data) -> Void) async throws {
+        let wait = ExportWait(), request = ReadRequest()
+        defer { request.cancel() }   // (nothing to cancel once it has ended by itself)
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+                wait.begin(c)
+                Task.detached(priority: .utility) {
+                    guard !wait.ended else { return }
+                    let o = PHAssetResourceRequestOptions()
+                    o.isNetworkAccessAllowed = network
+                    o.progressHandler = { _ in wait.moved(); moved?() }
+                    request.set(PHAssetResourceManager.default().requestData(for: res, options: o) { d in
+                        wait.moved(); moved?()
+                        if !wait.ended { piece(d) }
+                    } completionHandler: { wait.end($0) })
+                }
+                Task.detached(priority: .utility) {
+                    while !wait.ended {
+                        try? await Task.sleep(for: .seconds(min(2, stall)))
+                        if wait.idle > stall { wait.end(BackupError.stalled) }
+                    }
+                }
+            }
+        } onCancel: { wait.end(CancellationError()) }
+    }
+
     nonisolated private static func exportData(_ a: PHAsset, to file: URL, network: Bool) async -> Bool {
         let o = PHImageRequestOptions()
         o.version = .original
@@ -1006,6 +1036,20 @@ final class BackupEngine {
             case .onlyInICloud, .stalled: String(localized: "Liegt nur in iCloud (nicht auf dem iPhone)")
             }
         }
+    }
+}
+
+/// A request to PhotoKit that can be cancelled before it has its number
+private final class ReadRequest: @unchecked Sendable {
+    private let lock = NSLock()
+    private var id: PHAssetResourceDataRequestID?, over = false
+    func set(_ n: PHAssetResourceDataRequestID) {
+        let late = lock.withLock { () -> Bool in id = n; return over }
+        if late { PHAssetResourceManager.default().cancelDataRequest(n) }
+    }
+    func cancel() {
+        let n = lock.withLock { () -> PHAssetResourceDataRequestID? in over = true; return id }
+        if let n { PHAssetResourceManager.default().cancelDataRequest(n) }
     }
 }
 

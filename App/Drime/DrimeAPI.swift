@@ -481,14 +481,18 @@ final class DrimeAPI: @unchecked Sendable {
 
     /// Drime hashes the stored object itself and stores the result as `file_hash`.
     /// It reads the whole file for that: a long video takes a while, so one patient request instead of many short ones.
-    func verify(_ entryID: Int64, sha256: String) async throws -> Bool {
+    /// Drime reads the whole file for it: a video of several GB takes minutes (`size`).
+    func verify(_ entryID: Int64, sha256: String, size: Int64 = 0) async throws -> Bool {
         struct R: Decodable { let verified: Bool; let serverHash: String? }
-        let r: R = try await Self.within(Self.verifyLimit) {
+        let limit = Self.verifyTime(size)
+        let r: R = try await Self.within(limit) {
             try await self.json("file-entries/\(entryID)/verify-integrity", method: "POST", body: ["sha256": sha256],
-                                retries: 2, timeout: Self.verifyLimit)
+                                retries: 2, timeout: limit)
         }
         return r.verified && r.serverHash?.lowercased() == sha256.lowercased()
     }
+    /// Seconds for a file of this size, measured with the largest there are and with room to spare
+    static func verifyTime(_ size: Int64) -> TimeInterval { max(verifyLimit, Double(size) / 20_000_000) }
     /// (shorter in the self-test)
     nonisolated(unsafe) static var verifyLimit: TimeInterval = 240
 

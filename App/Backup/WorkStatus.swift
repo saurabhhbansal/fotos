@@ -23,7 +23,7 @@ enum WorkStatus {
     static var current: Line? {
         let b = BackupEngine.shared, hide = PrivateHide.Progress.shared, sync = OfflineSync.shared, vision = VisionIndexer.shared
         if hide.running {
-            return Line(kind: .hiding, title: String(localized: "Moving \(hide.total - hide.done) Hidden Photos …"), symbol: "arrow.up.circle",
+            return Line(kind: .hiding, title: hide.last ? String(localized: "\(hide.total - hide.done) Hidden Photos Take Longer …") : String(localized: "Moving \(hide.total - hide.done) Hidden Photos …"), symbol: "arrow.up.circle",
                         lockTitle: String(localized: "Moving \(hide.total - hide.done) Photos to Drime …"), detail: String(localized: "\(hide.done.formatted()) of \(hide.total.formatted()) done"),
                         fraction: min(1, (Double(hide.done) + b.uploading.values.reduce(0, +)) / Double(max(hide.total, 1))))
         }
