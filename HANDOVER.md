@@ -468,3 +468,29 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Live Photo clips without their photo** (`ClipCheck`, `ClipsPage`): movies only in Drime that Apple marked as the motion of a Live Photo, with no photo to pair them with
   (left over from shared albums, for example). They are neither in the library nor under Videos, but on Backup & Offline → Drime → Live Photo Clips, where they can be deleted or shown as videos again.
   The answer per file is kept in `ItemExtra.motion`; no answer from Drime is never taken as a "no". Nothing is deleted on its own.
+
+## 23 Dec 2026: Background work, status, notifications, status widget (`LongWork`, `WorkStatus`, `BackgroundPage`)
+
+- **One place says what the app is doing:** `WorkStatus.current` reads the jobs themselves (hiding, backup, freeing, uploads
+  at iOS, checking, previews, analysis). Shown under "Library" (important ones at once and while scrolling; the others after
+  a second and only in place of the item count; a tap opens Backup & Offline), in the Live Activity and on the widget.
+  `lockTitle`: where others can read it, nothing says that photos are being *hidden*; never names or pictures.
+- **Leaving the app:** `LongWork.begin(items)` (≥ 10 items, app in front, switch "Continue in Background") submits a
+  `BGContinuedProcessingTask` (iOS 26); iOS shows it as a Live Activity with progress and Stop. While `granted`, uploads run as
+  with the app open (`LongWork.inFrontOrGranted`). Its identifier must begin with the *installed* bundle ID, which SideStore
+  and AltStore change: `LongWork.taskID` is made at run time, `BGTaskSchedulerPermittedIdentifiers` holds
+  `org.homeroll.drime.*`. Not permitted or not taken → never submitted / no crash, and the app shows its own Live Activity
+  (`WorkAttributes`, `Widget/StatusWidgets.swift`), which turns to "Open the app to continue" when iOS stops the app.
+  The simulator always goes this second way. **Not seen on a real iPhone yet**: Background Activity says "iOS Lets
+  Backups Continue: Yes / No" after the first try.
+- Hiding: Drime is asked and photos are proven in the background, the removal itself needs iOS' question, i.e. the app in
+  front → notification "N Photos Need Your OK".
+- **Notifications** (`Notices`, off until switched on): backup finished with the app closed, photos need an OK, Drime full,
+  and after two days with ≥ 10 photos still waiting. All removed when the app opens.
+- `BackgroundHistory` (UserDefaults `backup.history`, last 40): every wake-up and what it saved, listed in Background Activity.
+- Status widget `backup` (Home and Lock Screen): `BackupGlance`, `backup.json` in the app group (not in the folder `widget`,
+  which `WidgetFeeder` clears).
+- **Not used:** PhotoKit's background upload extension (iOS 26.1+). It sends the bare file to one fixed host and wants the
+  resumable-upload protocol there; Drime takes uploads through one-time storage addresses plus a second call to register them.
+- New UserDefaults keys: `backup.continue`, `backup.continueWorks`, `backup.notify`, `backup.notifiedProblem`,
+  `backup.savedAway`, `backup.history`.

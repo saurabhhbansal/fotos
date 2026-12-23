@@ -200,7 +200,7 @@ enum HelpTopic: String, CaseIterable, Identifiable {
         case .status:
             String(localized: "Running (blue, turning): working right now – the speed and time left show once it has run for a few seconds. Waiting (orange): ready to go on, held back by something it names – Wi-Fi, the charger, Low Power Mode, or you scrolling (previews pause then so the grid stays smooth). Paused (grey): you paused it. Up to Date (green): nothing left to do. Problem (red): it stopped; the message says why.")
         case .backup:
-            String(localized: "New photos and videos are backed up while the app is open, and by iOS in the background – best at night on Wi-Fi and power. Low Power Mode pauses background backup. Nothing is deleted from this iPhone unless you choose Free Up Space.")
+            String(localized: "New photos and videos are backed up while the app is open, and by iOS in the background – best at night on Wi-Fi and power. A longer backup goes on when you leave the app and shows its progress on the Lock Screen (Background Activity). Low Power Mode pauses background backup. Nothing is deleted from this iPhone unless you choose Free Up Space.")
         case .drime:
             String(localized: "Photos in Drime is the space your photos and videos take there (originals, Live Photo videos and edits), not your other files in Drime. Your phone’s previews are counted separately, under Offline Previews. Backup checks Drime for existing files automatically.")
         case .storage:

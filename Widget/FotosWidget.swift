@@ -8,6 +8,8 @@ struct FotosWidgets: WidgetBundle {
     var body: some Widget {
         MemoriesWidget()
         PhotosWidget()
+        BackupWidget()
+        WorkLiveActivity()
     }
 }
 

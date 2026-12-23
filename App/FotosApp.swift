@@ -16,6 +16,7 @@ struct FotosApp: App {
         #endif
         BackupEngine.registerBackgroundTask()
         VisionIndexer.registerBackgroundTask()
+        LongWork.register()
         AppGroup.saveTheme(AppTheme.saved.rawValue)   // Teilen-Erweiterung zeigt dasselbe Erscheinungsbild wie die App
         BackgroundUploader.shared.reconnect()   // Ergebnisse von Übertragungen aus früheren Sitzungen abholen
         DrimeAPI.shared.allowsCellular = !(UserDefaults.standard.object(forKey: "backup.wifiOnly") as? Bool ?? true)

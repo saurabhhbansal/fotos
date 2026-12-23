@@ -122,7 +122,8 @@ final class BackupEngine {
     /// Short wake-up (~30 s): hand new small photos to the background session; they finish without the app.
     private func handleRefresh(_ t: BGTask) {
         if connected, !paused { Task { await ShareInboxSender.shared.send() } }
-        t.expirationHandler = { Task { @MainActor in if UIApplication.shared.applicationState != .active { BackupEngine.shared.cancel() } } }
+        t.expirationHandler = { Task { @MainActor in if !LongWork.inFrontOrGranted { BackupEngine.shared.cancel() } } }
+        let began = Date(), before = awayTotal
         Task {
             let agents = Task { await AgentCenter.refresh(seconds: 22) }   // changes AI assistants left in Drime
             if !paused, !running, !ProcessInfo.processInfo.isLowPowerModeEnabled {
@@ -130,9 +131,11 @@ final class BackupEngine {
                 let deadline = Date().addingTimeInterval(22)
                 // `task`, not `running`: the run begins a moment after `start` (this cancelled it before it did anything)
                 while task != nil || ShareInboxSender.shared.sending, Date() < deadline { try? await Task.sleep(for: .milliseconds(500)) }
-                if UIApplication.shared.applicationState != .active { cancel() }
+                if !LongWork.inFrontOrGranted { cancel() }
             }
             await agents.value
+            BackgroundHistory.shared.add(.refresh, saved: awayTotal - before + handedOff, seconds: Int(Date().timeIntervalSince(began)))
+            WorkStatus.publish()
             t.setTaskCompleted(success: true)
             schedule()
         }
@@ -140,6 +143,7 @@ final class BackupEngine {
 
     /// Long run (minutes) when iOS decides: usually at night, on Wi-Fi, on the charger.
     private func handle(_ t: BGTask) {
+        let began = Date(), before = awayTotal
         let work = Task {
             if !paused, !ProcessInfo.processInfo.isLowPowerModeEnabled {
                 // through `start`, so that `cancel` reaches it when iOS ends the time
@@ -149,11 +153,13 @@ final class BackupEngine {
                 if !Task.isCancelled { await PrivateHide.resume() }   // proven at night, removed when the app is opened
             }
             if !Task.isCancelled { await OfflineSync.shared.runAndWait() }
+            BackgroundHistory.shared.add(.night, saved: awayTotal - before + handedOff, seconds: Int(Date().timeIntervalSince(began)))
+            WorkStatus.publish()
             t.setTaskCompleted(success: phase == .done)
             schedule()
         }
         t.expirationHandler = { Task { @MainActor in
-            if UIApplication.shared.applicationState != .active {
+            if !LongWork.inFrontOrGranted {
                 BackupEngine.shared.cancel(); OfflineSync.shared.stop(); PrivateHide.stop(); work.cancel()
             }
         } }
@@ -200,7 +206,13 @@ final class BackupEngine {
             defer { task = nil }
             guard !Task.isCancelled else { return }
             // Keep going for a while when the app goes to the background; what is not finished comes next time.
-            let bg = UIApplication.shared.beginBackgroundTask(withName: "backup") { BackupEngine.shared.cancel() }
+            var bg = UIBackgroundTaskIdentifier.invalid
+            bg = UIApplication.shared.beginBackgroundTask(withName: "backup") {
+                // iOS gave it more time than these seconds (`LongWork`)
+                if LongWork.shared.granted { UIApplication.shared.endBackgroundTask(bg); bg = .invalid; return }
+                LongWork.shared.outOfTime()
+                BackupEngine.shared.cancel()
+            }
             await run()
             while rerun, !Task.isCancelled { rerun = false; await run() }
             if asked, !Task.isCancelled, UIApplication.shared.applicationState == .active {
@@ -208,7 +220,7 @@ final class BackupEngine {
                 else if phase == .done { if failed > 0 { Haptics.warning() } else { Haptics.success() } }
             }
             asked = false
-            UIApplication.shared.endBackgroundTask(bg)
+            if bg != .invalid { UIApplication.shared.endBackgroundTask(bg); bg = .invalid }
         }
     }
 
@@ -241,7 +253,7 @@ final class BackupEngine {
     func demo(_ s: String) {
         total = 988; finished = 312; lastRun = Date(timeIntervalSinceNow: -300)
         switch s {
-        case "uploading": phase = .uploading
+        case "uploading": phase = .uploading; LongWork.shared.begin(total)
         case "paused": pausedUntil = Date(timeIntervalSinceNow: 3600)
         case "failed": phase = .failed("Drime")
         default: total = 0; finished = 0; phase = .done
@@ -290,14 +302,14 @@ final class BackupEngine {
         await apply(plan)
         // App open: what iOS has not begun to send in the background is sent now instead (iOS may hold it for hours,
         // and those items stood there as "pending" however often a backup was started).
-        let inFlight = UIApplication.shared.applicationState == .active
+        let inFlight = LongWork.inFrontOrGranted
             ? await BackgroundUploader.shared.takeBack(due: remaining)
             : await BackgroundUploader.shared.activeLocalIDs()
         background = inFlight.count
         let issues = BackupIssues.shared.all, now = Date()
         let list = plan.items.filter { !inFlight.contains($0.lid) && (everything || issues[$0.lid]?.due(now) ?? true) }
         total = list.count
-        if total > 0 { phase = .uploading }
+        if total > 0 { phase = .uploading; LongWork.shared.begin(total) }
         var next = 0
         var heldVideos: [BackupPlan.Item] = []
         func take(videosRunning: Int) -> BackupPlan.Item? {
@@ -313,7 +325,7 @@ final class BackupEngine {
             var active = 0, videos = 0, stop = false
             while true {
                 while !stop, !Task.isCancelled, !blocked,
-                      active < (UIApplication.shared.applicationState == .active ? Self.parallelUploads : 1),
+                      active < (LongWork.inFrontOrGranted ? Self.parallelUploads : 1),
                       let a = take(videosRunning: videos) {
                     active += 1; if a.video { videos += 1 }
                     g.addTask { (a.video, await BackupEngine.shared.backupOne(a)) }
@@ -333,6 +345,8 @@ final class BackupEngine {
         else { phase = .done }   // items that failed keep their reason (BackupIssues)
         LocalPending.shared.refresh()
         PhotoIndex.shared.ledgerChanged()
+        WorkStatus.publish()
+        toldIfDone()
         // a few more items ready for Free Up Space (the night run does the bulk)
         if UIApplication.shared.applicationState == .active, !Task.isCancelled { Task { await OptimizeStorage.shared.prepare(limit: 100) } }
     }
@@ -511,7 +525,7 @@ final class BackupEngine {
         defer { uploading[p.lid] = nil; LocalPending.shared.progressChanged(p.lid) }
         do {
             let isNew = try await (p.edited ? backupEdit(a, res) : backup(a, res))
-            if isNew { uploaded += 1 } else { duplicates += 1 }
+            if isNew { uploaded += 1; countAway() } else { duplicates += 1 }
             failuresInARow = 0
             settled(p.lid)
         } catch is BackgroundUploader.HandedOff {
@@ -522,7 +536,11 @@ final class BackupEngine {
             return true   // paused or out of time: the item simply stays due
         } catch {
             finished += 1
-            if Self.stops(error) { stopReason = error.localizedDescription; return true }
+            if Self.stops(error) {
+                stopReason = error.localizedDescription
+                if error as? DrimeError == .storageFull { Notices.stopped(error.localizedDescription) }
+                return true
+            }
             failed += 1
             failuresInARow += 1
             note(error, p.lid, name: name)
@@ -780,6 +798,23 @@ final class BackupEngine {
         settled(meta.localID)
         if planned { publishPending() }
         else if let p = pending, p > 0 { pending = p - 1; UserDefaults.standard.set(p - 1, forKey: "backup.pending") }
+        if UIApplication.shared.applicationState != .active { BackgroundHistory.shared.add(.delivered, saved: 1) }
+        countAway(); toldIfDone()
+        LongWork.shared.arrived()
+        WorkStatus.publish()
+    }
+
+    /// Saved in Drime since the app was last in front
+    @ObservationIgnored var savedAway = UserDefaults.standard.integer(forKey: "backup.savedAway") {
+        didSet { UserDefaults.standard.set(savedAway, forKey: "backup.savedAway") }
+    }
+    private func countAway() { if UIApplication.shared.applicationState != .active { savedAway += 1; awayTotal += 1 } }
+    /// The same since the app was started (`BackgroundHistory`)
+    @ObservationIgnored private(set) var awayTotal = 0
+    /// The last one arrived with the app closed
+    private func toldIfDone() {
+        guard pending == 0, background == 0, savedAway > 0, UIApplication.shared.applicationState != .active else { return }
+        Notices.finished(savedAway); savedAway = 0
     }
 
     // MARK: Matching what is already in Drime

@@ -94,6 +94,10 @@ struct BackupView: View {
             NavigationLink { SearchAnalysisPage() } label: {
                 LabeledContent(String(localized: "On-Device Search"), value: searchState)
             }
+            NavigationLink { BackgroundPage() } label: {
+                LabeledContent("Background Activity", value: LongWork.shared.enabled ? String(localized: "On") : String(localized: "Off"))
+            }
+            .accessibilityIdentifier("backup.background")
             NavigationLink("Advanced") { AdvancedPage() }
             NavigationLink(String(localized: "Help")) { HelpPage() }
         } footer: {
