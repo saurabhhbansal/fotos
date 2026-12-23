@@ -386,7 +386,7 @@ final class SmokeTests: XCTestCase {
 
         // Pin both protected albums so these checks do not depend on scroll position.
         app.terminate()
-        app.launchArguments = ["-pinned", "hidden,trash,favorites"]
+        app.launchArguments = ["-pinned", "hidden,trash,recentlySaved,favorites"]
         app.launchEnvironment["HR_TEST_AI"] = nil
         app.launchEnvironment["HR_TEST_ALBUM_AUTH"] = "manual"
         app.launchEnvironment["HR_TEST_TRASH"] = "sample"
