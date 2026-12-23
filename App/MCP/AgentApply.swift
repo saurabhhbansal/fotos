@@ -215,7 +215,10 @@ final class AgentApplier {
         case "take_album_back":
             guard let a = op.album, let now = library.albumName(a) else { r.skip(1, Self.albumGone); break }
             // photos an assistant added in later changes went in for the same album; the owner's own keep it
-            let put = Set(state.batches.flatMap(\.undo).filter { $0.op == "remove_from_album" && $0.album == a }.flatMap { $0.items ?? [] } + (op.items ?? []))
+            var put = Set(op.items ?? [])
+            for b in state.batches {
+                for u in b.undo where u.op == "remove_from_album" && u.album == a { put.formUnion(u.items ?? []) }
+            }
             guard now == op.name, library.albumMembers(a).isSubset(of: put) else { r.skip(1, Self.phoneWins); break }
             try await library.deleteAlbum(a)
             r.applied = 1

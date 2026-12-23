@@ -49,9 +49,9 @@ func &&& (l: Bool, r: @autoclosure () async -> Bool) async -> Bool { l ? await r
     func deleteAlbum(_ album: String) async throws { try work(); albums[album] = nil }
 
     /// item → person, one face each; "b" has none
-    var faces: [String: String?] = ["a": .some(nil), "c": .some(nil), "cloud": "person-2"]
+    var faces: [String: String?] = ["a": nil, "c": nil, "cloud": "person-2"]
     var before: [String: ([String: String?], [String: String])] = [:]
-    private func people(_ change: () -> AgentPeopleResult) throws -> AgentPeopleResult {
+    private func edit(_ change: () -> AgentPeopleResult) throws -> AgentPeopleResult {
         try work()
         let old = (faces, people), id = "undo\(before.count)"
         var r = change()
@@ -59,7 +59,7 @@ func &&& (l: Bool, r: @autoclosure () async -> Bool) async -> Bool { l ? await r
         return r
     }
     func addToPerson(_ person: String, _ items: [String], from: String?, new: String?) async throws -> AgentPeopleResult {
-        try people {
+        try edit {
             var r = AgentPeopleResult()
             for i in items {
                 guard let f = faces[i] else { r.refused["no face", default: 0] += 1; continue }
@@ -70,16 +70,16 @@ func &&& (l: Bool, r: @autoclosure () async -> Bool) async -> Bool { l ? await r
         }
     }
     func removeFromPerson(_ person: String, _ items: [String]) async throws -> AgentPeopleResult {
-        try people { for i in items { faces[i] = .some(nil) }; return AgentPeopleResult(applied: items.count) }
+        try edit { for i in items { faces[i] = .some(nil) }; return AgentPeopleResult(applied: items.count) }
     }
     func mergePeople(_ others: [String], into person: String) async throws -> AgentPeopleResult {
-        try people {
+        try edit {
             for (i, f) in faces where f.map(others.contains) ?? false { faces[i] = .some(person) }
             for o in others { people[o] = nil }
             return AgentPeopleResult(applied: others.count)
         }
     }
-    func hidePerson(_ person: String) async throws -> AgentPeopleResult { try people { people[person] = nil; return AgentPeopleResult(applied: 1) } }
+    func hidePerson(_ person: String) async throws -> AgentPeopleResult { try edit { people[person] = nil; return AgentPeopleResult(applied: 1) } }
     func restorePeople(_ undo: String) async throws -> Int {
         try work()
         guard let b = before[undo] else { return 0 }
@@ -239,11 +239,11 @@ func checkFiles() {
     check(AgentOp("create_person", items: ["a"], person: "person-1").problem != nil && AgentOp("merge_people", person: "person-1").problem != nil, "a new person has an ID of its own")
 
     // an album made by an agent, taken back: only while nothing of the owner's is in it
-    let a1 = change(24, [AgentOp("create_album", items: ["a"], album: "new-1", name: "Trip")]), a2 = change(25, [AgentOp("add_to_album", items: ["c"], album: "new-1")])
+    let a1 = change(24, [AgentOp("create_album", items: ["a"], album: "new-trip", name: "Trip")]), a2 = change(25, [AgentOp("add_to_album", items: ["c"], album: "new-trip")])
     await applier().apply([a1, a2])
-    let trip = saved.albumIDs["new-1"] ?? ""
+    let trip = saved.albumIDs["new-trip"] ?? ""
     lib.albums[trip]?.items.insert("b")
-    let kept = change(26, [AgentOp("create_album", items: ["a"], album: "new-2", name: "Sea")])
+    let kept = change(26, [AgentOp("create_album", items: ["a"], album: "new-sea", name: "Sea")])
     await applier().apply([kept])
     check(await applier().undo(a1.id) == 0 && lib.albums[trip] != nil, "the owner added a photo: the album stays")
     check(await applier().undo(kept.id) == 1 && lib.album(named: "Sea") == nil, "an album is taken back")
