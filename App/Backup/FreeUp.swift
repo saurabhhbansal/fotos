@@ -67,6 +67,11 @@ final class FreeUp {
         guard var r = Ledger.shared.record(local: a.localIdentifier), !r.freed, !Ledger.shared.isStandIn(a.localIdentifier) else { return false }
         do {
             let files = [r.entryID, r.liveEntryID, r.editedEntryID]
+            // Hide, and every file was proven before (the current version of the photo is backed up): Drime is asked once
+            // more, but nothing is read again – or many photos would start over each time
+            if let trashed, r.verified, BackupRules.proven(files, by: r.proven), await Self.stillProven(r, trashed: trashed) {
+                return storePreviews ? await keepPreviews(a, r) : true
+            }
             if trashed != nil || !r.verified || !BackupRules.proven(files, by: r.proven) {
                 guard BackupRules.stillInDrime(files, trashed: trashed ?? []), let proofs = try await Self.verify(a, r, hiding: trashed != nil) else {
                     Self.unproven(r)

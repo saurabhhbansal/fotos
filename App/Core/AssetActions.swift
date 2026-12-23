@@ -227,13 +227,22 @@ enum AssetActions {
         }
         Task {
             if hidden {
-                ids.forEach(timeline.remove)
-                let r = await PrivateHide.hide(ids)
-                if r.waiting > 0 {
+                timeline.remove(ids)
+                // the selection ends at once: backing up and proving can take minutes
+                let r = await PrivateHide.hide(ids) { n in
+                    if n >= PrivateHide.large { app.toast(String(localized: "Hidden here. Keep the app open while \(n) photos leave iPhone Photos.")) }
+                    NotificationCenter.default.post(name: .albumsChanged, object: nil)
+                    done()
+                }
+                if r.declined || r.postponed {
+                    app.toast(String(localized: "Hidden here. \(r.waiting) are still in iPhone Photos."))
+                } else if r.waiting > 0 {
                     app.toast(String(localized: "Hidden here. \(r.waiting) stay in iPhone Photos until they are backed up to Drime."))
                 } else {
                     app.toast(ids.count == 1 ? String(localized: "Ausgeblendet") : String(localized: "\(ids.count) ausgeblendet"))
                 }
+                NotificationCenter.default.post(name: .albumsChanged, object: nil)
+                return
             } else {
                 let r = await PrivateHide.unhide(ids)
                 if r.unedited > 0 {
@@ -289,7 +298,7 @@ enum AssetActions {
         Task {
             do {
                 try await ImmichClient.shared.trash(ids)
-                ids.forEach(timeline.remove)
+                timeline.remove(ids)
                 done()
             } catch Actions.DeleteFailure.disconnected {
                 app.toast(String(localized: "Connect Drime before deleting backed-up items."))

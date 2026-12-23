@@ -158,13 +158,14 @@ struct AssetGridScreen: View {
                     .accessibilityIdentifier("collection.cancel")
             }
         } else {
-            if !assets.isEmpty || loading {
+            // (Hidden while it loads: no buttons that go again if there is nothing in it)
+            if !assets.isEmpty || loading && hero {
                 ToolbarItem(placement: .topBarTrailing) { viewMenu }
             }
             if let menu {
                 ToolbarItem(placement: .topBarTrailing) { menu }
             }
-            if !assets.isEmpty || loading {
+            if !assets.isEmpty || loading && hero {
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(String(localized: "Auswählen")) { withAnimation(.snappy) { app.selecting = true } }

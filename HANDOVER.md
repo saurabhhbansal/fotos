@@ -154,7 +154,10 @@ simulator/device directly instead of waiting for CI.
   locked and PhotoKit withholds it, so hiding never sets `PHAsset.isHidden`. Hide = `BackupEngine.backUpNow` → FreeUp
   `prepare` (Drime proves the SHA-256, previews stored) → removed from Photos with no compressed copy (a freed item's copy
   is removed too). Not provable now → hidden in the app at once, stays in Photos; `finishPending` retries when the Hidden
-  album opens. Free Up and `StandIn.migrate` skip hidden items. Unhide = flag off, `PHAsset.isHidden` cleared; a freed
+  album opens. Many leave in parts of `PrivateHide.batch` (one iOS question each; 5 proofs at a time; a proof is kept, so
+  the next run only asks Drime again). A run survives leaving the page; `resume` goes on at start, return to the front and
+  at night (proves only: iOS can ask only in front), at most every 10 min, not after "Don't Allow" (`hidden.unfinished`).
+  `Progress` feeds the bar in Hidden. Free Up and `StandIn.migrate` skip hidden items. Unhide = flag off, `PHAsset.isHidden` cleared; a freed
   item then follows Optimize (`OptimizeStorage.wouldFree`): freed → compressed copy now (`StandIn.migrate(only:)`), else
   the photo is made again from all its files (record re-keyed to the new localID, same assetID). Bursts and RAW + JPEG are
   always put back. Hidden by a version before `PhotoParts`: an edited photo gets its edit as a `PHContentEditingOutput`
