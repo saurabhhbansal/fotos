@@ -423,10 +423,11 @@ final class DrimeAPI: @unchecked Sendable {
     }
 
     struct Usage: Decodable { let used: Int64; let available: Int64 }
-    /// Not asked with "Sign in with Drime": that needs `analytics.read`, which the app does not request, and Drime counts
-    /// every refusal in the application's statistics.
+    /// Whether this sign-in may ask for the storage (sign-ins before 2.1.0 beta 5 and access tokens: see `usage`)
+    var mayReadUsage: Bool { oauth.scope.map { DrimeOAuth.missing([DrimeOAuth.storage], in: $0).isEmpty } ?? true }
+    /// Not asked without the permission: Drime counts every refusal in the application's statistics.
     func usage() async throws -> Usage {
-        if let scope = oauth.scope, !DrimeOAuth.missing(["analytics.read"], in: scope).isEmpty { throw DrimeError.http(403, "") }
+        guard mayReadUsage else { throw DrimeError.http(403, "") }
         return try await json("user/space-usage", query: ["workspaceId": "0"])
     }
 

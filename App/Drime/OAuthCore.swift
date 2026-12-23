@@ -29,7 +29,9 @@ enum DrimeOAuth {
     /// Without these there is no backup.
     static let needed = ["files.write", "folders.write"]
     /// Shared albums (inviting people). The app works without it.
-    static let optional = ["sharing.write"]
+    static let optional = ["sharing.write", storage]
+    /// How much of the Drime storage is used (`user/space-usage`)
+    static let storage = "analytics.read"
     static var scopes: [String] { needed + optional }
 
     /// What is missing of `wanted`. A `.write` scope brings its `.read`.
