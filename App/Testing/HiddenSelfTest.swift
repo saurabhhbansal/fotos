@@ -146,12 +146,14 @@ enum HiddenSelfTest {
     static func run() async {
         guard passed.isEmpty, failed.isEmpty else { return }
         _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        BackupEngine.browses = false
         BackupEngine.shared.consent(false)   // nothing is sent but what the test asks for
         BackupEngine.shared.wifiOnly = false
         OptimizeStorage.shared.auto = false
         await reinstall()
         do {
             try await list()
+            await browseOnly()
             await hideAndBack()
             await declined()
             await many()
@@ -171,6 +173,24 @@ enum HiddenSelfTest {
             try await afterReinstall()
         } catch { expect(false, "stopped: \(error.localizedDescription)") }
         write(done: true)
+    }
+
+    /// Backup off, as on an iPad: the photos of the iPhone show, nothing of this device is sent
+    static func browseOnly() async {
+        begin("Browse only")
+        let a = await photo(), before = drime.files.count
+        count += 1
+        let e = drime.add("FROM_IPHONE.JPG", picture(count), mime: "image/jpeg", in: camera())
+        BackupEngine.browses = true
+        BackupEngine.shared.browse()
+        try? await Task.sleep(for: .seconds(2))
+        expect(!shown(PhotoIndex.cloudID(e)), "not asked again a moment later")
+        BackupEngine.shared.browse(now: true)
+        for _ in 0..<60 where !shown(PhotoIndex.cloudID(e)) { try? await Task.sleep(for: .milliseconds(250)) }
+        BackupEngine.browses = false
+        expect(shown(PhotoIndex.cloudID(e)), "the other device's photo is in the library")
+        expect(shown(id(a)) && inPhotos(a), "next to this device's own")
+        expect(drime.files.count == before + 1 && ledger.record(local: a) == nil, "nothing was uploaded")
     }
 
     static func hideAndBack() async {
