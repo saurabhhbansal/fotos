@@ -206,7 +206,7 @@ Only for B. The app writes them into the **agent folder**, the server reads them
   The index names the exact files, so index + shards are one consistent snapshot. If a shard is gone (404), load the index again.
 - Drime may rename a file on a name clash and does not replace files: the current index (and results) file is the one with the **highest entry ID** whose
   name starts with `agent-index-v1` (`agent-results-v1`).
-- Replaced files go to Drime's trash after the new index is in place, and stay there until it is emptied (the app says so). So as little as possible is written:
+- Replaced lists (`agent-….deflate`, `agent-results-v1.json`) are deleted for good after the new index is in place; replaced pictures and finished changes go to Drime's trash and stay there until it is emptied. As little as possible is written:
   a shard whose content did not change keeps its file, and a picture is uploaded again only when the photo itself changed.
 - Dates are ISO 8601. Unknown fields are ignored. Optional fields are left out, never null. A higher `version` than 1 → tell the agent to update the server.
 - The app writes at most every 3 hours while open and when it goes to the background (at most every 30 minutes), on the same network rules as the backup,
@@ -463,8 +463,8 @@ A donation to the developer is separate from all this: it unlocks nothing.
 ## 10 Open questions
 
 1. Personal access tokens: is there an API to create or revoke one? Not documented; assumed no.
-2. Can a token still download a file that is in Drime's trash? If yes, replaced catalogs stay readable for its holder until the trash is emptied. For now the app moves replaced files to the
-   trash and says so; whether it may delete its own `agent-…` files for good is the owner's decision (being asked).
+2. (Settled) The app deletes its own replaced `agent-…` lists for good (the owner agreed, 23 Dec 2026), only by their exact names and only in a folder of this account.
+   Pictures and changes still go to the trash.
 3. Rate limits of the data API are "much higher" but not given; both sides wait and retry on 429.
 4. (Settled) Cloudflare's free plan allows a Worker 10 ms of CPU per request, too little to unpack shards. Reading, unpacking and searching happen in a SQLite-backed Durable Object
    (free plan, 30 s of CPU by default); the Worker itself only checks keys and routes. It keeps catalog data in memory only.

@@ -225,4 +225,13 @@ enum AgentExport {
         let ours = ["agent-index-v1", "agent-items-v1-", "agent-text-v1-", "agent-pictures-v1-", "agent-files-v1-", "agent-duplicates-v1-", "agent-results-v1"]
         return existing.filter { e in !used.contains(e.id) && ours.contains { e.name.hasPrefix($0) } }.map(\.id)
     }
+
+    /// A list file of this export by its whole name (also with the number Drime adds on a clash). Only these are ever
+    /// deleted for good after they were replaced, never pictures, changes or folders.
+    static func erasable(_ name: String) -> Bool {
+        let clash = #"( ?\(\d+\)| ?\d{1,3})?"#
+        let one = "agent-index-v1\(clash)(\\.json)?\(clash)\\.deflate|agent-results-v1\(clash)\\.json"
+        let many = "agent-(items|text|pictures|files)-v1-[0-9.]+-[0-9a-f]{12}\(clash)(\\.json)?\(clash)\\.deflate|agent-duplicates-v1-[0-9a-f]{12}\(clash)(\\.json)?\(clash)\\.deflate"
+        return name.range(of: "^(\(one)|\(many))$", options: .regularExpression) != nil
+    }
 }

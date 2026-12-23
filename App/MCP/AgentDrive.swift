@@ -1,7 +1,8 @@
 import Foundation
 
 /// The agent folder in Drime (docs/mcp-format.md, sections 5 and 6): reads change files, writes the catalogue. Only
-/// what differs is written, and only files of this folder are ever moved to the trash.
+/// what differs is written, and only files of this folder are ever moved to the trash. Its own lists are deleted for good
+/// once they are replaced (the owner said so); pictures, changes and everything else stay in the trash.
 struct AgentDrive: Sendable {
     let folder: DrimeEntry
     /// Mobile data too: something hidden has to leave the catalogue
@@ -44,6 +45,23 @@ struct AgentDrive: Sendable {
         for start in stride(from: 0, to: entries.count, by: 200) { try await api.trash(Array(entries[start..<min(entries.count, start + 200)])) }
     }
 
+    /// Lists that were replaced: deleted for good in a folder of this account. Not known whose it is: the trash is enough.
+    private func discard(_ old: [DrimeEntry]) async throws {
+        let lists = old.filter { AgentExport.erasable($0.name) }, ids = Set(lists.map(\.id))
+        try await trash(old.map(\.id).filter { !ids.contains($0) })
+        guard !lists.isEmpty else { return }
+        guard await isMine() else { return try await trash(lists.map(\.id)) }
+        for start in stride(from: 0, to: lists.count, by: 200) {
+            try await api.eraseReplaced(Array(lists[start..<min(lists.count, start + 200)]), in: folder)
+        }
+    }
+
+    /// Neither the folder nor the one it lies in was shared by somebody else.
+    private func isMine() async -> Bool {
+        guard let parent = folder.parentId, let others = try? await api.foldersSharedWithMe() else { return false }
+        return !others.contains { [folder.id, parent].contains($0.entry.id) }
+    }
+
     /// Everything the app and the server put here goes to the trash (files by name, then the two sub-folders).
     func removeAll() async throws {
         let l = try await api.children(of: folder)
@@ -73,7 +91,7 @@ struct AgentDrive: Sendable {
     func write(results: AgentResults) async throws {
         let old = try await api.children(of: folder).filter { !$0.isFolder && $0.name.hasPrefix(AgentFormat.resultsPrefix) }
         let new = try await upload(try AgentCoding.encode(results), AgentFormat.resultsPrefix + ".json", to: folder)
-        try await trash(old.map(\.id).filter { $0 != new.id })
+        try await discard(old.filter { $0.id != new.id })
     }
 
     struct Done: Sendable { var wrote: Bool; var fingerprint: String }
@@ -134,7 +152,7 @@ struct AgentDrive: Sendable {
         // a fresh listing of this folder: nothing else can be among them
         let now = try await api.children(of: folder).filter { !$0.isFolder }
         let stale = AgentExport.stale(now.map { ($0.id, $0.name) }, used: used)
-        try await trash(stale)
+        try await discard(now.filter { stale.contains($0.id) })
         for (n, e) in known where stale.contains(e.id) { known[n] = nil }
         return Done(wrote: wrote, fingerprint: print)
     }
