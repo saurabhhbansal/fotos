@@ -10,6 +10,7 @@ struct BackupView: View {
     @State private var sync = OfflineSync.shared
     @State private var indexer = VisionIndexer.shared
     @State private var drime = DrimeConnection.shared
+    @State private var askBackup = false
     private var connected: Bool { drime.connected }
 
     var body: some View {
@@ -28,6 +29,7 @@ struct BackupView: View {
         }
         .onAppear { drime.refresh(); ShareInboxSender.shared.count() }
         .task { await engine.refreshPending(); sync.refreshStats(); indexer.refreshCounts() }
+        .sheet(isPresented: $askBackup) { BackupConsentView() }
         .onChange(of: engine.enabled) { engine.schedule(); if engine.enabled { engine.start() } }
         .onChange(of: engine.chargingOnly) { if !engine.chargingOnly { engine.runIfDue() } }
         .onChange(of: engine.wifiOnly) { if !engine.wifiOnly { engine.runIfDue() } }
@@ -37,8 +39,8 @@ struct BackupView: View {
         let again = drime.needsReconnect
         return Section {
             DrimeConnectForm {
-                if !again, !engine.enabled { engine.enabled = true }   // signing in again keeps the switch as it was
-                engine.start()
+                // signing in again keeps the switch as it was; "Not now" before: ask, never upload unasked
+                if !again, !engine.enabled { askBackup = true } else if engine.enabled { engine.start() } else { engine.browse() }
             }
         } header: { HeaderWithInfo(title: "Drime", topic: .drime) }
     }
@@ -526,7 +528,7 @@ private struct BackupHeader: View {
             return Status(state: .problem(""), title: "Reconnect Drime", detail: "Drime ended the sign-in. Sign in again below to go on with the backup. Nothing was lost.")
         }
         if !connected { return Status(state: .waiting(""), title: "Connect Drime", detail: "Your photos are not backed up yet.") }
-        if !engine.enabled { return Status(state: .off, title: "Backup Is Off") }
+        if !engine.enabled { return Status(state: .off, title: "Backup Is Off", detail: "You still see everything that is in your Drime.") }
         if engine.paused, let until = engine.pausedUntil {
             return Status(state: .paused(""), title: "Backup Paused", detail: "Until \(until.formatted(.dateTime.weekday(.wide).hour().minute()))")
         }
