@@ -64,26 +64,34 @@ final class FreeUp {
     /// `trashed` (Hide): Drime is asked again even when this was proven before. An earlier proof says nothing about a
     /// file that was deleted in Drime since (on the web, by another device), and Hide keeps no copy in Photos.
     func prepare(_ a: PHAsset, storePreviews: Bool = true, trashed: Set<Int64>? = nil) async -> Bool {
-        guard var r = Ledger.shared.record(local: a.localIdentifier), !r.freed, !Ledger.shared.isStandIn(a.localIdentifier) else { return false }
+        await prove(a, storePreviews: storePreviews, trashed: trashed) == .proven
+    }
+
+    /// `missing`: Drime does not have these bytes. `unknown`: it could not be asked now, or the file could not be read.
+    enum Proof { case proven, missing, unknown }
+
+    /// `listed`: what Drime has listed a moment ago (entry → SHA-256). Saves one request per photo proven before.
+    func prove(_ a: PHAsset, storePreviews: Bool = true, trashed: Set<Int64>? = nil, listed: [Int64: String] = [:]) async -> Proof {
+        guard var r = Ledger.shared.record(local: a.localIdentifier), !r.freed, !Ledger.shared.isStandIn(a.localIdentifier) else { return .unknown }
         do {
             let files = [r.entryID, r.liveEntryID, r.editedEntryID]
             // Hide, and every file was proven before (the current version of the photo is backed up): Drime is asked once
             // more, but nothing is read again – or many photos would start over each time
-            if let trashed, r.verified, BackupRules.proven(files, by: r.proven), await Self.stillProven(r, trashed: trashed) {
-                return storePreviews ? await keepPreviews(a, r) : true
+            if let trashed, r.verified, BackupRules.proven(files, by: r.proven), await Self.stillProven(r, trashed: trashed, listed: listed) {
+                return storePreviews ? await keepPreviews(a, r) ? .proven : .unknown : .proven
             }
             if trashed != nil || !r.verified || !BackupRules.proven(files, by: r.proven) {
                 guard BackupRules.stillInDrime(files, trashed: trashed ?? []), let proofs = try await Self.verify(a, r, hiding: trashed != nil) else {
                     Self.unproven(r)
-                    return false
+                    return .missing
                 }
                 r.verified = true; r.proven = proofs
                 Ledger.shared.save(r)
             }
-            return storePreviews ? await keepPreviews(a, r) : true
+            return storePreviews ? await keepPreviews(a, r) ? .proven : .unknown : .proven
         } catch {
-            if case DrimeError.http(404, _) = error { Self.unproven(r) }   // Drime does not know the file any more
-            return false
+            if case DrimeError.http(404, _) = error { Self.unproven(r); return .missing }   // Drime does not know the file any more
+            return .unknown
         }
     }
 
@@ -230,12 +238,12 @@ final class FreeUp {
 
     /// Asks Drime once more for files proven before, without reading them on the iPhone again: they may have been
     /// deleted in Drime since. Only the answer "no" takes the proof away, not a lost connection.
-    private static func stillProven(_ r: BackupRecord, trashed: Set<Int64>) async -> Bool {
+    private static func stillProven(_ r: BackupRecord, trashed: Set<Int64>, listed: [Int64: String] = [:]) async -> Bool {
         let files = [r.entryID, r.liveEntryID, r.editedEntryID]
         guard BackupRules.proven(files, by: r.proven), let proofs = r.proven else { return false }
         do {
             guard BackupRules.stillInDrime(files, trashed: trashed) else { unproven(r); return false }
-            for p in proofs where files.contains(p.entry) {
+            for p in proofs where files.contains(p.entry) && listed[p.entry]?.lowercased() != p.sha.lowercased() {
                 guard try await DrimeAPI.shared.verify(p.entry, sha256: p.sha) else { unproven(r); return false }
             }
             return true
@@ -272,7 +280,8 @@ final class FreeUp {
     static func localHash(_ res: PHAssetResource, burst: String? = nil, as other: String? = nil) async throws -> String {
         let f = FileManager.default.temporaryDirectory.appendingPathComponent("backup-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: f) }
-        try await MediaSource.write(res, to: f, network: true)
+        // (never without a limit: Photos does not always answer for an original in iCloud)
+        try await BackupEngine.export(res, to: f, network: true, stall: 90)
         return try await Task.detached(priority: .utility) {
             if let burst, let other, burst != other { try BurstID.replaced(Data(contentsOf: f), [burst], with: other).write(to: f) }
             return try BackupEngine.sha256(of: f).0

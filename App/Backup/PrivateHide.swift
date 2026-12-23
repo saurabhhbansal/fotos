@@ -114,7 +114,7 @@ enum PrivateHide {
     /// From this many on the app shows how far it is
     static var large = 20
     /// Photos that leave Photos with one question of iOS
-    static var batch = 400
+    static var batch = 200
 
     private static func finishAllPending() async -> Report {
         let index = PhotoIndex.shared
@@ -148,17 +148,25 @@ enum PrivateHide {
         defer { finishing = false; lastRun = Date(); progress.end(); time.end() }
         // the quick ones first: freed already, then in Drime already, then those still to be uploaded
         let known = Ledger.shared
-        func rank(_ it: CatalogItem) -> Int { !it.isLocal ? 0 : it.localID.flatMap { known.record(local: $0) }?.verified == true ? 1 : known.record(asset: it.asset.id) != nil ? 2 : 3 }
-        let list = items.filter(inPhotos).map { (rank($0), $0) }.sorted { $0.0 < $1.0 }.map(\.1)
+        func rank(_ it: CatalogItem) -> Int {
+            guard it.isLocal else { return 0 }
+            if let l = it.localID, slow.contains(l) { return 4 }
+            return it.localID.flatMap { known.record(local: $0) }?.verified == true ? 1 : known.record(asset: it.asset.id) != nil ? 2 : 3
+        }
+        let ranked = items.filter(inPhotos).map { (rank($0), $0) }.sorted { $0.0 < $1.0 }, list = ranked.map(\.1)
+        let quick = ranked.prefix { $0.0 <= 1 }.count
         if !list.isEmpty { UserDefaults.standard.set(true, forKey: "hidden.unfinished") }
         if list.count >= large { progress.start(list.count); LongWork.shared.begin(list.count) }
+        let listed = await listing(list)
         var report = Report(), at = 0
         while at < list.count {
             // the question for the part before is closing: until then uploads would be handed to iOS
             if at > 0 { _ = await inFront() }
-            let part = Array(list[at..<min(list.count, at + batch)])
+            // those proven before are ready in a moment: more of them with one question
+            let size = max(batch, min(quick - at, batch * 5))
+            let part = Array(list[at..<min(list.count, at + size)])
             let base = at
-            let r = await finish(part, of: items) { n in if progress.running { progress.done = max(progress.done, min(list.count, base + n)) } }
+            let r = await finish(part, of: items, listed: listed) { n in if progress.running { progress.done = max(progress.done, min(list.count, base + n)) } }
             at += part.count
             report.removed += r.removed; report.waiting += r.waiting; report.ready += r.ready
             report.postponed = report.postponed || r.postponed
@@ -181,7 +189,7 @@ enum PrivateHide {
     }
 
     /// Runs `work` for all of `list`, a few at a time (most of it is waiting for Drime).
-    private static func each<T: Sendable>(_ list: [T], _ work: @escaping @MainActor (T) async -> Void) async {
+    private static func each<T: Sendable>(_ list: [T], atOnce: Int = 5, _ work: @escaping @MainActor (T) async -> Void) async {
         await withTaskGroup(of: Void.self) { g in
             var next = 0
             func start() {
@@ -189,7 +197,7 @@ enum PrivateHide {
                 let x = list[next]; next += 1
                 g.addTask { await work(x) }
             }
-            for _ in 0..<5 { start() }
+            for _ in 0..<atOnce { start() }
             while await g.next() != nil { start() }
         }
     }
@@ -207,7 +215,8 @@ enum PrivateHide {
     }
 
     /// One part. `all`: everything that is being hidden (for further copies of the same photos).
-    private static func finish(_ items: [CatalogItem], of all: [CatalogItem], step: @escaping @MainActor (Int) -> Void) async -> Report {
+    /// `listed`: what Drime has listed a moment ago (entry → SHA-256).
+    private static func finish(_ items: [CatalogItem], of all: [CatalogItem], listed: [Int64: String], step: @escaping @MainActor (Int) -> Void) async -> Report {
         var report = Report()
         let ledger = Ledger.shared
         // a burst is one photo, whichever of its frames were chosen
@@ -220,43 +229,56 @@ enum PrivateHide {
         if local.contains(where: { PhotoIndex.shared.id(forLocal: $0) == nil }) { PhotoIndex.shared.rebuild(); await PhotoIndex.shared.settled() }
         let freed = items.filter { !$0.isLocal && $0.standIn != nil }
         guard !local.isEmpty || !freed.isEmpty else { return report }
-        // uploads need a moment; what Drime's trash holds is asked after them
-        var backedUp = Set<String>()
-        for (n, lid) in local.enumerated() {
-            backedUp.formUnion(await BackupEngine.shared.backUpNow([lid]))
-            step(n / 2)   // sent; the other half is the proof
-        }
-        // what lies in Drime's trash is no backup: it is deleted there after a while
+        // what lies in Drime's trash is no backup: it is deleted there after a while (asked again right before the removal)
         guard let trashed = await inTrash() else {
             report.waiting += local.count + freed.count
             report.stopped = true
             return report
         }
         let count = Count()
+        func settled(_ lid: String, _ ok: Bool) async {
+            if !ok, Task.isCancelled { return }   // iOS wants its time back: nothing wrong with this one
+            if ok { count.proven.insert(lid); count.missed = 0; slow.remove(lid) } else { slow.insert(lid); count.missed += 1 }
+            count.done += 1; step(count.done)
+            // several in a row: is it them, or is Drime out of reach?
+            if !ok, count.missed % 5 == 0, await inTrash() == nil { count.stopped = true }
+        }
 
-        // 1. originals in Photos: in Drime (now, if needed) and proven there with every file, previews kept
+        // 1. originals in Photos: in Drime (now, if needed) and proven there with every file, previews kept.
+        // Each on its own: one that can't be read or proven now is left for later and holds up nobody.
         var originals: [PHAsset] = []
         let going = photos(local)
-        await each(going.filter { backedUp.contains($0.localIdentifier) }) { a in
-            if await FreeUp.shared.prepare(a, trashed: trashed) { count.proven.insert(a.localIdentifier) }
-            count.done += 1; step(count.done)
-        }
-        var failed = 0
-        for a in going {
-            guard backedUp.contains(a.localIdentifier), !Task.isCancelled else { report.waiting += 1; continue }
-            var proven = count.proven.contains(a.localIdentifier)
-            // the file is gone from Drime although it was backed up once, or Drime has it in another form only:
-            // upload the original, then prove it
-            if !proven, await BackupEngine.shared.backUpAgain(a) { proven = await FreeUp.shared.prepare(a, trashed: trashed) }
-            if proven { proven = await sendParts(a, wholes[a.localIdentifier]?.others ?? [], trashed) }
-            if proven { originals.append(a); failed = 0; continue }
-            report.waiting += 1; failed += 1
-            // several in a row: is it them, or is Drime out of reach?
-            if failed % 5 == 0, await inTrash() == nil {
-                report.waiting = local.count + freed.count; report.stopped = true
-                return report
+        await each(going) { a in
+            guard !count.stopped else { return }
+            let lid = a.localIdentifier
+            guard BackupEngine.shared.currentVersionBackedUp(a) else { count.send.append(a); return }
+            switch await FreeUp.shared.prove(a, trashed: trashed, listed: listed) {
+            case .proven: await settled(lid, await sendParts(a, wholes[lid]?.others ?? [], trashed))
+            case .unknown: await settled(lid, false)
+            case .missing: count.send.append(a)
             }
         }
+        await each(count.send, atOnce: BackupEngine.parallelUploads) { a in
+            guard !count.stopped else { return }
+            let lid = a.localIdentifier, engine = BackupEngine.shared
+            var proof = FreeUp.Proof.missing
+            if !engine.currentVersionBackedUp(a) {
+                guard await engine.backUpNow([lid]).contains(lid) else { await settled(lid, false); return }
+                proof = await FreeUp.shared.prove(a, trashed: trashed)
+            }
+            // the file is gone from Drime although it was backed up once, or Drime has it in another form only:
+            // upload the original, then prove it
+            if proof == .missing, await engine.backUpAgain(a) { proof = await FreeUp.shared.prove(a, trashed: trashed) }
+            guard proof == .proven else { await settled(lid, false); return }
+            await settled(lid, await sendParts(a, wholes[lid]?.others ?? [], trashed))
+        }
+        UserDefaults.standard.set(Array(slow), forKey: "hidden.slow")
+        if count.stopped {
+            report.waiting = local.count + freed.count; report.stopped = true
+            return report
+        }
+        originals = going.filter { count.proven.contains($0.localIdentifier) }
+        report.waiting += going.count - originals.count
         // 2. freed items' compressed copies: Drime still holds the original, and the previews move back into the app
         var copies: [(record: BackupRecord, copy: PHAsset)] = []
         let there = Dictionary(photos(freed.compactMap(\.standIn)).map { ($0.localIdentifier, $0) }, uniquingKeysWith: { a, _ in a })
@@ -360,11 +382,26 @@ enum PrivateHide {
         return report
     }
     private static var finishing = false
-    @MainActor private final class Count { var done = 0; var proven = Set<String>(); var held: [String: BackupRecord] = [:] }
+    @MainActor private final class Count {
+        var done = 0, missed = 0, stopped = false
+        var proven = Set<String>(), send: [PHAsset] = [], held: [String: BackupRecord] = [:]
+    }
+    /// Could not be proven the last time: these come last, so they never keep the others waiting (localIdentifiers)
+    private static var slow = Set(UserDefaults.standard.stringArray(forKey: "hidden.slow") ?? [])
+
+    /// Many were proven before (the app was closed before iOS asked): Drime lists its files once instead of being asked
+    /// about each photo again. Empty: not possible now, then each is asked about.
+    private static func listing(_ items: [CatalogItem]) async -> [Int64: String] {
+        guard items.count(where: { $0.localID.flatMap { Ledger.shared.record(local: $0) }?.proven != nil }) >= large else { return [:] }
+        await BackupEngine.shared.openLayout()
+        guard DrimeLayout.shared.root != nil,
+              let files = try? await DrimeAPI.within(180, { try await DrimeLayout.shared.listLibrary() }) else { return [:] }
+        return Dictionary(files.compactMap { f in f.fileHash.map { (f.entryID, $0) } }, uniquingKeysWith: { a, _ in a })
+    }
 
     /// Everything in Drime's trash. nil: Drime can't be reached.
     private static func inTrash() async -> Set<Int64>? {
-        (try? await DrimeAPI.shared.trashedMedia(all: true)).map { Set($0.map(\.id)) }
+        (try? await DrimeAPI.within(120) { try await DrimeAPI.shared.trashedMedia(all: true) }).map { Set($0.map(\.id)) }
     }
 
     /// The files of this photo that the backup leaves out go to Drime. true: Drime has proven to hold every one of them.
