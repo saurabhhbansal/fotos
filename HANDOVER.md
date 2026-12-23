@@ -27,7 +27,7 @@ Requirements that were stated explicitly:
 - Branch `main` = everything (fast-forwarded from `claude/friendly-darwin-jc6ptg`, commit `f250ccc`).
 - Releases: tag `v*` on `main`, pre-release. *Build IPA* attaches `Fotos.ipa` to it (up to 2.0.11 the file was called `HomeRollDrime.ipa`).
   Then run the *Website* workflow, which points the Download links at it.
-- **2.1.0 is in beta** (`v2.1.0-beta.2`). The Cloudflare client is public since 23 Dec 2026 (`AgentConfig.cloudflareForEveryone`,
+- **2.1.0 is in beta** (`v2.1.0-beta.3`, next is beta 4). The Cloudflare client is public since 23 Dec 2026 (`AgentConfig.cloudflareForEveryone`,
   `CLOUDFLARE` in `site/site.js`). Before the final 2.1.0: rename the repository to `fotos`, the donation address.
 
 ## Architecture (what was built)
