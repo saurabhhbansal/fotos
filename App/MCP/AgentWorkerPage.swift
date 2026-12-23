@@ -104,7 +104,7 @@ struct AgentWorkerPage: View {
                 ForEach([500, 2000, 5000], id: \.self) { n in Text("Newest \(n.formatted())").tag(n) }
             }
         } footer: {
-            Text("So assistants can look at photos while your iPhone is off: about 40 KB each, in your Drime. The app updates the list a few times a day. Replaced copies stay in Drime’s trash until you empty it.")
+            Text("So assistants can look at photos while your iPhone is off: about 40 KB each, in your Drime. The app updates the list a few times a day. Replaced pictures stay in Drime’s trash until you empty it.")
         }
     }
 
