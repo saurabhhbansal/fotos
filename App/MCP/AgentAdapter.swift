@@ -1,4 +1,5 @@
 import CryptoKit
+import os
 import Photos
 import UIKit
 
@@ -285,7 +286,34 @@ enum AgentCatalogReader {
             if let p = f.person { photos[p, default: []].insert(f.asset) }
             if visible.contains(f.asset), PeopleEdits.isUnknown(f, store, listed: listed) { unknown[f.asset, default: 0] += 1 }
         }
-        return (shown.filter { !$0.hidden }.map { .init(id: $0.id, name: $0.name, items: photos[$0.id] ?? []) }, unknown)
+        let fits = Self.fits(visible, people: Set(shown.lazy.filter { !$0.hidden }.map(\.id)))
+        return (shown.filter { !$0.hidden }.map { .init(id: $0.id, name: $0.name, items: photos[$0.id] ?? [], fit: fits[$0.id]) }, unknown)
+    }
+
+    /// How well the groups hang together. Comparing all faces takes a moment, so it is done again only when faces, groups or
+    /// the visible photos changed.
+    nonisolated private static let known = OSAllocatedUnfairLock<(key: Int, fits: [String: AgentFit])?>(initialState: nil)
+    nonisolated private static func fits(_ visible: Set<String>, people: Set<String>) -> [String: AgentFit] {
+        let store = FaceStore.shared, model = FaceModel.current
+        var h = Hasher()
+        h.combine(visible); h.combine(people); h.combine(model.id)
+        for f in store.allFaces().sorted(by: { $0.id < $1.id }) {
+            h.combine(f.id); h.combine(f.person); h.combine(f.manual); h.combine(f.rejected); h.combine(f.face.comparable(model))
+        }
+        let key = h.finalize()
+        if let k = known.withLock({ $0 }), k.key == key { return k.fits }
+        func whole(_ x: Float) -> Int { Int((x * 100).rounded()) }
+        func rows(_ l: [PeopleFit.Row]) -> [AgentFit.Row] {
+            l.map { .init(id: $0.asset, look: $0.look.map { $0 + 1 }, fit: $0.fit.map(whole), near: $0.near, nearFit: $0.nearFit.map(whole), confirmed: $0.confirmed ? true : nil) }
+        }
+        let hidden = Set(store.allPeople().lazy.filter(\.hidden).map(\.id))
+        let fits = PeopleFit.review(store, library: visible, people: people, hidden: hidden, model: model).mapValues { g in
+            AgentFit(same: whole(model.tuning.join), apart: whole(model.tuning.suggest),
+                     looks: g.looks.map { .init(photos: $0.photos, fit: whole($0.fit), near: $0.near, nearFit: $0.nearFit.map(whole), examples: $0.examples) },
+                     inside: rows(g.inside), missing: rows(g.missing), alike: g.alike.map { .init(id: $0.person, fit: whole($0.fit)) })
+        }
+        known.withLock { $0 = (key, fits) }
+        return fits
     }
 
     static func storage() async -> AgentStorage {

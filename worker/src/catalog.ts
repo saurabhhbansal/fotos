@@ -11,7 +11,8 @@ export interface Index {
   allow_changes?: boolean; shares_people?: boolean; shares_locations?: boolean; shares_pictures?: boolean; shares_originals?: boolean;
   totals: any; shards: Shard[]; duplicates?: FileRef; duplicate_groups?: number; extra_copies_bytes?: number;
   albums: { id: string; name: string; count: number; in: string[] }[];
-  people: { id: string; name: string; photos: number; in: string[] }[];
+  people: { id: string; name: string; photos: number; in: string[]; fit?: string }[];
+  fits?: { key: string; file: FileRef }[];
   largest: { id: string; bytes: number; shard: string }[];
   storage?: any;
 }
@@ -22,6 +23,13 @@ export interface Item {
 }
 export interface Stored { hash: string; name: string; bytes?: number; mime: string }
 export interface Files { original?: Stored; current?: Stored; live?: Stored; stale?: boolean }
+/** How well the faces of a person's group hang together, worked out on the iPhone (similarities × 100) */
+export interface FitRow { id: string; y: string; l?: number; f?: number; n?: string; nf?: number; c?: boolean }
+export interface Fit {
+  same: number; apart: number;
+  looks: { photos: number; fit: number; near?: string; near_fit?: number; examples: string[] }[];
+  inside: FitRow[]; missing: FitRow[]; alike: { id: string; fit: number }[];
+}
 export interface Group { kind: string; keep: string; reason: string; items: string[]; bytes?: number; in?: string[] }
 
 export interface Op {
@@ -265,6 +273,20 @@ export class Catalog {
     return list<any>(await this.open(drime, v.index.duplicates, 'homeroll-agent-duplicates', 'groups')).filter((g) => text(g?.kind) && list(g.items).every(isID));
   }
 
+  /** undefined: the app has not written it (yet) */
+  async fit(drime: Drime, v: View, person: string): Promise<Fit | undefined> {
+    const key = v.index.people.find((p) => p.id === person)?.fit;
+    const f = list<any>(v.index.fits).find((x) => x?.key === key)?.file;
+    if (key === undefined || !file(f)) return undefined;
+    const all = await this.open(drime, f, 'homeroll-agent-fits', 'people'), x = Object.hasOwn(all, person) ? all[person] : undefined;
+    if (!x || typeof x !== 'object') return undefined;
+    const rows = (l: unknown) => list<any>(l).filter((r) => isID(r?.id) && /^\d{4}$/.test(String(r.y))) as FitRow[];
+    return {
+      same: Number(x.same) || 0, apart: Number(x.apart) || 0, inside: rows(x.inside), missing: rows(x.missing), alike: list<any>(x.alike).filter((a) => text(a?.id)),
+      looks: list<any>(x.looks).map((l) => ({ ...l, photos: Number(l?.photos) || 0, examples: list<any>(l?.examples).filter(isID) })),
+    };
+  }
+
   /**
    * Finds items by ID: "<id>~<year>" in the shards of that year, a bare one everywhere, newest first.
    * What is not in the answer does not exist.
@@ -451,6 +473,16 @@ export class View {
     }
     if (this.became.size && x.people) x.people = [...new Set(x.people.flatMap((p) => this.person(p)?.id ?? []))];
     return x;
+  }
+  /** Whether queued changes put this item to the person (true), took it from them (false), or neither */
+  moved(id: string, person: string): boolean | undefined {
+    let is: boolean | undefined;
+    for (const e of this.edits.get(id) ?? []) {
+      if (e.k === 'who') {
+        if (this.person(e.person)?.id === person) is = true; else if (e.from && this.person(e.from)?.id === person) is = false;
+      } else if (e.k === 'not' && this.person(e.person)?.id === person) is = false;
+    }
+    return is;
   }
   changed(id: string) { return this.edits.has(id) || this.asked.has(id); }
   proposed(id: string): string[] | undefined { const s = this.asked.get(id); return s && [...s]; }

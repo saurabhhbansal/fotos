@@ -75,7 +75,7 @@ struct AgentPage: View {
             Toggle("Share People", isOn: $agents.sharePeople)
             Toggle("Share Locations", isOn: $agents.shareLocations)
         } header: { Text("What Assistants May Do") } footer: {
-            Text("With Allow Changes they can organise your library: albums, favourites and captions, and with Share People also put a person’s photos together, merge, name and hide people. You can undo it under Activity. Deleting is only ever a proposal.")
+            Text("With Allow Changes they can organise your library: albums, favourites and captions, and with Share People also put a person’s photos together, merge, name and hide people. For that they see how alike faces are, as numbers from this iPhone. You can undo it under Activity. Deleting is only ever a proposal.")
         }
     }
 

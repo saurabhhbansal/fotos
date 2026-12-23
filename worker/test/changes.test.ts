@@ -100,7 +100,9 @@ test('queued changes of people lie over the library', async () => {
   await look();
   await s.crash();
   await look();
+  assert.deepEqual((await s.ok('review_person', { person: 'Ada', part: 'missing' })).missing.map((r: any) => r.id), ['p6~2025']);   // p5 is hers already
   await s.ok('remove_from_person', { person: 'Ada', ids: ['p4'] });
+  assert.deepEqual((await s.ok('review_person', { person: 'Ada', part: 'photos' })).photos.map((r: any) => r.id), ['p3~2024']);
   assert.deepEqual(await ids('Ada'), ['p5~2025', 'p3~2024', 'p1~2024']);
   assert.ok((await s.ok('search_photos', { unknown_faces: true })).items.some((i: any) => i.id === 'p4~2024'));
   await s.ok('hide_person', { person: 'Ada' });
