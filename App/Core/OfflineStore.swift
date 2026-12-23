@@ -62,12 +62,6 @@ final class OfflineStore: @unchecked Sendable {
         return keys[kind]?[id] == n
     }
 
-    // Metadata only. Opening Info must not download the original or update the LRU order.
-    func storedBytes(_ kind: Kind, _ id: String) -> Int? {
-        guard let n = name(id) else { return nil }
-        return try? url(kind, n).resourceValues(forKeys: [.fileSizeKey]).fileSize
-    }
-
     func data(_ kind: Kind, _ id: String) -> Data? {
         guard has(kind, id), let n = name(id) else { return nil }
         let u = url(kind, n)
