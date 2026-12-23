@@ -292,10 +292,10 @@ Albums shared between people who use this app, with Drime's own accounts and per
   written; the first screen is checked against Photos before it is drawn (hidden or deleted meanwhile), the rest after.
 - Both files are derived data: deleting them loses nothing. They are cleared with `ImageCache.purge()` (Disconnect).
 - **Header text** is an own object (`GridCaption`): as `@State` of the Library it configured every visible tile per row.
-- **Years/Months/All** (`ScaleSegments` in RootView) lies above the bar's glass and is a drawn copy of the system lens
-  (`Glass.clear.interactive()` plus enlarged words): iOS has no public API for the real one, and the system segmented
-  control keeps a grey track. Tapping the selected item: `.scaleReselected`, `.scrollToNewest`, `.collectionsReselected`.
-- Check on a device: speed limit for `rushing`, look of the lens, return after hours in the background, time to first frame.
+- **Years/Months/All** (`ScalePill`/`ScaleTabBar` in RootView) is a real `UITabBar` with words as item pictures: iOS draws the glass
+  and the lens. The system fixes its glass at 62 pt high, 21 pt in from each side, so it is laid out at that size and scaled to the folded bar (48 pt).
+  The SwiftUI bar's own glass only carries the fold and then steps back (`folded`). Tapping the selected item: `.scaleReselected`, `.scrollToNewest`, `.collectionsReselected`.
+- Check on a device: speed limit for `rushing`, return after hours in the background, time to first frame.
 
 ## Editor (item 19, rewritten)
 
