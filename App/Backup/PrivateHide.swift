@@ -30,7 +30,8 @@ enum PrivateHide {
     @MainActor @Observable
     final class Progress {
         static let shared = Progress()
-        fileprivate(set) var done = 0, total = 0
+        fileprivate(set) var done = 0
+        fileprivate(set) var total = 0
         var running: Bool { total > 0 }
         /// Hidden here but still in Photos, after the last try
         fileprivate(set) var waiting = 0
