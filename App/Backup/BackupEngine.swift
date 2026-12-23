@@ -693,7 +693,8 @@ final class BackupEngine {
                       sending: ((String) throws -> Void)? = nil) async throws -> Sent {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("backup-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: file) }
-        do { try await Self.export(res, to: file, network: network) }
+        let id = a.localIdentifier
+        do { try await Self.export(res, to: file, network: network) { HideWatch.shared.moved(id) } }
         catch {
             if Task.isCancelled { throw CancellationError() }
             // some items' file can't be read as a resource, but Photos hands out the original's data
@@ -749,14 +750,14 @@ final class BackupEngine {
 
     /// Copies a file out of Photos. PhotoKit offers no time limit and sometimes never answers for originals in iCloud –
     /// one such item kept a run (and every run after it) waiting. Nothing arriving for 5 minutes counts as failed.
-    nonisolated static func export(_ res: PHAssetResource, to file: URL, network: Bool, stall: TimeInterval = 300) async throws {
+    nonisolated static func export(_ res: PHAssetResource, to file: URL, network: Bool, stall: TimeInterval = 300, moved: (@Sendable () -> Void)? = nil) async throws {
         let wait = ExportWait()
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
                 wait.begin(c)
                 Task.detached(priority: .utility) {
                     do {
-                        try await MediaSource.write(res, to: file, network: network) { _ in wait.moved() }
+                        try await MediaSource.write(res, to: file, network: network) { _ in wait.moved(); moved?() }
                         wait.end(nil)
                     } catch { wait.end(error) }
                 }
@@ -765,7 +766,7 @@ final class BackupEngine {
                     while !wait.ended {
                         try? await Task.sleep(for: .seconds(10))
                         let now = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0
-                        if now != size { size = now; wait.moved() }
+                        if now != size { size = now; wait.moved(); moved?() }
                         if wait.idle > stall { wait.end(BackupError.stalled) }
                     }
                 }

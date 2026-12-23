@@ -223,12 +223,14 @@ enum PrivateHide {
             progress.waiting = report.waiting
             if report.postponed { Notices.hiddenReady(report.ready) }
             UserDefaults.standard.set(report.waiting > 0 && !report.declined, forKey: "hidden.unfinished")
-            if !slow.isEmpty { UserDefaults.standard.set(Date(), forKey: "hidden.slowAt") }
-            let still = pending.map(key)
-            HideWatch.shared.save(Set(still + slow))
+            let mine = list.map(key), still = Set(pending.map(key) + mine)
+            slow.formIntersection(still)
+            UserDefaults.standard.set(Array(slow), forKey: "hidden.slow")
+            if mine.contains(where: slow.contains) { UserDefaults.standard.set(Date(), forKey: "hidden.slowAt") }
+            HideWatch.shared.save(still)
             let text = "hide: \(list.count) items, \(report.removed) removed, \(report.waiting) waiting\(report.declined ? ", declined" : "")\(report.stopped ? ", stopped: Drime out of reach" : "")\(report.postponed ? ", postponed" : "")"
             Log.note(text)
-            PerfLog.mark(text + " after \(Int(Date().timeIntervalSince(began))) s\(report.waiting > 0 ? " – \(HideWatch.shared.reasons(slow.isEmpty ? [] : list.map(key).filter(slow.contains)))" : "")")
+            PerfLog.mark(text + " after \(Int(Date().timeIntervalSince(began))) s\(report.waiting > 0 ? " – \(HideWatch.shared.reasons(mine.filter(slow.contains)))" : "")")
         }
         await PhotoParts.tidy()   // shown again while its files were on their way
         return report
