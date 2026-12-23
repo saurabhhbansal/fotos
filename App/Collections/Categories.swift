@@ -258,8 +258,10 @@ struct LockGate<Content: View>: View {
         // nur am Entsperrt-Zustand hängen (nicht an der Szenen-Phase): Während der Face-ID-/Code-Abfrage ist die App
         // „inaktiv“ – das ließ die Ansicht zwischen Sperre und Inhalt springen und die Abfrage abbrechen (GitHub #69)
         if app.privateUnlocked {
+            // (not `privacySensitive`: iOS then draws the buttons in the bar as grey blocks whenever the app is not quite in
+            // front, as while Face ID closes, and leaves them there next to the real ones. The cover below and
+            // `PrivacyShield` hide the pictures.)
             content()
-                .privacySensitive()
                 .overlay {
                     if phase != .active { Color.appBackground.ignoresSafeArea() }
                 }
@@ -336,8 +338,10 @@ struct LockGate<Content: View>: View {
         }
         do {
             if try await ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: String(localized: "Geschützte Alben anzeigen")) {
+                // Face ID's own window closes first: the album comes once, with its buttons
+                for _ in 0..<20 where UIApplication.shared.applicationState == .inactive { try? await Task.sleep(for: .milliseconds(50)) }
                 guard !Task.isCancelled, UIApplication.shared.applicationState != .background else { return }
-                withAnimation(.snappy) { app.privateUnlocked = true }
+                app.privateUnlocked = true
             }
         } catch let e as LAError where retry && (e.code == .systemCancel || e.code == .appCancel) {
             asking = false

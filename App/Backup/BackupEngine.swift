@@ -199,9 +199,7 @@ final class BackupEngine {
         task = Task {
             phase = .scanning
             do {
-                // never another device's folder: photos hidden here are still sent to Drime first
-                let layout = DrimeLayout.shared
-                try await layout.prepare(device: !deviceFolder.isEmpty ? deviceFolder : layout.device.isEmpty ? DrimeLayout.defaultDeviceName : layout.device)
+                try await prepareLayout()
                 try await reconcileIfDue(force: true)
             } catch { Log.note("browse: Drime not listed – \((error as NSError).code)") }
             current = ""
@@ -209,6 +207,15 @@ final class BackupEngine {
             task = nil
             if enabled { start() }   // switched on meanwhile
         }
+    }
+    /// Never another device's folder: photos hidden here are still sent to Drime first
+    private func prepareLayout() async throws {
+        let layout = DrimeLayout.shared
+        try await layout.prepare(device: !deviceFolder.isEmpty ? deviceFolder : layout.device.isEmpty ? DrimeLayout.defaultDeviceName : layout.device)
+    }
+    /// Before the first run since the app was opened the folders in Drime are not known yet: hiding failed then.
+    func openLayout() async {
+        if DrimeLayout.shared.root == nil, connected, !needsConsent { try? await prepareLayout() }
     }
     /// The self-test lists Drime itself
     static var browses = true
@@ -427,6 +434,7 @@ final class BackupEngine {
     /// Waits for an upload of the same item that is already under way. Returns the ones whose current version is
     /// in Drime afterwards.
     func backUpNow(_ lids: [String]) async -> Set<String> {
+        await openLayout()
         func fetch(_ lid: String) -> PHAsset? {
             PHAsset.fetchAssets(withLocalIdentifiers: [lid], options: PhotoIndex.fetchOptions(hidden: true)).firstObject
         }
@@ -437,6 +445,8 @@ final class BackupEngine {
                 while uploading[lid] != nil, waited < 1200 { try? await Task.sleep(for: .milliseconds(500)); waited += 1 }
                 if currentVersionBackedUp(a) { continue }
                 let res = PHAssetResource.assetResources(for: a)
+                uploading[lid] = 0
+                defer { uploading[lid] = nil }
                 do {
                     if Ledger.shared.record(local: lid) != nil { _ = try await backupEdit(a, res) }
                     else { _ = try await backup(a, res, handOffAllowed: false) }
@@ -451,7 +461,10 @@ final class BackupEngine {
 
     /// The record says "backed up", but Drime could not prove its file: sent again unless Drime still has these bytes.
     func backUpAgain(_ a: PHAsset) async -> Bool {
+        await openLayout()
         let old = Ledger.shared.record(local: a.localIdentifier)
+        if uploading[a.localIdentifier] == nil { uploading[a.localIdentifier] = 0 }
+        defer { uploading[a.localIdentifier] = nil }
         do {
             _ = try await backup(a, PHAssetResource.assetResources(for: a), handOffAllowed: false)
             if let old, var r = Ledger.shared.record(local: a.localIdentifier) {
@@ -734,7 +747,7 @@ final class BackupEngine {
 
     /// Copies a file out of Photos. PhotoKit offers no time limit and sometimes never answers for originals in iCloud –
     /// one such item kept a run (and every run after it) waiting. Nothing arriving for 5 minutes counts as failed.
-    nonisolated static func export(_ res: PHAssetResource, to file: URL, network: Bool) async throws {
+    nonisolated static func export(_ res: PHAssetResource, to file: URL, network: Bool, stall: TimeInterval = 300) async throws {
         let wait = ExportWait()
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
@@ -751,7 +764,7 @@ final class BackupEngine {
                         try? await Task.sleep(for: .seconds(10))
                         let now = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0
                         if now != size { size = now; wait.moved() }
-                        if wait.idle > 300 { wait.end(BackupError.stalled) }
+                        if wait.idle > stall { wait.end(BackupError.stalled) }
                     }
                 }
             }
@@ -763,10 +776,18 @@ final class BackupEngine {
         o.version = .original
         o.deliveryMode = .highQualityFormat
         o.isNetworkAccessAllowed = network
-        let d: Data? = await withCheckedContinuation { c in
-            PHImageManager.default().requestImageDataAndOrientation(for: a, options: o) { d, _, _, _ in c.resume(returning: d) }
+        // whoever comes first, Photos or the clock
+        final class Box: @unchecked Sendable { var data: Data? }
+        let box = Box(), wait = ExportWait()
+        try? await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+            wait.begin(c)
+            PHImageManager.default().requestImageDataAndOrientation(for: a, options: o) { d, _, _, _ in
+                if !wait.ended { box.data = d }
+                wait.end(nil)
+            }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + (network ? 180 : 20)) { wait.end(BackupError.stalled) }
         }
-        guard let d, !d.isEmpty else { return false }
+        guard let d = box.data, !d.isEmpty else { return false }
         return (try? d.write(to: file)) != nil
     }
 

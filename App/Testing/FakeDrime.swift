@@ -27,11 +27,17 @@ final class FakeDrime: @unchecked Sendable {
     private var next: Int64 = 100
     private var _refuse: String?
     private var _findsTrashed = false
+    private var _silent: String?
+    private var _asked: [String: Int] = [:]
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "fake-drime", attributes: .concurrent)
 
     /// Every call whose path contains this is refused ("" = all)
     var refuse: String? { get { lock.withLock { _refuse } } set { lock.withLock { _refuse = newValue } } }
+    /// A call whose path contains this never gets an answer
+    var silent: String? { get { lock.withLock { _silent } } set { lock.withLock { _silent = newValue } } }
+    /// How often a call whose path contains this came
+    func asked(_ s: String) -> Int { lock.withLock { _asked.filter { $0.key.contains(s) }.values.reduce(0, +) } }
     /// The search by hash also finds what lies in the trash
     var findsTrashed: Bool { get { lock.withLock { _findsTrashed } } set { lock.withLock { _findsTrashed = newValue } } }
 
@@ -85,6 +91,8 @@ final class FakeDrime: @unchecked Sendable {
                 let body = got[split.upperBound...]
                 if body.count >= length {
                     let first = head[0].split(separator: " ").map(String.init)
+                    if first.count > 1 { self.lock.withLock { self._asked[first[1], default: 0] += 1 } }
+                    if let s = self.silent, first.count > 1, first[1].contains(s) { self.note("\(first[1]) → no answer"); self.drain(c); return }
                     let (status, data) = first.count > 1 ? self.answer(first[0], first[1], type, Data(body.prefix(length))) : (400, Data())
                     let h = "HTTP/1.1 \(status) X\r\nContent-Type: application/json\r\nContent-Length: \(data.count)\r\nConnection: close\r\n\r\n"
                     self.note("\(first.prefix(2).joined(separator: " ")) \(length) → \(status)")
