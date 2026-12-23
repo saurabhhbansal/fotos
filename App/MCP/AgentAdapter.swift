@@ -148,7 +148,8 @@ enum AgentCatalogReader {
         x.latitude = it.latitude; x.longitude = it.longitude
         x.name = it.filename; x.size = it.size ?? r?.size
         x.caption = extra?.caption
-        x.sha = r?.sha256 ?? cloud?.fileHash
+        // the hash is the original's: an edited photo (a crop) looks different from another copy of the same file
+        x.sha = r?.editedEntryID == nil ? r?.sha256 ?? cloud?.fileHash : nil
         switch it.source {
         case .local:
             x.place = "phone"
