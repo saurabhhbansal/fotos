@@ -209,7 +209,7 @@ enum Pictures {
             check(done.extent == e, "size stays")
             check(like(at(done, 0.3, 0.25), 0.1, 0.7, 0.2, 0.08), "the new thing is there \(at(done, 0.3, 0.25))")
             check(like(at(done, 0.262, 0.25), 0.5, 0.5, 0.5, 0.025), "same light in the marked part \(at(done, 0.262, 0.25))")
-            check(like(at(done, 0.6, 0.9), 0.5, 0.5, 0.5, 0.01) && like(at(done, 0.8, 0.5), 0.2, 0.3, 0.7, 0.01), "the rest is untouched")
+            check(like(at(done, 0.55, 0.9), 0.5, 0.5, 0.5, 0.01) && like(at(done, 0.8, 0.5), 0.2, 0.3, 0.7, 0.01), "the rest is untouched")
             let r = job.region.rect
             check(like(at(done, (r.minX + 8) / 4000, (r.maxY - 8) / 3000), 0.5, 0.5, 0.5, 0.01), "nothing outside the marks is taken over")
             // the same on the smaller preview
