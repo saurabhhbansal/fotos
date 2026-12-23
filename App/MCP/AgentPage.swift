@@ -3,8 +3,9 @@ import SwiftUI
 /// The way into "AI Assistants" from the account sheet, with the number of proposals that wait.
 struct AgentRow: View {
     var body: some View {
-        NavigationLink { AgentPage() } label: { Text("AI Assistants") }
-            .badge(AgentCenter.inUse ? AgentCenter.shared.requests.count : 0)
+        let n = AgentCenter.inUse ? AgentCenter.shared.requests.count : 0
+        // (`.badge` stands behind the arrow here)
+        NavigationLink { AgentPage() } label: { LabeledContent("AI Assistants") { if n > 0 { Text(n.formatted()) } } }
             .accessibilityIdentifier("account.agents")
     }
 }

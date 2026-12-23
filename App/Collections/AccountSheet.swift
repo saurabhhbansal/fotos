@@ -69,15 +69,10 @@ struct AccountSheet: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
-                Section("Drime") {
+                Section("Account") {
                     row(String(localized: "Backup")) { showBackup = true }
                     row(String(localized: "Geteilte Mediathek")) { showShared = true }
                     AgentRow()
-                    if index.counts.drimeFiles > 0 {
-                        // only this library's files, not everything stored in Drime
-                        LabeledContent(String(localized: "Photos in Drime"), value: PhotoStorage.text(index.counts))
-                            .accessibilityIdentifier("account.photosInDrime")
-                    }
                 }
                 AppearanceSection()
                 ViewOptionsSection()
