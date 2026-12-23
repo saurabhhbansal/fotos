@@ -33,8 +33,12 @@ struct BackupConsentView: View {
                 }
                 .buttonStyle(.glassProminent)
                 .disabled(!connected)
-                Button(String(localized: "Not now")) { BackupEngine.shared.consent(false); dismiss() }
-                    .padding(.bottom, 8)
+                Button(connected ? String(localized: "Just Browse My Drime Photos") : String(localized: "Not now")) { BackupEngine.shared.consent(false); dismiss() }
+                    .accessibilityIdentifier("consent.later")
+                if connected {
+                    Text("Nothing from this device is uploaded. You see the photos your other devices backed up.")
+                        .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.bottom, 8)
+                }
             }
             .padding(.horizontal, 28)
         }

@@ -50,7 +50,7 @@ final class BackupEngine {
         consented = true
         UserDefaults.standard.set(true, forKey: "backup.consented")
         enabled = yes && connected
-        if enabled { start() }
+        if enabled { start() } else { browse() }
         schedule()
     }
 
@@ -189,7 +189,32 @@ final class BackupEngine {
         return waitingForPower || (network.checked && (network.serverOffline || (wifiOnly && !network.previewNetworkOK)))
     }
 
+    /// Backup off, as on an iPad that only shows what the iPhone backed up: Drime is still listed, nothing is uploaded.
+    /// Every quarter of an hour at most, so new photos of the other device turn up (`now`: at once).
+    func browse(now: Bool = false) {
+        let net = Connectivity.shared
+        guard !enabled, Self.browses, connected, !needsConsent, task == nil, !running,
+              !net.checked || (!net.serverOffline && (!wifiOnly || net.previewNetworkOK)),
+              now || HiddenSync.due || Date().timeIntervalSince(lastListing ?? .distantPast) > 15 * 60 else { return }
+        task = Task {
+            phase = .scanning
+            do {
+                // never another device's folder: photos hidden here are still sent to Drime first
+                let layout = DrimeLayout.shared
+                try await layout.prepare(device: !deviceFolder.isEmpty ? deviceFolder : layout.device.isEmpty ? DrimeLayout.defaultDeviceName : layout.device)
+                try await reconcileIfDue(force: true)
+            } catch { Log.note("browse: Drime not listed – \((error as NSError).code)") }
+            current = ""
+            phase = .idle
+            task = nil
+            if enabled { start() }   // switched on meanwhile
+        }
+    }
+    /// The self-test lists Drime itself
+    static var browses = true
+
     func runIfDue() {
+        if !enabled { browse(); return }
         guard enabled, connected, !paused, !running, !needsConsent,
               Date().timeIntervalSince(lastRun ?? .distantPast) > 30 else { return }
         start()
