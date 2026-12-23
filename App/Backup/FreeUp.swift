@@ -245,12 +245,36 @@ final class FreeUp {
             // a burst that was hidden before has another ID in Photos than in Drime
             HideWatch.shared.now(a.localIdentifier, .photos)
             let sha = try await localHash(file, burst: a.burstIdentifier, as: r.burstIDs?.first) { HideWatch.shared.moved(a.localIdentifier) }
-            let size = size(of: [file])
-            HideWatch.shared.now(a.localIdentifier, .drime, patience: Double(size) / 20_000_000)
-            guard try await DrimeAPI.shared.verify(entry, sha256: sha, size: size) else { return nil }
+            HideWatch.shared.now(a.localIdentifier, .drime)
+            let key = entry == r.entryID ? r.entryHash : entry == r.liveEntryID ? r.liveEntryHash : r.editedEntryHash
+            guard try await confirmed(entry, key, sha, size(of: [file]), of: a.localIdentifier, hiding: hiding) else { return nil }
             proofs.append(FileProof(entry: entry, sha: sha))
         }
         return proofs
+    }
+
+    /// From this size on a file is read back when Drime can't check it by itself.
+    static var large: Int64 = 1_000_000_000
+    private static var readBacks: [Int64: ReadBack] = [:], tooLarge = Set<Int64>()
+
+    /// Drime says that its file has this SHA-256. Several GB are too much for Drime's server: Hide reads such a file back
+    /// from Drime (Wi-Fi) and compares it here.
+    private static func confirmed(_ entry: Int64, _ hash: String?, _ sha: String, _ size: Int64, of lid: String, hiding: Bool) async throws -> Bool {
+        let big = hiding && size >= large && hash?.isEmpty == false
+        if !big || !tooLarge.contains(entry) {
+            do { return try await DrimeAPI.shared.verify(entry, sha256: sha, retries: big ? 0 : 2) } catch {
+                guard big, DrimeAPI.gaveUp(error) else { throw error }
+                tooLarge.insert(entry)
+            }
+        }
+        guard !Connectivity.shared.expensive, !Connectivity.shared.constrained else { throw HideWatch.Reason(.wifi) }
+        guard let hash, let there = try await DrimeAPI.shared.entry(entry).fileSize, there == size else { return false }
+        HideWatch.shared.now(lid, .compare)
+        let b = readBacks[entry] ?? ReadBack(hash, size: size)
+        readBacks[entry] = b
+        let got = try await DrimeAPI.shared.readBack(b) { HideWatch.shared.moved(lid, part: $0) }
+        readBacks[entry] = nil
+        return got.lowercased() == sha.lowercased()
     }
 
     /// Asks Drime once more for files proven before, without reading them on the iPhone again: they may have been
@@ -261,8 +285,10 @@ final class FreeUp {
         guard BackupRules.stillInDrime(files, trashed: trashed) else { unproven(r); return false }
         do {
             for p in proofs where files.contains(p.entry) && listed[p.entry]?.lowercased() != p.sha.lowercased() {
-                HideWatch.shared.now(r.localID, .drime, patience: Double(r.size) / 20_000_000)
-                guard try await DrimeAPI.shared.verify(p.entry, sha256: p.sha, size: r.size) else { unproven(r); return false }
+                do { guard try await DrimeAPI.shared.verify(p.entry, sha256: p.sha, retries: r.size >= large ? 0 : 2) else { unproven(r); return false } } catch {
+                    // read back and compared once: still there with that content by Drime's own list is enough
+                    guard r.size >= large, DrimeAPI.gaveUp(error), try await DrimeAPI.shared.entry(p.entry).fileHash == p.sha.lowercased() else { throw error }
+                }
             }
             return true
         } catch DrimeError.http(404, _) {
@@ -278,7 +304,7 @@ final class FreeUp {
     static func originalHeld(_ r: BackupRecord, trashed: Set<Int64>) async -> Bool {
         guard BackupRules.stillInDrime([r.entryID, r.liveEntryID, r.editedEntryID], trashed: trashed) else { return false }
         if let sha = r.proven?.first(where: { $0.entry == r.entryID })?.sha ?? r.sha256 {
-            return (try? await DrimeAPI.shared.verify(r.entryID, sha256: sha, size: r.size)) == true
+            return (try? await DrimeAPI.shared.verify(r.entryID, sha256: sha)) == true
         }
         return (try? await DrimeAPI.shared.entry(r.entryID))?.hash == r.entryHash
     }

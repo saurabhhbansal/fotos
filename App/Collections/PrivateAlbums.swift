@@ -58,8 +58,8 @@ private struct LeavingPhotos: View {
                 Text(p.last ? String(localized: "\(p.total - p.done) take longer. The others are done.")
                             : String(localized: "Moving out of iPhone Photos: \(p.done) of \(p.total)")).font(.subheadline.weight(.medium)).monospacedDigit()
                 ProgressView(value: Double(min(p.done, p.total)), total: Double(max(p.total, 1)))
-                Text(p.last ? String(localized: "Large videos and originals in iCloud need time. You can leave; they go on later.")
-                            : String(localized: "Keep the app open. iOS asks before photos are removed: tap Delete. They stay here and in Drime.")).font(.caption).foregroundStyle(.secondary)
+                Text(p.comparing.map { String(localized: "Comparing a very large video with its copy in Drime: \($0.formatted(.percent.precision(.fractionLength(0))))") } ?? (p.last ? String(localized: "Large videos and originals in iCloud need time. You can leave; they go on later.")
+                            : String(localized: "Keep the app open. iOS asks before photos are removed: tap Delete. They stay here and in Drime."))).font(.caption).foregroundStyle(.secondary)
             }
             .multilineTextAlignment(.center)
             .padding(.horizontal, 18).padding(.vertical, 12)

@@ -37,8 +37,10 @@ enum PrivateHide {
         fileprivate(set) var waiting = 0
         /// The others have left; these are the ones that take longer
         fileprivate(set) var last = false
+        /// A very large video is being compared with its copy in Drime: how far that is
+        fileprivate(set) var comparing: Double?
         fileprivate func start(_ n: Int) { done = 0; total = n; BackupEngine.shared.keepAwake() }
-        fileprivate func end() { done = 0; total = 0; last = false; BackupEngine.shared.keepAwake() }
+        fileprivate func end() { done = 0; total = 0; last = false; comparing = nil; BackupEngine.shared.keepAwake() }
     }
     struct Report {
         var removed = 0, waiting = 0
@@ -239,12 +241,18 @@ enum PrivateHide {
     /// While it runs: what is being waited for, every half minute that nothing was finished
     private static func tellLog() async {
         let p = Progress.shared
-        var last = -1
+        var last = -1, seconds = 0
         while !Task.isCancelled {
-            if p.done == last { PerfLog.mark("hide: \(p.done) of \(p.total), waiting for \(HideWatch.shared.doing)") }
-            last = p.done
-            try? await Task.sleep(for: .seconds(30))
+            if seconds % 30 == 0 {
+                if p.done == last { PerfLog.mark("hide: \(p.done) of \(p.total), waiting for \(HideWatch.shared.doing)") }
+                last = p.done
+            }
+            seconds += 2
+            let c = HideWatch.shared.comparing.map { ($0 * 100).rounded() / 100 }
+            if c != p.comparing { p.comparing = c }
+            try? await Task.sleep(for: .seconds(2))
         }
+        p.comparing = nil
     }
 
     /// The answer of `work`, or nil once it has taken `total` seconds, or nothing about this photo has moved for `idle` –
@@ -265,7 +273,7 @@ enum PrivateHide {
                         all += 1; quiet = m == moves && u == sent ? quiet + 1 : 0
                         moves = m; sent = u
                         if t.isCancelled { over += 1; if over > 3 { answer.give(nil) } }
-                        else if quiet >= max(idle, total == nil ? watch.patience(id) : 0) || total.map({ all >= $0 }) ?? false { watch.late(id); t.cancel() }
+                        else if quiet >= idle || total.map({ all >= $0 }) ?? false { watch.late(id); t.cancel() }
                     }
                 }
             }
@@ -412,7 +420,6 @@ enum PrivateHide {
         await each(freed, atOnce: 6) { it in
             guard let r = ledger.record(asset: it.asset.id), it.standIn.flatMap({ there[$0] }) != nil else { count.done += 1; step(count.done); return }
             let ok = await limited(it.asset.id, total: patient ? nil : quickLimit, idle: patient ? idleLimit : quickLimit) {
-                watch.now(it.asset.id, .drime, patience: Double(r.size) / 20_000_000)
                 guard await FreeUp.originalHeld(r, trashed: trashed) else { watch.failed(it.asset.id, .missing); return false }
                 watch.now(it.asset.id, .preview)
                 if await keepPreviews(it.asset.id) { return true }
