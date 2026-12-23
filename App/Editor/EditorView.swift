@@ -23,6 +23,7 @@ struct EditorView: View {
     @Environment(\.editorDismiss) private var dismiss
     @Environment(\.verticalSizeClass) private var height
     @Environment(AppModel.self) private var app
+    @AppStorage(EditorLook.key) private var look: EditorLook = .system
 
     enum Mode: String, CaseIterable { case video = "Video", live = "Live", portrait = "Porträt", adjust = "Anpassen", filter = "Filter", styles = "Stile", crop = "Zuschneiden" }
     enum Geo: String, CaseIterable { case straighten = "Begradigen", vertical = "Vertikal", horizontal = "Horizontal" }
@@ -59,9 +60,13 @@ struct EditorView: View {
         }
         .allowsHitTesting(!session.saving)
         .animation(.easeInOut(duration: 0.2), value: scrubbing)
-        .background(Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255).ignoresSafeArea())   // Photos' editor: #1C1C1E
+        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        .ignoresSafeArea(.container, edges: .bottom)        // Photos' mode bar stands 16 pt above the screen's edge
         .dynamicTypeSize(...DynamicTypeSize.xLarge)     // like the system's own bars
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(look.scheme)
+        .onAppear { app.editorScheme = look.scheme }
+        .onChange(of: look) { _, l in app.editorScheme = l.scheme }
+        .onDisappear { app.editorScheme = nil }
         .task { await session.load() }
         .onDisappear { if markup == nil { session.close() } }     // not when Markup covers it
         .onChange(of: mode) { old, new in modeChanged(new) }
@@ -104,7 +109,7 @@ struct EditorView: View {
     // MARK: Kopf
 
     private var topBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 12) {
             circle("xmark") { if session.changed { confirmDiscard = true } else { dismiss() } }
                 .accessibilityLabel(String(localized: "Abbrechen")).accessibilityIdentifier("editor.cancel")
                 .confirmationDialog(String(localized: "Möchtest du deine Änderungen wirklich verwerfen?"), isPresented: $confirmDiscard, titleVisibility: .visible) {
@@ -114,24 +119,28 @@ struct EditorView: View {
             if mode == .crop { cropTools } else { editTools }
             doneButton
         }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 8)
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 16).padding(.bottom, 8)
         .opacity(scrubbing ? 0 : 1)
     }
 
     private var doneButton: some View {
         Button { finish { try await session.save() } } label: {
-            Image(systemName: "checkmark").font(.system(size: 18, weight: .bold))
-                .foregroundStyle(session.changed ? Color.black : .white).frame(width: 34, height: 34)
+            Image(systemName: "checkmark").font(.system(size: 18, weight: .medium))
+                .foregroundStyle(session.changed ? Color.black : .primary).opacity(session.changed ? 1 : 0.35)
+                .frame(width: Self.bar, height: Self.bar).contentShape(.circle)
         }
-        .buttonStyle(.glassProminent).buttonBorderShape(.circle)
-        .tint(session.changed ? .yellow : .gray)
+        .buttonStyle(.plain)
+        .glassEffect(.regular.tint(session.changed ? .yellow : nil).interactive(session.changed), in: .circle)
         .accessibilityLabel(String(localized: "Fertig")).accessibilityIdentifier("editor.done")
         .disabled(!session.changed || !session.ready || session.saving)
     }
 
+    /// Height of the bar's buttons
+    private static let bar: CGFloat = 44
+
     @ViewBuilder private var editTools: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 8) {
             capsuleItem("arrow.uturn.backward", disabled: !session.canUndo) { undo() }
                 .accessibilityLabel(String(localized: "Widerrufen")).accessibilityIdentifier("editor.undo")
             capsuleItem("arrow.uturn.forward", disabled: !session.history.canRedo) { redo() }
@@ -139,20 +148,15 @@ struct EditorView: View {
         }
         .glassEffect(.regular.interactive(), in: .capsule)
         Spacer(minLength: 0)
-        HStack(spacing: 0) {
-            if !asset.isVideo {
-                capsuleItem("pencil.tip.crop.circle", disabled: !session.ready) { openMarkup() }
-                    .accessibilityLabel(String(localized: "Markieren")).accessibilityIdentifier("editor.markup")
-            }
-            Menu { moreMenu } label: { capsuleLabel("ellipsis") }
-                .disabled(!session.ready)
-                .accessibilityLabel("More").accessibilityIdentifier("editor.more")
-        }
-        .glassEffect(.regular.interactive(), in: .capsule)
+        Menu { moreMenu } label: { capsuleLabel("ellipsis") }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .disabled(!session.ready)
+            .accessibilityLabel("More").accessibilityIdentifier("editor.more")
     }
 
     @ViewBuilder private var cropTools: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 8) {
             capsuleItem("arrow.left.and.right.righttriangle.left.righttriangle.right") { Haptics.light(); session.flip() }
                 .accessibilityLabel("Flip").accessibilityIdentifier("editor.flip")
             capsuleItem("rotate.left") { Haptics.light(); session.rotateLeft() }
@@ -168,8 +172,9 @@ struct EditorView: View {
             .buttonStyle(.plain).accessibilityIdentifier("editor.reset")
             Spacer(minLength: 0)
         }
-        Menu { aspectMenu } label: { capsuleLabel("aspectratio").foregroundStyle(aspect == .free ? Color.white : .yellow) }
-            .glassEffect(.regular.interactive(), in: .capsule)
+        Menu { aspectMenu } label: { capsuleLabel("aspectratio").foregroundStyle(aspect == .free ? Color.primary : .yellow) }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .circle)
             .accessibilityLabel(String(localized: "Format")).accessibilityIdentifier("editor.aspect")
     }
 
@@ -190,39 +195,65 @@ struct EditorView: View {
         if let r = fixedRatio { session.crop(ratio: r) }
     }
 
+    /// Photos' menu, row by row. Not here: Extensions (iOS lets only Photos open them). Revert stands at the end.
     @ViewBuilder private var moreMenu: some View {
-        Button("Bearbeitungen kopieren", systemImage: "doc.on.doc") {
-            app.toast(EditClipboard.copy(session.state) ? String(localized: "Bearbeitungen kopiert") : String(localized: "Nur Licht, Farbe, Filter und Stil lassen sich kopieren"))
+        Section {
+            Button("Copy Edits", systemImage: "slider.horizontal.2.square.on.square") {
+                app.toast(EditClipboard.copy(session.state) ? String(localized: "Bearbeitungen kopiert") : String(localized: "Nur Licht, Farbe, Filter und Stil lassen sich kopieren"))
+            }
+            .disabled(!(session.state.hasColor || session.state.auto))
+            Button("Paste Edits", systemImage: "slider.horizontal.2.square.badge.arrow.down") {
+                if let clip = EditClipboard.current { session.paste(clip) }
+            }
+            .disabled(EditClipboard.current == nil)
         }
-        .disabled(!(session.state.hasColor || session.state.auto))
-        if let clip = EditClipboard.current {
-            Button("Bearbeitungen einsetzen", systemImage: "doc.on.clipboard") { session.paste(clip) }
+        Section {
+            Button("Save as Duplicate", systemImage: "plus.square.on.square") { saveDuplicate() }.disabled(!session.changed)
         }
-        if session.state.markup != nil {
-            Button(String(localized: "Markierungen entfernen"), systemImage: "pencil.slash", role: .destructive) {
-                var s = session.state
-                s.markup = nil; s.markupCanvas = nil; s.markupFrame = nil
-                session.state = s
+        Section {
+            Menu("Appearance", systemImage: "appearance.darkmode") {
+                Picker("Appearance", selection: $look) { ForEach(EditorLook.allCases) { Text($0.title).tag($0) } }.pickerStyle(.inline).labelsHidden()
             }
         }
-        Divider()
-        Button(String(localized: "Als Duplikat sichern"), systemImage: "plus.square.on.square") {
-            Task {
-                do {
-                    _ = try await session.saveAsDuplicate()
-                    app.toast(String(localized: "Als Duplikat gesichert"))
-                    dismiss()
-                } catch { if !PhotoEdits.declined(error) { saveError = error.localizedDescription } }
+        if !asset.isVideo {
+            Section {
+                Button("Markup", systemImage: "pencil.tip.crop.circle") { openMarkup() }
+                if session.state.markup != nil {
+                    Button("Remove Markup", systemImage: "pencil.slash") {
+                        var s = session.state
+                        s.markup = nil; s.markupCanvas = nil; s.markupFrame = nil
+                        session.state = s
+                    }
+                }
             }
         }
-        .disabled(!session.changed)
-        if session.changed || session.canRestore { Divider() }
-        if session.changed {
-            Button(String(localized: "Alle Änderungen verwerfen"), systemImage: "arrow.counterclockwise") { session.state = session.initial }
+        Section {
+            Button("Undo", systemImage: "arrow.uturn.backward") { undo() }.disabled(!session.canUndo)
+            Button("Redo", systemImage: "arrow.uturn.forward") { redo() }.disabled(!session.history.canRedo)
+        }
+        if !asset.isVideo {
+            Section {
+                Toggle(isOn: Binding(get: { session.state.redEye == true }, set: { setRedEye($0) })) { Label("Red Eye", systemImage: "eye.slash") }
+            }
         }
         if session.canRestore {
-            Button(String(localized: "Original wiederherstellen"), systemImage: "arrow.uturn.backward.circle", role: .destructive) { confirmRestore = true }
+            Section {
+                Button("Revert to Original", systemImage: "arrow.uturn.backward.circle", role: .destructive) { confirmRestore = true }
+            }
         }
+    }
+
+    private func saveDuplicate() {
+        Task {
+            do {
+                _ = try await session.saveAsDuplicate()
+                app.toast(String(localized: "Als Duplikat gesichert"))
+                dismiss()
+            } catch { if !PhotoEdits.declined(error) { saveError = error.localizedDescription } }
+        }
+    }
+    private func setRedEye(_ on: Bool) {
+        Task { if await !session.setRedEye(on) { app.toast("No red eyes found in this photo") } else { Haptics.light() } }
     }
 
     private func undo() { Haptics.light(); withAnimation(.snappy) { session.undo() } }
@@ -237,15 +268,15 @@ struct EditorView: View {
 
     private func circle(_ icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon).font(.system(size: 18, weight: .semibold)).frame(width: 34, height: 34)
+            Image(systemName: icon).font(.system(size: 18, weight: .medium)).frame(width: Self.bar, height: Self.bar).contentShape(.circle)
         }
-        .buttonStyle(.glass).buttonBorderShape(.circle)
+        .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .circle)
     }
     private func capsuleItem(_ icon: String, disabled: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) { capsuleLabel(icon) }.buttonStyle(.plain).disabled(disabled).opacity(disabled ? 0.4 : 1)
+        Button(action: action) { capsuleLabel(icon) }.buttonStyle(.plain).disabled(disabled).opacity(disabled ? 0.35 : 1)
     }
     private func capsuleLabel(_ icon: String) -> some View {
-        Image(systemName: icon).font(.system(size: 18, weight: .semibold)).frame(width: 48, height: 46).contentShape(.rect)
+        Image(systemName: icon).font(.system(size: 18, weight: .medium)).frame(width: Self.bar, height: Self.bar).contentShape(.rect)
     }
 
     // MARK: Werkzeuge
@@ -276,47 +307,49 @@ struct EditorView: View {
     /// Schmale Kapsel in der Mitte, gewählter Modus mit gelbem Punkt darüber (wie iOS 26).
     private var modeBar: some View {
         ViewThatFits(in: .horizontal) {
-            modeButtons(inset: 10)
-            modeButtons(inset: 4)
-            ScrollView(.horizontal) { modeButtons(inset: 4) }
+            modeButtons
+            ScrollView(.horizontal) { modeButtons }
                 .scrollIndicators(.hidden)
                 .fixedSize(horizontal: false, vertical: true)
                 .clipShape(.capsule)
         }
         .glassEffect(.regular, in: .capsule)
-        .padding(.horizontal, 8).padding(.bottom, 6)
+        .padding(.horizontal, 8).padding(.bottom, 16)
     }
 
-    private func modeButtons(inset: CGFloat) -> some View {
-        HStack(spacing: 6) {
+    private var modeButtons: some View {
+        HStack(spacing: 0) {
             ForEach(modes, id: \.self) { m in
                 Button {
                     guard mode != m else { return }
                     Haptics.selection()
                     withAnimation(.snappy(duration: 0.25)) { mode = m }
-                } label: { modeLabel(m).padding(.horizontal, inset).frame(minWidth: 44, minHeight: 62).contentShape(.rect) }
+                } label: { modeLabel(m).contentShape(.rect) }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("editor.mode.\(m)")
                 .accessibilityAddTraits(mode == m ? .isSelected : [])
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 13.5)
     }
 
+    /// Measured in Photos (iOS 26): 62 pt high, 46.7 pt apart, centres of mark, symbol and name at 6.5, 23.6 and 44.6 pt
     private func modeLabel(_ m: Mode) -> some View {
-        VStack(spacing: 3) {
-            Image(systemName: "arrowtriangle.down.fill").font(.system(size: 7)).foregroundStyle(.yellow).opacity(mode == m ? 1 : 0)
-            Image(systemName: Self.symbol(m)).font(.system(size: 20)).frame(height: 25)     // one height, or the names sit unevenly
-            Text(L(m.rawValue)).font(.system(size: 12, weight: .medium)).lineLimit(1)
+        ZStack {
+            Image(systemName: "triangle.fill").font(.system(size: 5)).rotationEffect(.degrees(180)).foregroundStyle(.yellow)
+                .opacity(mode == m ? 1 : 0).offset(y: -24.5)
+            Image(systemName: Self.symbol(m)).font(.system(size: 19)).symbolRenderingMode(.hierarchical).offset(y: -7.4)
+            Text(L(m.rawValue)).font(.system(size: 10, weight: .medium)).kerning(0.2).lineLimit(1).fixedSize().offset(y: 13.6)
         }
-        .foregroundStyle(mode == m ? Color.white : .secondary)
+        .foregroundStyle(mode == m ? Color.primary : .secondary)
+        .frame(width: 46.7, height: 62)
     }
     private static func symbol(_ m: Mode) -> String {
         switch m {
         case .video: "video.fill"
         case .live: "livephoto"
         case .portrait: "f.cursive"
-        case .adjust: "dial.medium.fill"
+        case .adjust: "dial.low.fill"
         case .filter: "camera.filters"
         case .styles: "square.grid.2x2.fill"
         case .crop: "crop.rotate"
@@ -386,7 +419,7 @@ struct EditorView: View {
                     else { session.state.portraitOff.toggle() }
                 } label: {
                     Text(String(localized: "PORTRÄT")).font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(portraitActive ? Color.black : .white)
+                        .foregroundStyle(portraitActive ? Color.black : .primary)
                         .lineLimit(1).minimumScaleFactor(0.8).padding(.horizontal, 14).frame(minHeight: 34)
                 }
                 .buttonStyle(.plain)
@@ -441,7 +474,7 @@ struct EditorView: View {
             s.portraitOff = false   // Effekt wählen schaltet das Porträt wieder ein (wie Fotos)
             session.state = s
         } label: {
-            Image(systemName: l.symbol).font(.system(size: 18)).foregroundStyle(on ? Color.black : .white).frame(width: 48, height: 48)
+            Image(systemName: l.symbol).font(.system(size: 18)).foregroundStyle(on ? Color.black : .primary).frame(width: 48, height: 48)
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.tint(on ? .yellow : nil).interactive(), in: .circle)
@@ -480,7 +513,7 @@ struct EditorView: View {
                     Text(geoText(v, g)).font(.system(size: 15).monospacedDigit()).foregroundStyle(.yellow).minimumScaleFactor(0.7)
                 } else {
                     Image(systemName: g == .straighten ? "level" : g == .vertical ? "trapezoid.and.line.vertical" : "trapezoid.and.line.horizontal")
-                        .font(.system(size: 19)).foregroundStyle(geo == g ? Color.white : .secondary)
+                        .font(.system(size: 19)).foregroundStyle(geo == g ? Color.primary : .secondary)
                 }
             }
             .frame(width: AdjustDial.size, height: AdjustDial.size).contentShape(.circle)
@@ -525,6 +558,22 @@ struct EditorView: View {
     }
 }
 
+/// Photos' "Appearance" in the editor's menu: only the editor changes, not the app.
+enum EditorLook: String, CaseIterable, Identifiable {
+    case system, dark, light
+    static let key = "editor.appearance"
+    var id: String { rawValue }
+    var title: String { switch self { case .system: "System"; case .dark: "Dark"; case .light: "Light" } }
+    /// Never nil: the viewer around the editor is always dark, so "System" has to be asked for
+    @MainActor var scheme: ColorScheme {
+        switch self {
+        case .dark: .dark
+        case .light: .light
+        case .system: AppTheme.saved.scheme ?? (UIScreen.main.traitCollection.userInterfaceStyle == .light ? .light : .dark)
+        }
+    }
+}
+
 // MARK: - Anpassen
 
 /// Wie Fotos: der Knopf in der Mitte ist der aktive Regler. Wischen wählt, Tippen auf die Mitte schaltet aus/ein,
@@ -533,7 +582,7 @@ private struct AdjustPane: View {
     let session: EditSession
     @Binding var scrubbing: Bool
     @State private var current: DialItem?
-    @State private var shown: DialItem = .adjust(.exposure)
+    @State private var shown: DialItem = .auto
     @State private var width: CGFloat = 390
 
     var body: some View {
@@ -542,7 +591,7 @@ private struct AdjustPane: View {
             Text(shown.title.uppercased()).font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
                 .contentTransition(.opacity)
             ScrollView(.horizontal) {
-                HStack(spacing: 20) {
+                HStack(spacing: AdjustDial.gap) {
                     ForEach(DialItem.all, id: \.self) { d in
                         AdjustDial(item: d, state: s, centered: d == shown)
                             .contentShape(Circle())
@@ -672,7 +721,7 @@ private struct PhotoTile: View {
     let side: CGFloat
     let selected: Bool
     var body: some View {
-        Color(white: 0.15)
+        Color.appFill2
             .overlay { if let image { Image(uiImage: image).resizable().scaledToFill() } }
             .frame(width: side, height: side)
             .clipShape(.rect(cornerRadius: 8))
@@ -710,8 +759,8 @@ private struct LivePane: View {
                     Image(uiImage: f).resizable().scaledToFill().frame(width: w / n, height: 52).clipped()
                 }
             }
-            .frame(width: w, height: 52, alignment: .leading).background(Color(white: 0.15)).clipShape(.rect(cornerRadius: 6))
-            if session.liveFrames.isEmpty { LoadingIndicator(diameter: 22).tint(.white).frame(width: w) }
+            .frame(width: w, height: 52, alignment: .leading).background(Color.appFill2).clipShape(.rect(cornerRadius: 6))
+            if session.liveFrames.isEmpty { LoadingIndicator(diameter: 22).tint(.primary).frame(width: w) }
             if let k = session.state.keyFrame {
                 RoundedRectangle(cornerRadius: 4).strokeBorder(Color.yellow, lineWidth: 3)
                     .frame(width: 34, height: 60).offset(x: CGFloat(k / d) * (w - 34))

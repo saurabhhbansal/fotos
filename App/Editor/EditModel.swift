@@ -409,6 +409,16 @@ final class EditSession {
         state.auto.toggle()
     }
 
+    /// false = nothing to correct in this photo
+    func setRedEye(_ on: Bool) async -> Bool {
+        guard on else { state.redEye = nil; return true }
+        guard let base else { return false }
+        let r = renderer
+        guard await EditWork.run({ r.withoutRedEyes(base) != nil }) else { return false }
+        state.redEye = true
+        return true
+    }
+
     func paste(_ clip: EditState) {
         var s = state
         EditClipboard.apply(clip, to: &s) { base.map { renderer.autoValues(for: $0) } ?? [:] }
