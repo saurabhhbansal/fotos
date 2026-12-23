@@ -22,7 +22,7 @@ struct BackgroundPage: View {
             Section {
                 LabeledContent("Background App Refresh", value: refresh == .available ? String(localized: "On") : String(localized: "Off"))
                 LabeledContent("Low Power Mode", value: lowPower ? String(localized: "On") : String(localized: "Off"))
-                LabeledContent("Continue in Background", value: work.works.map { $0 ? String(localized: "Works") : String(localized: "Refused by iOS") } ?? String(localized: "Not Used Yet"))
+                LabeledContent("iOS Lets Backups Continue", value: work.works.map { $0 ? String(localized: "Yes") : String(localized: "No") } ?? String(localized: "Not Tried Yet"))
                 if refresh != .available {
                     Button("Open Settings") { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } }
                 }
