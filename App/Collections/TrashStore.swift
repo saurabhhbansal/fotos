@@ -27,6 +27,8 @@ final class TrashStore {
         return c
     }()
     @ObservationIgnored var durations: [Int64: Int] = [:]
+    /// A tile asks for the length of its video
+    @ObservationIgnored var measuring = false
 
     /// What the connected account may see (another account signed in meanwhile: nothing).
     var visible: [DrimeEntry]? {
@@ -97,9 +99,12 @@ final class TrashStore {
                         group.addTask { (n, try await Self.page(n).data) }
                     }
                     for _ in 0..<4 { more() }
+                    var got = 1
                     while let (n, data) = try await group.next() {
                         pages.add(n, data)
-                        if !known, session == api.accountSession { entries = shown(pages) }
+                        got += 1
+                        // not after every page: each time the whole grid is compared again
+                        if !known, got % 4 == 0, session == api.accountSession { entries = shown(pages) }
                         more()
                     }
                 }
