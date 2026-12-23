@@ -134,10 +134,6 @@ struct CollectionsView: View {
     @State private var trips: [Trip] = []
     @State private var albumName = ""
 
-    /// Drime's folders are no section of Photos: they are found under Albums, and here only for who switches them on
-    /// in "Reorder" (or pins them).
-    @AppStorage("collections.showFolders") private var showFolders = false
-
     /// The sections of the page, in order – the page and "Reorder" show exactly these.
     private var order: [Sec] {
         SectionOrder.all(orderRaw, known: Sec.allCases.map(\.rawValue)).compactMap { Sec(rawValue: $0) }.filter { isShown($0) }
@@ -145,7 +141,7 @@ struct CollectionsView: View {
 
     private func isShown(_ s: Sec) -> Bool {
         switch s {
-        case .folders: showFolders && !FolderStore.shared.paths.isEmpty
+        case .folders: false     // no section of Photos: Drime's folders are found under Albums, or pinned
         case .sharedAlbums: !model.sharedAlbums.isEmpty || DrimeAPI.shared.isConnected
         case .featured: !model.featured.isEmpty
         case .trips: !trips.isEmpty
@@ -162,7 +158,7 @@ struct CollectionsView: View {
             .background(Color.appBackground)
             // the system's large title and toolbar buttons (Liquid Glass, scroll edge effect) – no hand-made header
             .navigationTitle(String(localized: "Sammlungen"))
-            .navigationBarTitleDisplayMode(.large)
+            .toolbarTitleDisplayMode(.inlineLarge)      // like Photos: the large title stays in the bar while scrolling
             .toolbar { headerItems }
             .navigationDestination(for: CollectionRoute.self) { r in destination(r) }
             // from a tile: the page grows out of it
@@ -257,14 +253,6 @@ struct CollectionsView: View {
                 let all = SectionOrder.all(orderRaw, known: Sec.allCases.map(\.rawValue))
                 Haptics.light()
                 orderRaw = SectionOrder.merge(all, shown: l.map(\.rawValue)).joined(separator: ",")
-            }
-            if !FolderStore.shared.paths.isEmpty {
-                Toggle(String(localized: "Show Drime Folders"), isOn: $showFolders.animation(.snappy))
-                    .font(.system(size: 17))
-                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                    .listRowBackground(Color.appBackground)
-                    .listRowSeparator(.hidden, edges: .bottom)
-                    .accessibilityIdentifier("collections.folders")
             }
         }
         .listStyle(.plain)
@@ -373,6 +361,7 @@ struct CollectionsView: View {
                     .foregroundStyle(.primary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("section." + (Sec.allCases.first { $0.title == title }?.rawValue ?? ""))
                 Spacer(minLength: 0)
                 if edit {
                     Button(String(localized: "Bearbeiten")) { editPinned = true }

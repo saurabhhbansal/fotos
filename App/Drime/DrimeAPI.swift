@@ -423,7 +423,12 @@ final class DrimeAPI: @unchecked Sendable {
     }
 
     struct Usage: Decodable { let used: Int64; let available: Int64 }
-    func usage() async throws -> Usage { try await json("user/space-usage", query: ["workspaceId": "0"]) }
+    /// Not asked with "Sign in with Drime": that needs `analytics.read`, which the app does not request, and Drime counts
+    /// every refusal in the application's statistics.
+    func usage() async throws -> Usage {
+        if let scope = oauth.scope, !DrimeOAuth.missing(["analytics.read"], in: scope).isEmpty { throw DrimeError.http(403, "") }
+        return try await json("user/space-usage", query: ["workspaceId": "0"])
+    }
 
     // MARK: Folders and listings
 
