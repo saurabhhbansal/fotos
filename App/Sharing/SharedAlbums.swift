@@ -508,7 +508,9 @@ final class SharedAlbums {
         let inside = Set(try await api.children(of: a.folder).map(\.id))
         guard inside.isDisjoint(with: Self.backupEntries) else { throw SharingError.holdsBackup }
         // in the trash nobody else reaches it; take the access away first where Drime said who has it
-        if a.peopleKnown == true { try await stopSharing(id) }
+        // (as far as it goes: an invitation nobody has answered yet can't be taken back one by one)
+        if a.peopleKnown == true { try? await stopSharing(id) }
+        if a.link != nil { try? await api.removeLink(of: a.folderID) }
         try await api.trash([a.folderID])
         albums.removeAll { $0.id == id }
         publish()

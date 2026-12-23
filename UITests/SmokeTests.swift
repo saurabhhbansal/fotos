@@ -515,6 +515,15 @@ final class SmokeTests: XCTestCase {
             }
         }
         app.launchEnvironment["HR_ALBUM_SHARE"] = nil
+        // Autoplay switched off: the video waits for the play button
+        app.terminate()
+        app.launchArguments = arguments + ["-lib.autoplay", "<false/>"]
+        app.launchEnvironment["HR_VIEWER_SAMPLE"] = "video"
+        app.launch()
+        XCTAssertTrue(app.buttons["video.playback"].waitForExistence(timeout: 15))
+        sleep(2)
+        let waiting = app.buttons["video.playback"].label
+        app.launchArguments = arguments
         launchViewer("video")
         XCTAssertTrue(app.buttons["video.playback"].waitForExistence(timeout: 10), "Portrait movie should open in the video viewer")
         usleep(400_000)
@@ -527,6 +536,7 @@ final class SmokeTests: XCTestCase {
             XCTFail("Expected playback, progress and sound on the seeded movie"); return
         }
         let beforePlay = play.label
+        XCTAssertNotEqual(waiting, beforePlay, "only with autoplay a video starts by itself")
         play.tap()
         XCTAssertNotEqual(play.label, beforePlay)
         let beforeMute = mute.label
