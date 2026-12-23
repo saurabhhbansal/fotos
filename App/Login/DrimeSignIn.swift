@@ -20,12 +20,18 @@ final class DrimeSignIn {
 
     /// The new tokens (nothing is stored yet), or why not.
     func run() async throws -> OAuthTokens {
+        do { return try await run(DrimeOAuth.scopes) }
+        // not ticked for this application at Drime: the sign-in must work all the same, only without the storage
+        catch Failure.page("invalid_scope") { return try await run(DrimeOAuth.scopes.filter { $0 != DrimeOAuth.storage }) }
+    }
+
+    private func run(_ scopes: [String]) async throws -> OAuthTokens {
         let client = DrimeOAuth.clientID
         let state = DrimeOAuth.random(), verifier = DrimeOAuth.random(48)
         let challenge = DrimeOAuth.challenge(verifier) { Data(SHA256.hash(data: $0)) }
         do {
             return try await OAuthSheet().run(state: state, page: { redirect in
-                DrimeOAuth.authorize(client: client, redirect: redirect, state: state, challenge: challenge)
+                DrimeOAuth.authorize(client: client, redirect: redirect, state: state, challenge: challenge, scopes: scopes)
             }, exchange: { code, redirect in
                 try await self.exchange(code, verifier: verifier, redirect: redirect, client: client)
             })
