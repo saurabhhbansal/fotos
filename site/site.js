@@ -4,8 +4,8 @@
 // The app has the same address in App/MCP/AgentConfig.swift (donate).
 const DONATE = "";
 
-// The guide for a server in one's own Cloudflare account. Only true once worker/ is on main: its link points there.
-const CLOUDFLARE = false;
+// The guide for a server in one's own Cloudflare account.
+const CLOUDFLARE = true;
 
 if (DONATE.startsWith("https://")) {
   for (const link of document.querySelectorAll("a[data-donate]")) link.href = DONATE;
