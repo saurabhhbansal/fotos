@@ -728,7 +728,7 @@ private struct FilterPane: View {
                 .padding(.top, 24.5).padding(.bottom, 4)
             ScrollView(.horizontal) {
                 HStack(spacing: 2) {
-                    ForEach(PhotoFilter.allCases) { f in
+                    ForEach(PhotoFilter.allCases, id: \.self) { f in       // the id has to be of `current`'s type, else a swipe chooses nothing
                         Button { withAnimation(.snappy) { current = f } } label: { tile(f, on: f == chosen) }
                             .buttonStyle(.plain)
                             .accessibilityLabel(f.title).accessibilityAddTraits(f == chosen ? .isSelected : [])
