@@ -643,6 +643,7 @@ final class BackupEngine {
         r.editedEntryID = edited?.entry.id; r.editedEntryHash = edited?.entry.hash
         r.editedModified = edited != nil ? r.modified : nil
         r.verified = photo.verified
+        r.sent = [photo, live, edited].compactMap { $0 }.map { FileProof(entry: $0.entry.id, sha: $0.sha256) }
         PhotoParts.take(over: before, &r)
         Ledger.shared.save(r)
         if photo.isNew { uploadedOriginals += 1 } else if live?.isNew == true || edited?.isNew == true { uploadedCompanions += 1 }
@@ -671,6 +672,7 @@ final class BackupEngine {
                                   name: Self.editedName(main?.originalFilename ?? r.name, full.originalFilename))
         if let old = r.editedEntryID, old != sent.entry.id { try? await DrimeAPI.shared.trash([old]) }
         r.editedEntryID = sent.entry.id; r.editedEntryHash = sent.entry.hash; r.editedModified = mod; r.modified = mod
+        r.sent = (r.sent ?? []).filter { $0.entry == r.entryID || $0.entry == r.liveEntryID } + [FileProof(entry: sent.entry.id, sha: sent.sha256)]
         Ledger.shared.save(r)
         if sent.isNew { uploadedCompanions += 1 }
         return sent.isNew
@@ -862,6 +864,7 @@ final class BackupEngine {
         guard !a.mediaSubtypes.contains(.photoLive), !res.contains(where: { $0.type == .fullSizePhoto || $0.type == .fullSizeVideo }) else { return }
         var r = BackupRecord(localID: meta.localID, assetID: meta.assetID, modified: meta.modified, entryID: e.id,
                              entryHash: e.hash, sha256: meta.sha256, size: meta.size, name: e.name)
+        r.sent = [FileProof(entry: e.id, sha: meta.sha256)]
         PhotoParts.take(over: PhotoParts.predecessor(of: a), &r)
         Ledger.shared.save(r)
         // what `send` does after an upload it waited for: capture date and place for Drime's timeline and map

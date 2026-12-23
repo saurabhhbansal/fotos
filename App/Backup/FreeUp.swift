@@ -244,7 +244,9 @@ final class FreeUp {
             guard let entry else { return nil }
             // a burst that was hidden before has another ID in Photos than in Drime
             HideWatch.shared.now(a.localIdentifier, .photos)
-            let sha = try await localHash(file, burst: a.burstIdentifier, as: r.burstIDs?.first) { HideWatch.shared.moved(a.localIdentifier) }
+            let sha: String
+            if let known = r.sent?.first(where: { $0.entry == entry })?.sha { sha = known }   // read when it was sent
+            else { sha = try await localHash(file, burst: a.burstIdentifier, as: r.burstIDs?.first) { HideWatch.shared.moved(a.localIdentifier) } }
             HideWatch.shared.now(a.localIdentifier, .drime)
             let key = entry == r.entryID ? r.entryHash : entry == r.liveEntryID ? r.liveEntryHash : r.editedEntryHash
             guard try await confirmed(entry, key, sha, size(of: [file]), of: a.localIdentifier, hiding: hiding) else { return nil }
@@ -285,9 +287,12 @@ final class FreeUp {
         guard BackupRules.stillInDrime(files, trashed: trashed) else { unproven(r); return false }
         do {
             for p in proofs where files.contains(p.entry) && listed[p.entry]?.lowercased() != p.sha.lowercased() {
-                do { guard try await DrimeAPI.shared.verify(p.entry, sha256: p.sha, retries: r.size >= large ? 0 : 2) else { unproven(r); return false } } catch {
-                    // read back and compared once: still there with that content by Drime's own list is enough
-                    guard r.size >= large, DrimeAPI.gaveUp(error), try await DrimeAPI.shared.entry(p.entry).fileHash == p.sha.lowercased() else { throw error }
+                // Drime compared the content once: that the file is still there, the same one, is all there is to ask
+                let there = try await DrimeAPI.shared.entry(p.entry)
+                if let sha = there.fileHash {
+                    guard sha == p.sha.lowercased() else { unproven(r); return false }
+                } else {
+                    guard try await DrimeAPI.shared.verify(p.entry, sha256: p.sha) else { unproven(r); return false }
                 }
             }
             return true

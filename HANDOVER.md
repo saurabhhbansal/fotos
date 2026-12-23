@@ -529,5 +529,7 @@ review at most 25 people can sign in; the access token has no such limit.
 - Now: no listing. First round 45 s per photo, then iOS' question for all that are ready. Second round for the rest: as long as something moves (`HideWatch.moves`). Whatever fails is left alone for 6 h (`hidden.slowAt`) unless somebody taps Try Again. After ten in a row that lead nowhere the rest is not tried.
 - **Very large videos**: when Drime gives up on a file of 1 GB or more, Hide reads it back from Drime in pieces (`DrimeAPI.readBack`, not on mobile data) and compares it itself
   (`FreeUp.confirmed`); that proof is kept, later its entry and SHA-256 in Drime's list are enough. Free Up Space does not do this: such a video stays on the iPhone.
+- **What is asked before an original leaves Photos**: once per photo that Drime's copy has the same content (`verify-integrity`; the SHA-256 in Drime's list is only what the uploader said).
+  After that only whether the file is still there (`FreeUp.holds`: entry and SHA-256 in Drime's list, and Drime's trash). The iPhone's file is not read again when this app sent it (`BackupRecord.sent`).
 - Files are hashed as PhotoKit hands them out (`BackupEngine.read`): no copy on the disk (a 14 GB video did not fit twice), and a request that takes too long is really cancelled.
 - **Share Performance Log** has a line every 30 s without progress (what it waits for) and the reasons at the end (`hide: …`), without names.
