@@ -174,6 +174,7 @@ struct RootView: View {
             if ProcessInfo.processInfo.environment["FOTOS_BACKUP_NOW"] != nil, BackupEngine.shared.needsConsent { BackupEngine.shared.consent(true) }
             #endif
             if BackupEngine.shared.needsConsent { backupConsent = true }
+            LongWork.shared.returned()
             LocalPending.shared.timeline = timeline
             LibraryWatcher.shared.start()
             LocalPending.shared.refresh()
@@ -223,6 +224,7 @@ struct RootView: View {
             if p == .active { PrivacyShield.hide() } else if app.privateUnlocked { PrivacyShield.show() }
             // erst nachladen, wenn das Konto feststeht (beim Start erledigt das .task)
             if p == .active { PhotoIndex.shared.start(); VisionIndexer.shared.kick(); fillSmallPictures(); AgentCenter.appeared { app.toast($0) } }
+            if p == .active { LongWork.shared.returned() }
             if p == .active { DrimeConnection.shared.refresh(); Task { await ShareInboxSender.shared.send() } }
             if p == .active, !app.userID.isEmpty {
                 LibraryWatcher.shared.start(); LocalPending.shared.refresh()
@@ -233,9 +235,11 @@ struct RootView: View {
             guard p == .background else { return }
             BackupEngine.shared.schedule()
             VisionIndexer.shared.schedule()
+            Notices.remind()
+            WorkStatus.publish()
             AgentCenter.left()
             CLIPEncoder.shared?.unloadText()
-            OfflineSync.shared.stop()
+            if !(LongWork.shared.granted && OfflineSync.shared.fetchingLarge) { OfflineSync.shared.stop() }
             Task { await timeline.saveLaunchSnapshot(columns: app.columns) }
             Task { await MemoryNotifications.schedule(timeline: timeline); await WidgetFeeder.update(timeline: timeline) }
             // Locked again: whatever was opened from a protected album goes too (slideshow, sheets, a memory made of it)
@@ -281,6 +285,8 @@ struct RootView: View {
     private func open(_ url: URL) {
             guard url.scheme == "homeroll", let id = url.pathComponents.dropFirst().first else { return }
             app.viewer = nil; app.showSearch = false
+            // status widget and Live Activity
+            if url.host == "backup" { app.tab = .library; app.showBackup = true; return }
             if url.host == "album" || url.host == "person" {
                 let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "name" }?.value ?? ""
                 app.tab = .collections

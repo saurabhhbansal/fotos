@@ -47,6 +47,8 @@ enum PrivateHide {
         var declined = false
         /// Ready to leave Photos, but the app was not in front, where iOS can ask
         var postponed = false
+        /// Of those: proven in Drime, only iOS' question is missing
+        var ready = 0
         /// Drime can't be reached: the rest would fail, too
         var stopped = false
     }
@@ -149,7 +151,7 @@ enum PrivateHide {
         func rank(_ it: CatalogItem) -> Int { !it.isLocal ? 0 : it.localID.flatMap { known.record(local: $0) }?.verified == true ? 1 : known.record(asset: it.asset.id) != nil ? 2 : 3 }
         let list = items.filter(inPhotos).map { (rank($0), $0) }.sorted { $0.0 < $1.0 }.map(\.1)
         if !list.isEmpty { UserDefaults.standard.set(true, forKey: "hidden.unfinished") }
-        if list.count >= large { progress.start(list.count) }
+        if list.count >= large { progress.start(list.count); LongWork.shared.begin(list.count) }
         var report = Report(), at = 0
         while at < list.count {
             // the question for the part before is closing: until then uploads would be handed to iOS
@@ -158,7 +160,7 @@ enum PrivateHide {
             let base = at
             let r = await finish(part, of: items) { n in if progress.running { progress.done = max(progress.done, min(list.count, base + n)) } }
             at += part.count
-            report.removed += r.removed; report.waiting += r.waiting
+            report.removed += r.removed; report.waiting += r.waiting; report.ready += r.ready
             report.postponed = report.postponed || r.postponed
             if r.declined || r.stopped || Task.isCancelled {
                 report.declined = r.declined; report.stopped = r.stopped
@@ -170,6 +172,7 @@ enum PrivateHide {
         if !list.isEmpty {
             postponed = report.postponed || Task.isCancelled
             progress.waiting = report.waiting
+            if report.postponed { Notices.hiddenReady(report.ready) }
             UserDefaults.standard.set(report.waiting > 0 && !report.declined, forKey: "hidden.unfinished")
             Log.note("hide: \(list.count) items, \(report.removed) removed, \(report.waiting) waiting\(report.declined ? ", declined" : "")\(report.stopped ? ", stopped" : "")\(report.postponed ? ", postponed" : "")")
         }
@@ -270,7 +273,7 @@ enum PrivateHide {
         guard !originals.isEmpty || !copies.isEmpty else { return report }
         // proven, and that is noted: the next run only asks Drime once more
         guard await inFront() else {
-            report.waiting += originals.count + copies.count; report.postponed = true
+            report.waiting += originals.count + copies.count; report.postponed = true; report.ready = originals.count + copies.count
             return report
         }
         // deleted in Drime while the others were on their way?
