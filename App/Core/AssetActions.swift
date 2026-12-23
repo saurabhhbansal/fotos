@@ -576,8 +576,8 @@ struct AssetMenu: View {
     let style: Style
     let present: (ActionSheet) -> Void
     var onDelete: () -> Void = {}
-    /// viewer: albums offered directly under "Add To" (most recently changed first)
-    var albums: [AlbumDTO] = []
+    /// viewer: what only this kind of item offers, under More
+    var extra: AnyView?
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
 
@@ -640,63 +640,74 @@ struct AssetMenu: View {
         }
     }
 
-    /// Single-photo viewer like Photos on iOS 26: Copy / Duplicate / Hide as the top row, then Start Slideshow,
-    /// "Add To" and "Adjust Info" submenus, then the remaining actions.
+    /// Photos' menu in the viewer (iOS 26), row by row: Copy, Duplicate, Hide, Slideshow | Add to Album | Adjust Date & Time,
+    /// Adjust Location | Delete. Edits and "Show in Library" appear only when there is something to do, the rest is under More.
     @ViewBuilder private var viewerMenu: some View {
-        ControlGroup {
-            Button(String(localized: "Kopieren"), systemImage: "doc.on.doc") { Task { await AssetActions.copy(assets, app: app) } }
-            Button(String(localized: "Duplizieren"), systemImage: "plus.square.on.square") { Task { await AssetActions.duplicate(assets, app: app, timeline: timeline) } }
-            if allHidden {
-                Button(String(localized: "Einblenden"), systemImage: "eye") { AssetActions.setHidden(false, ids: ids, app: app, timeline: timeline, done: onDelete) }
-            } else {
-                Button(String(localized: "Ausblenden"), systemImage: "eye.slash") { present(.confirmHide(assets, done: onDelete)) }
-            }
-        }
-        .controlGroupStyle(.menu)
-        Button(String(localized: "Start Slideshow"), systemImage: "play.rectangle") { present(.slideshow(assets)) }
-        Menu(String(localized: "Add To"), systemImage: "rectangle.stack.badge.plus") {
-            Button(String(localized: "Album…"), systemImage: "rectangle.stack.badge.plus") { present(.addToAlbum(ids)) }
-            if !albums.isEmpty {
-                Section {
-                    ForEach(albums.prefix(6)) { al in
-                        Button(al.albumName, systemImage: "rectangle.stack") {
-                            let chosen = ids
-                            Task { await AlbumActions.add(al.id, chosen) }
-                            app.toast(String(localized: "Zum Album hinzugefügt"))
-                        }
-                    }
-                }
-            }
-        }
-        Menu(String(localized: "Adjust Info"), systemImage: "info.circle") {
-            Button(String(localized: "Datum/Uhrzeit"), systemImage: "calendar.badge.clock") { present(.dateTime(assets)) }
-            Button(String(localized: "Ort anpassen"), systemImage: "mappin.circle") { present(.location(assets)) }
-            copyPasteInfo
+        let picture = assets.contains(where: \.isImage)
+        Section {
+            copyButton
+            duplicateButton
+            hideButton
+            slideshowButton
         }
         Section {
+            albumButton
             if assets.count == 1, let a = assets.first, app.outsideLibrary, !a.isHidden {
-                Button("In Mediathek zeigen", systemImage: "photo.on.rectangle") { app.showInLibrary(a.id) }
-            }
-            Button(String(localized: "Teilen-Optionen …"), systemImage: "slider.horizontal.3") { present(.shareOptions(ids)) }
-            if assets.contains(where: \.isImage) {
-                Button("Drucken", systemImage: "printer") { Task { await AssetActions.print(assets, app: app) } }
-            }
-            if assets.count == 1, let a = assets.first, a.isImage {
-                Button("Bearbeitungen kopieren", systemImage: "slider.horizontal.below.square.and.square.filled") {
-                    Task { await EditClipboard.copy(from: a, app: app) }
-                }
-            }
-            if EditClipboard.hasEdits, assets.contains(where: \.isImage) {
-                Button("Bearbeitungen einsetzen", systemImage: "doc.on.clipboard") {
-                    Task { await EditClipboard.paste(on: assets, app: app, timeline: timeline) }
-                }
-            }
-            if let a = assets.first {
-                Button(String(localized: "Stapel auflösen"), systemImage: "square.stack.3d.up.slash") { Task { await AssetActions.unstack(a, app: app, timeline: timeline) } }
+                Button("Show in Library", systemImage: "photo.on.rectangle") { app.showInLibrary(a.id) }
             }
         }
         Section {
-            Button(String(localized: "Löschen"), systemImage: "trash", role: .destructive) { AssetActions.delete(ids, app: app, timeline: timeline, done: onDelete) }
+            Button("Adjust Date & Time", systemImage: "calendar.badge.clock") { present(.dateTime(assets)) }
+            Button("Adjust Location", systemImage: "mappin.circle") { present(.location(assets)) }
+        }
+        Section {
+            if picture {
+                copyEditsButton
+                pasteEditsButton
+            }
+            Menu("More", systemImage: "ellipsis.circle") {
+                copyPasteInfo
+                Button("Share Options…", systemImage: "slider.horizontal.3") { present(.shareOptions(ids)) }
+                if picture { Button("Print", systemImage: "printer") { Task { await AssetActions.print(assets, app: app) } } }
+                if let a = assets.first {
+                    Button("Unstack", systemImage: "square.stack.3d.up.slash") { Task { await AssetActions.unstack(a, app: app, timeline: timeline) } }
+                }
+                extra
+            }
+        }
+        Section { deleteButton }
+    }
+
+    private var copyButton: some View {
+        Button("Copy", systemImage: "doc.on.doc") { Task { await AssetActions.copy(assets, app: app) } }
+    }
+    private var duplicateButton: some View {
+        Button("Duplicate", systemImage: "plus.square.on.square") { Task { await AssetActions.duplicate(assets, app: app, timeline: timeline) } }
+    }
+    @ViewBuilder private var hideButton: some View {
+        if allHidden {
+            Button("Unhide", systemImage: "eye") { AssetActions.setHidden(false, ids: ids, app: app, timeline: timeline, done: onDelete) }
+        } else {
+            Button("Hide", systemImage: "eye.slash") { present(.confirmHide(assets, done: onDelete)) }
+        }
+    }
+    private var slideshowButton: some View {
+        Button("Slideshow", systemImage: "play.rectangle") { present(.slideshow(assets)) }
+    }
+    private var deleteButton: some View {
+        Button("Delete", systemImage: "trash", role: .destructive) { AssetActions.delete(ids, app: app, timeline: timeline, done: onDelete) }
+    }
+    /// Carry the edits of one photo over to others
+    @ViewBuilder private var copyEditsButton: some View {
+        if assets.count == 1, let a = assets.first, a.isImage {
+            Button("Copy Edits", systemImage: "slider.horizontal.2.square.on.square") { Task { await EditClipboard.copy(from: a, app: app) } }
+        }
+    }
+    @ViewBuilder private var pasteEditsButton: some View {
+        if EditClipboard.hasEdits, assets.contains(where: \.isImage) {
+            Button("Paste Edits", systemImage: "slider.horizontal.2.square.badge.arrow.down") {
+                Task { await EditClipboard.paste(on: assets, app: app, timeline: timeline) }
+            }
         }
     }
 

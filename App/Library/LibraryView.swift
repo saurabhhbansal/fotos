@@ -204,7 +204,6 @@ struct LibraryHeader: View {
     let caption: GridCaption
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
-    @State private var confirmSignOut = false
 
     var body: some View {
         @Bindable var app = app
@@ -226,7 +225,7 @@ struct LibraryHeader: View {
                             .foregroundStyle(app.libraryCustomized ? Color.blue : Color.primary)
                             .frame(width: 46, height: 46).contentShape(.rect)
                     }
-                    .accessibilityLabel(String(localized: "Sortieren und Zoomen"))
+                    .accessibilityLabel("Sort and Filter")
                     if app.selecting { SelectionMenuButton().transition(.blurReplace) }
                 }
                 .glassEffect(.regular.interactive(), in: .capsule)
@@ -238,52 +237,60 @@ struct LibraryHeader: View {
         .padding(.top, 2)
         .padding(.bottom, 30)
         .background(alignment: .top) { TopBlur() }
-        // Abmelden löscht Offline-Vorschauen und Zwischenspeicher → vorher nachfragen
-        .confirmationDialog(String(localized: "Abmelden"), isPresented: $confirmSignOut, titleVisibility: .visible) {
-            Button(String(localized: "Abmelden"), role: .destructive) { app.signOut(timeline) }
-            Button(String(localized: "Abbrechen"), role: .cancel) {}
-        }
     }
 
-    /// Aufbau wie das Fotos-Menü: Sortierung, Darstellungsoptionen, Filter.
+    /// Photos' own menu (iOS 26): the order, then Filter and View Options. Settings and Sign Out are behind the avatar.
     @ViewBuilder private var libraryMenu: some View {
         @Bindable var app = app
-        Picker(String(localized: "Sortierung"), selection: $app.sortByAdded) {
-            Text(String(localized: "Nach zuletzt hinzugefügten Inhalten sortieren")).tag(true)
-            Text(String(localized: "Nach Aufnahmedatum sortieren")).tag(false)
+        Picker("Sort", selection: $app.sortByAdded) {
+            Text("Sort by Recently Added").tag(true)
+            Text("Sort by Date Captured").tag(false)
         }
-        .pickerStyle(.inline)
-        Menu {
-            // Small libraries may have too few rows to reveal the time scale by scrolling.
-            Picker(String(localized: "Mediathek"), selection: $app.scale) {
-                ForEach(LibraryScale.allCases) { Text(L($0.rawValue)).tag($0) }
+        .pickerStyle(.inline).labelsHidden()
+        Section {
+            Menu("Filter") { FilterRows(selection: $app.filter) }
+            Menu("View Options") {
+                Section {
+                    Button("Zoom In", systemImage: "plus.magnifyingglass") { step(-1) }.disabled(app.columns <= 1)
+                    Button("Zoom Out", systemImage: "minus.magnifyingglass") { step(1) }.disabled(app.columns >= GridZoom.steps.last!)
+                    Toggle(isOn: $app.aspectGrid) { Label("Aspect Ratio Grid", systemImage: "aspectratio") }
+                }
+                Section("Show:") {
+                    Toggle(isOn: $app.showScreenshots) { Label("Screenshots", systemImage: "camera.viewfinder") }
+                    Toggle(isOn: $app.showShared) { Label("Shared With You", systemImage: "shared.with.you") }
+                }
+                Section {
+                    // Small libraries may have too few rows to reveal the time scale by scrolling.
+                    Picker("Library", selection: $app.scale) {
+                        ForEach(LibraryScale.allCases) { Text(L($0.rawValue)).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    Toggle(isOn: $app.autoplay) { Label(String(localized: "Videos & Live Photos automatisch abspielen"), systemImage: "play.square") }
+                    Toggle(isOn: $app.alwaysOriginal) { Label(String(localized: "Original immer anzeigen (HDR)"), systemImage: "sun.max") }
+                }
             }
-            Button(String(localized: "Vergrößern"), systemImage: "plus.magnifyingglass") { step(-1) }.disabled(app.columns <= 1)
-            Button(String(localized: "Verkleinern"), systemImage: "minus.magnifyingglass") { step(1) }.disabled(app.columns >= GridZoom.steps.last!)
-            Toggle(isOn: $app.aspectGrid) { Label(String(localized: "Seitenverhältnisraster"), systemImage: "aspectratio") }
-            Toggle(isOn: $app.autoplay) { Label(String(localized: "Videos & Live Photos automatisch abspielen"), systemImage: "play.square") }
-            Toggle(isOn: $app.alwaysOriginal) { Label(String(localized: "Original immer anzeigen (HDR)"), systemImage: "sun.max") }
-            Section(String(localized: "Anzeigen:")) {
-                Toggle(isOn: $app.showScreenshots) { Label(String(localized: "Bildschirmfotos"), systemImage: "camera.viewfinder") }
-                Toggle(isOn: $app.showShared) { Label(String(localized: "Mit dir geteilt"), systemImage: "person.2") }
-            }
-        } label: { Label(String(localized: "Darstellungsoptionen"), systemImage: "eye") }
-        Menu {
-            Picker(String(localized: "Filter"), selection: $app.filter) {
-                ForEach(LibraryFilter.allCases) { f in Label(L(f.title), systemImage: f.icon).tag(f) }
-            }
-            .pickerStyle(.inline)
-        } label: { Label(String(localized: "Filter"), systemImage: "line.3.horizontal.decrease.circle") }
-        Divider()
-        Button(String(localized: "Einstellungen", table: "Theme"), systemImage: "gearshape") { app.showSettings = true }
-        Button(String(localized: "Aktualisieren"), systemImage: "arrow.clockwise") { Task { await timeline.reload() } }
-        Button(String(localized: "Abmelden"), systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { confirmSignOut = true }
+        }
     }
 
     private func step(_ dir: Int) {
         let steps = GridZoom.steps
         let i = steps.firstIndex(of: app.columns) ?? 1
         withAnimation(.snappy) { app.columns = steps[max(0, min(steps.count - 1, i + dir))] }
+    }
+}
+
+/// The filters in Photos' order, "All Items" on its own at the top.
+struct FilterRows: View {
+    @Binding var selection: LibraryFilter
+    /// Only these are offered (nil = all)
+    var only: [LibraryFilter]?
+    var body: some View {
+        ForEach(LibraryFilter.groups, id: \.self) { group in
+            Picker("Filter", selection: $selection) {
+                ForEach(group.filter { only?.contains($0) ?? true }) { f in Label(L(f.title), systemImage: f.icon).tag(f) }
+            }
+            .pickerStyle(.inline).labelsHidden()
+        }
     }
 }
 

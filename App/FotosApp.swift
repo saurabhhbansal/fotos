@@ -85,13 +85,15 @@ enum LibraryFilter: String, CaseIterable, Identifiable {
         switch self {
         case .all: String(localized: "Alle Objekte"); case .favorites: String(localized: "Favoriten"); case .edited: String(localized: "Bearbeitet"); case .photos: String(localized: "Fotos")
         case .videos: "Videos"; case .livePhotos: "Live Photos"; case .portrait: "Porträt"
-        case .screenshots: "Bildschirmfotos"; case .shared: "Geteilt mit dir"; case .notInAlbum: "In keinem Album"
+        case .screenshots: "Bildschirmfotos"; case .shared: "Geteilt mit dir"; case .notInAlbum: "Not in an Album"
         }
     }
+    /// Photos' own list in its order, then what only this app offers
+    static let groups: [[LibraryFilter]] = [[.all], [.favorites, .edited, .photos, .videos, .screenshots, .shared, .notInAlbum], [.livePhotos, .portrait]]
     var icon: String {
         switch self {
         case .all: "square.grid.3x3"; case .favorites: "heart"; case .edited: "slider.horizontal.3"; case .photos: "photo"
-        case .videos: "video"; case .livePhotos: "livephoto"; case .portrait: "cube"; case .screenshots: "camera.viewfinder"; case .shared: "person.2"; case .notInAlbum: "rectangle.stack.badge.minus"
+        case .videos: "video"; case .livePhotos: "livephoto"; case .portrait: "cube"; case .screenshots: "camera.viewfinder"; case .shared: "shared.with.you"; case .notInAlbum: "rectangle.stack.slash"
         }
     }
 }
@@ -126,13 +128,13 @@ final class AppModel {
         loggedIn = false
     }
     var tab: Tab = .library
+    /// The settings sheet (Hidden offers it when the album can't be opened)
+    var showSettings = false
     /// Erscheinungsbild: Automatisch (wie das iPhone), Hell oder Dunkel – bleibt gespeichert (Einstellungen)
     var theme = AppTheme.saved { didSet {
         UserDefaults.standard.set(theme.rawValue, forKey: AppTheme.key)
         AppGroup.saveTheme(theme.rawValue)
     } }
-    /// Einstellungen-Bogen (aus dem Mediathek-Menü und dem Konto-Menü der Sammlungen)
-    var showSettings = false
     /// Backup-Fenster (aus der Mediathek-Fußzeile)
     var showBackup = false
     var scale: LibraryScale = .all
@@ -142,6 +144,8 @@ final class AppModel {
     /// Aus Spotlight/Link: diese Sammlung öffnen (CollectionsView übernimmt sie in den Navigationspfad)
     var pendingRoute: CollectionRoute?
     var viewer: ViewerRequest?
+    /// The open editor's light or dark; nil = no editor, the viewer is dark
+    var editorScheme: ColorScheme?
     /// Rückblick, der gerade abgespielt wird (Vollbild)
     var memory: Memory?
     /// Ziel für „springe zu“ zwischen Jahre → Monate → Alle (timeBucket-ID).
