@@ -154,8 +154,9 @@ simulator/device directly instead of waiting for CI.
   locked and PhotoKit withholds it, so hiding never sets `PHAsset.isHidden`. Hide = `BackupEngine.backUpNow` → FreeUp
   `prepare` (Drime proves the SHA-256, previews stored) → removed from Photos with no compressed copy (a freed item's copy
   is removed too). Not provable now → hidden in the app at once, stays in Photos; `finishPending` retries when the Hidden
-  album opens. Many leave in parts of `PrivateHide.batch` (one iOS question each; 5 proofs at a time; a proof is kept, so
-  the next run only asks Drime again). A run survives leaving the page; `resume` goes on at start, return to the front and
+  album opens. Many leave in parts of `PrivateHide.batch` (one iOS question each; 6 proofs at a time; a proof is kept, so
+  the next run only asks Drime again). Two rounds: what is ready leaves first, what takes longer comes after (`quickLimit`,
+  `idleLimit`); `HideWatch` knows the step of each photo and why the last try failed, shown at the bottom of Hidden. A run survives leaving the page; `resume` goes on at start, return to the front and
   at night (proves only: iOS can ask only in front), at most every 10 min, not after "Don't Allow" (`hidden.unfinished`).
   `Progress` feeds the bar in Hidden. Free Up and `StandIn.migrate` skip hidden items. Unhide = flag off, `PHAsset.isHidden` cleared; a freed
   item then follows Optimize (`OptimizeStorage.wouldFree`): freed → compressed copy now (`StandIn.migrate(only:)`), else
@@ -198,7 +199,7 @@ simulator/device directly instead of waiting for CI.
   - Tests: `scripts/check-backup.swift` (rules, two iPhones), `UITests/SyncedHiddenTests.swift` with `App/Testing`
     (real Photos library of the simulator, a Drime inside the app).
 - **Offline**: OfflineSync now also stores large previews of Drime-only items (it skipped them before).
-- **Info panel** (`App/Viewer/StorageCard.swift`): backup state and the sizes of original / large preview / small preview.
+- **Info panel** (`App/Viewer/StorageCard.swift`): two places side by side, this iPhone and Drime, each with what it holds and its size; green check = the original is safe in Drime.
 - **Background backup**: background runs hand plain photos/videos to the background URLSession without waiting
   (`BackgroundUploader.HandedOff`), `adopt` records them and sets Drime metadata.
 
@@ -519,3 +520,13 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Texts:** catalog keys must not have positions (`%1$lld`): iOS asks for `%lld … %@`, finds nothing and showed the German source text. `check-english.py` refuses them.
 - **Autoplay** also decides in the viewer (videos, the short motion of Live Photos). **HDR** (`HDRPhoto`, `scripts/check-hdr.swift` on macOS; the simulator never applies gain maps): an "HDR" mark in the info panel says that the original with its brightness is shown; only originals have it, not previews from Drime.
 - Drime's page is called Account; Advanced and Help are gone, Share Performance Log is its last button. Shared albums can be deleted from Collections and the list, too.
+
+## 23 Dec 2026: After the test of beta 3
+
+- **Why hiding stood still** ("Moving 3 …", 220 or 640 before): iOS' question for a part came only when *every* photo of it was checked, so the few slowest kept all others in Photos,
+  and closing the app meanwhile started the wait again. Measured with the owner's account (counts only): Drime confirms a photo in 0.6 s, no refusals, limit 10 000 requests;
+  but it reads the whole file, so videos of several GB take one to several minutes, and listing the library (asked for before every larger hide, with the bar at 0) took 133 s.
+- Now: no listing. First round 45 s per photo, then iOS' question for all that are ready. Second round for the rest: as long as something moves (`HideWatch.moves`), large files longer
+  (`DrimeAPI.verifyTime`). Whatever fails is left alone for 6 h (`hidden.slowAt`) unless somebody taps Try Again. After ten in a row that lead nowhere the rest is not tried.
+- Files are hashed as PhotoKit hands them out (`BackupEngine.read`): no copy on the disk (a 14 GB video did not fit twice), and a request that takes too long is really cancelled.
+- **Share Performance Log** has a line every 30 s without progress (what it waits for) and the reasons at the end (`hide: …`), without names.

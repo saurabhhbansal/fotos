@@ -71,26 +71,40 @@ final class FreeUp {
     enum Proof { case proven, missing, unknown }
 
     /// `listed`: what Drime has listed a moment ago (entry → SHA-256). Saves one request per photo proven before.
+    /// Notes in `HideWatch` what it is doing and, if it fails, why.
     func prove(_ a: PHAsset, storePreviews: Bool = true, trashed: Set<Int64>? = nil, listed: [Int64: String] = [:]) async -> Proof {
-        guard var r = Ledger.shared.record(local: a.localIdentifier), !r.freed, !Ledger.shared.isStandIn(a.localIdentifier) else { return .unknown }
+        guard var r = Ledger.shared.record(local: a.localIdentifier), !r.freed, !Ledger.shared.isStandIn(a.localIdentifier) else {
+            HideWatch.shared.failed(a.localIdentifier, .record); return .unknown
+        }
+        let lid = a.localIdentifier, watch = HideWatch.shared
+        func shown() async -> Proof {
+            guard storePreviews else { return .proven }
+            watch.now(lid, .preview)
+            if await keepPreviews(a, r) { return .proven }
+            watch.failed(lid, .preview)
+            return .unknown
+        }
         do {
             let files = [r.entryID, r.liveEntryID, r.editedEntryID]
             // Hide, and every file was proven before (the current version of the photo is backed up): Drime is asked once
             // more, but nothing is read again – or many photos would start over each time
-            if let trashed, r.verified, BackupRules.proven(files, by: r.proven), await Self.stillProven(r, trashed: trashed, listed: listed) {
-                return storePreviews ? await keepPreviews(a, r) ? .proven : .unknown : .proven
+            if let trashed, r.verified, BackupRules.proven(files, by: r.proven) {
+                watch.now(lid, .drime)
+                if try await Self.holds(r, trashed: trashed, listed: listed) { return await shown() }
             }
             if trashed != nil || !r.verified || !BackupRules.proven(files, by: r.proven) {
                 guard BackupRules.stillInDrime(files, trashed: trashed ?? []), let proofs = try await Self.verify(a, r, hiding: trashed != nil) else {
                     Self.unproven(r)
+                    watch.failed(lid, .missing)
                     return .missing
                 }
                 r.verified = true; r.proven = proofs
                 Ledger.shared.save(r)
             }
-            return storePreviews ? await keepPreviews(a, r) ? .proven : .unknown : .proven
+            return await shown()
         } catch {
-            if case DrimeError.http(404, _) = error { Self.unproven(r); return .missing }   // Drime does not know the file any more
+            if case DrimeError.http(404, _) = error { Self.unproven(r); watch.failed(lid, .missing); return .missing }   // Drime does not know the file any more
+            watch.failed(lid, error)
             return .unknown
         }
     }
@@ -229,29 +243,34 @@ final class FreeUp {
         for (file, entry) in files {
             guard let entry else { return nil }
             // a burst that was hidden before has another ID in Photos than in Drime
-            let sha = try await localHash(file, burst: a.burstIdentifier, as: r.burstIDs?.first)
-            guard try await DrimeAPI.shared.verify(entry, sha256: sha) else { return nil }
+            HideWatch.shared.now(a.localIdentifier, .photos)
+            let sha = try await localHash(file, burst: a.burstIdentifier, as: r.burstIDs?.first) { HideWatch.shared.moved(a.localIdentifier) }
+            let size = size(of: [file])
+            HideWatch.shared.now(a.localIdentifier, .drime, patience: Double(size) / 20_000_000)
+            guard try await DrimeAPI.shared.verify(entry, sha256: sha, size: size) else { return nil }
             proofs.append(FileProof(entry: entry, sha: sha))
         }
         return proofs
     }
 
     /// Asks Drime once more for files proven before, without reading them on the iPhone again: they may have been
-    /// deleted in Drime since. Only the answer "no" takes the proof away, not a lost connection.
-    private static func stillProven(_ r: BackupRecord, trashed: Set<Int64>, listed: [Int64: String] = [:]) async -> Bool {
+    /// deleted in Drime since. Only the answer "no" takes the proof away, not a lost connection (throws then).
+    private static func holds(_ r: BackupRecord, trashed: Set<Int64>, listed: [Int64: String] = [:]) async throws -> Bool {
         let files = [r.entryID, r.liveEntryID, r.editedEntryID]
         guard BackupRules.proven(files, by: r.proven), let proofs = r.proven else { return false }
+        guard BackupRules.stillInDrime(files, trashed: trashed) else { unproven(r); return false }
         do {
-            guard BackupRules.stillInDrime(files, trashed: trashed) else { unproven(r); return false }
             for p in proofs where files.contains(p.entry) && listed[p.entry]?.lowercased() != p.sha.lowercased() {
-                guard try await DrimeAPI.shared.verify(p.entry, sha256: p.sha) else { unproven(r); return false }
+                HideWatch.shared.now(r.localID, .drime, patience: Double(r.size) / 20_000_000)
+                guard try await DrimeAPI.shared.verify(p.entry, sha256: p.sha, size: r.size) else { unproven(r); return false }
             }
             return true
         } catch DrimeError.http(404, _) {
             unproven(r); return false
-        } catch {
-            return false
         }
+    }
+    private static func stillProven(_ r: BackupRecord, trashed: Set<Int64>) async -> Bool {
+        (try? await holds(r, trashed: trashed)) ?? false
     }
 
     /// The original of a freed item is still in Drime: its compressed copy may leave Photos. (Records of earlier
@@ -259,7 +278,7 @@ final class FreeUp {
     static func originalHeld(_ r: BackupRecord, trashed: Set<Int64>) async -> Bool {
         guard BackupRules.stillInDrime([r.entryID, r.liveEntryID, r.editedEntryID], trashed: trashed) else { return false }
         if let sha = r.proven?.first(where: { $0.entry == r.entryID })?.sha ?? r.sha256 {
-            return (try? await DrimeAPI.shared.verify(r.entryID, sha256: sha)) == true
+            return (try? await DrimeAPI.shared.verify(r.entryID, sha256: sha, size: r.size)) == true
         }
         return (try? await DrimeAPI.shared.entry(r.entryID))?.hash == r.entryHash
     }
@@ -276,16 +295,27 @@ final class FreeUp {
         BackupRules.mayLeavePhotos(burst: a.representsBurst, hasAlternatePhoto: res.contains { $0.type == .alternatePhoto })
     }
 
-    /// `as`: with this burst ID in place of its own (`BurstID`).
-    static func localHash(_ res: PHAssetResource, burst: String? = nil, as other: String? = nil) async throws -> String {
-        let f = FileManager.default.temporaryDirectory.appendingPathComponent("backup-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: f) }
+    /// SHA-256 of a file in Photos, read as it comes: no copy on the disk, and PhotoKit really stops when this is
+    /// cancelled or takes too long (a request that is only left alone goes on and keeps the next ones waiting).
+    /// `as`: with this burst ID in place of its own (`BurstID`). `moved`: another piece has arrived.
+    static func localHash(_ res: PHAssetResource, burst: String? = nil, as other: String? = nil, moved: (@Sendable () -> Void)? = nil) async throws -> String {
+        let burst = burst != other && other != nil ? burst : nil
+        let got = Hashing(whole: burst != nil)
         // (never without a limit: Photos does not always answer for an original in iCloud)
-        try await BackupEngine.export(res, to: f, network: true, stall: 90)
+        try await BackupEngine.read(res, network: true, stall: 90, moved: moved) { got.add($0) }
         return try await Task.detached(priority: .utility) {
-            if let burst, let other, burst != other { try BurstID.replaced(Data(contentsOf: f), [burst], with: other).write(to: f) }
-            return try BackupEngine.sha256(of: f).0
+            guard let burst, let other else { return got.sha() }
+            return SHA256.hash(data: try BurstID.replaced(got.data, [burst], with: other)).map { String(format: "%02x", $0) }.joined()
         }.value
+    }
+    /// PhotoKit hands out the pieces one after the other, on a queue of its own.
+    private final class Hashing: @unchecked Sendable {
+        private let lock = NSLock(), whole: Bool
+        private var hash = SHA256(), all = Data()
+        init(whole: Bool) { self.whole = whole }
+        func add(_ d: Data) { lock.withLock { if whole { all.append(d) } else { hash.update(data: d) } } }
+        var data: Data { lock.withLock { all } }
+        func sha() -> String { lock.withLock { hash.finalize().map { String(format: "%02x", $0) }.joined() } }
     }
 
     /// Thumbnail and screen-size preview in the app's store.

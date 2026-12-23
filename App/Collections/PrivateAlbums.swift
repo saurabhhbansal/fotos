@@ -42,21 +42,24 @@ struct HiddenAlbum: View {
             guard !Task.isCancelled else { return }
             // hidden here but still in Photos (Drime was out of reach, or iOS' prompt was declined): try again
             if HiddenSync.unreadable { app.toast(String(localized: "The list of hidden photos in Drime can’t be read. Photos hidden before the app was installed again may show in the library.")) }
-            let r = await PrivateHide.finishPending()
-            if r.waiting > 0, !r.declined, !r.postponed { app.toast(String(localized: "\(r.waiting) hidden items stay in iPhone Photos until they are backed up to Drime.")) }
+            await PrivateHide.finishPending(auto: true)   // what stays, and why, stands at the bottom of the page
         }
     }
 }
 
 /// Hidden here but still in Apple's Photos: how far it is, or how to go on.
 private struct LeavingPhotos: View {
+    @State private var open = false
+
     var body: some View {
         let p = PrivateHide.Progress.shared
         if p.running {
             VStack(spacing: 6) {
-                Text(String(localized: "Moving out of iPhone Photos: \(p.done) of \(p.total)")).font(.subheadline.weight(.medium)).monospacedDigit()
-                ProgressView(value: Double(p.done), total: Double(max(p.total, 1)))
-                Text(String(localized: "Keep the app open. iOS asks before photos are removed: tap Delete. They stay here and in Drime.")).font(.caption).foregroundStyle(.secondary)
+                Text(p.last ? String(localized: "\(p.total - p.done) take longer. The others are done.")
+                            : String(localized: "Moving out of iPhone Photos: \(p.done) of \(p.total)")).font(.subheadline.weight(.medium)).monospacedDigit()
+                ProgressView(value: Double(min(p.done, p.total)), total: Double(max(p.total, 1)))
+                Text(p.last ? String(localized: "Large videos and originals in iCloud need time. You can leave; they go on later.")
+                            : String(localized: "Keep the app open. iOS asks before photos are removed: tap Delete. They stay here and in Drime.")).font(.caption).foregroundStyle(.secondary)
             }
             .multilineTextAlignment(.center)
             .padding(.horizontal, 18).padding(.vertical, 12)
@@ -64,10 +67,38 @@ private struct LeavingPhotos: View {
             .padding(.horizontal, 20).padding(.bottom, 8)
             .accessibilityElement(children: .combine).accessibilityIdentifier("hidden.progress")
         } else if p.waiting > 0 {
-            Button(String(localized: "\(p.waiting) Still in iPhone Photos – Try Again")) { Task { await PrivateHide.finishPending() } }
-                .buttonStyle(.glass).padding(.bottom, 8)
+            if open { reasons } else {
+                Button(String(localized: "\(p.waiting) Still in iPhone Photos")) { withAnimation(.snappy) { open = true } }
+                    .buttonStyle(.glass).padding(.bottom, 8)
+                    .accessibilityIdentifier("hidden.left")
+            }
+        }
+    }
+
+    /// On this page, not in a sheet: the page is behind Face ID.
+    private var reasons: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(String(localized: "Still in iPhone Photos")).font(.headline)
+                Spacer()
+                Button(String(localized: "Close"), systemImage: "xmark.circle.fill") { withAnimation(.snappy) { open = false } }
+                    .labelStyle(.iconOnly).foregroundStyle(.secondary)
+            }
+            ForEach(PrivateHide.leftovers().prefix(4), id: \.reason) { g in
+                HStack(spacing: 12) {
+                    AssetThumb(id: g.ids[0]).frame(width: 40, height: 40).clipShape(.rect(cornerRadius: 7))
+                    Text(verbatim: g.reason).font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(g.ids.count.formatted()).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            Button { open = false; Task { await PrivateHide.finishPending() } } label: { Text(String(localized: "Try Again")).frame(maxWidth: .infinity) }
+                .buttonStyle(.glassProminent)
                 .accessibilityIdentifier("hidden.again")
         }
+        .padding(18)
+        .glassEffect(.regular, in: .rect(cornerRadius: 26))
+        .padding(.horizontal, 16).padding(.bottom, 8)
     }
 }
 
