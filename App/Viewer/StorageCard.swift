@@ -1,63 +1,114 @@
 import SwiftUI
 import Photos
 
-/// Info panel: where the item is kept and how much space each version takes – the original, the large preview
-/// (full screen) and the small preview (grid) – plus whether it is backed up to Drime.
+/// Info panel: the two places a photo can be in, side by side – this iPhone and Drime – each with what is kept there and
+/// how much space it takes. A green check at Drime means: the original is safe there.
 ///
-/// - On the iPhone: the original is in Photos; iOS draws both previews from it (nothing extra stored).
-/// - Freed (Free Up Space): the original is in Drime; a compressed copy in Photos is the large preview and iOS
-///   makes the small one from it.
-/// - Only in Drime: the small preview is stored by this app, the large one once the photo was opened (a cache with a limit).
+/// - On the iPhone: the original is in Photos; iOS draws the previews from it (nothing extra stored).
+/// - Freed (Free Up Space): the original is in Drime; a compressed copy in Photos serves as preview.
+/// - Only in Drime: the app stores a small preview, and a large one once the photo was opened (a cache with a limit).
 struct StorageCard: View {
     let asset: Asset
     @State private var info: Info?
     @State private var engine = BackupEngine.shared
 
-    struct Row: Hashable {
+    struct Place {
+        enum Mark { case safe, missing, sending(Double) }
+        var symbol: String
+        /// Holds the original (else the symbol is dimmed)
+        var original = true
+        var mark: Mark?
         var title: String
         var detail: String
-        var size: Int64?
+        var more: String?
     }
     struct Info {
-        var backup: (icon: String, text: String, tint: Color)
-        var rows: [Row]
+        var phone: Place
+        var drime: Place?
+        /// Something unusual, in words
+        var note: String?
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let info {
-                HStack(spacing: 10) {
-                    Image(systemName: info.backup.icon).font(.system(size: 17)).foregroundStyle(info.backup.tint)
-                    Text(info.backup.text).font(.system(size: 15, weight: .semibold))
-                    Spacer()
-                }
-                .padding(14)
-                ForEach(info.rows, id: \.self) { r in
-                    Divider().padding(.leading, 14)
-                    HStack(alignment: .firstTextBaseline) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(r.title).font(.system(size: 15))
-                            Text(r.detail).font(.system(size: 13)).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        // 0 = made on the fly, nothing stored; nil = not stored yet
-                        Text(r.size.map { $0 == 0 ? String(localized: "None") : ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "–")
-                            .font(.system(size: 15)).foregroundStyle(.secondary).monospacedDigit()
+                HStack(alignment: .top, spacing: 0) {
+                    place(info.phone).accessibilityLabel(Text("On this iPhone: \(spoken(info.phone))"))
+                    if let d = info.drime {
+                        Divider()
+                        place(d).accessibilityLabel(Text("In Drime: \(spoken(d))"))
                     }
-                    .padding(.horizontal, 14).padding(.vertical, 11)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                if let n = info.note {
+                    Divider().padding(.leading, 14)
+                    Text(n).font(.system(size: 13)).foregroundStyle(.secondary).padding(.horizontal, 14).padding(.vertical, 10)
                 }
             } else {
-                ProgressView().frame(maxWidth: .infinity).padding(14)
+                ProgressView().frame(maxWidth: .infinity).frame(height: 66)
             }
         }
         .background(Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255))   // the info cards' grey
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .accessibilityIdentifier("info.storage")
         .task(id: "\(asset.id)-\(engine.uploading.count)-\(Ledger.shared.revision)") { info = await Self.load(asset.id) }
+    }
+
+    private func place(_ p: Place) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: p.symbol).font(.system(size: 26, weight: .light))
+                .foregroundStyle(p.original ? .primary : .tertiary)
+                .frame(width: 38, height: 38)
+                .overlay(alignment: .bottomTrailing) { mark(p.mark) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(live(p)?.title ?? p.title).font(.system(size: 15, weight: .semibold)).monospacedDigit()
+                Text(p.detail).font(.system(size: 13)).foregroundStyle(.secondary)
+                if let m = p.more { Text(m).font(.system(size: 12)).foregroundStyle(.tertiary) }
+            }
+            .lineLimit(1).minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+    }
+
+    @ViewBuilder private func mark(_ m: Place.Mark?) -> some View {
+        switch m {
+        case .safe: badge("checkmark.circle.fill", .green)
+        case .missing: badge("exclamationmark.circle.fill", .orange)
+        case .sending(let first):
+            let p = progress ?? first
+            Circle().stroke(Color.blue.opacity(0.3), lineWidth: 2.5)
+                .overlay { Circle().trim(from: 0, to: max(0.03, p)).stroke(.blue, style: .init(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(-90)) }
+                .frame(width: 14, height: 14)
+        case nil: EmptyView()
+        }
+    }
+    private func badge(_ symbol: String, _ tint: Color) -> some View {
+        Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).symbolRenderingMode(.palette)
+            .foregroundStyle(.white, tint)
+            .background(Circle().fill(Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255)).padding(-1.5))
+    }
+
+    /// An upload goes on while the panel is open
+    private var progress: Double? { PhotoIndex.shared.ownItem(asset.id)?.localID.flatMap { engine.uploading[$0] } }
+    private func live(_ p: Place) -> Place? {
+        guard case .sending = p.mark, let now = progress else { return nil }
+        var x = p; x.title = Self.percent(now); return x
+    }
+    private func spoken(_ p: Place) -> String { [p.title, p.detail, p.more].compactMap { $0 }.joined(separator: ", ") }
+
+    // MARK: What is where
+
+    private static func percent(_ p: Double) -> String { p.formatted(.percent.precision(.fractionLength(0))) }
+    private static func text(_ bytes: Int64?) -> String {
+        bytes.flatMap { $0 > 0 ? ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) : nil } ?? "–"
     }
 
     static func load(_ id: String) async -> Info? {
         if PhotoIndex.shared.isShared(id) {   // not part of the library, so there is no backup state to show
-            return Info(backup: ("person.2.fill", String(localized: "In a shared album, not in your library"), .secondary), rows: [])
+            return Info(phone: Place(symbol: "person.2", title: String(localized: "Shared Album"), detail: String(localized: "Not in your library")))
         }
         guard let it = PhotoIndex.shared.ownItem(id), var info = await details(id, it) else { return nil }
         // compressed copies in Photos that belong to this photo but are not needed any more (left by an earlier Free Up)
@@ -69,67 +120,54 @@ struct StorageCard: View {
                     .enumerateObjects { a, _, _ in n += FreeUp.size(of: a) }
                 return n
             }.value
-            info.rows.append(Row(title: String(localized: "Extra compressed copy"),
-                                 detail: String(localized: "In your Photos library, shown as this photo here"), size: bytes))
+            info.note = String(localized: "An extra compressed copy is in your Photos library (\(text(bytes))).")
         }
         return info
     }
 
     private static func details(_ id: String, _ it: CatalogItem) async -> Info? {
         let original = String(localized: "Original")
-        let large = String(localized: "Large preview")
-        let small = String(localized: "Small preview")
         switch it.source {
         case .local(let lid):
             let a = MediaSource.shared.phAsset(id)
             let bytes = await Task.detached(priority: .utility) { a.map { FreeUp.size(of: $0) } }.value
             let record = Ledger.shared.record(local: lid)
-            let backup: (String, String, Color)
+            var drime = Place(symbol: "icloud", title: text(bytes), detail: original)
             if let p = BackupEngine.shared.uploading[lid] {
-                backup = ("arrow.up.circle", String(localized: "Uploading to Drime … \(Int(p * 100)) %"), .blue)
+                drime.original = false; drime.mark = .sending(p)
+                drime.title = percent(p); drime.detail = String(localized: "Uploading")
             } else if let a, record != nil, BackupEngine.shared.currentVersionBackedUp(a) {
-                backup = ("checkmark.icloud", String(localized: "Backed up to Drime"), .green)
-            } else if record != nil {
-                backup = ("arrow.triangle.2.circlepath.icloud", String(localized: "Edited – new version not backed up yet"), .orange)
+                drime.mark = .safe
             } else {
-                backup = ("icloud.slash", String(localized: "Not backed up to Drime yet"), .orange)
+                drime.original = record != nil; drime.mark = .missing
+                drime.title = record != nil ? String(localized: "Edited") : String(localized: "Not Yet")
+                drime.detail = record != nil ? String(localized: "Edit not backed up") : String(localized: "Not backed up")
             }
-            var rows = [Row(title: original, detail: record != nil ? String(localized: "On this iPhone and in Drime")
-                                                                     : String(localized: "On this iPhone"), size: bytes)]
-            rows.append(Row(title: large, detail: String(localized: "Made from the original on this iPhone – nothing extra stored"), size: 0))
-            rows.append(Row(title: small, detail: String(localized: "Made from the original on this iPhone – nothing extra stored"), size: 0))
-            return Info(backup: backup, rows: rows)
+            return Info(phone: Place(symbol: "iphone", title: text(bytes), detail: original), drime: drime)
 
         case .freed(let lid):
             let r = Ledger.shared.record(local: lid)
-            var rows = [Row(title: original, detail: String(localized: "In Drime only (removed from this iPhone by Free Up Space)"),
-                            size: r?.size ?? it.size)]
-            if it.standIn != nil {
-                rows.append(Row(title: large, detail: String(localized: "Compressed copy in your Photos library – works offline"),
-                                size: r?.standInSize))
-                rows.append(Row(title: small, detail: String(localized: "Made from the compressed copy – nothing extra stored"), size: 0))
-            } else {
-                rows += storedPreviews(id, large: large, small: small)
-            }
-            return Info(backup: ("checkmark.icloud", String(localized: "In Drime, checked byte for byte"), .green), rows: rows)
+            let phone = it.standIn != nil
+                ? Place(symbol: "iphone", original: false, title: text(r?.standInSize), detail: String(localized: "Compressed Copy"))
+                : previews(id)
+            return Info(phone: phone, drime: Place(symbol: "icloud", mark: .safe, title: text(r?.size ?? it.size), detail: original))
 
         case .cloud:
-            var rows = [Row(title: original, detail: String(localized: "In Drime only"), size: it.size)]
-            rows += storedPreviews(id, large: large, small: small)
-            return Info(backup: ("checkmark.icloud", String(localized: "In Drime"), .green), rows: rows)
+            return Info(phone: previews(id), drime: Place(symbol: "icloud", mark: .safe, title: text(it.size), detail: original))
         }
     }
 
-    private static func storedPreviews(_ id: String, large: String, small: String) -> [Row] {
+    /// What the app itself keeps of a photo whose original is in Drime
+    private static func previews(_ id: String) -> Place {
         let s = OfflineStore.shared
-        let l = s.size(.preview, id), t = s.size(.thumbnail, id)
-        let off = !LargePreviews.stored   // Settings: no large previews
-        return [
-            Row(title: large, detail: l != nil ? String(localized: "Stored on this iPhone – works offline")
-                                               : off ? String(localized: "Not stored – turned off in Settings")
-                                                     : String(localized: "Not stored – saved when you open the photo"), size: l.map(Int64.init)),
-            Row(title: small, detail: t != nil ? String(localized: "Stored on this iPhone")
-                                               : String(localized: "Not stored yet – downloads on Wi-Fi"), size: t.map(Int64.init)),
-        ]
+        let large = s.size(.preview, id).map(Int64.init), small = s.size(.thumbnail, id).map(Int64.init)
+        var p = Place(symbol: "iphone", original: false, title: text((large ?? 0) + (small ?? 0)), detail: String(localized: "Previews"))
+        switch (large, small) {
+        case (let l?, let s?): p.more = String(localized: "Large \(text(l)) · Small \(text(s))")
+        case (_?, nil): p.detail = String(localized: "Large Preview")
+        case (nil, _?): p.detail = String(localized: "Small Preview")
+        case (nil, nil): p.title = String(localized: "Nothing Stored"); p.detail = String(localized: "Loads from Drime")
+        }
+        return p
     }
 }
