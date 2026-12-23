@@ -151,26 +151,30 @@ struct PeopleScreen: View {
     var body: some View {
         ScrollView {
             PersonQuestionCard().padding(.horizontal, 20).padding(.top, 12)
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 18) {
+            // the tiles of the row in Collections. (Not round: the zoom from the tile takes a corner radius only, and one
+            // larger than half the tile leaves the picture empty.)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ForEach(list) { p in
                     CollectionTile(route: .person(PersonRef(id: p.id, name: p.name)), place: "list") {
-                        VStack(spacing: 6) {
-                            PersonThumb(id: p.id).aspectRatio(1, contentMode: .fit).clipShape(Circle())
-                                .tilePicture(radius: 200)
-                                .opacity(p.isHidden == true ? 0.45 : 1)
-                                .overlay(alignment: .bottomTrailing) {
-                                    if p.isFavorite == true {
-                                        Image(systemName: "heart.fill").font(.system(size: 13)).foregroundStyle(.white)
-                                            .padding(6).background(Circle().fill(.black.opacity(0.55)))
-                                    }
+                        PersonThumb(id: p.id).aspectRatio(1, contentMode: .fit)
+                            .overlay { LinearGradient(colors: [.clear, .black.opacity(0.35)], startPoint: .center, endPoint: .bottom) }
+                            .overlay(alignment: .bottomLeading) {
+                                Text(p.name.isEmpty ? String(localized: "Unbenannt") : p.name).font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading).shadow(radius: 4).padding(10)
+                            }
+                            .overlay(alignment: .topTrailing) {
+                                if p.isFavorite == true {
+                                    Image(systemName: "heart.fill").font(.system(size: 14)).foregroundStyle(.white).shadow(radius: 3).padding(9)
                                 }
-                            Text(p.name.isEmpty ? String(localized: "Name hinzufügen") : p.name).font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(p.name.isEmpty ? Color.blue : .primary).lineLimit(1)
-                        }
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .opacity(p.isHidden == true ? 0.45 : 1)
+                            .tilePicture()
                     }
+                    .accessibilityIdentifier("people.tile")
                 }
             }
-            .padding(20)
+            .padding(.horizontal, 16).padding(.vertical, 12)
         }
         .background(Color.appBackground)
         .navigationTitle(String(localized: "Personen"))
