@@ -1,6 +1,6 @@
 // The tools of agent-tools.json, answered from the files in Drime. Behaviour and wording follow the server in the app
 // (App/MCP/AgentTools.swift). Arguments were checked against the schemas before.
-import { ASKING, Catalog, type Album, type Change, type Item, type Op, type Person, type Shard, type View } from './catalog.ts';
+import { ASKING, Catalog, type Album, type Change, type FitRow, type Item, type Op, type Person, type Shard, type View } from './catalog.ts';
 import { random } from './crypto.ts';
 import { Drime, Gone, Spent } from './drime.ts';
 import { bare, cut, fileName, fold, line, Problem, uniqueName } from './text.ts';
@@ -46,6 +46,7 @@ async function answer(tool: string, a: Args, host: Host): Promise<Answer> {
     case 'get_photo_files': json = await t.files(a); break;
     case 'list_albums': json = t.albums(a); break;
     case 'list_people': json = t.people(a); break;
+    case 'review_person': json = await t.review(a); break;
     case 'find_duplicates': json = await t.duplicates(a); break;
     case 'storage_report': json = await t.storage(a); break;
     case 'list_changes': json = t.changes(a); break;
@@ -401,6 +402,38 @@ class Tools {
     if (!this.v.index.shares_people) throw new Problem(`The owner does not share people (${SETTINGS} → Share People).`);
     const l = [...this.v.people.values()].filter((p) => a.named === undefined || !!p.name === a.named).sort((x, y) => y.photos - x.photos || order(y.id, x.id));
     return this.page(l, a, 200, 'people', (p) => pack({ id: p.id, name: p.name || null, photos: p.photos, queued: p.queued }));
+  }
+
+  /** Which photos do not fit into a person's group, and which are missing */
+  async review(a: Args) {
+    const { v } = this, p = this.person(a.person), f = await this.cat.fit(this.drime, v, p.id);
+    if (!f?.inside.length) throw new Problem('The iPhone has not compared the faces of this person yet. Open the app (the latest version) for a few minutes and try again.');
+    const who = (id?: string, fit?: number) => {
+      const x = id === undefined ? undefined : v.person(id);
+      return x && x.id !== p.id ? pack({ id: x.id, name: x.name || null, fit }) : undefined;
+    };
+    const head = { person: { id: p.id, name: p.name || null, photos: p.photos }, scale: { same_person_from: f.same, hardly_the_same_below: f.apart } };
+    const inside = f.inside.filter((r) => v.moved(r.id, p.id) !== false), missing = f.missing.filter((r) => v.moved(r.id, p.id) !== true);
+    const wanted = (r: FitRow) => (a.look === undefined || r.l === a.look) && (a.max_fit === undefined || (r.f !== undefined && r.f <= a.max_fit))
+      && (a.min_fit === undefined || (r.f !== undefined && r.f >= a.min_fit));
+    const id = (r: FitRow) => `${r.id}~${r.y}`;
+    if (a.part === 'photos') {
+      return { ...head, ...this.page(inside.filter(wanted), a, 200, 'photos', (r) => pack({ id: id(r), look: r.l, fit: r.f, resembles: who(r.n, r.nf), confirmed: r.c || undefined })) };
+    }
+    if (a.part === 'missing') {
+      return { ...head, ...this.page(missing.filter(wanted), a, 200, 'missing', (r) => pack({ id: id(r), look: r.l, fit: r.f, now_with: who(r.n, r.nf) })) };
+    }
+    const full = new Map(inside.map((r) => [r.id, id(r)])), count = new Map<number, number>();
+    for (const r of inside) if (r.l) count.set(r.l, (count.get(r.l) ?? 0) + 1);
+    return {
+      ...head,
+      looks: f.looks.flatMap((l, n) => (count.get(n + 1)
+        ? [pack({ look: n + 1, photos: count.get(n + 1), fit: l.fit, resembles: who(l.near, l.near_fit), examples: l.examples.flatMap((x) => full.get(x) ?? []) })] : [])),
+      photos_like_no_look: inside.filter((r) => !r.l && r.f !== undefined).length,
+      photos_not_compared: inside.filter((r) => r.f === undefined).length,
+      missing: missing.length,
+      maybe_the_same_person: f.alike.flatMap((x) => who(x.id, x.fit) ?? []),
+    };
   }
 
   async duplicates(a: Args) {

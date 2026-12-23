@@ -129,6 +129,23 @@ test('list_albums and list_people', async () => {
   assert.deepEqual((await s.ok('list_people', { named: false })).people.length, 1);
 });
 
+test('review_person', async () => {
+  const x = await s.ok('review_person', { person: 'Ada' });
+  assert.deepEqual(x.person, { id: 'person-1', name: 'Ada', photos: 2 });
+  assert.deepEqual(x.scale, { same_person_from: 34, hardly_the_same_below: 22 });
+  assert.deepEqual(x.looks, [{ look: 1, photos: 1, fit: 100, examples: ['p4~2024'] },
+    { look: 2, photos: 1, fit: 8, resembles: { id: 'person-2', name: null, fit: 61 }, examples: ['p3~2024'] }]);
+  assert.deepEqual([x.missing, x.photos_not_compared, x.maybe_the_same_person], [2, 1, []]);
+  assert.deepEqual((await s.ok('review_person', { person: 'person-2' })).maybe_the_same_person, [{ id: 'person-1', name: 'Ada', fit: 24 }]);
+  const p = await s.ok('review_person', { person: 'Ada', part: 'photos', max_fit: 21 });
+  assert.deepEqual([p.total, p.photos], [1, [{ id: 'p3~2024', look: 2, fit: 8, resembles: { id: 'person-2', name: null, fit: 61 } }]]);
+  assert.equal((await s.ok('review_person', { person: 'Ada', part: 'photos', look: 1 })).photos[0].confirmed, true);
+  const m = await s.ok('review_person', { person: 'Ada', part: 'missing', limit: 1 });
+  assert.deepEqual(m.missing, [{ id: 'p5~2025', look: 1, fit: 52 }]);
+  assert.deepEqual((await s.ok('review_person', { person: 'Ada', part: 'missing', cursor: m.next_cursor })).missing[0].now_with, { id: 'person-2', name: null, fit: 12 });
+  assert.match((await s.call('review_person', { person: 'Nobody' })).text, /No such person/);
+});
+
 test('find_duplicates and storage_report', async () => {
   const d = await s.ok('find_duplicates');
   assert.equal(d.total, 2);
@@ -160,11 +177,12 @@ test('what the owner does not share', async () => {
     const list = await t.tools();
     assert.ok(list.includes('search_photos') && !list.includes('get_photo_files') && !list.includes('set_favorite') && !list.includes('propose_delete'));
     assert.match((await t.call('list_people')).text, /does not share people/);
+    assert.match((await t.call('review_person', { person: 'person-1' })).text, /does not share people/);
     assert.match((await t.call('search_photos', { near: { latitude: 1, longitude: 1, km: 5 } })).text, /does not share locations/);
     assert.match((await t.call('get_photo_files', { ids: ['p1'] })).text, /does not share originals/);
     assert.match((await t.call('get_photo_image', { ids: ['p6'] })).text, /no small pictures/);
     assert.match((await t.call('set_favorite', { ids: ['p1'], favorite: true })).text, /switched off/);
     assert.equal((await t.ok('library_stats')).people, undefined);
   } finally { await t.stop(); }
-  assert.equal((await s.tools()).length, 26);
+  assert.equal((await s.tools()).length, 27);
 });

@@ -22,7 +22,12 @@ struct AgentIndex: Codable, Sendable {
         var text: File?, pictures: File?, files: File?
     }
     struct Group: Codable, Sendable, Equatable { var id: String; var name: String; var count: Int; var `in`: [String] }
-    struct Person: Codable, Sendable, Equatable { var id: String; var name: String; var photos: Int; var `in`: [String] }
+    struct Person: Codable, Sendable, Equatable {
+        var id: String; var name: String; var photos: Int; var `in`: [String]
+        /// Key of the file in `fits` that says how well the group hangs together
+        var fit: String?
+    }
+    struct Fits: Codable, Sendable, Equatable { var key: String; var file: File }
     struct Large: Codable, Sendable, Equatable { var id: String; var bytes: Int64; var shard: String }
 
     var format = "homeroll-agent-index"
@@ -38,11 +43,12 @@ struct AgentIndex: Codable, Sendable {
     var extraCopiesBytes: Int64 = 0
     var albums: [Group] = []
     var people: [Person] = []
+    var fits: [Fits]?
     var largest: [Large] = []
     var storage: AgentStorage?
 
     enum CodingKeys: String, CodingKey {
-        case format, version, generation, written, app, totals, shards, duplicates, albums, people, largest, storage
+        case format, version, generation, written, app, totals, shards, duplicates, albums, people, fits, largest, storage
         case allowChanges = "allow_changes", sharesPeople = "shares_people", sharesLocations = "shares_locations", sharesPictures = "shares_pictures", sharesOriginals = "shares_originals"
         case duplicateGroups = "duplicate_groups", extraCopiesBytes = "extra_copies_bytes"
     }
@@ -52,6 +58,7 @@ struct AgentItemsFile: Codable, Sendable { var format = "homeroll-agent-items"; 
 struct AgentTextFile: Codable, Sendable { var format = "homeroll-agent-text"; var version = AgentFormat.version; var text: [String: String] }
 struct AgentPicturesFile: Codable, Sendable { var format = "homeroll-agent-pictures"; var version = AgentFormat.version; var pictures: [String: String] }
 struct AgentFilesFile: Codable, Sendable { var format = "homeroll-agent-files"; var version = AgentFormat.version; var files: [String: AgentStored] }
+struct AgentFitsFile: Codable, Sendable { var format = "homeroll-agent-fits"; var version = AgentFormat.version; var people: [String: AgentFit] }
 struct AgentDuplicatesFile: Codable, Sendable { var format = "homeroll-agent-duplicates"; var version = AgentFormat.version; var groups: [AgentDuplicateGroup] }
 
 extension AgentSnapshot {
@@ -69,6 +76,11 @@ extension AgentSnapshot {
             return false
         }
         for id in gone { s.stored[id] = nil }
+        let who = Set(people.map(\.id))
+        s.fits = fits.mapValues { f in
+            let years = Dictionary((f.inside + f.missing).map { ($0.id, $0.year) }, uniquingKeysWith: { a, _ in a })
+            return f.shown({ gone.contains($0) ? nil : years[$0] }, who)
+        }
         for n in s.albums.indices { s.albums[n].count = max(0, s.albums[n].count - (albumLess[s.albums[n].id] ?? 0)) }
         for n in s.people.indices { s.people[n].photos = max(0, s.people[n].photos - (personLess[s.people[n].id] ?? 0)) }
         s.duplicates = duplicates.compactMap { g in
@@ -131,6 +143,24 @@ enum AgentExport {
         for x in slices { for i in x.items where wanted.contains(i.id) { shard[i.id] = x.key } }
         let groups = s.duplicates.map { g in var g = g; g.in = Set(g.items.compactMap { shard[$0] }).sorted(); return g }
         return Draft(prefix: "agent-duplicates-v1-", json: try AgentCoding.encode(AgentDuplicatesFile(groups: groups)))
+    }
+
+    /// How well each person's group hangs together, several people in a file (by ID, so a change touches few of them).
+    static func fits(_ s: AgentSnapshot, rows: Int = 2_000) throws -> [(key: String, people: [String], draft: Draft)] {
+        var out: [(key: String, people: [String], draft: Draft)] = [], part: [String: AgentFit] = [:], n = 0
+        func close() throws {
+            guard !part.isEmpty else { return }
+            let key = "\(out.count + 1)"
+            out.append((key, part.keys.sorted(), Draft(prefix: "agent-fits-v1-\(key)-", json: try AgentCoding.encode(AgentFitsFile(people: part)))))
+            part = [:]; n = 0
+        }
+        for (id, f) in s.fits.sorted(by: { $0.key < $1.key }) {
+            let size = f.inside.count + f.missing.count
+            if n > 0, n + size > rows { try close() }
+            part[id] = f; n += size
+        }
+        try close()
+        return out
     }
 
     /// Everything in the index that does not depend on stored files.
@@ -222,7 +252,7 @@ enum AgentExport {
     /// Files in the agent folder that the new index does not name. Only names this app gives are ever returned, so
     /// nothing else in the folder can be moved to the trash.
     static func stale(_ existing: [(id: Int64, name: String)], used: Set<Int64>) -> [Int64] {
-        let ours = ["agent-index-v1", "agent-items-v1-", "agent-text-v1-", "agent-pictures-v1-", "agent-files-v1-", "agent-duplicates-v1-", "agent-results-v1"]
+        let ours = ["agent-index-v1", "agent-items-v1-", "agent-text-v1-", "agent-pictures-v1-", "agent-files-v1-", "agent-fits-v1-", "agent-duplicates-v1-", "agent-results-v1"]
         return existing.filter { e in !used.contains(e.id) && ours.contains { e.name.hasPrefix($0) } }.map(\.id)
     }
 
@@ -231,7 +261,7 @@ enum AgentExport {
     static func erasable(_ name: String) -> Bool {
         let clash = #"( ?\(\d+\)| ?\d{1,3})?"#
         let one = "agent-index-v1\(clash)(\\.json)?\(clash)\\.deflate|agent-results-v1\(clash)\\.json"
-        let many = "agent-(items|text|pictures|files)-v1-[0-9.]+-[0-9a-f]{12}\(clash)(\\.json)?\(clash)\\.deflate|agent-duplicates-v1-[0-9a-f]{12}\(clash)(\\.json)?\(clash)\\.deflate"
+        let many = "agent-(items|text|pictures|files|fits)-v1-[0-9.]+-[0-9a-f]{12}\(clash)(\\.json)?\(clash)\\.deflate|agent-duplicates-v1-[0-9a-f]{12}\(clash)(\\.json)?\(clash)\\.deflate"
         return name.range(of: "^(\(one)|\(many))$", options: .regularExpression) != nil
     }
 }

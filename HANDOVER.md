@@ -503,6 +503,13 @@ review at most 25 people can sign in; the access token has no such limit.
 - The first-start sheet offers "Just Browse My Drime Photos"; connecting later under Backup & Offline shows that sheet
   instead of switching the backup on. Not seen on a real iPad yet.
 
+## 23 Dec 2026: Assistants can check a person's group
+
+- Tool `review_person` (docs/mcp-format.md, 3 and 5.2): looks inside a group, photos that do not fit, photos missing from it, people who may be the same. Numbers only, no vectors.
+  Made by `App/Intelligence/PeopleFit.swift` (checked by `peopleFitChecks` in `VisionCheck`), turned into `AgentFit` in `AgentAdapter.fits` (kept until faces, groups or visible photos change).
+  The in-app server answers from the snapshot, the Worker from `agent-fits-v1-…` in Drime. The user's own server needs "Update Server" once for the new tool.
+- It changes nothing by itself; the assistant then uses `remove_from_person`, `add_to_person` (with `from_person`) and `merge_people`, each with Undo in the app.
+
 ## 23 Dec 2026: Assistants organise people, undo for everything applied
 
 - Tools `create_person`, `add_to_person`, `remove_from_person`, `merge_people`, `hide_person`, search filter `unknown_faces`, up to 1000 items in a call (docs/mcp-format.md, 3 and 6.2).

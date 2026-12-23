@@ -28,7 +28,7 @@ enum AgentCatalog {
         var stored: AgentStored?
     }
     struct Album: Sendable { var id: String; var name: String; var members: [String] }
-    struct Person: Sendable { var id: String; var name: String; var items: Set<String> }
+    struct Person: Sendable { var id: String; var name: String; var items: Set<String>; var fit: AgentFit? }
 
     static let kinds: [String: String] = [
         "Bildschirmfotos": "screenshot", "Panoramen": "panorama", "Porträt": "portrait", "Live Photos": "live photo", "Zeitraffer": "time-lapse",
@@ -57,6 +57,11 @@ enum AgentCatalog {
                 for i in items { inPictures[i, default: []].append(p.id) }
                 s.people.append(AgentPerson(id: p.id, name: AgentText.name(p.name), photos: items.count))
             }
+        }
+        if sharing.people {
+            let who = Set(s.people.map(\.id))
+            let years = Dictionary(shown.map { ($0.id, String(AgentTime.iso($0.taken, offset: $0.offset).prefix(4))) }, uniquingKeysWith: { a, _ in a })
+            for p in people where who.contains(p.id) { s.fits[p.id] = p.fit?.shown({ years[$0] }, who) }
         }
         s.items = shown.map { r in
             let labels = r.labels.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(8).map(\.key)
