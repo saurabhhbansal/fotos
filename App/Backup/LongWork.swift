@@ -76,7 +76,7 @@ final class LongWork {
         submitted = false
         guard let t = t as? BGContinuedProcessingTask, WorkStatus.current != nil || watch != nil else { t.setTaskCompleted(success: true); return }
         task = t; granted = true; works = true; began = Date(); before = BackupEngine.shared.awayTotal
-        t.progress.totalUnitCount = 1000
+        t.progress.totalUnitCount = 100_000
         // out of time, or "Stop" in the Live Activity
         t.expirationHandler = { Task { @MainActor in LongWork.shared.ended() } }
         endActivity(nil)
@@ -92,9 +92,9 @@ final class LongWork {
             if let l = WorkStatus.current, l.long {
                 idle = 0
                 if let task {
-                    let done = Int64((l.fraction ?? 0) * 1000)
+                    let done = Int64((l.fraction ?? 0) * 100_000)
                     // never back within one job: iOS takes that for a task that is stuck
-                    if l.kind != kind || done > task.progress.completedUnitCount { task.progress.completedUnitCount = min(done, 999) }
+                    if l.kind != kind || done > task.progress.completedUnitCount { task.progress.completedUnitCount = min(done, 99_999) }
                     if l != shown { task.updateTitle(l.lockTitle ?? l.title, subtitle: l.detail) }
                 } else if n >= 3, l != shown || activity == nil { show(l) }
                 shown = l; kind = l.kind
@@ -135,6 +135,8 @@ final class LongWork {
             note(.stopped)
             BackupEngine.shared.cancel(); PrivateHide.stop(); OfflineSync.shared.cancelLarge()
             Notices.remind()
+        } else if WorkStatus.current?.long == true {
+            watch = Task { await follow() }   // on with the app's own Live Activity
         }
         BackupEngine.shared.schedule()
         WorkStatus.publish()

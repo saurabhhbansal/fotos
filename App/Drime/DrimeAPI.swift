@@ -390,8 +390,9 @@ final class DrimeAPI: @unchecked Sendable {
     }
 
     func json<T: Decodable>(_ path: String, query: [String: String] = [:], method: String = "GET",
-                            body: [String: Any]? = nil, token: String? = nil, retries: Int = 4) async throws -> T {
+                            body: [String: Any]? = nil, token: String? = nil, retries: Int = 4, timeout: TimeInterval? = nil) async throws -> T {
         var r = try request(path, query: query, method: method, token: token)
+        if let timeout { r.timeoutInterval = timeout }
         if let body {
             r.httpBody = try JSONSerialization.data(withJSONObject: body)
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -479,10 +480,28 @@ final class DrimeAPI: @unchecked Sendable {
     }
 
     /// Drime hashes the stored object itself and stores the result as `file_hash`.
+    /// It reads the whole file for that: a long video takes a while, so one patient request instead of many short ones.
     func verify(_ entryID: Int64, sha256: String) async throws -> Bool {
         struct R: Decodable { let verified: Bool; let serverHash: String? }
-        let r: R = try await json("file-entries/\(entryID)/verify-integrity", method: "POST", body: ["sha256": sha256])
+        let r: R = try await Self.within(Self.verifyLimit) {
+            try await self.json("file-entries/\(entryID)/verify-integrity", method: "POST", body: ["sha256": sha256],
+                                retries: 2, timeout: Self.verifyLimit)
+        }
         return r.verified && r.serverHash?.lowercased() == sha256.lowercased()
+    }
+    /// (shorter in the self-test)
+    nonisolated(unsafe) static var verifyLimit: TimeInterval = 240
+
+    /// Gives up after `seconds`. The session waits for a connection for up to a day, and nothing may wait that long
+    /// while other photos are behind it.
+    static func within<T: Sendable>(_ seconds: TimeInterval, _ work: @escaping @Sendable () async throws -> T) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { g in
+            g.addTask(operation: work)
+            g.addTask { try await Task.sleep(for: .seconds(seconds)); throw URLError(.timedOut) }
+            defer { g.cancelAll() }
+            guard let first = try await g.next() else { throw URLError(.timedOut) }
+            return first
+        }
     }
 
     /// Original time, EXIF (drives Drime's photo timeline) and the Live Photo pairing.

@@ -134,7 +134,6 @@ struct RecentlyDeletedAlbum: View {
                     NavigationStack {
                         TrashMedia(entry: entry, preview: true)
                             .safeAreaInset(edge: .bottom) { actionButton([entry]).padding(.vertical) }
-                            .privacySensitive()
                             .overlay { if phase != .active { Color.black.ignoresSafeArea() } }
                             .toolbar {
                                 ToolbarItem(placement: .topBarTrailing) {

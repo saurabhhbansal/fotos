@@ -157,6 +157,7 @@ enum HiddenSelfTest {
             await hideAndBack()
             await declined()
             await many()
+            await noAnswer()
             await missingInDrime()
             await unreachable()
             await interrupted()
@@ -275,6 +276,30 @@ enum HiddenSelfTest {
         expect(there() == 6, "not asked again by itself")
         let s = await finishPending()
         expect(s.removed == 6 && there() == 0, "removed when Hidden opens: \(s)")
+    }
+
+    /// One check that never ends holds up nobody, and what was proven once is not asked about one by one again
+    static func noAnswer() async {
+        begin("A check without an answer")
+        let large = PrivateHide.large, limit = DrimeAPI.verifyLimit
+        PrivateHide.large = 5; DrimeAPI.verifyLimit = 3
+        defer { PrivateHide.large = large; DrimeAPI.verifyLimit = limit; drime.silent = nil }
+        var lids: [String] = []
+        for _ in 0..<7 { lids.append(await photo()) }
+        await backUp(lids)
+        guard let stuck = ledger.record(local: lids[0]) else { expect(false, "backed up"); return }
+        drime.silent = "file-entries/\(stuck.entryID)/verify-integrity"
+        decline()
+        let r = await hide(lids.map(id))
+        expect(r.removed == 0 && r.waiting == 7 && r.declined, "iOS asks although one has no answer: \(r)")
+        answer = "Delete"; write()
+        let before = drime.asked("verify-integrity")
+        let s = await finishPending()
+        expect(s.removed == 6 && s.waiting == 1 && lids.filter(inPhotos).count == 1, "the others leave: \(s)")
+        expect(drime.asked("verify-integrity") - before <= 3, "proven once: not asked about each again (\(drime.asked("verify-integrity") - before))")
+        drime.silent = nil
+        let t = await finishPending()
+        expect(t.removed == 1 && !inPhotos(lids[0]), "the last one later: \(t)")
     }
 
     static func missingInDrime() async {
