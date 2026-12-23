@@ -60,7 +60,7 @@ final class CropView: UIView, UIGestureRecognizerDelegate {
         picture.allowsEdgeAntialiasing = true; picture.minificationFilter = .trilinear
         layer.addSublayer(picture)
         for l in [shade, grid, border, corners] { l.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull()]; layer.addSublayer(l) }
-        shade.fillRule = .evenOdd; shade.fillColor = UIColor(red: 28 / 255, green: 28 / 255, blue: 30 / 255, alpha: 1).cgColor; shade.opacity = 0.78
+        shade.fillRule = .evenOdd; shade.opacity = 0.78
         for l in [grid, border, corners] { l.fillColor = nil; l.strokeColor = UIColor.white.cgColor }
         grid.lineWidth = 0.7; grid.opacity = 0.35
         border.lineWidth = 1; corners.lineWidth = 3.5
@@ -68,10 +68,15 @@ final class CropView: UIView, UIGestureRecognizerDelegate {
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched))
         pan.delegate = self; pinch.delegate = self
         addGestureRecognizer(pan); addGestureRecognizer(pinch)
+        tint(); registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (v: CropView, _) in v.tint() }
         isAccessibilityElement = true; accessibilityTraits = .image; accessibilityIdentifier = "editor.crop"
         accessibilityLabel = String(localized: "Zuschneiden")
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    /// Around the frame: the same as behind the whole page, else the canvas shows as a box
+    static let back = UIColor { $0.userInterfaceStyle == .light ? .secondarySystemBackground : UIColor(white: 0.08, alpha: 1) }
+    private func tint() { shade.fillColor = Self.back.resolvedColor(with: traitCollection).cgColor }
 
     // MARK: State
 

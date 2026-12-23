@@ -141,7 +141,7 @@ struct EditorView: View {
     }
 
     /// Behind the photo while cropping, as in Photos
-    private static let cropBack = Color(uiColor: UIColor { $0.userInterfaceStyle == .light ? .secondarySystemBackground : UIColor(white: 0.08, alpha: 1) })
+    private static let cropBack = Color(uiColor: CropView.back)
 
     /// Under the bar in Crop: Reset once something is cut or turned, before that Auto (levels the horizon)
     private var cropNote: some View {
@@ -283,7 +283,7 @@ struct EditorView: View {
             Button("Save as Duplicate", systemImage: "plus.square.on.square") { saveDuplicate() }.disabled(!session.changed)
         }
         Section {
-            Menu("Appearance", systemImage: "appearance.darkmode") {
+            Menu("Appearance", systemImage: "circle.lefthalf.filled") {
                 Picker("Appearance", selection: $look) { ForEach(EditorLook.allCases) { Text($0.title).tag($0) } }.pickerStyle(.inline).labelsHidden()
             }
         }
@@ -717,6 +717,8 @@ private struct FilterPane: View {
     private static let tile = CGSize(width: 50, height: 52), frame: CGFloat = 58
     /// Radius of the wheel the tiles lie on
     private nonisolated static let radius: CGFloat = 225
+    /// Not `.scrollView`: that one begins behind the content margin
+    private nonisolated static let space = "filter wheel"
 
     var body: some View {
         let chosen = session.state.filter
@@ -732,7 +734,7 @@ private struct FilterPane: View {
                             .accessibilityLabel(f.title).accessibilityAddTraits(f == chosen ? .isSelected : [])
                             .opacity(scrubbing && f != chosen ? 0 : 1)
                             .visualEffect { [width] c, p in
-                                let d = p.frame(in: .scrollView(axis: .horizontal)).midX - width / 2
+                                let d = p.frame(in: .named(Self.space)).midX - width / 2
                                 let angle = max(-CGFloat.pi / 2, min(.pi / 2, d / Self.radius))
                                 return c.scaleEffect(x: max(0.05, cos(angle))).offset(x: Self.radius * sin(angle) - d)
                             }
@@ -748,6 +750,7 @@ private struct FilterPane: View {
             .scrollPosition(id: $current, anchor: .center)
             .scrollIndicators(.hidden)
             .scrollDisabled(scrubbing)
+            .coordinateSpace(.named(Self.space))
             .onScrollPhaseChange { _, p in if placed { session.interacting = p != .idle } }     // one undo step per swipe
             .frame(height: Self.frame)
             .mask(LinearGradient(stops: [.init(color: .clear, location: 0.04), .init(color: .black, location: 0.1),

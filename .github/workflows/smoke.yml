@@ -132,7 +132,7 @@ jobs:
             build-for-testing > compile.log 2>&1 || { grep -E 'error:|BUILD FAILED' compile.log | tail -60; exit 1; }
       - name: Walk through the app
         # Keep time for screenshot upload even if a simulator service hangs.
-        timeout-minutes: 22
+        timeout-minutes: 32
         run: |
           rm -rf /tmp/hr-shots /tmp/hr-analysis.json /tmp/hr-share
           rm -f /tmp/hr-walkthrough-finished
