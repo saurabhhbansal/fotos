@@ -154,6 +154,7 @@ enum HiddenSelfTest {
             try await list()
             await hideAndBack()
             await declined()
+            await many()
             await missingInDrime()
             await unreachable()
             await interrupted()
@@ -211,6 +212,49 @@ enum HiddenSelfTest {
         let again = await finishPending()
         expect(again.removed == 1 && !inPhotos(a), "removed the next time Hidden opens: \(again)")
         expect(hidden(i), "still in Hidden")
+    }
+
+    private static var busy = false
+    /// A lot at once leaves in parts; what was not removed goes on by itself, unless iOS was told "Don't Allow"
+    static func many() async {
+        begin("Many at once")
+        let batch = PrivateHide.batch, large = PrivateHide.large
+        PrivateHide.batch = 4; PrivateHide.large = 5
+        defer { PrivateHide.batch = batch; PrivateHide.large = large }
+        var lids: [String] = []
+        for _ in 0..<9 { lids.append(await photo()) }
+        let ids = lids.map(id)
+        await backUp(Array(lids.prefix(6)))
+        func there() -> Int { lids.filter(inPhotos).count }
+        var flagged = 0
+        busy = false
+        await active()
+        let r = await PrivateHide.hide(ids) { flagged = $0; Task { busy = PrivateHide.Progress.shared.total == 9 } }
+        expect(flagged == 9 && busy, "all hidden at once, then shows how far it is: \(flagged) \(busy)")
+        expect(r.removed == 9 && r.waiting == 0 && there() == 0, "all left Photos: \(r), \(there()) there")
+        expect(ids.allSatisfy { hidden($0) && !shown($0) }, "all in Hidden")
+        expect(!PrivateHide.Progress.shared.running && PrivateHide.Progress.shared.waiting == 0, "nothing left to do")
+
+        lids = []
+        for _ in 0..<6 { lids.append(await photo()) }
+        await backUp(lids)
+        drime.refuse = "verify-integrity"
+        let w = await hide(lids.map(id))
+        expect(w.removed == 0 && w.waiting == 6 && there() == 6, "no proof, nothing removed: \(w)")
+        expect(PrivateHide.Progress.shared.waiting == 6, "Hidden says so")
+        drime.refuse = nil
+        await PrivateHide.resume()
+        expect(there() == 6, "not over and over")
+        PrivateHide.lastRun = nil
+        decline()
+        await active(); await PrivateHide.resume()
+        expect(there() == 6, "asked by itself, declined")
+        answer = "Delete"; write()
+        PrivateHide.lastRun = nil
+        await active(); await PrivateHide.resume()
+        expect(there() == 6, "not asked again by itself")
+        let s = await finishPending()
+        expect(s.removed == 6 && there() == 0, "removed when Hidden opens: \(s)")
     }
 
     static func missingInDrime() async {
