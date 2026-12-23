@@ -78,9 +78,12 @@ struct ViewOptionsSection: View {
 
     var body: some View {
         @Bindable var app = app
-        Section(String(localized: "Darstellungsoptionen")) {
+        Section {
             Toggle(String(localized: "Videos & Live Photos automatisch abspielen"), isOn: $app.autoplay)
+                .accessibilityIdentifier("view.autoplay")
             Toggle(String(localized: "Original immer anzeigen (HDR)"), isOn: $app.alwaysOriginal)
+        } header: { Text(String(localized: "Darstellungsoptionen")) } footer: {
+            Text("Autoplay: when you open a video or Live Photo, and in the library with one photo per row. Originals: photos on this iPhone open in full quality with HDR; when off, only once you zoom in. Photos that are only in Drime show their preview.")
         }
     }
 }

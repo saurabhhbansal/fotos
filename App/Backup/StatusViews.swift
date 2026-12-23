@@ -214,18 +214,3 @@ enum HelpTopic: String, CaseIterable, Identifiable {
         }
     }
 }
-
-/// All explanations on one page (bottom of Backup & Offline).
-struct HelpPage: View {
-    var body: some View {
-        List(HelpTopic.allCases) { t in
-            VStack(alignment: .leading, spacing: 8) {
-                Label(t.title, systemImage: t.symbol).font(.headline)
-                Text(t.text).font(.subheadline).foregroundStyle(.secondary)
-            }
-            .padding(.vertical, 6)
-        }
-        .navigationTitle(String(localized: "Help"))
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}

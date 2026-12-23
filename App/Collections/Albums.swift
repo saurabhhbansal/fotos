@@ -386,6 +386,7 @@ struct SharedAlbumsListScreen: View {
                             Text("\(a.assetCount)").font(.system(size: 14)).foregroundStyle(.secondary)
                         }
                     }
+                    .sharedAlbumContextMenu(a.id)
                 }
             }
             .padding(20)
