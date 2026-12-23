@@ -1073,7 +1073,6 @@ private struct InfoPanel: View {
     @State private var full = false
     @Environment(AppModel.self) private var app
     @State private var dto: AssetDTO?
-    @State private var storedPreview: String?
     @State private var nearby: [MapMarkerDTO] = []
     /// „Mit Bereinigen bearbeitet“: alle so bearbeiteten Fotos (für den Tipp auf den Hinweis)
     @State private var cleanedIDs: [String]?
@@ -1145,11 +1144,6 @@ private struct InfoPanel: View {
                 guard !Task.isCancelled else { return }
                 withAnimation(.easeOut(duration: 0.2)) { full = true }
             }
-            let id = asset.id
-            let bytes = await Task.detached(priority: .utility) { OfflineStore.shared.storedBytes(.preview, id) }.value
-            guard !Task.isCancelled else { return }
-            storedPreview = bytes.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }
-                ?? String(localized: "Not stored")
             await loadCleaned()
             albums = (try? await ImmichClient.shared.albums(containing: asset.id)) ?? []
             if !albums.isEmpty { sharedAlbums = await ImmichClient.shared.sharedAlbumIDs() }
@@ -1196,7 +1190,8 @@ private struct InfoPanel: View {
         let w = e?.exifImageWidth ?? 0, h = e?.exifImageHeight ?? 0
         let mp = Int((w * h / 1_000_000).rounded())
         let size = e?.fileSizeInByte.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? ""
-        let line = [mp > 0 ? "\(mp) MP" : nil, w > 0 ? "\(Int(w)) × \(Int(h))" : nil].compactMap { $0 }.joined(separator: " • ")
+        // its size stands in the storage card, which a photo of a shared album has not got
+        let line = [mp > 0 ? "\(mp) MP" : nil, w > 0 ? "\(Int(w)) × \(Int(h))" : nil, PhotoIndex.shared.isShared(asset.id) ? size.nonEmpty : nil].compactMap { $0 }.joined(separator: " • ")
         let source = Provenance.source(dto?.originalFileName, make: e?.make)
         let screen = source.map(Provenance.isScreen) ?? false
         let camera = [e?.make, e?.model].compactMap { $0 }.joined(separator: " ").nonEmpty
@@ -1229,11 +1224,6 @@ private struct InfoPanel: View {
                 Text(e?.lensModel ?? String(localized: "Keine Objektivinformationen")).font(.system(size: 15))
                     .foregroundStyle(e?.lensModel == nil ? .secondary : .primary)
                 if !line.isEmpty { Text(line).font(.system(size: 15)).foregroundStyle(.secondary) }
-                Group {
-                    LabeledContent("Original", value: size.isEmpty ? "—" : size)
-                    LabeledContent("Large preview on iPhone", value: storedPreview ?? "—")
-                }
-                .font(.system(size: 15)).monospacedDigit()
                 if let source, !screen {
                     Label(source, systemImage: "square.and.arrow.down").font(.system(size: 15)).foregroundStyle(.secondary)
                 }
