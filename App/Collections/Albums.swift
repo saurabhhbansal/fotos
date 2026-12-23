@@ -395,6 +395,7 @@ struct SharedAlbumsListScreen: View {
         }
         .background(Color.appBackground)
         .navigationTitle(String(localized: "Shared Albums"))
+        .navigationBarTitleDisplayMode(.large)
         .overlay {
             if list.isEmpty {
                 ContentUnavailableView(String(localized: "No Shared Albums"), systemImage: "person.2.crop.square.stack",
@@ -473,6 +474,7 @@ struct AlbumsListScreen: View {
         }
         .background(Color.appBackground)
         .navigationTitle(folder?.name ?? String(localized: "Alben"))
+        .navigationBarTitleDisplayMode(.large)
         .onAppear { folders.use(app.userID); smart.use(app.userID) }
         .sheet(item: $editingSmart) { s in SmartAlbumEditor(album: s) { smart.save($0) } }
         .overlay {

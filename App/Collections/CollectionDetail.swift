@@ -178,6 +178,7 @@ struct PeopleScreen: View {
         }
         .background(Color.appBackground)
         .navigationTitle(String(localized: "Personen"))
+        .navigationBarTitleDisplayMode(.large)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
