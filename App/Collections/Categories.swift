@@ -222,6 +222,7 @@ struct CategoryListScreen: View {
             .accessibilityIdentifier("collection.\(c.rawValue)")
         }
         .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.large)
         .scrollContentBackground(.hidden)
         .background(Color.appBackground)
     }
@@ -390,6 +391,7 @@ struct LargeVideosScreen: View {
             else if list.isEmpty { ContentUnavailableView(String(localized: "Keine Videos"), systemImage: "video") }
         }
         .navigationTitle(String(localized: "Große Videos"))
+        .navigationBarTitleDisplayMode(.large)
         .background(Color.appBackground)
         .task {
             // Immich sortiert nicht nach Größe → alle Videos mit Dateigröße holen (in Seiten), hier sortieren

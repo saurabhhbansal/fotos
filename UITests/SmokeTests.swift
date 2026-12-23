@@ -566,6 +566,8 @@ final class SmokeTests: XCTestCase {
             XCTAssertTrue(first.waitForExistence(timeout: 8), "The page of all people shows them")
             sleep(3)
             shot("11-people-all")
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == 'People'")).allElementsBoundByIndex.contains { $0.frame.height > 30 },
+                          "The page has a large title")
             XCTAssertGreaterThan(spread(first.screenshot().image), 20, "A person's tile shows their picture")
             XCTAssertTrue(tapFirst(back))
             sleep(1)

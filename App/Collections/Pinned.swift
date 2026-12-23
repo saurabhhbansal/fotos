@@ -214,6 +214,7 @@ struct PinnedScreen: View {
         .environment(\.cardSide, (width - 40 - CGFloat(n - 1) * 16) / CGFloat(n))
         .background(Color.appBackground)
         .navigationTitle(String(localized: "Angepinnt"))
+        .navigationBarTitleDisplayMode(.large)
     }
 }
 
