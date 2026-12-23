@@ -143,7 +143,12 @@ struct ScaleLook: ViewModifier {
 final class GridCaption {
     private(set) var subtitle = ""
     private(set) var capsule = ""
-    func show(subtitle s: String) { if s != subtitle { subtitle = s } }
+    /// The newest end: the subtitle is the item count
+    private(set) var atRest = false
+    func show(subtitle s: String, atRest rest: Bool = false) {
+        if s != subtitle { subtitle = s }
+        if rest != atRest { atRest = rest }
+    }
     func show(capsule c: String) { if c != capsule { capsule = c } }
 }
 
@@ -151,18 +156,31 @@ final class GridCaption {
 private struct LibrarySubtitle: View {
     let caption: GridCaption
     @Environment(AppModel.self) private var app
+    /// Lasted longer than a moment: a check that is over at once must not flicker here
+    @State private var settled: WorkStatus.Line.Kind?
 
-    /// Wie Apple („2 Objekte synchronisieren …“): Backup bzw. fehlende Verbindung statt Datum.
-    private var status: String? {
-        let b = BackupEngine.shared
-        if b.phase == .uploading, b.total > 0 { return String(localized: "\(b.total - b.finished) Objekte werden gesichert …") }
+    /// Like Photos ("Syncing 2 Items …"): what the app is doing, in place of the item count. A backup also in place of
+    /// the dates while scrolling.
+    private func status(_ now: WorkStatus.Line?) -> String? {
+        if let now, now.important { return now.title }
         if Connectivity.shared.serverOffline { return String(localized: "Offline – nur Vorschauen") }
+        if let now, now.kind == settled, caption.atRest { return now.title }
         return nil
     }
 
     var body: some View {
-        Text(app.filter != .all ? app.filter.title : status ?? caption.subtitle)
+        let now = WorkStatus.current, line = app.filter == .all ? status(now) : nil
+        Text(app.filter != .all ? app.filter.title : line ?? caption.subtitle)
             .font(.system(size: 15, weight: .semibold))
+            .monospacedDigit()
+            .contentShape(.rect)
+            .onTapGesture { if line != nil { app.showBackup = true } }
+            .accessibilityIdentifier("library.subtitle")
+            .task(id: now?.kind) {
+                guard let kind = now?.kind else { settled = nil; return }
+                try? await Task.sleep(for: .seconds(1))
+                if !Task.isCancelled { settled = kind }
+            }
     }
 }
 
@@ -412,7 +430,7 @@ struct AllGrid: View {
                       guard app.columns < GridZoom.dense else { return }
                       // like Photos: "4,600 Items" at the newest end, the dates of the visible rows while scrolling
                       if scroll.atEnd, !app.libraryCustomized {
-                          caption.show(subtitle: String(localized: "\(timeline.totalCount.formatted()) Items"))
+                          caption.show(subtitle: String(localized: "\(timeline.totalCount.formatted()) Items"), atRest: true)
                       } else {
                           let a = date(items[lo]), b = date(items[hi])
                           caption.show(subtitle: Self.range.string(from: min(a, b), to: max(a, b)))

@@ -78,7 +78,7 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
     func upload(_ u: DrimeAPI.Upload, meta: Meta, handOff: Bool = false) async throws -> DrimeEntry {
         let api = DrimeAPI.shared
         let body = URL(fileURLWithPath: meta.body)
-        let active = await UIApplication.shared.applicationState == .active
+        let active = await LongWork.inFrontOrGranted
         var meta = meta
         let req: URLRequest
         do {
