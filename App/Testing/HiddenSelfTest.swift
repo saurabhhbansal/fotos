@@ -372,6 +372,7 @@ enum HiddenSelfTest {
         expect(!inPhotos(big), "read back, compared, removed: \(x)")
         expect(inPhotos(other) && x.waiting == 1, "not when Drime holds something else")
         expect(ledger.record(local: big)?.proven?.first?.sha == one.sha256, "the proof is kept")
+        expect(one.sent?.first == one.sha256.map { FileProof(entry: one.entryID, sha: $0) }, "what was sent is known without reading it again")
         drime.tooLarge = []
         let y = await finishPending()
         expect(y.removed == 1 && !inPhotos(other), "sent again, then removed: \(y)")
