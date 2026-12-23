@@ -166,5 +166,5 @@ test('what the owner does not share', async () => {
     assert.match((await t.call('set_favorite', { ids: ['p1'], favorite: true })).text, /switched off/);
     assert.equal((await t.ok('library_stats')).people, undefined);
   } finally { await t.stop(); }
-  assert.equal((await s.tools()).length, 21);
+  assert.equal((await s.tools()).length, 26);
 });

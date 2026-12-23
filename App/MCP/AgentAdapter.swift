@@ -101,6 +101,72 @@ final class AgentLibraryAdapter: AgentLibrary {
     func setPersonName(_ person: String, _ name: String) async throws {
         try await ImmichClient.shared.updatePerson(person, ["name": name])
     }
+    func deleteAlbum(_ album: String) async throws {
+        guard ref(album) != nil else { throw Gone() }
+        try await ImmichClient.shared.deleteAlbum(album)
+        AlbumActions.changed()
+        touched = true
+    }
+
+    // MARK: People
+
+    /// How it was before each change of people (`Application Support/Drime/agent/people`), as long as the history goes back
+    nonisolated private static let undoFolder: URL = {
+        let u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Drime/agent/people", isDirectory: true)
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
+    }()
+    nonisolated private static func keep(_ u: PeopleEdits.Undo) -> String? {
+        let id = UUID().uuidString
+        guard let d = try? JSONEncoder().encode(u), (try? d.write(to: undoFolder.appendingPathComponent(id + ".json"), options: .atomic)) != nil else { return nil }
+        let files = (try? FileManager.default.contentsOfDirectory(at: undoFolder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        if files.count > 1_000 {
+            func date(_ f: URL) -> Date { (try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
+            for f in files.map({ (date($0), $0) }).sorted(by: { $0.0 < $1.0 }).prefix(files.count - 1_000) { try? FileManager.default.removeItem(at: f.1) }
+        }
+        return id
+    }
+
+    private func edit(_ people: [String], _ work: @escaping @Sendable () -> PeopleEdits.Outcome) async -> AgentPeopleResult {
+        let r = await Task.detached(priority: .userInitiated) { () -> AgentPeopleResult in
+            let o = work()
+            return AgentPeopleResult(applied: o.applied, already: o.already, refused: o.refused, undo: o.undo.flatMap(Self.keep))
+        }.value
+        if r.applied > 0 { changed(people) }
+        return r
+    }
+    private func changed(_ people: [String]) {
+        for p in people { PersonThumbs.forget(p); ImageCache.shared.bumpPerson(p) }
+        VisionSync.exportSoon()
+        AlbumActions.changed()   // Collections reads its people again
+    }
+
+    func addToPerson(_ person: String, _ items: [String], from: String?, new: String?) async throws -> AgentPeopleResult {
+        let visible = Set(PhotoIndex.shared.items.values.lazy.filter { !$0.asset.isHidden }.map(\.asset.id))
+        return await edit([person] + (from.map { [$0] } ?? [])) {
+            let store = FaceStore.shared
+            let listed = Set(store.shown(withHidden: true, visible: visible).map(\.id))
+            return PeopleEdits.add(items, to: person, from: from, new: new, listed: listed)
+        }
+    }
+    func removeFromPerson(_ person: String, _ items: [String]) async throws -> AgentPeopleResult {
+        await edit([person]) { PeopleEdits.remove(items, from: person) }
+    }
+    func mergePeople(_ others: [String], into person: String) async throws -> AgentPeopleResult {
+        await edit([person]) { PeopleEdits.merge(others, into: person) }
+    }
+    func hidePerson(_ person: String) async throws -> AgentPeopleResult {
+        await edit([]) { PeopleEdits.hide(person) }
+    }
+    func restorePeople(_ undo: String) async throws -> Int {
+        guard UUID(uuidString: undo) != nil else { return 0 }
+        let f = Self.undoFolder.appendingPathComponent(undo + ".json")
+        guard let u = try? JSONDecoder().decode(PeopleEdits.Undo.self, from: Data(contentsOf: f)) else { return 0 }
+        let n = await Task.detached(priority: .userInitiated) { PeopleEdits.restore(u) }.value
+        try? FileManager.default.removeItem(at: f)
+        changed(Array(Set(u.faces.flatMap { [$0.person, $0.now].compactMap { $0 } } + u.people.compactMap { ($0.before ?? $0.after)?.id })))
+        return n
+    }
 }
 
 /// The library as agents may see it (rules: `AgentCatalog`). Read here, put together off the main actor.
@@ -128,7 +194,8 @@ enum AgentCatalogReader {
                 guard let v = VisionStore.shared.clipData(id) else { return nil }
                 vectors[id] = v; return v
             }
-            return AgentCatalog.build(rows, albums: albums, people: sharing.people ? Self.people(visible) : [], sharing: sharing) { a, b in
+            let who = sharing.people ? Self.people(visible) : ([], [:])
+            return AgentCatalog.build(rows, albums: albums, people: who.0, unknown: who.1, sharing: sharing) { a, b in
                 guard let x = vector(a), let y = vector(b) else { return nil }
                 return AgentDuplicates.cosine(x, y)
             }
@@ -208,12 +275,17 @@ enum AgentCatalogReader {
         return out
     }
 
-    nonisolated private static func people(_ visible: Set<String>) -> [AgentCatalog.Person] {
+    /// The people, and how many faces in each photo belong to none of them.
+    nonisolated private static func people(_ visible: Set<String>) -> ([AgentCatalog.Person], [String: Int]) {
         let store = FaceStore.shared
-        let shown = store.shown(withHidden: false, counts: store.photoCounts(visible: visible))
-        var photos: [String: Set<String>] = [:]
-        for f in store.allFaces() { if let p = f.person { photos[p, default: []].insert(f.asset) } }
-        return shown.map { .init(id: $0.id, name: $0.name, items: photos[$0.id] ?? []) }
+        let shown = store.shown(withHidden: true, counts: store.photoCounts(visible: visible))
+        let listed = Set(shown.map(\.id))
+        var photos: [String: Set<String>] = [:], unknown: [String: Int] = [:]
+        for f in store.allFaces() {
+            if let p = f.person { photos[p, default: []].insert(f.asset) }
+            if visible.contains(f.asset), PeopleEdits.isUnknown(f, store, listed: listed) { unknown[f.asset, default: 0] += 1 }
+        }
+        return (shown.filter { !$0.hidden }.map { .init(id: $0.id, name: $0.name, items: photos[$0.id] ?? []) }, unknown)
     }
 
     static func storage() async -> AgentStorage {

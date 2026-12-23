@@ -47,10 +47,12 @@ struct AgentItem: Codable, Sendable, Equatable {
     var verified: Bool?
     var lat: Double?
     var lon: Double?
+    /// Recognised faces that belong to nobody in the list of people
+    var unknown: Int?
 
     enum CodingKeys: String, CodingKey {
         case id, type, taken, name, size, w, h, dur, live, fav, cap, labels, tags, text, albums, people, verified, lat, lon
-        case `where`, backedUp = "backed_up"
+        case `where`, backedUp = "backed_up", unknown = "unknown_faces"
     }
     var year: String { String(taken.prefix(4)) }
 }
@@ -114,6 +116,8 @@ struct AgentSnapshot: Sendable {
 
 // MARK: Changes
 
+/// A person as the agent saw them
+struct AgentWho: Codable, Sendable, Equatable { var id: String; var was: String }
 struct AgentCaption: Codable, Sendable, Equatable { var id: String; var was: String; var text: String }
 
 /// One change. Which fields count depends on `op`; `was` is the value the agent saw (three-way comparison).
@@ -127,12 +131,23 @@ struct AgentOp: Codable, Sendable, Equatable {
     var was: String?
     var name: String?
     var change: String?
+    /// add_to_person: the person the photos are taken from
+    var from: String?
+    /// merge_people: those who become `person`
+    var others: [AgentWho]?
+    /// Only in the app's own operations that take something back
+    var undo: String?
 
     init(_ op: String, value: Bool? = nil, items: [String]? = nil, captions: [AgentCaption]? = nil, album: String? = nil,
-         person: String? = nil, was: String? = nil, name: String? = nil, change: String? = nil) {
+         person: String? = nil, was: String? = nil, name: String? = nil, change: String? = nil, from: String? = nil,
+         others: [AgentWho]? = nil, undo: String? = nil) {
         self.op = op; self.value = value; self.items = items; self.captions = captions; self.album = album
         self.person = person; self.was = was; self.name = name; self.change = change
+        self.from = from; self.others = others; self.undo = undo
     }
+
+    /// People an agent makes have the ID it chose: made twice after an interruption, it is the same one.
+    static let newPerson = "person-ai-"
 
     static let requests: Set<String> = ["delete_items", "free_up", "delete_album"]
     var isRequest: Bool { Self.requests.contains(op) }
@@ -167,6 +182,16 @@ struct AgentOp: Codable, Sendable, Equatable {
         case "rename_album": return id(album, "album") ?? (was == nil ? "The previous name is missing." : text(name, AgentFormat.maxName))
         case "add_to_album", "remove_from_album": return id(album, "album") ?? idList(items)
         case "name_person": return id(person, "person") ?? (was == nil ? "The previous name is missing." : text(name, AgentFormat.maxName, empty: true))
+        case "create_person":
+            guard let p = person, p.hasPrefix(Self.newPerson), AgentText.isID(p) else { return "The new person's ID is missing or not valid." }
+            return idList(items) ?? (name == nil ? nil : text(name, AgentFormat.maxName, empty: true))
+        case "add_to_person": return id(person, "person") ?? (from == nil ? nil : id(from, "other person's")) ?? idList(items)
+        case "remove_from_person": return id(person, "person") ?? idList(items)
+        case "merge_people":
+            guard let l = others, !l.isEmpty else { return "No other people given." }
+            guard l.count <= 100 else { return "Too many people (at most 100)." }
+            return id(person, "person") ?? (l.allSatisfy { AgentText.isID($0.id) } ? nil : "Not a valid person ID.")
+        case "hide_person": return id(person, "person") ?? (was == nil ? "The person's name is missing." : nil)
         case "delete_items", "free_up": return idList(items)
         case "delete_album": return id(album, "album") ?? (was == nil ? "The album's name is missing." : nil)
         case "cancel": return AgentText.isChangeID(change ?? "") ? nil : "The change ID is not valid."

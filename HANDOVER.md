@@ -501,3 +501,21 @@ review at most 25 people can sign in; the access token has no such limit.
   so the other device's photos show. Nothing is uploaded. Without access to Photos the library holds only Drime's photos.
 - The first-start sheet offers "Just Browse My Drime Photos"; connecting later under Backup & Offline shows that sheet
   instead of switching the backup on. Not seen on a real iPad yet.
+
+## 23 Dec 2026: Assistants organise people, undo for everything applied
+
+- Tools `create_person`, `add_to_person`, `remove_from_person`, `merge_people`, `hide_person`, search filter `unknown_faces`, up to 1000 items in a call (docs/mcp-format.md, 3 and 6.2).
+  The face logic is `App/Intelligence/PeopleEdits.swift`, checked by `VisionCheck` (`peopleEditsChecks`); `AgentApply` only knows results, so `check-mcp` runs without it.
+- Undo of people: before each change `PeopleEdits.Undo` is written to `Application Support/Drime/agent/people/<id>.json` (at most 1000 files), the undo operation only holds the ID.
+  A face or a person changed since is left alone. An album made by an assistant is removed only while name and members are its own; iOS asks.
+- **After this update a server in the user's own Cloudflare account needs "Update Server"** to know the new tools.
+
+## 23 Dec 2026: After the test of beta 2
+
+- **Hiding many** (`PrivateHide`): five photos are checked at once and every check has an end (Drime 240 s, reading back from iCloud 90 s without progress). What gave no answer is tried last
+  next time (UserDefaults `hidden.slow`). `FreeUp.prove` tells "not there" from "no answer". Proven photos go straight to iOS' question.
+  Before, `waitsForConnectivity` with URLSession's resource limit let one request wait for a day.
+- **Grey buttons after Face ID** came from `.privacySensitive()`: iOS redacts such views while the app is inactive, as it is during Face ID. Do not put it on views behind the lock again.
+- **Texts:** catalog keys must not have positions (`%1$lld`): iOS asks for `%lld … %@`, finds nothing and showed the German source text. `check-english.py` refuses them.
+- **Autoplay** also decides in the viewer (videos, the short motion of Live Photos). **HDR** (`HDRPhoto`, `scripts/check-hdr.swift` on macOS; the simulator never applies gain maps): an "HDR" mark in the info panel says that the original with its brightness is shown; only originals have it, not previews from Drime.
+- Drime's page is called Account; Advanced and Help are gone, Share Performance Log is its last button. Shared albums can be deleted from Collections and the list, too.

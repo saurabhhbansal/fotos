@@ -46,6 +46,45 @@ func &&& (l: Bool, r: @autoclosure () async -> Bool) async -> Bool { l ? await r
     func addToAlbum(_ album: String, _ items: [String]) async throws { try work(); albums[album]?.items.formUnion(items) }
     func removeFromAlbum(_ album: String, _ items: [String]) async throws { try work(); albums[album]?.items.subtract(items) }
     func setPersonName(_ person: String, _ name: String) async throws { try work(); people[person] = name }
+    func deleteAlbum(_ album: String) async throws { try work(); albums[album] = nil }
+
+    /// item → person, one face each; "b" has none
+    var faces: [String: String?] = ["a": nil, "c": nil, "cloud": "person-2"]
+    var before: [String: ([String: String?], [String: String])] = [:]
+    private func edit(_ change: () -> AgentPeopleResult) throws -> AgentPeopleResult {
+        try work()
+        let old = (faces, people), id = "undo\(before.count)"
+        var r = change()
+        if r.applied > 0 { before[id] = old; r.undo = id }
+        return r
+    }
+    func addToPerson(_ person: String, _ items: [String], from: String?, new: String?) async throws -> AgentPeopleResult {
+        try edit {
+            var r = AgentPeopleResult()
+            for i in items {
+                guard let f = faces[i] else { r.refused["no face", default: 0] += 1; continue }
+                if f == person { r.already += 1 } else if f == from { faces[i] = .some(person); r.applied += 1 } else { r.refused["someone else", default: 0] += 1 }
+            }
+            if r.applied > 0, let new, people[person] == nil { people[person] = new }
+            return r
+        }
+    }
+    func removeFromPerson(_ person: String, _ items: [String]) async throws -> AgentPeopleResult {
+        try edit { for i in items { faces[i] = .some(nil) }; return AgentPeopleResult(applied: items.count) }
+    }
+    func mergePeople(_ others: [String], into person: String) async throws -> AgentPeopleResult {
+        try edit {
+            for (i, f) in faces where f.map(others.contains) ?? false { faces[i] = .some(person) }
+            for o in others { people[o] = nil }
+            return AgentPeopleResult(applied: others.count)
+        }
+    }
+    func hidePerson(_ person: String) async throws -> AgentPeopleResult { try edit { people[person] = nil; return AgentPeopleResult(applied: 1) } }
+    func restorePeople(_ undo: String) async throws -> Int {
+        try work()
+        guard let b = before[undo] else { return 0 }
+        (faces, people) = b; return 1
+    }
 }
 
 func change(_ n: Int, _ ops: [AgentOp?]) -> AgentChange {
@@ -175,6 +214,39 @@ func checkFiles() {
     await applier().undo(c14.id)
     check(lib.cap["c"] == nil && lib.albums["album-1"]?.items == ["a"], "undo takes back what the batch did")
     check(lib.people["person-1"] == "Grace" && saved.batch(c14.id)?.status == .undone, "but not what was changed since")
+
+    // people: grouped, moved, merged, hidden – and each taken back
+    lib.people = ["person-1": "Ada", "person-2": ""]
+    let new = AgentOp.newPerson + "x"
+    let p1 = change(20, [AgentOp("create_person", items: ["a", "b", "c", "secret"], person: new, name: "")])
+    await applier().apply([p1])
+    check(lib.faces["a"] == .some(new) && lib.people[new] == "" && saved.batch(p1.id)?.results[0].applied == 2, "a person from the photos that show one")
+    check(saved.batch(p1.id)?.results[0].rejected == 1 && saved.batch(p1.id)?.results[0].skipped == 1 && saved.batch(p1.id)?.status == .partial, "without a face, and hidden: said so")
+    await applier().apply([p1])
+    check(lib.people.count == 3, "not made twice")
+    let p2 = change(21, [AgentOp("add_to_person", items: ["cloud"], person: new), AgentOp("add_to_person", items: ["cloud"], person: new, from: "person-2")])
+    await applier().apply([p2])
+    check(saved.batch(p2.id)?.results.map(\.status) == [.rejected, .applied] && lib.faces["cloud"] == .some(new), "another person's photo only when that is said")
+    let p3 = change(22, [AgentOp("merge_people", person: "person-1", others: [AgentWho(id: new, was: ""), AgentWho(id: "person-2", was: "Bob")])])
+    await applier().apply([p3])
+    check(lib.faces["a"] == .some("person-1") && lib.people[new] == nil && lib.people["person-2"] != nil, "merged, but not somebody named on the iPhone since")
+    let p4 = change(23, [AgentOp("remove_from_person", items: ["a"], person: "person-1"), AgentOp("hide_person", person: "person-1", was: "Ada"), AgentOp("name_person", person: "person-1", was: "Ada", name: "X")])
+    await applier().apply([p4])
+    check(saved.batch(p4.id)?.results.map(\.status) == [.applied, .applied, .skipped] && lib.faces["a"] == .some(nil), "not this person; hidden people do not exist")
+    for p in [p4, p3, p2, p1] { check(await applier().undo(p.id) > 0 && saved.batch(p.id)?.status == .undone, "undo \(p.id.suffix(2))") }
+    check(lib.faces["a"] == .some(nil) && lib.faces["cloud"] == "person-2" && lib.people == ["person-1": "Ada", "person-2": ""], "everyone as before")
+    check(AgentOp("restore_people", undo: "undo0").problem != nil && AgentOp("take_album_back", album: "album-1", name: "Rome").problem != nil, "what takes things back is not for agents")
+    check(AgentOp("create_person", items: ["a"], person: "person-1").problem != nil && AgentOp("merge_people", person: "person-1").problem != nil, "a new person has an ID of its own")
+
+    // an album made by an agent, taken back: only while nothing of the owner's is in it
+    let a1 = change(24, [AgentOp("create_album", items: ["a"], album: "new-trip", name: "Trip")]), a2 = change(25, [AgentOp("add_to_album", items: ["c"], album: "new-trip")])
+    await applier().apply([a1, a2])
+    let trip = saved.albumIDs["new-trip"] ?? ""
+    lib.albums[trip]?.items.insert("b")
+    let kept = change(26, [AgentOp("create_album", items: ["a"], album: "new-sea", name: "Sea")])
+    await applier().apply([kept])
+    check(await applier().undo(a1.id) == 0 && lib.albums[trip] != nil, "the owner added a photo: the album stays")
+    check(await applier().undo(kept.id) == 1 && lib.album(named: "Sea") == nil, "an album is taken back")
 
     // refused as a whole
     let c15 = change(15, [AgentOp("set_favorite", value: true, items: ["c"])])

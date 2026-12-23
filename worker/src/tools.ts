@@ -89,7 +89,7 @@ class Tools {
   album(key: string): Album { return this.v.album(key) ?? only([...this.v.albums.values()].filter((a) => a.name.toLowerCase() === key.toLowerCase()), 'album'); }
   person(key: string): Person {
     if (!this.v.index.shares_people) throw new Problem(`The owner does not share people (${SETTINGS} → Share People).`);
-    return this.v.people.get(key) ?? only([...this.v.people.values()].filter((p) => p.name && p.name.toLowerCase() === key.toLowerCase()), 'person');
+    return this.v.person(key) ?? only([...this.v.people.values()].filter((p) => p.name && p.name.toLowerCase() === key.toLowerCase()), 'person');
   }
 
   async pick(ids: string[]) {
@@ -107,7 +107,7 @@ class Tools {
     return pack({
       id: `${i.id}~${year(i)}`, type: i.type, taken: i.taken, bytes: i.size, width: i.w, height: i.h, seconds: i.dur,
       live_photo: i.live || undefined, favorite: i.fav || undefined, stored: i.where, backed_up: i.backed_up,
-      labels: texts ? some(i.labels?.slice(0, 5)) : undefined, kinds: some(i.tags), people: some(i.people),
+      labels: texts ? some(i.labels?.slice(0, 5)) : undefined, kinds: some(i.tags), people: some(i.people), unknown_faces: i.unknown_faces || undefined,
       untrusted: texts && Object.keys(untrusted).length ? untrusted : undefined,
       has_queued_changes: this.v.changed(i.id) || undefined, proposed: this.v.proposed(i.id),
     });
@@ -155,6 +155,7 @@ class Tools {
     const album = a.album === undefined ? undefined : this.album(a.album);
     const person = a.person === undefined ? undefined : this.person(a.person);
     if (a.near && !v.index.shares_locations) throw new Problem(`The owner does not share locations (${SETTINGS} → Share Locations).`);
+    if (a.unknown_faces !== undefined && !v.index.shares_people) throw new Problem(`The owner does not share people (${SETTINGS} → Share People).`);
     const near: [number, number] | undefined = a.near && [a.near.latitude, a.near.longitude];
     const kind = a.kind?.toLowerCase().trim() as string | undefined, single = kind?.replace(/s$/, '');
     const { from, to } = a as { from?: string; to?: string };
@@ -169,6 +170,7 @@ class Tools {
       if (a.has_caption !== undefined && (i.cap !== undefined) !== a.has_caption) return false;
       if (a.in_any_album !== undefined && !!i.albums?.length !== a.in_any_album) return false;
       if (a.stored !== undefined && i.where !== a.stored) return false;
+      if (a.unknown_faces !== undefined && !!i.unknown_faces !== a.unknown_faces) return false;
       if (a.min_bytes !== undefined && (i.size ?? -1) < a.min_bytes) return false;
       if (kind !== undefined && !i.tags?.some((t) => t.includes(kind) || t.includes(single!))) return false;
       if (album && !i.albums?.includes(album.id)) return false;
@@ -181,13 +183,13 @@ class Tools {
     };
 
     // shards that cannot hold a hit are not read
-    let inAlbum: Set<number> | undefined;
-    if (album) {
-      const joined = v.joined(album.id).map((id) => this.cat.shardOf(id));
-      if (joined.every((n) => n !== undefined)) inAlbum = new Set([...v.shards((s) => album.in.includes(s.key)), ...(joined as number[])]);
-    }
+    const holding = (keys: string[], queued: string[]): Set<number> | undefined => {
+      const joined = queued.map((id) => this.cat.shardOf(id));
+      return joined.every((n) => n !== undefined) ? new Set([...v.shards((s) => keys.includes(s.key)), ...(joined as number[])]) : undefined;
+    };
+    const inAlbum = album && holding(album.in, v.joined(album.id)), withPerson = person && holding(person.in, v.shown(person.id));
     const possible = (s: Shard, n: number) =>
-      !(inAlbum && !inAlbum.has(n)) && !(person && !person.in.includes(s.key))
+      !(inAlbum && !inAlbum.has(n)) && !(withPerson && !withPerson.has(n))
       && !(from && (shifted(s.to, 26) ?? '9') < from) && !(to && (shifted(s.from, -26) ?? '0').slice(0, to.length) > to);
 
     const conditions = Object.keys(a).some((k) => !['limit', 'cursor', 'sort'].includes(k) && !(k === 'text' && !words.length));
@@ -442,7 +444,7 @@ class Tools {
   changes(a: Args) {
     const waiting = this.v.pending.map(({ change: c, status }) => pack({
       change_id: c.id, status, at: c.created, note: c.note,
-      operations: c.ops.map((o) => pack({ op: o.op, status, items: o.items?.length ?? o.captions?.length })),
+      operations: c.ops.map((o) => pack({ op: o.op, status, items: o.items?.length ?? o.captions?.length ?? o.others?.length })),
     }));
     const done = this.v.results.changes.map((c) => pack({
       change_id: c.id, status: c.status, at: c.at, note: c.note,
@@ -462,6 +464,7 @@ function only<T>(l: T[], what: string): T {
 // Changing: one file per change in Drime, applied by the app (docs/mcp-format.md, section 6)
 
 export const CHANGES = new Set(['create_album', 'rename_album', 'add_to_album', 'remove_from_album', 'set_favorite', 'set_caption', 'name_person',
+  'create_person', 'add_to_person', 'remove_from_person', 'merge_people', 'hide_person',
   'propose_delete', 'propose_free_up', 'propose_delete_album', 'cancel_change']);
 
 async function change(tool: string, a: Args, host: Host): Promise<Record<string, unknown>> {
@@ -533,6 +536,33 @@ async function change(tool: string, a: Args, host: Host): Promise<Record<string,
       if (p.name !== name) op = { op: 'name_person', person: p.id, was: p.name, name };
       break;
     }
+    case 'create_person': {
+      if (!v.index.shares_people) throw new Problem(`The owner does not share people (${SETTINGS} → Share People).`);
+      const person = `person-ai-${random(15)}`;
+      each(await items(), (ids) => ({ op: 'create_person', person, name: line(a.name ?? '', 200), items: ids }));
+      info.person_id = person;
+      break;
+    }
+    case 'add_to_person': {
+      const p = t.person(a.person), from = a.from_person === undefined ? undefined : t.person(a.from_person).id;
+      if (from === p.id) throw new Problem('That is the same person.');
+      each(await items((i) => !i.people?.includes(p.id)), (ids) => pack({ op: 'add_to_person', person: p.id, from, items: ids }) as unknown as Op);
+      info.person_id = p.id;
+      break;
+    }
+    case 'remove_from_person': {
+      const p = t.person(a.person);
+      each(await items((i) => !!i.people?.includes(p.id)), (ids) => ({ op: 'remove_from_person', person: p.id, items: ids }));
+      info.person_id = p.id;
+      break;
+    }
+    case 'merge_people': {
+      const p = t.person(a.person), others = [...new Set((a.others as string[]).map((k) => t.person(k)))].filter((o) => o !== p);
+      if (others.length) op = { op: 'merge_people', person: p.id, others: others.map((o) => ({ id: o.id, was: o.name })) };
+      info.person_id = p.id; info.people = others.length;
+      break;
+    }
+    case 'hide_person': { const p = t.person(a.person); op = { op: 'hide_person', person: p.id, was: p.name }; break; }
     case 'propose_delete': each(await items((i) => !v.proposed(i.id)?.includes('delete')), (ids) => ({ op: 'delete_items', items: ids })); break;
     case 'propose_free_up': each(await items((i) => i.where === 'phone' && i.backed_up && !v.proposed(i.id)), (ids) => ({ op: 'free_up', items: ids })); break;
     case 'propose_delete_album': {
