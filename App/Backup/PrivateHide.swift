@@ -35,8 +35,12 @@ enum PrivateHide {
         var running: Bool { total > 0 }
         /// Hidden here but still in Photos, after the last try
         fileprivate(set) var waiting = 0
+        /// The others have left; these are the ones that take longer
+        fileprivate(set) var last = false
+        /// A very large video is being compared with its copy in Drime: how far that is
+        fileprivate(set) var comparing: Double?
         fileprivate func start(_ n: Int) { done = 0; total = n; BackupEngine.shared.keepAwake() }
-        fileprivate func end() { done = 0; total = 0; BackupEngine.shared.keepAwake() }
+        fileprivate func end() { done = 0; total = 0; last = false; comparing = nil; BackupEngine.shared.keepAwake() }
     }
     struct Report {
         var removed = 0, waiting = 0
@@ -77,11 +81,12 @@ enum PrivateHide {
     /// Items hidden here that are still in Photos (not provable at the time, or hidden in Apple's Photos while it
     /// was unlocked): tries again. Called when the Hidden album opens.
     /// Goes on when the page is left: only ending the app stops it. One that is running already is enough.
+    /// `auto`: nobody asked for it. Photos that could not leave a moment ago are left alone then (`retryAfter`).
     @discardableResult
-    static func finishPending() async -> Report {
+    static func finishPending(auto: Bool = false) async -> Report {
         if let run { return await run.value }
         guard !finishing else { return Report() }
-        let t = Task { await finishAllPending() }
+        let t = Task { await finishAllPending(auto) }
         run = t
         defer { run = nil }
         return await t.value
@@ -102,21 +107,38 @@ enum PrivateHide {
               d.object(forKey: "hidden.unfinished") as? Bool ?? true,   // unknown: from a version that did not go on
               postponed || lastRun.map({ Date().timeIntervalSince($0) > 600 }) ?? true else { return }
         await PhotoIndex.shared.settled()
-        let n = pending.count
+        let n = due(pending, auto: true).count
         if n >= large, UIApplication.shared.applicationState == .active { tell(n) }
-        await finishPending()
+        await finishPending(auto: true)
     }
     static var lastRun: Date?
     private static var postponed = false
 
     private static var pending: [CatalogItem] { PhotoIndex.shared.hiddenIDs.compactMap { PhotoIndex.shared.item($0) }.filter(inPhotos) }
     private static func inPhotos(_ it: CatalogItem) -> Bool { it.isLocal || it.standIn != nil }
+    private static func due(_ list: [CatalogItem], auto: Bool) -> [CatalogItem] {
+        guard auto, let tried = UserDefaults.standard.object(forKey: "hidden.slowAt") as? Date, Date().timeIntervalSince(tried) < retryAfter else { return list }
+        return list.filter { !slow.contains(key($0)) }
+    }
+    /// Photos that could not leave are tried again by themselves after this time, and whenever somebody taps Try Again.
+    static var retryAfter: TimeInterval = 6 * 3600
+    static func key(_ it: CatalogItem) -> String { it.localID ?? it.asset.id }
+
+    /// Still in Photos, by reason: the most frequent first. For the Hidden album.
+    static func leftovers() -> [(reason: String, ids: [String])] {
+        Dictionary(grouping: pending) { HideWatch.shared.reason([key($0), $0.asset.id]) }
+            .map { ($0.key, $0.value.map(\.asset.id)) }.sorted { ($1.1.count, $0.0) < ($0.1.count, $1.0) }
+    }
     /// From this many on the app shows how far it is
     static var large = 20
     /// Photos that leave Photos with one question of iOS
     static var batch = 200
+    /// Seconds one photo may take before the others leave without it. It gets more time after them.
+    static var quickLimit = 45
+    /// Seconds without anything moving after which one that takes longer is left for another time
+    static var idleLimit = 300
 
-    private static func finishAllPending() async -> Report {
+    private static func finishAllPending(_ auto: Bool) async -> Report {
         let index = PhotoIndex.shared
         await index.settled()
         let pending = Self.pending
@@ -127,7 +149,10 @@ enum PrivateHide {
         }
         let all = Set(pending.map(\.asset.id)).union(burstMates(of: pending))
         Ledger.shared.together { for id in all { Ledger.shared.setHidden(id, true) } }
-        let report = await finish(pending)
+        let due = due(pending, auto: auto), rest = pending.count - due.count
+        guard !due.isEmpty else { Progress.shared.waiting = rest; return Report(waiting: rest) }
+        var report = await finish(due)
+        report.waiting += rest; Progress.shared.waiting += rest
         HiddenSync.changed()   // items backed up just now can be listed in Drime's hidden list
         if report.removed > 0 { index.rebuild(); await index.settled() }
         return report
@@ -146,46 +171,120 @@ enum PrivateHide {
         finishing = true
         let time = BackgroundTime.begin("hide"), progress = Progress.shared
         defer { finishing = false; lastRun = Date(); progress.end(); time.end() }
-        // the quick ones first: freed already, then in Drime already, then those still to be uploaded
-        let known = Ledger.shared
+        // The quick ones first: freed already, then proven in Drime already, then those Drime is said to have. What takes
+        // longer – to be uploaded, or not provable the last time – comes after them and never keeps them waiting.
+        let known = Ledger.shared, many = items.count >= large
         func rank(_ it: CatalogItem) -> Int {
+            if slow.contains(key(it)) { return 4 }
             guard it.isLocal else { return 0 }
-            if let l = it.localID, slow.contains(l) { return 4 }
             return it.localID.flatMap { known.record(local: $0) }?.verified == true ? 1 : known.record(asset: it.asset.id) != nil ? 2 : 3
         }
-        let ranked = items.filter(inPhotos).map { (rank($0), $0) }.sorted { $0.0 < $1.0 }, list = ranked.map(\.1)
-        let quick = ranked.prefix { $0.0 <= 1 }.count
+        // (the slow ones in another order each time: a few that never work must not hide the others behind them)
+        let ranked = items.filter(inPhotos).shuffled().map { (rank($0), $0) }.sorted { $0.0 < $1.0 }, list = ranked.map(\.1)
+        let first = ranked.filter { $0.0 < (many ? 3 : 4) }, quick = first.prefix { $0.0 <= 1 }.count
+        var later = ranked.dropFirst(first.count).map(\.1)
         if !list.isEmpty { UserDefaults.standard.set(true, forKey: "hidden.unfinished") }
         if list.count >= large { progress.start(list.count); LongWork.shared.begin(list.count) }
-        let listed = await listing(list)
-        var report = Report(), at = 0
-        while at < list.count {
-            // the question for the part before is closing: until then uploads would be handed to iOS
-            if at > 0 { _ = await inFront() }
-            // those proven before are ready in a moment: more of them with one question
-            let size = max(batch, min(quick - at, batch * 5))
-            let part = Array(list[at..<min(list.count, at + size)])
-            let base = at
-            let r = await finish(part, of: items, listed: listed) { n in if progress.running { progress.done = max(progress.done, min(list.count, base + n)) } }
-            at += part.count
-            report.removed += r.removed; report.waiting += r.waiting; report.ready += r.ready
-            report.postponed = report.postponed || r.postponed
-            if r.declined || r.stopped || Task.isCancelled {
-                report.declined = r.declined; report.stopped = r.stopped
-                report.waiting += list.count - at
-                break
+        let began = Date(), log = Task { await tellLog() }
+        defer { log.cancel() }
+        var report = Report(), settled = 0, asked = false, ended = false, trashed: Set<Int64>?
+        /// false: no use going on
+        func go(_ list: [CatalogItem], patient: Bool) async {
+            var at = 0
+            while at < list.count {
+                // the question for the part before is closing: until then uploads would be handed to iOS
+                if asked { _ = await inFront() }
+                asked = true
+                // those proven before are ready in a moment: more of them with one question
+                let size = patient ? batch : max(batch, min(quick - at, batch * 5))
+                let part = Array(list[at..<min(list.count, at + size)])
+                let base = settled
+                let (r, late) = await finish(part, of: items, patient: patient, many: many, trashed: &trashed) { n in if progress.running { progress.done = max(progress.done, min(progress.total, base + n)) } }
+                at += part.count; settled += part.count - late.count
+                later += late
+                if progress.running { progress.done = settled }
+                report.removed += r.removed; report.waiting += r.waiting; report.ready += r.ready
+                report.postponed = report.postponed || r.postponed
+                if r.declined || r.stopped || Task.isCancelled {
+                    report.declined = r.declined; report.stopped = r.stopped
+                    report.waiting += list.count - at
+                    ended = true
+                    return
+                }
+                if r.removed > 0, at < list.count || !later.isEmpty { PhotoIndex.shared.rebuild() }
             }
-            if r.removed > 0, at < list.count { PhotoIndex.shared.rebuild() }
+        }
+        await go(first.map(\.1), patient: false)
+        let slower = later; later = []
+        if ended { report.waiting += slower.count } else if !slower.isEmpty {
+            if !first.isEmpty { progress.last = progress.running; PerfLog.mark("hide: \(first.count) looked at, \(report.removed) removed after \(Int(Date().timeIntervalSince(began))) s, \(slower.count) take longer") }
+            await go(slower, patient: true)
         }
         if !list.isEmpty {
             postponed = report.postponed || Task.isCancelled
             progress.waiting = report.waiting
             if report.postponed { Notices.hiddenReady(report.ready) }
             UserDefaults.standard.set(report.waiting > 0 && !report.declined, forKey: "hidden.unfinished")
-            Log.note("hide: \(list.count) items, \(report.removed) removed, \(report.waiting) waiting\(report.declined ? ", declined" : "")\(report.stopped ? ", stopped" : "")\(report.postponed ? ", postponed" : "")")
+            let mine = list.map(key), still = Set(pending.map(key) + mine)
+            slow.formIntersection(still)
+            UserDefaults.standard.set(Array(slow), forKey: "hidden.slow")
+            if mine.contains(where: slow.contains) { UserDefaults.standard.set(Date(), forKey: "hidden.slowAt") }
+            HideWatch.shared.save(still)
+            let text = "hide: \(list.count) items, \(report.removed) removed, \(report.waiting) waiting\(report.declined ? ", declined" : "")\(report.stopped ? ", stopped: Drime out of reach" : "")\(report.postponed ? ", postponed" : "")"
+            Log.note(text)
+            PerfLog.mark(text + " after \(Int(Date().timeIntervalSince(began))) s\(report.waiting > 0 ? " – \(HideWatch.shared.reasons(mine.filter(slow.contains)))" : "")")
         }
         await PhotoParts.tidy()   // shown again while its files were on their way
         return report
+    }
+
+    /// While it runs: what is being waited for, every half minute that nothing was finished
+    private static func tellLog() async {
+        let p = Progress.shared
+        var last = -1, seconds = 0
+        while !Task.isCancelled {
+            if seconds % 30 == 0 {
+                if p.done == last { PerfLog.mark("hide: \(p.done) of \(p.total), waiting for \(HideWatch.shared.doing)") }
+                last = p.done
+            }
+            seconds += 2
+            let c = HideWatch.shared.comparing.map { ($0 * 100).rounded() / 100 }
+            if c != p.comparing { p.comparing = c }
+            try? await Task.sleep(for: .seconds(2))
+        }
+        p.comparing = nil
+    }
+
+    /// The answer of `work`, or nil once it has taken `total` seconds, or nothing about this photo has moved for `idle` –
+    /// also when the work itself does not listen. Seconds in which iOS had stopped the app don't count.
+    private static func limited(_ id: String, total: Int? = nil, idle: Int, _ work: @escaping @MainActor () async -> Bool) async -> Bool? {
+        let watch = HideWatch.shared
+        watch.begin(id)
+        let t = Task { await work() }, answer = FirstAnswer()
+        let r: Bool? = await withTaskCancellationHandler {
+            await withCheckedContinuation { c in
+                answer.waiting = c
+                Task { let ok = await t.value; answer.give(ok ? true : t.isCancelled ? nil : false) }
+                Task {
+                    var all = 0, quiet = 0, over = 0, moves = -1, sent: Double?
+                    while !answer.given {
+                        try? await Task.sleep(for: .seconds(1))
+                        let m = watch.moves(id), u = BackupEngine.shared.uploading[id]
+                        all += 1; quiet = m == moves && u == sent ? quiet + 1 : 0
+                        moves = m; sent = u
+                        if t.isCancelled { over += 1; if over > 3 { answer.give(nil) } }
+                        else if quiet >= idle || total.map({ all >= $0 }) ?? false { watch.late(id); t.cancel() }
+                    }
+                }
+            }
+        } onCancel: { t.cancel() }
+        watch.end(id, ok: r == true)
+        return r
+    }
+    @MainActor private final class FirstAnswer {
+        var waiting: CheckedContinuation<Bool?, Never>?
+        private(set) var given = false
+        func give(_ r: Bool?) { guard !given else { return }; given = true; waiting?.resume(returning: r); waiting = nil }
     }
 
     /// Runs `work` for all of `list`, a few at a time (most of it is waiting for Drime).
@@ -215,101 +314,147 @@ enum PrivateHide {
     }
 
     /// One part. `all`: everything that is being hidden (for further copies of the same photos).
-    /// `listed`: what Drime has listed a moment ago (entry → SHA-256).
-    private static func finish(_ items: [CatalogItem], of all: [CatalogItem], listed: [Int64: String], step: @escaping @MainActor (Int) -> Void) async -> Report {
+    /// Not `patient`: whatever takes longer is handed back (second result) and the others leave. `many`: so is everything
+    /// that has to be uploaded first. `trashed`: what lay in Drime's trash a moment ago.
+    private static func finish(_ items: [CatalogItem], of all: [CatalogItem], patient: Bool, many: Bool, trashed before: inout Set<Int64>?,
+                               step: @escaping @MainActor (Int) -> Void) async -> (Report, [CatalogItem]) {
         var report = Report()
-        let ledger = Ledger.shared
+        let ledger = Ledger.shared, watch = HideWatch.shared
         // a burst is one photo, whichever of its frames were chosen
-        var wholes: [String: Whole] = [:]
+        var wholes: [String: Whole] = [:], owners: [String: [CatalogItem]] = [:]
+        let chosen = Dictionary(items.compactMap { i in i.localID.map { ($0, i) } }, uniquingKeysWith: { a, _ in a })
         for a in photos(items.compactMap(\.localID)) {
-            guard let w = PhotoParts.whole(a) else { report.waiting += 1; continue }
+            guard let w = PhotoParts.whole(a) else { report.waiting += 1; slow.insert(a.localIdentifier); watch.note(a.localIdentifier, .burst); continue }
             wholes[w.photo.localIdentifier] = Whole(others: w.others)
+            if let i = chosen[a.localIdentifier] { owners[w.photo.localIdentifier, default: []].append(i) }
         }
         let local = Array(wholes.keys)
         if local.contains(where: { PhotoIndex.shared.id(forLocal: $0) == nil }) { PhotoIndex.shared.rebuild(); await PhotoIndex.shared.settled() }
         let freed = items.filter { !$0.isLocal && $0.standIn != nil }
-        guard !local.isEmpty || !freed.isEmpty else { return report }
+        guard !local.isEmpty || !freed.isEmpty else { return (report, []) }
         // what lies in Drime's trash is no backup: it is deleted there after a while (asked again right before the removal)
-        guard let trashed = await inTrash() else {
+        if before == nil { before = await inTrash() }
+        guard let trashed = before else {
             report.waiting += local.count + freed.count
             report.stopped = true
-            return report
+            return (report, [])
         }
         let count = Count()
-        func settled(_ lid: String, _ ok: Bool) async {
-            if !ok, Task.isCancelled { return }   // iOS wants its time back: nothing wrong with this one
-            if ok { count.proven.insert(lid); count.missed = 0; slow.remove(lid) } else { slow.insert(lid); count.missed += 1 }
-            count.done += 1; step(count.done)
+        /// How it went; nil: it takes longer
+        func settled(_ id: String, _ ok: Bool?, _ mine: [CatalogItem]) async {
+            if ok != true, Task.isCancelled { return }   // iOS wants its time back: nothing wrong with this one
+            if ok == true { count.proven.insert(id); count.missed = 0 } else { count.missed += 1 }
+            for k in Set([id] + mine.map(key)) { if ok == true { slow.remove(k) } else { slow.insert(k) } }
+            if ok != true { watch.copy(id, to: mine.map(key)) }
+            if ok == nil, !patient { count.late += mine } else { count.done += 1; step(count.done) }
             // several in a row: is it them, or is Drime out of reach?
-            if !ok, count.missed % 5 == 0, await inTrash() == nil { count.stopped = true }
+            if ok != true, count.missed % 5 == 0, await inTrash() == nil { count.stopped = true }
+        }
+        /// Many in a row that lead nowhere: the rest would only take as long
+        func skipped(_ id: String, _ mine: [CatalogItem]) -> Bool {
+            guard count.missed >= 10 else { return false }
+            if patient { watch.note(id, .held); watch.copy(id, to: mine.map(key)); count.done += 1; step(count.done) } else { count.late += mine }
+            return true
         }
 
         // 1. originals in Photos: in Drime (now, if needed) and proven there with every file, previews kept.
         // Each on its own: one that can't be read or proven now is left for later and holds up nobody.
         var originals: [PHAsset] = []
         let going = photos(local)
-        await each(going) { a in
-            guard !count.stopped else { return }
-            let lid = a.localIdentifier
+        await each(going, atOnce: 6) { a in
+            let lid = a.localIdentifier, mine = owners[lid] ?? []
+            guard !count.stopped, !skipped(lid, mine) else { return }
             guard BackupEngine.shared.currentVersionBackedUp(a) else { count.send.append(a); return }
-            switch await FreeUp.shared.prove(a, trashed: trashed, listed: listed) {
-            case .proven: await settled(lid, await sendParts(a, wholes[lid]?.others ?? [], trashed))
-            case .unknown: await settled(lid, false)
-            case .missing: count.send.append(a)
+            // proven a moment ago (iOS' question was declined, or the app was not in front): not asked about once more
+            let sure = fresh[lid].map { Date().timeIntervalSince($0) < 600 } == true ? ledger.record(local: lid)?.proven ?? [] : []
+            let listed = Dictionary(sure.map { ($0.entry, $0.sha) }, uniquingKeysWith: { a, _ in a })
+            let missing = Flag()
+            let ok = await limited(lid, total: patient ? nil : quickLimit, idle: patient ? idleLimit : quickLimit) {
+                switch await FreeUp.shared.prove(a, trashed: trashed, listed: listed) {
+                case .proven: return await sendParts(a, wholes[lid]?.others ?? [], trashed)
+                case .unknown: return false
+                case .missing: missing.on = true; return false
+                }
             }
+            if ok == false, missing.on { count.send.append(a); return }
+            if ok == true { fresh[lid] = Date() }
+            await settled(lid, ok, mine)
+        }
+        if many, !patient {
+            count.late += count.send.flatMap { owners[$0.localIdentifier] ?? [] }
+            count.send = []
         }
         await each(count.send, atOnce: BackupEngine.parallelUploads) { a in
-            guard !count.stopped else { return }
-            let lid = a.localIdentifier, engine = BackupEngine.shared
-            var proof = FreeUp.Proof.missing
-            if !engine.currentVersionBackedUp(a) {
-                guard await engine.backUpNow([lid]).contains(lid) else { await settled(lid, false); return }
-                proof = await FreeUp.shared.prove(a, trashed: trashed)
+            let lid = a.localIdentifier, engine = BackupEngine.shared, mine = owners[lid] ?? []
+            guard !count.stopped, !skipped(lid, mine) else { return }
+            let ok = await limited(lid, idle: patient ? idleLimit : quickLimit) {
+                var proof = FreeUp.Proof.missing
+                watch.now(lid, .upload)
+                if !engine.currentVersionBackedUp(a) {
+                    guard await engine.backUpNow([lid]).contains(lid) else { return false }
+                    proof = await FreeUp.shared.prove(a, trashed: trashed)
+                }
+                // the file is gone from Drime although it was backed up once, or Drime has it in another form only:
+                // upload the original, then prove it
+                if proof == .missing {
+                    watch.now(lid, .upload)
+                    if await engine.backUpAgain(a) { proof = await FreeUp.shared.prove(a, trashed: trashed) }
+                }
+                guard proof == .proven else { return false }
+                return await sendParts(a, wholes[lid]?.others ?? [], trashed)
             }
-            // the file is gone from Drime although it was backed up once, or Drime has it in another form only:
-            // upload the original, then prove it
-            if proof == .missing, await engine.backUpAgain(a) { proof = await FreeUp.shared.prove(a, trashed: trashed) }
-            guard proof == .proven else { await settled(lid, false); return }
-            await settled(lid, await sendParts(a, wholes[lid]?.others ?? [], trashed))
+            if ok == true { fresh[lid] = Date() }
+            await settled(lid, ok, mine)
         }
         UserDefaults.standard.set(Array(slow), forKey: "hidden.slow")
         if count.stopped {
-            report.waiting = local.count + freed.count; report.stopped = true
-            return report
+            report.waiting = items.count; report.stopped = true
+            return (report, [])
         }
         originals = going.filter { count.proven.contains($0.localIdentifier) }
-        report.waiting += going.count - originals.count
+        let lateOnes = Set(count.late.map(key))
+        report.waiting += going.count(where: { a in !count.proven.contains(a.localIdentifier) && !(owners[a.localIdentifier] ?? []).contains { lateOnes.contains(key($0)) } })
         // 2. freed items' compressed copies: Drime still holds the original, and the previews move back into the app
         var copies: [(record: BackupRecord, copy: PHAsset)] = []
         let there = Dictionary(photos(freed.compactMap(\.standIn)).map { ($0.localIdentifier, $0) }, uniquingKeysWith: { a, _ in a })
-        await each(freed) { it in
-            if let r = ledger.record(asset: it.asset.id), it.standIn.flatMap({ there[$0] }) != nil,
-               await FreeUp.originalHeld(r, trashed: trashed), await keepPreviews(it.asset.id) { count.held[it.asset.id] = r }
-            count.done += 1; step(count.done)
+        await each(freed, atOnce: 6) { it in
+            guard let r = ledger.record(asset: it.asset.id), it.standIn.flatMap({ there[$0] }) != nil else { count.done += 1; step(count.done); return }
+            let ok = await limited(it.asset.id, total: patient ? nil : quickLimit, idle: patient ? idleLimit : quickLimit) {
+                guard await FreeUp.originalHeld(r, trashed: trashed) else { watch.failed(it.asset.id, .missing); return false }
+                watch.now(it.asset.id, .preview)
+                if await keepPreviews(it.asset.id) { return true }
+                watch.failed(it.asset.id, .preview)
+                return false
+            }
+            if ok == true { count.held[it.asset.id] = r }
+            await settled(it.asset.id, ok, [it])
         }
+        let after = Set(count.late.map(key))
+        UserDefaults.standard.set(Array(slow), forKey: "hidden.slow")
         for it in freed {
             guard let copy = it.standIn.flatMap({ there[$0] }) else { continue }
-            if let r = count.held[it.asset.id] { copies.append((r, copy)) } else { report.waiting += 1 }
+            if let r = count.held[it.asset.id] { copies.append((r, copy)) } else if !after.contains(key(it)) { report.waiting += 1 }
         }
-        step(items.count)
-        guard !originals.isEmpty || !copies.isEmpty else { return report }
+        step(items.count - count.late.count)
+        guard !originals.isEmpty || !copies.isEmpty else { return (report, count.late) }
         // proven, and that is noted: the next run only asks Drime once more
         guard await inFront() else {
             report.waiting += originals.count + copies.count; report.postponed = true; report.ready = originals.count + copies.count
-            return report
+            return (report, count.late)
         }
         // deleted in Drime while the others were on their way?
-        guard let now = await inTrash() else {
+        before = await inTrash()
+        guard let now = before else {
             report.waiting += originals.count + copies.count; report.stopped = true
-            return report
+            return (report, count.late)
         }
         func held(_ r: BackupRecord?) -> Bool {
             r.map { BackupRules.stillInDrime([$0.entryID, $0.liveEntryID, $0.editedEntryID] + ($0.files ?? []).map(\.entry), trashed: now) } ?? false
         }
-        let before = originals.count + copies.count
+        let sure = originals.count + copies.count
         originals.removeAll { !held(ledger.record(local: $0.localIdentifier)) }
         copies.removeAll { !held(ledger.record(local: $0.record.localID)) }
-        report.waiting += before - originals.count - copies.count
+        report.waiting += sure - originals.count - copies.count
 
         // All this can take minutes: shown again, or edited, meanwhile → it stays.
         let checked = Set(originals.map(\.localIdentifier))
@@ -320,7 +465,7 @@ enum PrivateHide {
             return true
         }
         copies.removeAll { !(ledger.isHidden($0.record) || $0.copy.isHidden) }
-        guard !originals.isEmpty || !copies.isEmpty else { return report }
+        guard !originals.isEmpty || !copies.isEmpty else { return (report, count.late) }
 
         for (n, a) in originals.enumerated() {
             if n % 8 == 7 { await Task.yield() }   // Photos is asked about each: the screen goes on in between
@@ -336,7 +481,7 @@ enum PrivateHide {
         }
         // shown again in that moment
         originals.removeAll { a in !a.isHidden && ledger.record(local: a.localIdentifier).map { !ledger.isHidden($0) } ?? true }
-        guard !originals.isEmpty || !copies.isEmpty else { return report }
+        guard !originals.isEmpty || !copies.isEmpty else { return (report, count.late) }
 
         // 3. further compressed copies of these photos (left by an earlier run): they go with the original or the first
         // copy, never on their own – whatever could not be proven above keeps them
@@ -353,7 +498,7 @@ enum PrivateHide {
         } catch {
             report.waiting += originals.count + copies.count   // "Don't Allow": hidden here, still in Photos
             report.declined = true
-            return report
+            return (report, count.late)
         }
         ledger.together {
             for a in originals {
@@ -379,25 +524,18 @@ enum PrivateHide {
                 report.removed += 1
             }
         }
-        return report
+        return (report, count.late)
     }
     private static var finishing = false
     @MainActor private final class Count {
-        var done = 0, missed = 0, stopped = false
+        var done = 0, missed = 0, stopped = false, late: [CatalogItem] = []
         var proven = Set<String>(), send: [PHAsset] = [], held: [String: BackupRecord] = [:]
     }
+    @MainActor private final class Flag { var on = false }
+    /// When Drime last confirmed a photo, in this run of the app
+    private static var fresh: [String: Date] = [:]
     /// Could not be proven the last time: these come last, so they never keep the others waiting (localIdentifiers)
     private static var slow = Set(UserDefaults.standard.stringArray(forKey: "hidden.slow") ?? [])
-
-    /// Many were proven before (the app was closed before iOS asked): Drime lists its files once instead of being asked
-    /// about each photo again. Empty: not possible now, then each is asked about.
-    private static func listing(_ items: [CatalogItem]) async -> [Int64: String] {
-        guard items.count(where: { $0.localID.flatMap { Ledger.shared.record(local: $0) }?.proven != nil }) >= large else { return [:] }
-        await BackupEngine.shared.openLayout()
-        guard DrimeLayout.shared.root != nil,
-              let files = try? await DrimeAPI.within(180, { try await DrimeLayout.shared.listLibrary() }) else { return [:] }
-        return Dictionary(files.compactMap { f in f.fileHash.map { (f.entryID, $0) } }, uniquingKeysWith: { a, _ in a })
-    }
 
     /// Everything in Drime's trash. nil: Drime can't be reached.
     private static func inTrash() async -> Set<Int64>? {
@@ -407,14 +545,16 @@ enum PrivateHide {
     /// The files of this photo that the backup leaves out go to Drime. true: Drime has proven to hold every one of them.
     private static func sendParts(_ a: PHAsset, _ others: [PHAsset], _ trashed: Set<Int64>) async -> Bool {
         var bad = Set<Int64>()
+        HideWatch.shared.now(a.localIdentifier, .files)
         for _ in 0..<2 {
             do { try await BackupEngine.shared.backUpParts(a, others: others, trashed: trashed.union(bad)) } catch {
                 Log.note("hide: not all files in Drime – \(error.localizedDescription)")
+                HideWatch.shared.failed(a.localIdentifier, .files)
                 return false
             }
             guard let r = Ledger.shared.record(local: a.localIdentifier) else { return false }
             guard r.files != nil else { return true }   // the backup has everything
-            guard let missing = await PhotoParts.unproven(r, trashed: trashed) else { return false }
+            guard let missing = await PhotoParts.unproven(r, trashed: trashed) else { HideWatch.shared.failed(a.localIdentifier, .drime); return false }
             if missing.isEmpty { return true }
             bad = missing   // gone from Drime, though it said it has them: sent again
         }

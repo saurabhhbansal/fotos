@@ -237,7 +237,7 @@ enum AssetActions {
                 if r.declined || r.postponed {
                     app.toast(String(localized: "Hidden here. \(r.waiting) are still in iPhone Photos."))
                 } else if r.waiting > 0 {
-                    app.toast(String(localized: "Hidden here. \(r.waiting) stay in iPhone Photos until they are backed up to Drime."))
+                    app.toast(String(localized: "Hidden here. \(r.waiting) are still in iPhone Photos – the Hidden album shows why."))
                 } else {
                     app.toast(ids.count == 1 ? String(localized: "Ausgeblendet") : String(localized: "\(ids.count) ausgeblendet"))
                 }
