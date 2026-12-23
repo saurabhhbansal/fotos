@@ -499,6 +499,7 @@ struct CollectionsView: View {
                 CollectionTile(route: .album(AlbumRef(id: a.id, name: a.albumName)), place: "shared") {
                     SmallCard(assetID: a.albumThumbnailAssetId, title: a.albumName, badge: "person.2.fill").tilePicture()
                 }
+                .sharedAlbumContextMenu(a.id)
             }
             NewSharedAlbumCard()
         }

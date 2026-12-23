@@ -64,8 +64,6 @@ enum PerfLog {
         try? Data(tail).write(to: url)
     }
 
-    static func clear() { queue.async { try? Data().write(to: url) } }
-
     // MARK: Ruckler-Messung
 
     @MainActor private static let meter = HitchMeter()

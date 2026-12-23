@@ -273,7 +273,7 @@ struct ViewerView: View {
         RecentStore.add(id, to: .recentlyViewed)
         withAnimation(.easeOut(duration: 0.2)) { spatial.offer(assets.first { $0.id == id }) }
         if let a = assets.first(where: { $0.id == id }), a.isVideo, !Connectivity.shared.serverOffline {
-            if first { video.attach(a); video.play() }
+            if first { video.attach(a); if app.autoplay { video.play() } }
         } else { video.stop() }
     }
 
@@ -664,6 +664,26 @@ final class OriginalImages {
     private var depthData: [(String, Data)] = []
     func portraitData(_ id: String) -> Data? { depthData.first { $0.0 == id }?.1 }
 
+    /// Up to 4096 px, ready to draw. `hdr`: with the photo's gain map, so its bright parts shine as in Photos.
+    nonisolated static func decode(_ data: Data, hdr: Bool) -> UIImage? {
+        var c = UIImageReader.Configuration()
+        c.prefersHighDynamicRange = hdr
+        c.preparesImagesForDisplay = true
+        c.preferredThumbnailSize = CGSize(width: 4096, height: 4096)
+        let img = UIImageReader(configuration: c).image(data: data)
+        guard hdr, img?.isHighDynamicRange != true, let src = CGImageSourceCreateWithData(data as CFData, nil),
+              [kCGImageAuxiliaryDataTypeHDRGainMap, kCGImageAuxiliaryDataTypeISOGainMap].contains(where: { CGImageSourceCopyAuxiliaryDataInfoAtIndex(src, 0, $0) != nil }),
+              let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                                                    kCGImageSourceCreateThumbnailWithTransform: true,
+                                                                    kCGImageSourceShouldCacheImmediately: true,
+                                                                    kCGImageSourceThumbnailMaxPixelSize: 4096,
+                                                                    kCGImageSourceDecodeRequest: kCGImageSourceDecodeToHDR] as CFDictionary)
+        else { return img }
+        // the reader made its smaller picture without the gain map
+        let full = UIImage(cgImage: cg)
+        return full.isHighDynamicRange ? full : img
+    }
+
     func load(_ id: String) async -> UIImage? {
         if let hit = cache.first(where: { $0.0 == id })?.1 { return hit }
         guard Self.canLoad(id) else { return nil }
@@ -673,15 +693,11 @@ final class OriginalImages {
                 depthData.removeAll { $0.0 == id }; depthData.append((id, data)); if depthData.count > 2 { depthData.removeFirst() }
             }
             return await Task.detached(priority: .userInitiated) { () -> UIImage? in
-                var c = UIImageReader.Configuration()
                 #if targetEnvironment(simulator)
-                c.prefersHighDynamicRange = false           // der Simulator zeichnet HDR-Bilder schwarz
+                Self.decode(data, hdr: false)               // der Simulator zeichnet HDR-Bilder schwarz
                 #else
-                c.prefersHighDynamicRange = true            // Gain-Map/HDR erhalten
+                Self.decode(data, hdr: true)
                 #endif
-                c.preparesImagesForDisplay = true
-                c.preferredThumbnailSize = CGSize(width: 4096, height: 4096)
-                return UIImageReader(configuration: c).image(data: data)
             }.value
         }
         running[id] = t
@@ -739,7 +755,7 @@ private struct ZoomableImage: View {
             exposure = await LiveClip.longExposure(v)
         }
         .task(id: analysis != nil) {
-            guard analysis != nil, asset.isLivePhoto, live == .live, !vitalityShown, let v = asset.livePhotoVideoId else { return }
+            guard app.autoplay, analysis != nil, asset.isLivePhoto, live == .live, !vitalityShown, let v = asset.livePhotoVideoId else { return }
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled, let f = await LiveClip.file(v), !Task.isCancelled else { return }
             vitalityShown = true
@@ -851,6 +867,7 @@ private struct VideoPage: View {
     let fit: ViewerFit
     let isCurrent: Bool
     var onPinchClose: () -> Void = {}
+    @Environment(AppModel.self) private var app
     @State private var scale: CGFloat = 1
     @State private var preview: UIImage?
 
@@ -879,7 +896,7 @@ private struct VideoPage: View {
             }
         }
         .onChange(of: Connectivity.shared.serverOffline) { _, off in
-            if !off, video.id.isEmpty || video.id == asset.id { video.attach(asset); video.play() }
+            if !off, video.id.isEmpty || video.id == asset.id { video.attach(asset); if app.autoplay { video.play() } }
         }
     }
 }
@@ -1210,8 +1227,9 @@ private struct InfoPanel: View {
                     Text(screen ? (source ?? "") : (camera ?? String(localized: "Unbekannte Kamera")))
                         .font(.system(size: 15, weight: .semibold))
                     Spacer()
-                    if !format.isEmpty {
-                        Text(format).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                    // "HDR": the original is shown right now, with its full brightness
+                    ForEach([OriginalImages.shared.cached(asset.id)?.isHighDynamicRange == true ? "HDR" : "", format].filter { !$0.isEmpty }, id: \.self) { f in
+                        Text(verbatim: f).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
                             .padding(.horizontal, 6).padding(.vertical, 2)
                             .background(RoundedRectangle(cornerRadius: 4).fill(Color(white: 0.24)))
                     }

@@ -1114,7 +1114,7 @@
         }
       }
     },
-    "%1$lld Objekte vom iPhone gelöscht · %2$@ frei": {
+    "%lld Objekte vom iPhone gelöscht · %@ frei": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1124,7 +1124,7 @@
         }
       }
     },
-    "%1$lld Objekte vom iPhone löschen (%2$@)?": {
+    "%lld Objekte vom iPhone löschen (%@)?": {
       "localizations": {
         "en": {
           "stringUnit": {
