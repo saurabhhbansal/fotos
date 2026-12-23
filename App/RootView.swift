@@ -178,6 +178,7 @@ struct RootView: View {
             LibraryWatcher.shared.start()
             LocalPending.shared.refresh()
             BackupEngine.shared.runIfDue()
+            Task { await resumeHiding() }
             DrimeConnection.shared.refresh()   // tells the share extension too
             Task { await ShareInboxSender.shared.send() }
             OfflineSync.shared.timeline = timeline
@@ -224,7 +225,7 @@ struct RootView: View {
             if p == .active { DrimeConnection.shared.refresh(); Task { await ShareInboxSender.shared.send() } }
             if p == .active, !app.userID.isEmpty {
                 LibraryWatcher.shared.start(); LocalPending.shared.refresh()
-                HiddenSync.refresh(); Task { await PrivateHide.retryEdits(); await PhotoParts.tidy() }
+                HiddenSync.refresh(); Task { await PrivateHide.retryEdits(); await PhotoParts.tidy(); await resumeHiding() }
                 BackupEngine.shared.runIfDue(); Task { await timeline.reload(); OfflineSync.shared.kick() }
             }
             // wie Fotos: geschützte Alben sperren sich wieder, sobald die App in den Hintergrund geht
@@ -258,6 +259,11 @@ struct RootView: View {
             // grows out of the card that was tapped
             MemoryPlayer(memory: m).preferredColorScheme(.dark).grown(from: MemoryZoom.source(m), in: zoom)
         }
+    }
+
+    /// Hidden photos that are still in Apple's Photos go on leaving it.
+    private func resumeHiding() async {
+        await PrivateHide.resume { app.toast(String(localized: "\($0) hidden photos are leaving iPhone Photos. iOS will ask you: tap Delete.")) }
     }
 
     /// The tiny pictures the grid shows in the first frame of a tile: draw those still missing, newest first.

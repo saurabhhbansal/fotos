@@ -91,10 +91,11 @@ final class BackupEngine {
     @ObservationIgnored private var stopReason: String?
 
     /// While backing up with the app open on the charger, the screen stays on (iOS stops uploads at auto-lock).
-    private func keepAwake() {
+    func keepAwake() {
         UIDevice.current.isBatteryMonitoringEnabled = true
         let plugged = UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full
-        let on = running && plugged && UIApplication.shared.applicationState == .active
+        // hiding many photos: iOS asks for them only while the app is in front
+        let on = (running && plugged || PrivateHide.Progress.shared.running) && UIApplication.shared.applicationState == .active
         if UIApplication.shared.isIdleTimerDisabled != on { UIApplication.shared.isIdleTimerDisabled = on }
     }
 
@@ -145,6 +146,7 @@ final class BackupEngine {
                 start()
                 await task?.value
                 await OptimizeStorage.shared.prepare(limit: 3000)
+                if !Task.isCancelled { await PrivateHide.resume() }   // proven at night, removed when the app is opened
             }
             if !Task.isCancelled { await OfflineSync.shared.runAndWait() }
             t.setTaskCompleted(success: phase == .done)
@@ -152,7 +154,7 @@ final class BackupEngine {
         }
         t.expirationHandler = { Task { @MainActor in
             if UIApplication.shared.applicationState != .active {
-                BackupEngine.shared.cancel(); OfflineSync.shared.stop(); work.cancel()
+                BackupEngine.shared.cancel(); OfflineSync.shared.stop(); PrivateHide.stop(); work.cancel()
             }
         } }
     }

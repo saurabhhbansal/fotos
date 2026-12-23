@@ -228,12 +228,22 @@ enum AssetActions {
         Task {
             if hidden {
                 ids.forEach(timeline.remove)
-                let r = await PrivateHide.hide(ids)
-                if r.waiting > 0 {
+                var told = false
+                let r = await PrivateHide.hide(ids) { n in
+                    guard n >= PrivateHide.large else { return }
+                    told = true
+                    app.toast(String(localized: "Hidden here. Keep the app open while \(n) photos leave iPhone Photos."))
+                    NotificationCenter.default.post(name: .albumsChanged, object: nil)
+                    done()
+                }
+                if r.declined || r.postponed {
+                    app.toast(String(localized: "Hidden here. \(r.waiting) are still in iPhone Photos."))
+                } else if r.waiting > 0 {
                     app.toast(String(localized: "Hidden here. \(r.waiting) stay in iPhone Photos until they are backed up to Drime."))
                 } else {
                     app.toast(ids.count == 1 ? String(localized: "Ausgeblendet") : String(localized: "\(ids.count) ausgeblendet"))
                 }
+                if told { NotificationCenter.default.post(name: .albumsChanged, object: nil); return }
             } else {
                 let r = await PrivateHide.unhide(ids)
                 if r.unedited > 0 {
