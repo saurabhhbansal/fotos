@@ -1,27 +1,76 @@
 import SwiftUI
 
+/// Photos' aspect ratios, in its order.
 enum AspectChoice: String, CaseIterable, Identifiable {
-    case free, original, square, r916, r45, r57, r34, r35, r23
+    case original, free, square, wallpaper, r916, r45, r57, r34, r35, r23
     var id: String { rawValue }
-    var title: String {
+    /// Short side : long side
+    private var sides: (short: Int, long: Int)? {
         switch self {
-        case .free: String(localized: "Frei"); case .original: String(localized: "Original"); case .square: String(localized: "Quadrat"); case .r916: "9:16"
-        case .r45: "4:5"; case .r57: "5:7"; case .r34: "3:4"; case .r35: "3:5"; case .r23: "2:3"
+        case .r916: (9, 16); case .r45: (4, 5); case .r57: (5, 7); case .r34: (3, 4); case .r35: (3, 5); case .r23: (2, 3)
+        default: nil
         }
     }
-    /// The two directions differ
-    var turns: Bool { self != .free && self != .original && self != .square }
-    /// Breite/Höhe; Hochformat-Verhältnisse kippen bei Querformat-Bildern mit. turned: the other way round, by choice
-    func ratio(_ size: CGSize, turned: Bool = false) -> CGFloat? {
-        let land = (size.width > size.height) != turned
-        func r(_ a: CGFloat, _ b: CGFloat) -> CGFloat { land ? b / a : a / b }
+    func title(wide: Bool) -> String {
+        switch self {
+        case .free: "Freeform"; case .original: "Original"; case .square: "Square"; case .wallpaper: "Wallpaper"
+        default: sides.map { wide ? "\($0.long):\($0.short)" : "\($0.short):\($0.long)" } ?? ""
+        }
+    }
+    /// Portrait and landscape differ
+    var turns: Bool { sides != nil }
+    /// Width / height; nil = any
+    func ratio(_ size: CGSize, wide: Bool, screen: CGSize) -> CGFloat? {
         switch self {
         case .free: return nil
         case .original: return size.width / size.height
         case .square: return 1
-        case .r916: return r(9, 16); case .r45: return r(4, 5); case .r57: return r(5, 7)
-        case .r34: return r(3, 4); case .r35: return r(3, 5); case .r23: return r(2, 3)
+        case .wallpaper: return min(screen.width, screen.height) / max(screen.width, screen.height)
+        default:
+            guard let s = sides else { return nil }
+            return wide ? CGFloat(s.long) / CGFloat(s.short) : CGFloat(s.short) / CGFloat(s.long)
         }
+    }
+}
+
+/// A row of round buttons that is a dial itself: the one in the middle is active. A swipe chooses, a tap on another
+/// one brings it to the middle, a tap on the middle one is `press`. While the ruler moves only the middle one is there.
+struct DialRow<Item: Hashable, Label: View>: View {
+    let items: [Item]
+    @Binding var shown: Item
+    let scrubbing: Bool
+    var press: (Item) -> Void = { _ in }
+    @ViewBuilder let label: (Item) -> Label
+    @State private var current: Item?
+    @State private var width: CGFloat = 390
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: AdjustDial.gap) {
+                ForEach(items, id: \.self) { d in
+                    label(d)
+                        .contentShape(Circle())
+                        .onTapGesture { if d == shown { press(d) } else { withAnimation(.snappy) { current = d } } }
+                        .opacity(scrubbing && d != shown ? 0 : 1)
+                }
+            }
+            .scrollTargetLayout()
+            .padding(.vertical, 3)      // room for the rings, else they are cut off at the top and bottom
+        }
+        .contentMargins(.horizontal, max(0, (width - AdjustDial.size) / 2), for: .scrollContent)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .scrollTargetBehavior(.viewAligned)
+        .scrollPosition(id: $current, anchor: .center)
+        .scrollIndicators(.hidden)
+        .scrollDisabled(scrubbing)
+        .frame(height: AdjustDial.size + 6)
+        .onChange(of: current) { _, new in
+            guard let new, new != shown else { return }
+            shown = new
+            Haptics.selection()
+        }
+        // scrollPosition does not jump to the chosen button by itself when it is built
+        .onAppear { let start = shown; Task { @MainActor in current = start } }
     }
 }
 

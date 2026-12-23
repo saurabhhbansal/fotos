@@ -222,51 +222,58 @@ struct PersonMenu: View {
 
     var body: some View {
         Menu {
-            AutomaticNameButtons(person: person.id, name: person.name) { linked = false; contactPhoto = false; renamed("") }
-            Button(person.name.isEmpty ? String(localized: "Name hinzufügen") : String(localized: "Umbenennen"), systemImage: "pencil") { askName = true }
-            Button(favorite ? String(localized: "Kein Favorit") : String(localized: "Als Favorit"), systemImage: favorite ? "heart.slash" : "heart") {
-                favorite.toggle()
-                let on = favorite
-                Task { try? await ImmichClient.shared.updatePerson(person.id, ["isFavorite": on]) }
+            Section {
+                AutomaticNameButtons(person: person.id, name: person.name) { linked = false; contactPhoto = false; renamed("") }
+                Button(person.name.isEmpty ? String(localized: "Name hinzufügen") : String(localized: "Umbenennen"), systemImage: "pencil") { askName = true }
             }
-            Button(String(localized: "Mit Person zusammenführen …"), systemImage: "person.2.badge.plus") { merging = true }
-            Button(String(localized: "Weitere Fotos prüfen"), systemImage: "person.crop.circle.badge.questionmark") { reviewing = true }
-            Button(birthday == nil ? String(localized: "Geburtstag hinzufügen") : String(localized: "Geburtstag ändern"), systemImage: "gift") {
-                birthdayDraft = birthday ?? Calendar.current.date(byAdding: .year, value: -30, to: Date())!; askBirthday = true
+            Section {
+                Button(String(localized: "Mit Person zusammenführen …"), systemImage: "person.2.badge.plus") { merging = true }
+                Button(String(localized: "Weitere Fotos prüfen"), systemImage: "person.crop.circle.badge.questionmark") { reviewing = true }
             }
-            if linked {
-                // the person's picture: the linked contact's photo or their face (needs access to Contacts)
-                if ContactSearch.access == .allowed {
-                    Button(contactPhoto ? String(localized: "Use Face as Picture") : String(localized: "Use Contact Photo"),
-                           systemImage: contactPhoto ? "face.smiling" : "person.crop.square") {
-                        contactPhoto.toggle()
-                        ContactLinks.setUsesPhoto(contactPhoto, for: person.id)
-                        PersonThumbs.forget(person.id); ImageCache.shared.bumpPerson(person.id)
+            Section {
+                Button(favorite ? String(localized: "Kein Favorit") : String(localized: "Als Favorit"), systemImage: favorite ? "heart.slash" : "heart") {
+                    favorite.toggle()
+                    let on = favorite
+                    Task { try? await ImmichClient.shared.updatePerson(person.id, ["isFavorite": on]) }
+                }
+                Button(birthday == nil ? String(localized: "Geburtstag hinzufügen") : String(localized: "Geburtstag ändern"), systemImage: "gift") {
+                    birthdayDraft = birthday ?? Calendar.current.date(byAdding: .year, value: -30, to: Date())!; askBirthday = true
+                }
+                if linked {
+                    // the person's picture: the linked contact's photo or their face (needs access to Contacts)
+                    if ContactSearch.access == .allowed {
+                        Button(contactPhoto ? String(localized: "Use Face as Picture") : String(localized: "Use Contact Photo"),
+                               systemImage: contactPhoto ? "face.smiling" : "person.crop.square") {
+                            contactPhoto.toggle()
+                            ContactLinks.setUsesPhoto(contactPhoto, for: person.id)
+                            PersonThumbs.forget(person.id); ImageCache.shared.bumpPerson(person.id)
+                        }
                     }
+                    Button(String(localized: "Kontakt trennen"), systemImage: "person.crop.circle.badge.xmark") {
+                        let hadPhoto = contactPhoto
+                        ContactLinks.set(nil, for: person.id); linked = false; contactPhoto = false
+                        if hadPhoto { PersonThumbs.forget(person.id); ImageCache.shared.bumpPerson(person.id) }
+                        app.toast(String(localized: "Kontakt getrennt"))
+                    }
+                } else {
+                    Button(String(localized: "Kontaktdaten verknüpfen"), systemImage: "person.crop.circle.badge.plus") { ContactPicker.present { c in link(c) } }
                 }
-                Button(String(localized: "Kontakt trennen"), systemImage: "person.crop.circle.badge.xmark") {
-                    let hadPhoto = contactPhoto
-                    ContactLinks.set(nil, for: person.id); linked = false; contactPhoto = false
-                    if hadPhoto { PersonThumbs.forget(person.id); ImageCache.shared.bumpPerson(person.id) }
-                    app.toast(String(localized: "Kontakt getrennt"))
+            }
+            Section {
+                Button(notFeatured ? String(localized: "Diese Person wieder vorschlagen") : String(localized: "Diese Person nicht vorschlagen"),
+                       systemImage: notFeatured ? "star" : "star.slash") {
+                    notFeatured.toggle()
+                    NotFeatured.set(person.id, notFeatured)
+                    app.toast(notFeatured ? String(localized: "Kommt nicht mehr in Rückblicke und Empfehlungen") : String(localized: "Wird wieder vorgeschlagen"))
+                    NotificationCenter.default.post(name: .notFeaturedChanged, object: nil)
                 }
-            } else {
-                Button(String(localized: "Kontaktdaten verknüpfen"), systemImage: "person.crop.circle.badge.plus") { ContactPicker.present { c in link(c) } }
-            }
-            Divider()
-            Button(notFeatured ? String(localized: "Diese Person wieder vorschlagen") : String(localized: "Diese Person nicht vorschlagen"),
-                   systemImage: notFeatured ? "star" : "star.slash") {
-                notFeatured.toggle()
-                NotFeatured.set(person.id, notFeatured)
-                app.toast(notFeatured ? String(localized: "Kommt nicht mehr in Rückblicke und Empfehlungen") : String(localized: "Wird wieder vorgeschlagen"))
-                NotificationCenter.default.post(name: .notFeaturedChanged, object: nil)
-            }
-            Button(hidden ? String(localized: "Wieder anzeigen") : String(localized: "Aus „Personen“ ausblenden"), systemImage: hidden ? "eye" : "eye.slash") {
-                hidden.toggle()
-                let on = hidden
-                Task { try? await ImmichClient.shared.updatePerson(person.id, ["isHidden": on]) }
-                app.toast(on ? String(localized: "Ausgeblendet") : String(localized: "Wird wieder angezeigt"))
-                if on { dismiss() }
+                Button(hidden ? String(localized: "Wieder anzeigen") : String(localized: "Aus „Personen“ ausblenden"), systemImage: hidden ? "eye" : "eye.slash") {
+                    hidden.toggle()
+                    let on = hidden
+                    Task { try? await ImmichClient.shared.updatePerson(person.id, ["isHidden": on]) }
+                    app.toast(on ? String(localized: "Ausgeblendet") : String(localized: "Wird wieder angezeigt"))
+                    if on { dismiss() }
+                }
             }
         } label: {
             Image(systemName: "ellipsis")   // in the system bar, which draws the glass

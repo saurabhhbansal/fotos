@@ -315,7 +315,14 @@ Albums shared between people who use this app, with Drime's own accounts and per
   as rendered. Adjustment data we cannot decode is not claimed as ours, so an earlier edit is never lost.
 - **Limits**: an edited HDR photo is saved as SDR (Display P3), a filtered video as Rec. 709; only cut or muted videos are copied
   without encoding. A new Live Photo key frame saves a still. Photographic Styles saved earlier that used warmth/tint look
-  different when saved again. No Clean Up.
+  different when saved again.
+
+- **Looks like Photos** (iOS 26, iPhone 17 Pro simulator, 402 × 874 pt, measured from the accessibility frames): `DialRow` (round
+  buttons 50.7, 71 apart, the middle one is active), ruler frame right below, 18 pt to the mode bar; Filters is a wheel of tiles
+  50 × 52 with a 58 pt frame in the middle; Crop has Reset/Auto under the bar and the ratios behind the aspect button. Adjust and
+  Filters are equally high, so the photo stays where it is. Styles and Clean Up are not in the simulator's Photos: own layout.
+- **Menus** (`AssetMenu`, `AssetMenuUIKit`, `AssetGridScreen.pageMenu`, `albumMenu`, `libraryMenu`): Photos' rows in Photos' order; what
+  only this app has is under *More* or after them.
 
 ### AI editing with the owner's own key (23 Dec 2026)
 
