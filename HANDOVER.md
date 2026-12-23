@@ -399,7 +399,7 @@ would mean access token only. Debug builds take `DRIME_OAUTH_CLIENT_ID` from the
 review at most 25 people can sign in; the access token has no such limit.
 
 - **Registering**: a desktop or mobile app (no secret), redirect `http://127.0.0.1/oauth/callback`, reach "The whole Drive", scopes
-  `files.write folders.write sharing.write`. `analytics.read` is not requested: with "Sign in with Drime" the app does not ask for the space used (`DrimeAPI.usage`). Drime
+  `files.write folders.write sharing.write`. `analytics.read` (optional) is only for the space used (`DrimeAPI.usage`, Backup page); without it the app does not ask, and a refusal `invalid_scope` signs in without it. Drime
   refuses names containing "Drime".
 - **Sign-in** (`DrimeSignIn`, `OAuthLoopback`): Drime's page in the system's sheet, the answer on 127.0.0.1, PKCE. One valid callback;
   the listener is open only during a sign-in, and is opened again on the same port when the user comes back from another app.

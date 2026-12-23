@@ -378,6 +378,7 @@ private struct DrimeSection: View {
             if let email = DrimeAccountStore.account?.email {
                 Text(verbatim: email).textSelection(.enabled)
             }
+            DrimeStorageRow()
             LabeledContent("Photos in Drime", value: PhotoStorage.text(index.counts))
             if !index.clips.isEmpty {
                 NavigationLink { ClipsPage() } label: { LabeledContent("Live Photo Clips", value: index.clips.count.formatted()) }
@@ -394,6 +395,55 @@ private struct DrimeSection: View {
                     }
                 } message: { Text(verbatim: disconnectText) }
         } header: { HeaderWithInfo(title: "Drime", topic: .drime) }
+    }
+}
+
+/// How much of the Drime storage is used, like iCloud in Settings. An earlier sign-in lacks the permission: once more then.
+private struct DrimeStorageRow: View {
+    @State private var usage: DrimeAPI.Usage?
+    @State private var allowed = DrimeAPI.shared.mayReadUsage
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        Group {
+            if let u = usage, u.used + u.available > 0 {
+                let total = u.used + max(0, u.available)
+                VStack(alignment: .leading, spacing: 8) {
+                    LabeledContent("Drime Storage") {
+                        Text("\(size(u.used)) of \(size(total)) used").monospacedDigit()
+                    }
+                    ProgressView(value: min(1, Double(u.used) / Double(total)))
+                        .tint(Double(u.used) > Double(total) * 0.9 ? .orange : .accentColor)
+                        .accessibilityHidden(true)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("drime.storage")
+            } else if !allowed {
+                Button { Task { await ask() } } label: {
+                    HStack { Text("Show Drime Storage"); Spacer(); if busy { LoadingIndicator() } }
+                }
+                .disabled(busy)
+                .accessibilityIdentifier("drime.storage.allow")
+            } else {
+                LabeledContent("Drime Storage", value: "–")     // a row must be there for the task to run
+            }
+            if let error { Text(error).font(.footnote).foregroundStyle(.red) }
+        }
+        .task(id: allowed) { if allowed { usage = try? await DrimeAPI.shared.usage() } }
+    }
+
+    private func size(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
+
+    /// Signing in again to the same account changes nothing else.
+    private func ask() async {
+        busy = true; error = nil; defer { busy = false }
+        do {
+            _ = try await DrimeConnection.shared.signIn()
+            allowed = DrimeAPI.shared.mayReadUsage
+            if !allowed { error = String(localized: "Drime did not allow the app to see your storage.") }
+        } catch DrimeSignIn.Failure.cancelled {
+        } catch { self.error = error.localizedDescription }
     }
 }
 
