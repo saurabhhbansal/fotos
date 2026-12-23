@@ -36,6 +36,9 @@ final class FakeDrime: @unchecked Sendable {
     var refuse: String? { get { lock.withLock { _refuse } } set { lock.withLock { _refuse = newValue } } }
     /// A call whose path contains this never gets an answer
     var silent: String? { get { lock.withLock { _silent } } set { lock.withLock { _silent = newValue } } }
+    /// Files Drime can't check in time (several GB): 504
+    var tooLarge: Set<Int64> { get { lock.withLock { _tooLarge } } set { lock.withLock { _tooLarge = newValue } } }
+    private var _tooLarge = Set<Int64>()
     /// How often a call whose path contains this came
     func asked(_ s: String) -> Int { lock.withLock { _asked.filter { $0.key.contains(s) }.values.reduce(0, +) } }
     /// The search by hash also finds what lies in the trash
@@ -130,6 +133,8 @@ final class FakeDrime: @unchecked Sendable {
         if let r = refuse, r.isEmpty || path.contains(r) { return (403, Data("{\"message\":\"refused by the test\"}".utf8)) }
         let ids = (b["entryIds"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.int64Value }
         let parts = path.split(separator: "/").map(String.init)
+
+        if parts.last == "verify-integrity", let id = parts.dropLast().last.flatMap({ Int64($0) }), tooLarge.contains(id) { return (504, Data()) }
 
         switch (method, path) {
         case ("GET", "users/me"): return ok(["user": ["id": 1, "email": "test@example.invalid"]])

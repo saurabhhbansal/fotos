@@ -132,6 +132,10 @@ do {
         created.append(me2.id)
         check("multipart upload", me2.parentId == folder.id && me2.name == "IMG_0002.MOV")
         check("multipart verify-integrity", try await api.verify(me2.id, sha256: sha(big)))
+        check("entry says its SHA-256", try await api.entry(me2.id).fileHash == sha(big))
+        let readBack = ReadBack(me2.hash, size: Int64(big.count))
+        let readSHA = try await api.readBack(readBack) { _ in }
+        check("multipart read back in pieces", readSHA == sha(big) && readBack.done == Int64(big.count), "\(readBack.done / 1_000_000) MB")
         // what a background upload does with "Sign in with Drime": bare file to the storage, entry made afterwards
         let third = Data((0..<200_000).map { _ in UInt8.random(in: 0...255) })
         let tf = tmp.appendingPathComponent("third.jpg"); try third.write(to: tf)

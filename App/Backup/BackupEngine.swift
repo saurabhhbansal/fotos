@@ -442,7 +442,7 @@ final class BackupEngine {
             for lid in lids {
                 guard !Task.isCancelled, let a = fetch(lid), !currentVersionBackedUp(a) else { continue }
                 var waited = 0
-                while uploading[lid] != nil, waited < 1200 { try? await Task.sleep(for: .milliseconds(500)); waited += 1 }
+                while uploading[lid] != nil, waited < 1200, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(500)); waited += 1 }
                 if currentVersionBackedUp(a) { continue }
                 let res = PHAssetResource.assetResources(for: a)
                 uploading[lid] = 0
@@ -452,6 +452,7 @@ final class BackupEngine {
                     else { _ = try await backup(a, res, handOffAllowed: false) }
                     settled(lid); publishPending()
                 } catch {
+                    HideWatch.shared.failed(lid, error)
                     Log.note("backup now: not backed up – \(error.localizedDescription)")
                 }
             }
@@ -476,6 +477,7 @@ final class BackupEngine {
             }
             return true
         } catch {
+            HideWatch.shared.failed(a.localIdentifier, error)
             Log.note("backup again: not backed up – \(error.localizedDescription)")
             return false
         }
@@ -641,6 +643,7 @@ final class BackupEngine {
         r.editedEntryID = edited?.entry.id; r.editedEntryHash = edited?.entry.hash
         r.editedModified = edited != nil ? r.modified : nil
         r.verified = photo.verified
+        r.sent = [photo, live, edited].compactMap { $0 }.map { FileProof(entry: $0.entry.id, sha: $0.sha256) }
         PhotoParts.take(over: before, &r)
         Ledger.shared.save(r)
         if photo.isNew { uploadedOriginals += 1 } else if live?.isNew == true || edited?.isNew == true { uploadedCompanions += 1 }
@@ -669,6 +672,7 @@ final class BackupEngine {
                                   name: Self.editedName(main?.originalFilename ?? r.name, full.originalFilename))
         if let old = r.editedEntryID, old != sent.entry.id { try? await DrimeAPI.shared.trash([old]) }
         r.editedEntryID = sent.entry.id; r.editedEntryHash = sent.entry.hash; r.editedModified = mod; r.modified = mod
+        r.sent = (r.sent ?? []).filter { $0.entry == r.entryID || $0.entry == r.liveEntryID } + [FileProof(entry: sent.entry.id, sha: sent.sha256)]
         Ledger.shared.save(r)
         if sent.isNew { uploadedCompanions += 1 }
         return sent.isNew
@@ -691,7 +695,8 @@ final class BackupEngine {
                       sending: ((String) throws -> Void)? = nil) async throws -> Sent {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("backup-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: file) }
-        do { try await Self.export(res, to: file, network: network) }
+        let id = a.localIdentifier
+        do { try await Self.export(res, to: file, network: network) { HideWatch.shared.moved(id) } }
         catch {
             if Task.isCancelled { throw CancellationError() }
             // some items' file can't be read as a resource, but Photos hands out the original's data
@@ -747,14 +752,14 @@ final class BackupEngine {
 
     /// Copies a file out of Photos. PhotoKit offers no time limit and sometimes never answers for originals in iCloud –
     /// one such item kept a run (and every run after it) waiting. Nothing arriving for 5 minutes counts as failed.
-    nonisolated static func export(_ res: PHAssetResource, to file: URL, network: Bool, stall: TimeInterval = 300) async throws {
+    nonisolated static func export(_ res: PHAssetResource, to file: URL, network: Bool, stall: TimeInterval = 300, moved: (@Sendable () -> Void)? = nil) async throws {
         let wait = ExportWait()
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
                 wait.begin(c)
                 Task.detached(priority: .utility) {
                     do {
-                        try await MediaSource.write(res, to: file, network: network) { _ in wait.moved() }
+                        try await MediaSource.write(res, to: file, network: network) { _ in wait.moved(); moved?() }
                         wait.end(nil)
                     } catch { wait.end(error) }
                 }
@@ -763,7 +768,35 @@ final class BackupEngine {
                     while !wait.ended {
                         try? await Task.sleep(for: .seconds(10))
                         let now = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0
-                        if now != size { size = now; wait.moved() }
+                        if now != size { size = now; wait.moved(); moved?() }
+                        if wait.idle > stall { wait.end(BackupError.stalled) }
+                    }
+                }
+            }
+        } onCancel: { wait.end(CancellationError()) }
+    }
+
+    /// The bytes of a file in Photos, piece by piece. Ends when nothing has come for `stall` seconds, and cancels the request then.
+    nonisolated static func read(_ res: PHAssetResource, network: Bool, stall: TimeInterval, moved: (@Sendable () -> Void)? = nil,
+                                 _ piece: @escaping @Sendable (Data) -> Void) async throws {
+        let wait = ExportWait(), request = ReadRequest()
+        defer { request.cancel() }   // (nothing to cancel once it has ended by itself)
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+                wait.begin(c)
+                Task.detached(priority: .utility) {
+                    guard !wait.ended else { return }
+                    let o = PHAssetResourceRequestOptions()
+                    o.isNetworkAccessAllowed = network
+                    o.progressHandler = { _ in wait.moved(); moved?() }
+                    request.set(PHAssetResourceManager.default().requestData(for: res, options: o) { d in
+                        wait.moved(); moved?()
+                        if !wait.ended { piece(d) }
+                    } completionHandler: { wait.end($0) })
+                }
+                Task.detached(priority: .utility) {
+                    while !wait.ended {
+                        try? await Task.sleep(for: .seconds(min(2, stall)))
                         if wait.idle > stall { wait.end(BackupError.stalled) }
                     }
                 }
@@ -831,6 +864,7 @@ final class BackupEngine {
         guard !a.mediaSubtypes.contains(.photoLive), !res.contains(where: { $0.type == .fullSizePhoto || $0.type == .fullSizeVideo }) else { return }
         var r = BackupRecord(localID: meta.localID, assetID: meta.assetID, modified: meta.modified, entryID: e.id,
                              entryHash: e.hash, sha256: meta.sha256, size: meta.size, name: e.name)
+        r.sent = [FileProof(entry: e.id, sha: meta.sha256)]
         PhotoParts.take(over: PhotoParts.predecessor(of: a), &r)
         Ledger.shared.save(r)
         // what `send` does after an upload it waited for: capture date and place for Drime's timeline and map
@@ -1006,6 +1040,20 @@ final class BackupEngine {
             case .onlyInICloud, .stalled: String(localized: "Liegt nur in iCloud (nicht auf dem iPhone)")
             }
         }
+    }
+}
+
+/// A request to PhotoKit that can be cancelled before it has its number
+private final class ReadRequest: @unchecked Sendable {
+    private let lock = NSLock()
+    private var id: PHAssetResourceDataRequestID?, over = false
+    func set(_ n: PHAssetResourceDataRequestID) {
+        let late = lock.withLock { () -> Bool in id = n; return over }
+        if late { PHAssetResourceManager.default().cancelDataRequest(n) }
+    }
+    func cancel() {
+        let n = lock.withLock { () -> PHAssetResourceDataRequestID? in over = true; return id }
+        if let n { PHAssetResourceManager.default().cancelDataRequest(n) }
     }
 }
 

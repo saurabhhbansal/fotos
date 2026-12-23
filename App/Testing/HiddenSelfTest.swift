@@ -267,6 +267,15 @@ enum HiddenSelfTest {
         drime.refuse = nil
         await PrivateHide.resume()
         expect(there() == 6, "not over and over")
+        let left = PrivateHide.leftovers()
+        expect(left.count == 1 && left.first?.ids.count == 6 && left.first?.reason != HideTrouble.held.text, "and why: \(left.map { "\($0.ids.count) \($0.reason)" })")
+        PrivateHide.lastRun = nil
+        let asked = drime.asked("verify-integrity")
+        await active(); await PrivateHide.resume()
+        expect(there() == 6 && drime.asked("verify-integrity") == asked && PrivateHide.Progress.shared.waiting == 6, "nor at the next start, when they just failed")
+        let again = PrivateHide.retryAfter
+        PrivateHide.retryAfter = 0
+        defer { PrivateHide.retryAfter = again }
         PrivateHide.lastRun = nil
         decline()
         await active(); await PrivateHide.resume()
@@ -318,6 +327,55 @@ enum HiddenSelfTest {
         drime.silent = nil
         let t = await finishPending()
         expect(t.removed == 1 && !inPhotos(lids[0]), "the last one later: \(t)")
+
+        begin("One that takes too long")
+        DrimeAPI.verifyLimit = limit
+        let quick = PrivateHide.quickLimit, idle = PrivateHide.idleLimit
+        PrivateHide.quickLimit = 4; PrivateHide.idleLimit = 8
+        defer { PrivateHide.quickLimit = quick; PrivateHide.idleLimit = idle }
+        lids = []
+        for _ in 0..<7 { lids.append(await photo()) }
+        await backUp(lids)
+        guard let late = ledger.record(local: lids[3]) else { expect(false, "backed up"); return }
+        drime.silent = "file-entries/\(late.entryID)/verify-integrity"
+        var whenOthersLeft = 0, last = false
+        let watch = Task {
+            while !Task.isCancelled {
+                if PrivateHide.Progress.shared.last { last = true; if whenOthersLeft == 0 { whenOthersLeft = lids.filter(inPhotos).count } }
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+        }
+        let u = await hide(lids.map(id))
+        watch.cancel()
+        expect(u.removed == 6 && u.waiting == 1 && !u.declined, "the others leave: \(u)")
+        expect(last && whenOthersLeft == 1, "before it is tried again: \(whenOthersLeft) there")
+        expect(PrivateHide.leftovers().map(\.reason) == [HideTrouble.drime.text], "it says why: \(PrivateHide.leftovers().map(\.reason))")
+        expect(!PrivateHide.Progress.shared.running && PrivateHide.Progress.shared.waiting == 1, "and it ends")
+        drime.silent = nil
+        let v = await finishPending()
+        expect(v.removed == 1 && PrivateHide.leftovers().isEmpty, "left later: \(v)")
+
+        begin("Too large for Drime to check")
+        let size = FreeUp.large
+        FreeUp.large = 1
+        defer { FreeUp.large = size; drime.tooLarge = [] }
+        PrivateHide.quickLimit = quick; PrivateHide.idleLimit = idle
+        let big = await photo(), other = await photo()
+        await backUp([big, other])
+        guard let one = ledger.record(local: big), let two = ledger.record(local: other) else { expect(false, "backed up"); return }
+        drime.tooLarge = [one.entryID, two.entryID]
+        let right = drime.file(two.entryID)?.data ?? Data()
+        drime.change(two.entryID) { $0.data = Data(right.reversed()) }   // same size, other content
+        drime.refuse = "uploads"
+        let x = await hide([id(big), id(other)])
+        drime.refuse = nil
+        expect(!inPhotos(big), "read back, compared, removed: \(x)")
+        expect(inPhotos(other) && x.waiting == 1, "not when Drime holds something else")
+        expect(ledger.record(local: big)?.proven?.first?.sha == one.sha256, "the proof is kept")
+        expect(one.sent?.first == one.sha256.map { FileProof(entry: one.entryID, sha: $0) }, "what was sent is known without reading it again")
+        drime.tooLarge = []
+        let y = await finishPending()
+        expect(y.removed == 1 && !inPhotos(other), "sent again, then removed: \(y)")
     }
 
     static func missingInDrime() async {

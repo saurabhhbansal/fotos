@@ -481,16 +481,24 @@ final class DrimeAPI: @unchecked Sendable {
 
     /// Drime hashes the stored object itself and stores the result as `file_hash`.
     /// It reads the whole file for that: a long video takes a while, so one patient request instead of many short ones.
-    func verify(_ entryID: Int64, sha256: String) async throws -> Bool {
+    /// Drime reads the whole file for it. Its server gives up after two minutes (504), so a video of about 5 GB or more
+    /// never gets an answer (`readBack`).
+    func verify(_ entryID: Int64, sha256: String, retries: Int = 2) async throws -> Bool {
         struct R: Decodable { let verified: Bool; let serverHash: String? }
         let r: R = try await Self.within(Self.verifyLimit) {
             try await self.json("file-entries/\(entryID)/verify-integrity", method: "POST", body: ["sha256": sha256],
-                                retries: 2, timeout: Self.verifyLimit)
+                                retries: retries, timeout: Self.verifyLimit)
         }
         return r.verified && r.serverHash?.lowercased() == sha256.lowercased()
     }
     /// (shorter in the self-test)
     nonisolated(unsafe) static var verifyLimit: TimeInterval = 240
+
+    /// Drime could not read a file of this size in time
+    static func gaveUp(_ e: Error) -> Bool {
+        if case DrimeError.http(let c, _) = e { return [408, 502, 504, 524].contains(c) }
+        return (e as? URLError)?.code == .timedOut
+    }
 
     /// Gives up after `seconds`. The session waits for a connection for up to a day, and nothing may wait that long
     /// while other photos are behind it.
@@ -849,6 +857,19 @@ private final class DownloadProgress: NSObject, URLSessionTaskDelegate, @uncheck
 
 #if canImport(AVFoundation)
 import AVFoundation
+import CryptoKit
+
+/// A file being read back from Drime and what its content adds up to so far
+final class ReadBack: @unchecked Sendable {
+    static let piece: Int64 = 16 << 20
+    let entryHash: String, size: Int64
+    private let lock = NSLock()
+    private var hash = SHA256(), read: Int64 = 0
+    init(_ entryHash: String, size: Int64) { self.entryHash = entryHash; self.size = size }
+    var done: Int64 { lock.withLock { read } }
+    func add(_ d: Data) { lock.withLock { hash.update(data: d); read += Int64(d.count) } }
+    func sha() -> String { lock.withLock { hash.finalize().map { String(format: "%02x", $0) }.joined() } }
+}
 
 private final class StopAtRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -887,6 +908,41 @@ extension DrimeAPI {
         r.timeoutInterval = 20
         if let url = await storageAddress(r) { return URLRequest(url: url) }
         return try await authorized(try downloadRequest(entryHash), for: 1800)
+    }
+
+    /// SHA-256 of what Drime stores, made on this device from the file itself, piece by piece. `b` keeps what was read, so
+    /// the next call goes on there.
+    func readBack(_ b: ReadBack, moved: @escaping @Sendable (Double) -> Void) async throws -> String {
+        var request = try await pieceRequest(b.entryHash), failures = 0
+        while b.done < b.size {
+            try Task.checkCancellation()
+            let from = b.done, base = request
+            let pieces = (0..<3).map { from + Int64($0) * ReadBack.piece }.filter { $0 < b.size }.map { ($0, min(b.size, $0 + ReadBack.piece)) }
+            let got = await withTaskGroup(of: (Int64, Data?).self) { g in
+                for (a, z) in pieces { g.addTask { (a, try? await self.piece(base, a, z, of: b.size)) } }
+                var all: [Int64: Data] = [:]
+                for await (a, d) in g { if let d { all[a] = d } }
+                return all
+            }
+            for (a, _) in pieces { guard let d = got[a] else { break }; b.add(d) }
+            moved(Double(b.done) / Double(max(b.size, 1)))
+            if b.done > from { failures = 0; continue }
+            failures += 1
+            guard failures < 5 else { throw URLError(.networkConnectionLost) }
+            try await Task.sleep(for: .seconds(pow(2, Double(failures))))
+            request = try await pieceRequest(b.entryHash)   // the address in the storage lasts for a while only
+        }
+        return b.sha()
+    }
+    private func piece(_ base: URLRequest, _ from: Int64, _ to: Int64, of size: Int64) async throws -> Data {
+        var r = base
+        r.setValue("bytes=\(from)-\(to - 1)", forHTTPHeaderField: "Range")
+        r.timeoutInterval = 60
+        let (d, resp) = try await session.data(for: r)
+        let status = (resp as? HTTPURLResponse)?.statusCode
+        // (200: the whole file, for one that is a single piece)
+        guard status == 206 || status == 200 && from == 0 && to == size, Int64(d.count) == to - from else { throw DrimeError.invalidResponse }
+        return d
     }
 
     private func storageAddress(_ request: URLRequest) async -> URL? {
