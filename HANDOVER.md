@@ -494,3 +494,10 @@ review at most 25 people can sign in; the access token has no such limit.
   resumable-upload protocol there; Drime takes uploads through one-time storage addresses plus a second call to register them.
 - New UserDefaults keys: `backup.continue`, `backup.continueWorks`, `backup.notify`, `backup.notifiedProblem`,
   `backup.savedAway`, `backup.history`.
+
+## 23 Dec 2026: Browse only (backup off, e.g. on an iPad)
+
+- `BackupEngine.browse()`: with the backup off, Drime is still listed (app opened, every 15 minutes at most, same Wi-Fi rule),
+  so the other device's photos show. Nothing is uploaded. Without access to Photos the library holds only Drime's photos.
+- The first-start sheet offers "Just Browse My Drime Photos"; connecting later under Backup & Offline shows that sheet
+  instead of switching the backup on. Not seen on a real iPad yet.
