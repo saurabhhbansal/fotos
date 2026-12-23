@@ -254,3 +254,44 @@ func clusteringChecks() {
           adopt("missing") && store.face("missing#0")?.face.embedding == vector && !adopt("missing"))
     store.reset()
 }
+
+/// What AI assistants may do with people (PeopleEdits), and taking it back
+func peopleEditsChecks() {
+    let store = FaceStore.shared
+    store.reset()
+    func unit(_ i: Int) -> [Float] { var v = [Float](repeating: 0, count: 128); v[i] = 1; return v }
+    func face(_ i: Int, _ x: Float = 0.1) -> DetectedFace { DetectedFace(x: x, y: 0.3, w: 0.2, h: 0.2, quality: 0.9, embedding: unit(i)) }
+    func who(_ id: String) -> String? { store.face(id)?.person }
+    typealias E = PeopleEdits
+    store.put(asset: "a", [face(1)]); store.put(asset: "b", [face(1)]); store.put(asset: "none", [])
+    store.put(asset: "two", [face(2, 0.1), face(1, 0.6)])           // the second one is the same as in a and b
+    store.put(asset: "twins", [face(1, 0.1), face(1, 0.6)])         // nobody can tell which
+    let bob = store.createPerson("Bob")
+    store.put(asset: "bob", [face(3)]); store.assign("bob#0", to: bob.id)
+
+    let made = E.add(["a", "b", "two", "twins", "none", "bob"], to: "person-ai-1", new: "", listed: [bob.id], in: store, model: .sface)
+    check("a new person takes the face that fits in each photo", made.applied == 3 && who("a#0") == "person-ai-1" && who("two#1") == "person-ai-1" && who("two#0") == nil)
+    check("unclear, without a face and other people's: refused with the reason", made.refused == [E.unclear: 1, E.noFace: 1, E.someoneElse: 1] && who("bob#0") == bob.id)
+    check("they count as put there by hand", store.face("a#0")?.manual == true)
+    check("again: nothing new", E.add(["a"], to: "person-ai-1", listed: [bob.id], in: store, model: .sface).already == 1)
+
+    let out = E.remove(["b"], from: "person-ai-1", in: store)
+    check("not this person", out.applied == 1 && who("b#0") == nil)
+    check("and an assistant cannot put it back against that", E.add(["b"], to: "person-ai-1", listed: [bob.id], in: store, model: .sface).refused == [E.ownerSaidNo: 1])
+    let moved = E.add(["bob"], to: "person-ai-1", from: bob.id, listed: [bob.id], in: store, model: .sface)
+    check("a face goes from one person to another when that is said", moved.applied == 1 && who("bob#0") == "person-ai-1")
+    check("undo: back to Bob", moved.undo.map { E.restore($0, in: store) } == 1 && who("bob#0") == bob.id)
+    check("undo: in the group again, without the no", out.undo.map { E.restore($0, in: store) } == 1 && who("b#0") == "person-ai-1" && store.face("b#0")?.rejected == [])
+
+    let merged = E.merge([bob.id], into: "person-ai-1", in: store)
+    check("merged, with the name", store.person(bob.id) == nil && who("bob#0") == "person-ai-1" && store.person("person-ai-1")?.name == "Bob")
+    store.reject(asset: "bob", person: "person-ai-1")
+    check("undo a merge: both people again", (merged.undo.map { E.restore($0, in: store) } ?? 0) > 0 && store.person(bob.id)?.name == "Bob" && store.person("person-ai-1")?.name == "")
+    check("a face changed since stays as it is", who("bob#0") == nil)
+    let hidden = E.hide(bob.id, in: store)
+    check("hidden, and shown again", store.person(bob.id)?.hidden == true && hidden.undo.map { E.restore($0, in: store) } == 1 && store.person(bob.id)?.hidden == false)
+    check("undo of making a person removes them again", (made.undo.map { E.restore($0, in: store) } ?? 0) == 4 && store.person("person-ai-1") == nil && who("a#0") == nil)
+    let kept = (try? JSONEncoder().encode(merged.undo)).flatMap { try? JSONDecoder().decode(E.Undo.self, from: $0) }
+    check("what undo needs survives saving", kept != nil && kept == merged.undo)
+    store.reset()
+}

@@ -37,7 +37,8 @@ enum AgentCatalog {
         "Essen": "food", "Karten": "map",
     ]
 
-    static func build(_ rows: [Row], albums: [Album], people: [Person], sharing: AgentSharing,
+    /// `unknown`: item → faces that belong to nobody in `people`
+    static func build(_ rows: [Row], albums: [Album], people: [Person], unknown: [String: Int] = [:], sharing: AgentSharing,
                       similarity: (String, String) -> Float?) -> AgentSnapshot {
         let shown = rows.filter { !$0.hidden && AgentText.isID($0.id) }.sorted { ($0.taken, $0.id) < ($1.taken, $1.id) }
         let visible = Set(shown.map(\.id))
@@ -70,7 +71,8 @@ enum AgentCatalog {
                 labels: labels.isEmpty ? nil : labels, tags: tags.isEmpty ? nil : tags,
                 text: text.isEmpty ? nil : String(text.prefix(AgentFormat.maxText)),
                 albums: inAlbums[r.id], people: inPictures[r.id], where: r.place, backedUp: r.backedUp, verified: r.verified,
-                lat: sharing.locations ? r.latitude : nil, lon: sharing.locations ? r.longitude : nil)
+                lat: sharing.locations ? r.latitude : nil, lon: sharing.locations ? r.longitude : nil,
+                unknown: sharing.people ? unknown[r.id] : nil)
         }
         if sharing.originals {
             for r in shown { s.stored[r.id] = r.stored }
