@@ -11,32 +11,35 @@ struct HiddenAlbum: View {
     var body: some View {
         let index = PhotoIndex.shared
         Group {
-            if let assets, !assets.isEmpty {
-                AssetGridScreen(title: Category.hidden.title, assets: assets, hero: false)
+            if assets?.isEmpty != true {
+                // the same page while it loads: another one in between swapped title and buttons in the bar
+                AssetGridScreen(title: Category.hidden.title, assets: assets ?? [], loading: assets == nil, hero: false)
             } else {
                 ZStack {
                     Color.appBackground.ignoresSafeArea()
-                    if assets == nil {
-                        LoadingIndicator()
-                    } else {
-                        ContentUnavailableView {
-                            Label(String(localized: "No Hidden Photos"), systemImage: "eye.slash")
-                        } description: {
-                            Text(String(localized: "Photos hidden in Apple’s Photos stay locked there, out of reach of other apps. To keep them here instead, unhide them once in Apple’s Photos, then hide them in this app."))
-                        }
-                        .accessibilityIdentifier("hidden.status")
+                    ContentUnavailableView {
+                        Label(String(localized: "No Hidden Photos"), systemImage: "eye.slash")
+                    } description: {
+                        Text(String(localized: "Photos hidden in Apple’s Photos stay locked there, out of reach of other apps. To keep them here instead, unhide them once in Apple’s Photos, then hide them in this app."))
                     }
+                    .accessibilityIdentifier("hidden.status")
                 }
                 .modifier(PrivateAlbumHeader(title: Category.hidden.title))
             }
         }
         .safeAreaInset(edge: .bottom) { LeavingPhotos() }
+        // there with the first frame, once the library has been read
+        .onAppear { if assets == nil, index.ready { assets = index.hiddenIDs.compactMap { index.item($0)?.asset } } }
         .task(id: index.version) {
             await index.settled()
             guard !Task.isCancelled else { return }
-            assets = index.hiddenIDs.compactMap { index.item($0)?.asset }
+            let now = index.hiddenIDs.compactMap { index.item($0)?.asset }
+            if now != assets { assets = now }
         }
         .task {
+            // not while the page slides in: with many photos the buttons of the page before stood there until it was done
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled else { return }
             // hidden here but still in Photos (Drime was out of reach, or iOS' prompt was declined): try again
             if HiddenSync.unreadable { app.toast(String(localized: "The list of hidden photos in Drime can’t be read. Photos hidden before the app was installed again may show in the library.")) }
             let r = await PrivateHide.finishPending()
@@ -150,7 +153,9 @@ struct RecentlyDeletedAlbum: View {
                 selecting = false
                 selected.removeAll()
             } else {
-                await store.refresh()
+                // what is known shows at once; asking again waits until the page has slid in
+                if store.visible != nil { try? await Task.sleep(for: .seconds(0.8)) }
+                if !Task.isCancelled { await store.refresh() }
             }
         }
         .onChange(of: entries) { _, now in
@@ -320,6 +325,8 @@ private struct TrashPreview<Content: View>: View {
             withAnimation(.easeOut(duration: 0.18)) { shown = false } completion: { close() }
         }
         .scaleEffect(shown ? 1 : 0.96)
+        // up to the edges: the bars of the page behind (its buttons, the tab bar) showed through
+        .background { Color.black.ignoresSafeArea() }
         .opacity(shown ? 1 : 0)
         .onAppear { withAnimation(.easeOut(duration: 0.2)) { shown = true } }
     }
