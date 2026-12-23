@@ -132,7 +132,7 @@ final class Clock: @unchecked Sendable { var now = Date(timeIntervalSince1970: 1
         expect(server.contains("client_id=server&") && server.contains("&scope=files.write&"), "the user's own server asks for files only")
         let u = DrimeOAuth.authorize(client: "a&b", redirect: DrimeOAuth.redirect(port: 5000), state: "s", challenge: "c").absoluteString
         expect(u == "https://app.drime.cloud/oauth/authorize?client_id=a%26b&redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2Foauth%2Fcallback"
-               + "&response_type=code&scope=files.write%20folders.write%20sharing.write&state=s&code_challenge=c&code_challenge_method=S256", "address")
+               + "&response_type=code&scope=files.write%20folders.write%20sharing.write%20analytics.read&state=s&code_challenge=c&code_challenge_method=S256", "address")
         #if !DEBUG
         expect(DrimeOAuth.available == !DrimeOAuth.registeredClientID.isEmpty, "off without a client ID")
         #endif
