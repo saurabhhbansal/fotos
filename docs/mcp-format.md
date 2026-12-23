@@ -464,7 +464,8 @@ A donation to the developer is separate from all this: it unlocks nothing.
 
 1. Personal access tokens: is there an API to create or revoke one? Not documented; assumed no.
 2. (Settled) The app deletes its own replaced `agent-…` lists for good (the owner agreed, 23 Dec 2026), only by their exact names and only in a folder of this account.
-   Pictures and changes still go to the trash.
+   Pictures and changes still go to the trash. Measured 23 Dec 2026: such a file is gone from the folder, the trash and Drime's entries at once, but its download
+   address still answered a minute later, for a token of the account that knows the address. So deleting tidies up; what ends access is ending the token or sign-in.
 3. Rate limits of the data API are "much higher" but not given; both sides wait and retry on 429.
 4. (Settled) Cloudflare's free plan allows a Worker 10 ms of CPU per request, too little to unpack shards. Reading, unpacking and searching happen in a SQLite-backed Durable Object
    (free plan, 30 s of CPU by default); the Worker itself only checks keys and routes. It keeps catalog data in memory only.
