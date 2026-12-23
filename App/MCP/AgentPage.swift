@@ -50,7 +50,7 @@ struct AgentPage: View {
             }
             .accessibilityIdentifier("agents.own")
         } header: { Text("Connect") } footer: {
-            Text("Let an assistant such as Claude search your library, make albums or find duplicates. Hidden and deleted photos are never visible to it. The assistant passes what it reads on to the company that runs it.")
+            Text("Let an assistant such as Claude organise your library: search it, sort photos into albums, group people, find duplicates. Hidden and deleted photos are never visible to it. The assistant passes what it reads on to the company that runs it.")
         }
     }
 
@@ -74,7 +74,7 @@ struct AgentPage: View {
             Toggle("Share People", isOn: $agents.sharePeople)
             Toggle("Share Locations", isOn: $agents.shareLocations)
         } header: { Text("What Assistants May Do") } footer: {
-            Text("Changes are favourites, captions, albums and names of people. You can undo them under Activity.")
+            Text("With Allow Changes they can organise your library: albums, favourites and captions, and with Share People also put a person’s photos together, merge, name and hide people. You can undo it under Activity. Deleting is only ever a proposal.")
         }
     }
 

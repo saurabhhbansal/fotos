@@ -18,7 +18,7 @@ export interface Index {
 export interface Item {
   id: string; type: string; taken: string; name?: string; size?: number; w?: number; h?: number; dur?: number; live?: boolean; fav?: boolean;
   cap?: string; labels?: string[]; tags?: string[]; albums?: string[]; people?: string[]; where: string; backed_up: boolean; verified?: boolean;
-  lat?: number; lon?: number;
+  lat?: number; lon?: number; unknown_faces?: number;
 }
 export interface Stored { hash: string; name: string; bytes?: number; mime: string }
 export interface Files { original?: Stored; current?: Stored; live?: Stored; stale?: boolean }
@@ -26,7 +26,7 @@ export interface Group { kind: string; keep: string; reason: string; items: stri
 
 export interface Op {
   op: string; value?: boolean; items?: string[]; captions?: { id: string; was: string; text: string }[];
-  album?: string; person?: string; was?: string; name?: string; change?: string;
+  album?: string; person?: string; was?: string; name?: string; change?: string; from?: string; others?: { id: string; was: string }[];
 }
 export interface Change { id: string; created?: string; note?: string; ops: Op[] }
 export interface OpResult { op: string; status: string; applied?: number; already?: number; skipped?: number; rejected?: number; reasons?: string[] }
@@ -302,7 +302,7 @@ export class Catalog {
 }
 const JSON_SIZE = 450;
 
-type Edit = { k: 'fav'; to: boolean } | { k: 'cap'; was: string; to: string } | { k: 'in' | 'out'; album: string };
+type Edit = { k: 'fav'; to: boolean } | { k: 'cap'; was: string; to: string } | { k: 'in' | 'out'; album: string } | { k: 'who'; person: string; from?: string } | { k: 'not'; person: string };
 
 export interface Album { id: string; name: string; count: number; in: string[]; queued?: boolean; asked?: boolean }
 export interface Person { id: string; name: string; photos: number; in: string[]; queued?: boolean }
@@ -319,6 +319,8 @@ export class View {
   readonly unread: number;
   private readonly edits = new Map<string, Edit[]>();
   private readonly asked = new Map<string, Set<string>>();
+  /** People merged into another one; undefined: hidden */
+  private readonly became = new Map<string, string | undefined>();
 
   constructor(index: Index, results: Results | undefined, changes: (Change | null | undefined)[], queue: Entry[]) {
     this.index = index;
@@ -375,6 +377,36 @@ export class View {
           if (p && p.name === o.was && text(o.name)) { p.name = o.name; p.queued = true; }
           break;
         }
+        case 'create_person':
+          if (!text(o.person) || this.people.has(o.person)) break;
+          this.people.set(o.person, { id: o.person, name: text(o.name) ? o.name : '', photos: list(o.items).length, in: [], queued: true });
+          this.edit(o.items, { k: 'who', person: o.person });
+          break;
+        case 'add_to_person': case 'remove_from_person': {
+          const p = this.person(o.person ?? '');
+          if (!p) break;
+          const add = o.op === 'add_to_person', n = list(o.items).length, from = add && text(o.from) ? this.person(o.from) : undefined;
+          this.edit(o.items, add ? { k: 'who', person: p.id, from: from?.id } : { k: 'not', person: p.id });
+          p.photos = Math.max(0, p.photos + (add ? n : -n)); p.queued = true;
+          if (from) { from.photos = Math.max(0, from.photos - n); from.queued = true; }
+          break;
+        }
+        case 'merge_people': {
+          const p = this.person(o.person ?? '');
+          if (!p) break;
+          for (const x of list<any>(o.others)) {
+            const other = text(x?.id) ? this.people.get(x.id) : undefined;
+            if (!other || other === p || other.name !== x.was) continue;
+            p.photos += other.photos; p.in = [...new Set([...p.in, ...other.in])]; p.name ||= other.name; p.queued = true;
+            this.people.delete(other.id); this.became.set(other.id, p.id);
+          }
+          break;
+        }
+        case 'hide_person': {
+          const p = this.people.get(o.person ?? '');
+          if (p && p.name === o.was) { this.people.delete(p.id); this.became.set(p.id, undefined); }
+          break;
+        }
         case 'delete_album': if (album && open) album.asked = true; break;
         case 'delete_items': case 'free_up':
           if (open) for (const id of list<string>(o.items)) {
@@ -391,19 +423,33 @@ export class View {
     return this.albums.get(real) ?? this.albums.get(id);
   }
 
+  /** By ID, also by that of somebody merged into them */
+  person(id: string): Person | undefined {
+    for (let n = 0; n < 50 && this.became.has(id); n++) id = this.became.get(id) ?? '';
+    return this.people.get(id);
+  }
+
   /** The item with queued changes laid over it */
   now(i: Item): Item {
-    const l = this.edits.get(i.id);
-    if (!l) return i;
+    const l = this.edits.get(i.id), moved = this.became.size > 0 && i.people?.some((p) => this.became.has(p));
+    if (!l && !moved) return i;
     const x = { ...i };
-    for (const e of l) {
+    for (const e of l ?? []) {
       if (e.k === 'fav') x.fav = e.to || undefined;
       else if (e.k === 'cap') { if ((x.cap ?? '') === e.was) x.cap = e.to || undefined; }
-      else {
+      else if (e.k === 'who') {
+        if (x.people?.includes(e.person)) continue;
+        x.people = [...(x.people ?? []).filter((p) => p !== e.from), e.person];
+        if (!e.from && x.unknown_faces) x.unknown_faces = x.unknown_faces - 1 || undefined;
+      } else if (e.k === 'not') {
+        if (!x.people?.includes(e.person)) continue;
+        x.people = x.people.filter((p) => p !== e.person); x.unknown_faces = (x.unknown_faces ?? 0) + 1;
+      } else {
         const without = (x.albums ?? []).filter((a) => a !== e.album);
         x.albums = e.k === 'in' ? [...without, e.album] : without;
       }
     }
+    if (this.became.size && x.people) x.people = [...new Set(x.people.flatMap((p) => this.person(p)?.id ?? []))];
     return x;
   }
   changed(id: string) { return this.edits.has(id) || this.asked.has(id); }
@@ -411,6 +457,10 @@ export class View {
   /** Items a queued change put into this album */
   joined(album: string): string[] {
     return [...this.edits].filter(([, l]) => l.some((e) => e.k === 'in' && e.album === album)).map(([id]) => id);
+  }
+  /** Items a queued change gave to this person, or to somebody merged into them */
+  shown(person: string): string[] {
+    return [...this.edits].filter(([, l]) => l.some((e) => e.k === 'who' && this.person(e.person)?.id === person)).map(([id]) => id);
   }
   shards(which: (s: Shard) => boolean): number[] {
     return this.index.shards.flatMap((s, n) => (which(s) ? [n] : [])).reverse();

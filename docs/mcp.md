@@ -1,7 +1,7 @@
 # AI assistants
 
 Fotos can let an AI assistant that speaks MCP (Claude and others) work with your library: search it, look at pictures, make and
-fill albums, write captions, name people, find duplicates, and – if you allow it – use the photos and videos themselves in a project.
+fill albums, write captions, group, merge and name people, find duplicates, and – if you allow it – use the photos and videos themselves in a project.
 
 Everything is **off** until you switch it on: Collections → your picture → **AI Assistants**.
 
@@ -26,7 +26,8 @@ in [worker/README.md](../worker/README.md).
 - It never sees hidden, recently deleted or shared-album photos.
 - **Allow Changes**, **Share People**, **Share Locations** and **Original Photos & Videos** are separate switches, all off at first.
 - It cannot delete anything. Deleting and Free Up Space are only proposals; they wait under "Waiting for You" until you confirm them.
-- Everything it changed is listed under **Activity**, with Undo where that is possible.
+- With Allow Changes and Share People it can sort people: put the photos of one person together, merge two groups that are the same person, take out a photo that shows somebody else, hide strangers.
+- Everything it changed is listed under **Activity** with an **Undo** button, albums it made included. What you changed yourself since stays as you left it.
 
 ## Photos in a project
 

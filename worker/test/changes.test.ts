@@ -44,7 +44,16 @@ test('every changing tool writes its operation', async () => {
   assert.deepEqual(await op('propose_delete_album', { note: 'why', album: 'album-2' }), { op: 'delete_album', album: 'album-2', was: 'Sea' });
   const id = s.drime.lastChange().id;
   assert.deepEqual(await op('cancel_change', { change_id: id }), { op: 'cancel', change: id });
-  assert.equal(s.drime.changes.length, 11);
+  // people
+  const who = await op('create_person', { ids: ['p1', 'p2'], note: 'why' });
+  assert.match(who.person, /^person-ai-[\w-]{20}$/);
+  assert.deepEqual({ ...who, person: 0 }, { op: 'create_person', person: 0, name: '', items: ['p1', 'p2'] });
+  assert.deepEqual(await op('add_to_person', { person: who.person, ids: ['p1', 'p5'] }), { op: 'add_to_person', person: who.person, items: ['p5'] });
+  assert.deepEqual(await op('add_to_person', { person: 'Grace', ids: ['p4'], from_person: 'ada' }), { op: 'add_to_person', person: 'person-2', from: 'person-1', items: ['p4'] });
+  assert.deepEqual(await op('remove_from_person', { person: 'Ada', ids: ['p3', 'p4'] }), { op: 'remove_from_person', person: 'person-1', items: ['p3'] });
+  assert.deepEqual(await op('merge_people', { person: 'Grace', others: [who.person, 'person-2'] }), { op: 'merge_people', person: 'person-2', others: [{ id: who.person, was: '' }] });
+  assert.deepEqual(await op('hide_person', { person: 'Ada' }), { op: 'hide_person', person: 'person-1', was: 'Ada' });
+  assert.equal(s.drime.changes.length, 17);
 });
 
 test('queued changes lie over the library, also after a restart', async () => {
@@ -74,6 +83,29 @@ test('queued changes lie over the library, also after a restart', async () => {
   await look();
   await s.crash();
   await look();
+});
+
+test('queued changes of people lie over the library', async () => {
+  const ids = async (person: string) => (await s.ok('search_photos', { person })).items.map((i: any) => i.id);
+  const { person_id } = await s.ok('create_person', { ids: ['p1', 'p5'] });
+  assert.deepEqual(await ids(person_id), ['p5~2025', 'p1~2024']);
+  assert.deepEqual((await photo('p5')).people, [{ id: person_id, name: null }]);
+  assert.deepEqual((await s.ok('list_people')).people.find((p: any) => p.id === person_id), { id: person_id, name: null, photos: 2, queued: true });
+  await s.ok('merge_people', { person: 'Ada', others: [person_id] });
+  const look = async () => {
+    assert.deepEqual(await ids('Ada'), ['p5~2025', 'p4~2024', 'p3~2024', 'p1~2024']);
+    assert.deepEqual(await ids(person_id), await ids('Ada'));   // the old ID still works
+    assert.equal((await s.ok('list_people')).total, 2);
+  };
+  await look();
+  await s.crash();
+  await look();
+  await s.ok('remove_from_person', { person: 'Ada', ids: ['p4'] });
+  assert.deepEqual(await ids('Ada'), ['p5~2025', 'p3~2024', 'p1~2024']);
+  assert.ok((await s.ok('search_photos', { unknown_faces: true })).items.some((i: any) => i.id === 'p4~2024'));
+  await s.ok('hide_person', { person: 'Ada' });
+  assert.deepEqual((await photo('p3')).people, [{ id: 'person-2', name: null }]);
+  assert.match((await s.call('search_photos', { person: 'person-1' })).text, /No such person/);
 });
 
 test('nothing to do, and what cannot be done', async () => {

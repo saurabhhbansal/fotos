@@ -96,7 +96,7 @@ actor AgentTools {
             "id": .string(i.id), "type": .string(i.type), "taken": .string(i.taken), "bytes": .n(i.size), "width": .n(i.w), "height": .n(i.h),
             "seconds": .n(i.dur), "live_photo": .flag(i.live), "favorite": .flag(i.fav), "stored": .string(i.where), "backed_up": .bool(i.backedUp),
             "labels": texts ? i.labels.map { .ids(Array($0.prefix(5))) } : nil, "kinds": i.tags.map(JSON.ids), "people": i.people.map(JSON.ids),
-            "untrusted": texts && untrusted != .object([:]) ? untrusted : nil, "proposed": v.proposed[i.id].map(JSON.ids),
+            "unknown_faces": .n(i.unknown), "untrusted": texts && untrusted != .object([:]) ? untrusted : nil, "proposed": v.proposed[i.id].map(JSON.ids),
         ])
     }
 
@@ -207,6 +207,8 @@ actor AgentTools {
         let words = Self.words(a["text"]?.string ?? "").map { Array($0.utf8) }
         let album = try a["album"]?.string.map { try v.album($0).id }
         let person = try a["person"]?.string.map { try v.person($0).id }
+        let unknown = a["unknown_faces"]?.bool
+        if unknown != nil, !v.s.sharing.people { throw Problem(text: "The owner does not share people (AI Assistants → Share People).") }
         var near: (Double, Double, Double)?
         if let n = a["near"] {
             guard v.s.sharing.locations else { throw Problem(text: "The owner does not share locations (AI Assistants → Share Locations).") }
@@ -226,6 +228,7 @@ actor AgentTools {
             if let f = a["has_caption"]?.bool, (i.cap != nil) != f { continue }
             if let f = a["in_any_album"]?.bool, (i.albums?.isEmpty == false) != f { continue }
             if let f = a["stored"]?.string, i.where != f { continue }
+            if let unknown, ((i.unknown ?? 0) > 0) != unknown { continue }
             if let f = a["min_bytes"]?.number, Double(i.size ?? -1) < f { continue }
             if let kind, let single, i.tags?.contains(where: { $0.contains(kind) || $0.contains(single) }) != true { continue }
             if let album, i.albums?.contains(album) != true { continue }
@@ -412,6 +415,32 @@ actor AgentTools {
         case "name_person":
             let p = try v.person(a["person"]?.string ?? ""), name = AgentText.name(a["name"]?.string ?? "")
             if p.name != name { op = AgentOp("name_person", person: p.id, was: p.name, name: name) }
+        case "create_person":
+            guard v.s.sharing.people else { throw Problem(text: "The owner does not share people (AI Assistants → Share People).") }
+            let id = AgentOp.newPerson + AgentKey.random("").prefix(20)
+            some(try items()) { AgentOp("create_person", items: $0, person: id, name: AgentText.name(a["name"]?.string ?? "")) }
+            info["person_id"] = .string(id)
+        case "add_to_person":
+            let p = try v.person(a["person"]?.string ?? ""), from = try a["from_person"]?.string.map { try v.person($0).id }
+            if from == p.id { throw Problem(text: "That is the same person.") }
+            some(try items { $0.people?.contains(p.id) != true }) { AgentOp("add_to_person", items: $0, person: p.id, from: from) }
+            info["person_id"] = .string(p.id)
+        case "remove_from_person":
+            let p = try v.person(a["person"]?.string ?? "")
+            some(try items { $0.people?.contains(p.id) == true }) { AgentOp("remove_from_person", items: $0, person: p.id) }
+            info["person_id"] = .string(p.id)
+        case "merge_people":
+            let p = try v.person(a["person"]?.string ?? "")
+            var others: [AgentWho] = []
+            for key in a["others"]?.strings ?? [] {
+                let o = try v.person(key)
+                if o.id != p.id, !others.contains(where: { $0.id == o.id }) { others.append(AgentWho(id: o.id, was: o.name)) }
+            }
+            if !others.isEmpty { op = AgentOp("merge_people", person: p.id, others: others) }
+            info["person_id"] = .string(p.id); info["people"] = .n(others.count)
+        case "hide_person":
+            let p = try v.person(a["person"]?.string ?? "")
+            op = AgentOp("hide_person", person: p.id, was: p.name)
         case "propose_delete":
             some(try items { v.proposed[$0.id]?.contains("delete") != true }) { AgentOp("delete_items", items: $0) }
         case "propose_free_up":
@@ -432,7 +461,7 @@ actor AgentTools {
             throw Problem(text: "The iPhone could not make this change. Try again in a moment.")
         }
         info["status"] = .string(b.status.rawValue); info["change_id"] = .string(b.id)
-        if r.status != .waiting, r.applied > 0 { info["items"] = .n(r.applied) }
+        if r.status != .waiting, r.applied > 0 { info[r.op == "merge_people" ? "people" : "items"] = .n(r.applied) }
         if let why = r.reasons { info["reasons"] = .ids(why) }
         if let made, let real = await host.state().albumIDs[made] { info["album_id"] = .string(real) }
         if r.status == .waiting { info["note"] = "Nothing happens until the owner has looked at it in the app and confirmed." }

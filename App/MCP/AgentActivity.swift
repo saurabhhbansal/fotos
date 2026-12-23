@@ -173,12 +173,19 @@ private struct AgentBatchRow: View {
     }
 
     private var undo: some View {
-        Button("Undo") {
+        Button {
             undoing = true
-            Task { await AgentCenter.shared.undo(batch); undoing = false; Haptics.success() }
+            Task { await AgentCenter.shared.undo(batch); undoing = false }
+        } label: {
+            HStack(spacing: 4) {
+                if undoing { LoadingIndicator(diameter: 14) } else { Image(systemName: "arrow.uturn.backward") }
+                Text("Undo")
+            }
+            .font(.footnote.weight(.semibold))
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
         .disabled(undoing)
+        .accessibilityIdentifier("agents.undo")
     }
 }
 
@@ -206,6 +213,11 @@ private struct AgentResultLine: View {
         case "add_to_album": Text("Added to an album")
         case "remove_from_album": Text("Removed from an album")
         case "name_person": Text("Person named")
+        case "create_person": Text("New person")
+        case "add_to_person": Text("Photos added to a person")
+        case "remove_from_person": Text("Photos removed from a person")
+        case "merge_people": Text("People merged")
+        case "hide_person": Text("Person hidden")
         case "delete_items": Text("Delete items")
         case "free_up": Text("Free up space")
         case "delete_album": Text("Delete an album")
