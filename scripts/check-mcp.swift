@@ -314,6 +314,7 @@ func checkDuplicates() {
     var scale: Float = 1 / 127
     withUnsafeBytes(of: &scale) { x.append(contentsOf: $0); y.append(contentsOf: $0) }
     x.append(contentsOf: [127, 0]); y.append(contentsOf: [0x81, 0])
+    check(AgentDuplicates.groups([c("a", 0, sha: "x"), c("b", 0, sha: "x") { $0.pixels = 50 }], similarity: { _, _ in nil }).isEmpty, "a cropped copy of the same file is not identical")
     check(abs((AgentDuplicates.cosine(x, x) ?? 0) - 1) < 0.01 && abs((AgentDuplicates.cosine(x, y) ?? 0) + 1) < 0.01, "picture vectors")
 }
 
