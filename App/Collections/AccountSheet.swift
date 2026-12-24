@@ -88,6 +88,8 @@ struct AccountSheet: View {
                         NavigationLink("Drime Account") { DrimePage(refresh: refresh) }
                             .accessibilityIdentifier("account.drime")
                     }
+                    NavigationLink("What’s New") { WhatsNewPage() }
+                        .accessibilityIdentifier("account.news")
                     HStack {
                         ShareLink(item: PerfLog.url, preview: SharePreview("Performance Log")) { Text("Share Performance Log") }
                             .buttonStyle(.borderless).accessibilityIdentifier("account.log")
