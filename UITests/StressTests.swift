@@ -377,6 +377,28 @@ final class StressTests: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.exists)
         keep.tap(); sleep(1)
         check("interrupted AI edits")
+        // on the iPhone: many places at once, stopped, interrupted, and three times in a row
+        XCTAssertTrue(tapFirst([app.buttons["editor.tool.clean"]], timeout: 8)); sleep(1)
+        XCTAssertTrue(tapFirst([app.buttons["editor.clean.way"]], timeout: 5) && tapFirst([app.buttons["On Device"]], timeout: 5), "Clean Up without a service"); sleep(1)
+        func cleaned(_ what: String) {
+            let ends = Date().addingTimeInterval(150)
+            while !(keep.exists && keep.isEnabled && !go.exists), Date() < ends { usleep(300_000) }
+            XCTAssertTrue(keep.exists && keep.isEnabled && !go.exists, what)
+            XCTAssertFalse(app.alerts.firstMatch.exists, what)
+        }
+        for i in 0..<4 { drag((0.2 + 0.18 * Double(i), 0.38), (0.24 + 0.18 * Double(i), 0.4)) }
+        XCTAssertTrue(go.waitForExistence(timeout: 8)); go.tap()
+        XCTAssertTrue(tapFirst([app.buttons["editor.clean.cancel"]], timeout: 8), "it can be stopped")
+        XCTAssertTrue(go.waitForExistence(timeout: 30), "the marks are still there"); go.tap()
+        XCUIDevice.shared.press(.home); sleep(2); app.activate()
+        cleaned("four places, interrupted")
+        for i in 0..<2 {
+            drag((0.4, 0.42 + 0.06 * Double(i)), (0.6, 0.44 + 0.06 * Double(i))); XCTAssertTrue(go.waitForExistence(timeout: 8)); go.tap()
+            cleaned("once more \(i)")
+        }
+        shot("editor-cleaned-here")
+        keep.tap(); sleep(1)
+        check("Clean Up on the iPhone")
         XCTAssertTrue(tapFirst([app.buttons["editor.markup"]]))
         XCTAssertTrue(app.buttons["markup.done"].waitForExistence(timeout: 10)); sleep(1)
         for _ in 0..<12 { drag((some(0.2...0.8), some(0.3...0.6)), (some(0.2...0.8), some(0.3...0.6))) }

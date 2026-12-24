@@ -35,6 +35,9 @@ App/Models/CLIPText.mlpackage/
 .clip-venv/
 App/Models/DepthAnything.mlpackage/
 .depth-venv/
+App/Models/CleanUp.mlpackage/
+.inpaint-venv/
+build-inpaint/
 
 # agent worktrees
 .claude/
