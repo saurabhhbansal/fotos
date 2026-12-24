@@ -50,11 +50,14 @@ extension PersonRecord {
 
 /// Faces and people (SQLite next to the analysis, all in memory). Thread-safe.
 final class FaceStore: @unchecked Sendable {
-    static let shared = FaceStore()
+    static let shared = FaceStore(file: usesApple ? "faces-apple.sqlite" : "faces.sqlite")
+    /// iOS 27 finds and groups faces itself. Its people start from nothing, in a file of their own; the older file stays
+    /// as it was and is not read. (The owner asked for that: Apple's result as it is.)
+    static let usesApple = ApplePeople.available
     /// The groups of people follow a merge (set once at the start of the app; this file also compiles without the app)
     nonisolated(unsafe) static var onMerge: (([String], String) -> Void)?
-    /// Shown in People from this many photos on (named people always).
-    static let minPhotos = 3
+    /// Shown in People from this many photos on (named people always). Apple's groups are all shown.
+    static let minPhotos = usesApple ? 1 : 3
 
     private let lock = NSLock()
     private var db: OpaquePointer?
@@ -64,11 +67,11 @@ final class FaceStore: @unchecked Sendable {
     private var byPerson: [String: Set<String>]?      // person → asset IDs
     private(set) var revision = 0
 
-    private init() {
+    private init(file: String) {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Drime", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let path = dir.appendingPathComponent("faces.sqlite").path
+        let path = dir.appendingPathComponent(file).path
         guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
             db = nil; return
         }
@@ -80,14 +83,76 @@ final class FaceStore: @unchecked Sendable {
             PRAGMA synchronous=NORMAL;
             CREATE TABLE IF NOT EXISTS face (id TEXT PRIMARY KEY, asset TEXT NOT NULL, value BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS person (id TEXT PRIMARY KEY, value BLOB NOT NULL);
+            CREATE TABLE IF NOT EXISTS seen (id TEXT PRIMARY KEY, value BLOB NOT NULL);
             """, nil, nil, nil)
         let dec = JSONDecoder()
         for (_, v) in rows("SELECT id, value FROM face") {
             if let f = try? dec.decode(FaceRecord.self, from: v) { faces[f.id] = f; byAsset[f.asset, default: []].append(f.id) }
         }
+        for (id, v) in rows("SELECT id, value FROM seen") { seen[id] = try? dec.decode(Seen.self, from: v) }
         for (_, v) in rows("SELECT id, value FROM person") {
             if let p = try? dec.decode(PersonRecord.self, from: v) { people[p.id] = p }
         }
+    }
+
+    // MARK: Apple's groups
+
+    /// A photo Apple's analyzer has looked at: which version of it, and how big the picture was
+    struct Seen: Codable, Sendable { var token: String; var edge: Int }
+    private var seen: [String: Seen] = [:]
+    func seen(_ asset: String) -> Seen? { lock.withLock { seen[asset] } }
+    var seenAssets: Set<String> { lock.withLock { Set(seen.keys) } }
+
+    /// The faces Apple found in these photos (none is an answer, too)
+    func put(_ found: [(asset: String, seen: Seen, faces: [DetectedFace])]) {
+        for f in found {
+            put(asset: f.asset, f.faces, onlyCorrectionsStay: true)
+            lock.withLock { seen[f.asset] = f.seen }
+        }
+        exec("BEGIN")
+        for f in found { if let d = try? JSONEncoder().encode(f.seen) { write("INSERT OR REPLACE INTO seen VALUES (?, ?)", f.asset, d) } }
+        exec("COMMIT")
+    }
+
+    /// Photos to look at again (`faces`: false; who is in them stays known), or that were deleted or hidden.
+    func forget(_ assets: [String], faces too: Bool) {
+        guard !assets.isEmpty else { return }
+        lock.withLock {
+            for a in assets {
+                seen[a] = nil
+                if too { for id in byAsset.removeValue(forKey: a) ?? [] { faces[id] = nil } }
+            }
+            byPerson = nil; revision += 1
+        }
+        exec("BEGIN")
+        for a in assets {
+            delete("DELETE FROM seen WHERE id = ?", a)
+            if too { delete("DELETE FROM face WHERE asset = ?", a) }
+        }
+        exec("COMMIT")
+    }
+
+    /// Apple's groups (its face → its group) become the people here. Returns new people and faces that changed.
+    @discardableResult
+    func take(_ groups: [String: String]) -> (people: Int, faces: Int) {
+        let all = allFaces()
+        var new: [PersonRecord] = []
+        let who = AppleGroups.assign(all.compactMap { f in
+            guard let a = f.face.apple, let g = groups[a] else { return nil }
+            return .init(id: f.id, group: g, person: f.person, manual: f.manual, rejected: f.rejected)
+        }) {
+            let p = PersonRecord(id: "person-" + UUID().uuidString.lowercased())
+            new.append(p)
+            return p.id
+        }
+        lock.withLock { for p in new { people[p.id] = p } }
+        exec("BEGIN"); for p in new { write(person: p) }; exec("COMMIT")
+        updateAutomatic(all.compactMap { f in
+            guard let p = who[f.id] else { return nil }
+            var f = f; f.person = p; return f
+        }, original: all)
+        removeEmptyUnnamedPeople(olderThan: 0)
+        return (new.count, who.count)
     }
 
     // MARK: Faces
@@ -101,7 +166,7 @@ final class FaceStore: @unchecked Sendable {
     /// automatically – stays with the face at the same place, and the face keeps its ID, so analyzing again (a newer
     /// analyzer, a better model or picture) never empties a named person. A face with a person or a correction that
     /// is not found this time is kept as it was.
-    func put(asset: String, _ found: [DetectedFace]) {
+    func put(asset: String, _ found: [DetectedFace], onlyCorrectionsStay: Bool = false) {
         lock.withLock {
             let old = (byAsset[asset] ?? []).compactMap { faces[$0] }
             // best overlaps first, one to one
@@ -117,7 +182,7 @@ final class FaceStore: @unchecked Sendable {
             for p in pairs where oldOf[p.new] == nil && !used.contains(p.old) { oldOf[p.new] = p.old; used.insert(p.old) }
 
             var new: [FaceRecord] = old.indices.filter { !used.contains($0) }.map { old[$0] }
-                .filter { $0.person != nil || $0.manual || !$0.rejected.isEmpty }
+                .filter { $0.manual || !$0.rejected.isEmpty || ($0.person != nil && !onlyCorrectionsStay) }
             var ids = Set(new.map(\.id)).union(used.map { old[$0].id })
             for (j, f) in found.enumerated() {
                 var r: FaceRecord
@@ -318,13 +383,13 @@ final class FaceStore: @unchecked Sendable {
 
     /// People with enough photos to be shown (and everyone named). Deleted and hidden photos do not count
     /// when `visible` is given.
-    func shown(withHidden: Bool, visible: Set<String>? = nil) -> [PersonRecord] {
-        shown(withHidden: withHidden, counts: photoCounts(visible: visible))
+    func shown(withHidden: Bool, visible: Set<String>? = nil, from least: Int = minPhotos) -> [PersonRecord] {
+        shown(withHidden: withHidden, counts: photoCounts(visible: visible), from: least)
     }
 
     /// Same, with the photo counts already at hand (`photoCounts`).
-    func shown(withHidden: Bool, counts: [String: Int]) -> [PersonRecord] {
-        allPeople().filter { (withHidden || !$0.hidden) && (!$0.name.isEmpty || (counts[$0.id] ?? 0) >= Self.minPhotos) }
+    func shown(withHidden: Bool, counts: [String: Int], from least: Int = minPhotos) -> [PersonRecord] {
+        allPeople().filter { (withHidden || !$0.hidden) && (!$0.name.isEmpty || (counts[$0.id] ?? 0) >= least) }
     }
 
     /// People in a photo (shown ones only, named first). `counts`: photos per person (`photoCounts`); nil counts
@@ -405,7 +470,8 @@ final class FaceStore: @unchecked Sendable {
 
     func reset() {
         lock.withLock { faces = [:]; byAsset = [:]; people = [:]; byPerson = nil; revision += 1 }
-        exec("DELETE FROM face; DELETE FROM person;")
+        lock.withLock { seen = [:] }
+        exec("DELETE FROM face; DELETE FROM person; DELETE FROM seen;")
     }
 
     // MARK: SQLite
@@ -427,6 +493,16 @@ final class FaceStore: @unchecked Sendable {
     }
 
     private var transient: sqlite3_destructor_type { unsafeBitCast(-1, to: sqlite3_destructor_type.self) }
+
+    private func write(_ sql: String, _ key: String, _ data: Data) {
+        guard let db else { return }
+        var st: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK else { return }
+        defer { sqlite3_finalize(st) }
+        sqlite3_bind_text(st, 1, key, -1, transient)
+        _ = data.withUnsafeBytes { sqlite3_bind_blob(st, 2, $0.baseAddress, Int32(data.count), transient) }
+        sqlite3_step(st)
+    }
 
     private func write(face r: FaceRecord) {
         guard let db, let data = try? JSONEncoder().encode(r) else { return }

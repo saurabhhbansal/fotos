@@ -10,10 +10,9 @@ permissions:
 
 jobs:
   ipa:
-    runs-on: macos-26
+    # Xcode 27: what iOS 27 brings (Apple's face grouping) is only in its SDK. The app still runs from iOS 26.0 on.
+    runs-on: xcode-27
     timeout-minutes: 40
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
