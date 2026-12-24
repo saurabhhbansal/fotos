@@ -17,7 +17,7 @@ enum WorkStatus {
         /// Somebody is waiting for it: also shown in place of the dates while scrolling
         var important: Bool { kind.rawValue <= Kind.freeing.rawValue }
         /// What may go on after the app has been left, with a Live Activity
-        var long: Bool { kind == .hiding || kind == .uploading || kind == .previews && fraction != nil }
+        var long: Bool { kind == .hiding || kind == .uploading }
     }
 
     static var current: Line? {
@@ -45,7 +45,6 @@ enum WorkStatus {
             return Line(kind: .sending, title: title, symbol: "arrow.up.circle")
         }
         if b.phase == .scanning { return Line(kind: .checking, title: String(localized: "Checking for New Photos …"), symbol: "magnifyingglass") }
-        if sync.fetchingLarge { return Line(kind: .previews, title: String(localized: "Downloading Large Previews …"), symbol: "arrow.down.circle", fraction: sync.largeFraction) }
         if sync.running, !sync.yielding, !sync.lowSpace {
             let left = max(0, sync.total - sync.thumbs)
             return Line(kind: .previews, title: left > 0 ? String(localized: "Downloading \(left) Previews …") : String(localized: "Downloading Previews …"), symbol: "arrow.down.circle")

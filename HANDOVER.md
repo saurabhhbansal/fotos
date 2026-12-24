@@ -201,7 +201,7 @@ simulator/device directly instead of waiting for CI.
     hidden, too (`PrivateHide.inherit`).
   - Tests: `scripts/check-backup.swift` (rules, two iPhones), `UITests/SyncedHiddenTests.swift` with `App/Testing`
     (real Photos library of the simulator, a Drime inside the app).
-- **Offline**: OfflineSync now also stores large previews of Drime-only items (it skipped them before).
+- **Offline**: previews are only for items without any copy in Photos (`CatalogItem.needsPreview`; counted and downloaded by the same rule). Small ones load by themselves, large ones are kept when a photo is opened, within a limit set by itself; there is no page and no bulk download any more. Limits chosen in an earlier version (`offline.keepLarge`, `offline.previewGB`) still count.
 - **Info panel** (`App/Viewer/StorageCard.swift`): two places side by side, this iPhone and Drime, each with what it holds and its size; green check = the original is safe in Drime.
 - **Background backup**: background runs hand plain photos/videos to the background URLSession without waiting
   (`BackgroundUploader.HandedOff`), `adopt` records them and sets Drime metadata.
@@ -245,10 +245,8 @@ Albums shared between people who use this app, with Drime's own accounts and per
   `NotBackedUpPage`. Automatic runs retry after 15 min, 1 h, 4 h, 16 h, then daily; `startNow()` (Back Up Now, Retry All)
   tries everything. Four network/server/storage failures in a row end the run. `BackupEngine.export` gives up when PhotoKit
   delivers nothing for 5 minutes. With the app open, `BackgroundUploader.takeBack` reclaims uploads iOS has not begun.
-- **Page**: `BackupView` = header, backup, storage, offline, details; the rest is one level down (`OfflinePage`, `FreeUpPage`,
-  `SearchAnalysisPage`, `DrimePage`, `AdvancedPage`). Never hang `.sheet`, `.task` or dialogs on a `Section` in a `List`: they
-  run once per row. That is the likely cause of the "Review Verified Items" crash (no crash log, not reproduced); the review
-  is now pushed (`OptimizeReviewPage`) and shows a snapshot of the batch.
+- **Page**: `BackupView` = header, backup (switch, one choice for Wi-Fi/charger), storage (Optimize, Free Up Space, previews with their state), details; the rest is one level down
+  (`FreeUpPage`, `SearchAnalysisPage`, `BackgroundPage`, `DrimePage`). **Rule: what the app can decide itself gets no row**, explanations go behind the ⓘ (`HelpTopic`), a footer only for what must be read first.
 - **Large previews**: `PreviewPolicy` decides, `OfflineStore.tidy` removes, `OfflineSync.tidy` triggers (at most every 6 h).
   Optimize no longer makes previews for waiting items, only right before they are removed.
 - **Temp files**: `TempFiles.sweep`, by age, so files still in use stay.
@@ -624,3 +622,6 @@ review at most 25 people can sign in; the access token has no such limit.
   Made again from the original in Photos, it proves the copy without Drime's server (which gives up from about 5 GB on) and without loading GBs back. Checked in `LiveCheck`. Reading back stays as the last way, for Hide only.
   Free Up Space uses it, too: videos above 5 GB can leave the iPhone now.
 - **Hidden and Recently Deleted lock when their page is left** (`LockGate`), not only when the app is. A Face ID question still open then is withdrawn. A photo, slideshow or sheet above the page does not count as leaving.
+- **Shorter settings** (asked for by the owner): no page for previews, one row for the AI key, Appearance as one row, no counters nobody can act on. `ai.quality` is chosen in the editor only.
+- **AI key page**: a row that disappears together with its focused text field leaves the keyboard's space empty. The key's row now only changes inside, after the keyboard has gone (`HR_TEST_AI=key` tests it).
+- **Hidden photos and People**: hidden photos are taken out of Apple's face data and counted nowhere, but who is in them stays in `faces-apple.sqlite`. Unhidden, the photo is looked at again and its faces go back to the same people, names and corrections included (`FaceStore.forget(faces: false)`, matched by place in `put`).
