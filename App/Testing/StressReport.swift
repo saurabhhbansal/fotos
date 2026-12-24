@@ -23,6 +23,8 @@ enum StressReport {
     nonisolated(unsafe) private static var hangs: [[String: Any]] = []
     /// Of the hang going on: seconds the main thread waited for something (a lock, a file, another process), and where it stood
     nonisolated(unsafe) private static var waited = 0.0
+    /// Seconds it stood still for the Mac's disk (the simulator's own files being read in)
+    nonisolated(unsafe) private static var disk = 0.0
     nonisolated(unsafe) private static var stacks: [[String]] = []
 
     static func begin() {
@@ -30,9 +32,9 @@ enum StressReport {
         PerfLog.onHang = { ms, busy, what in
             lock.withLock {
                 // own: it worked or waited. The rest of the time it wanted to run and the Mac gave it no processor.
-                hangs.append(["ms": Int(ms), "own": Int(min(ms, busy + waited * 1000)), "busy": Int(busy), "waited": Int(waited * 1000),
+                hangs.append(["ms": Int(ms), "own": Int(min(ms, busy + waited * 1000)), "busy": Int(busy), "waited": Int(waited * 1000), "disk": Int(disk * 1000),
                               "stalled": Int(gap * 1000), "what": what, "at": Date().timeIntervalSince1970, "stacks": ms > 1500 ? stacks : []])
-                gap = 0; waited = 0; stacks = []
+                gap = 0; waited = 0; disk = 0; stacks = []
             }
         }
         Thread.detachNewThread {
@@ -43,13 +45,13 @@ enum StressReport {
                 let now = Date(), passed = now.timeIntervalSince(last)
                 last = now
                 guard let since = PerfLog.blocked else { hang = nil; continue }
-                if hang != since { hang = since; lock.withLock { waited = 0; stacks = [] } }
-                let waits = isWaiting()
-                lock.withLock { if waits { waited += passed } }
+                if hang != since { hang = since; lock.withLock { waited = 0; disk = 0; stacks = [] } }
+                let state = runState(), waits = state != TH_STATE_RUNNING
+                lock.withLock { if state == TH_STATE_UNINTERRUPTIBLE { disk += passed } else if waits { waited += passed } }
                 // after 1, 3, 5 … seconds
                 let n = lock.withLock { stacks.count }
                 if now.timeIntervalSince(since) > Double(2 * n + 1), n < 8 {
-                    let s = [waits ? "waiting" : "running"] + names(frames, stack(into: frames))
+                    let s = [state == TH_STATE_UNINTERRUPTIBLE ? "disk" : waits ? "waiting" : "running"] + names(frames, stack(into: frames))
                     lock.withLock { stacks.append(s) }
                 }
             }
@@ -68,12 +70,12 @@ enum StressReport {
             }
         }
     }
-    private static func isWaiting() -> Bool {
+    private static func runState() -> Int32 {
         var info = thread_basic_info(), n = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<integer_t>.size)
         let ok = withUnsafeMutablePointer(to: &info) { p in
             p.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { thread_info(PerfLog.mainThread, thread_flavor_t(THREAD_BASIC_INFO), $0, &n) }
         }
-        return ok == KERN_SUCCESS && info.run_state != TH_STATE_RUNNING
+        return ok == KERN_SUCCESS ? info.run_state : TH_STATE_RUNNING
     }
     /// The main thread's return addresses. It is stopped for a moment and may hold any lock: nothing here may ask for memory.
     private static func stack(into frames: UnsafeMutablePointer<UInt>) -> Int {

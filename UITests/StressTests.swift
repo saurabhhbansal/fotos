@@ -47,7 +47,9 @@ final class StressTests: XCTestCase {
         app.launchEnvironment = ["HR_STRESS": "1", "HR_TEST_AI": "sample", "OS_ACTIVITY_DT_MODE": "NO"].merging(more) { $1 }
         app.launchArguments = arguments
         app.launch()
-        _ = tapFirst(["Allow Full Access", "Allow Access to All Photos"].map { springboard.buttons[$0] }, timeout: 12)
+        // The question for the photos can take half a minute to come on a busy Mac; once answered it never comes again.
+        let allow = ["Allow Full Access", "Allow Access to All Photos"].map { springboard.buttons[$0] }
+        for _ in 0..<(more["HR_TEST_HIDDEN"] == nil ? 12 : 4) where !app.images["tile.sharp"].firstMatch.exists { if tapFirst(allow, timeout: 5) { break } }
         _ = tapFirst([app.buttons["Not now"], app.buttons["Not Now"]], timeout: 5)
         let end = Date().addingTimeInterval(20)
         while report() == nil, Date() < end { usleep(300_000) }
@@ -67,11 +69,12 @@ final class StressTests: XCTestCase {
         guard let r = report() else { return XCTFail("\(what): no report", line: line) }
         XCTAssertEqual(r["pid"] as? Int, pid, "\(what): the app was started again, so it had crashed", line: line)
         XCTAssertLessThan(Date().timeIntervalSince1970 - (r["at"] as? Double ?? 0), 15, "\(what): the app stands still", line: line)
-        // "own": the main thread worked or waited. When it only wanted to run and the overloaded Mac gave it no processor, that is not the app's.
+        // "own": the main thread worked or waited. When it only wanted to run and the overloaded Mac gave it no processor, that is not the app's;
+        // nor is "disk", the Mac reading in the simulator's own files. Both are in hangs.txt.
         let hangs = r["hangs"] as? [[String: Any]] ?? []
         let new: [(own: Int, words: String, all: [String: Any])] = hangs.dropFirst(seen).map { h in
             func n(_ k: String) -> Int { h[k] as? Int ?? -1 }
-            let words = "of \(n("ms")), \(h["what"] as? String ?? ""), busy \(n("busy")), waited \(n("waited")), whole Mac stalled \(n("stalled"))"
+            let words = "of \(n("ms")), \(h["what"] as? String ?? ""), busy \(n("busy")), waited \(n("waited")), disk \(n("disk")), whole Mac stalled \(n("stalled"))"
             return (h["own"] as? Int ?? n("ms"), words, h)
         }
         seen = hangs.count

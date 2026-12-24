@@ -16,7 +16,8 @@ enum AppGroup {
         // die Gruppe nehmen, auf die diese Installation wirklich Zugriff hat (ohne Berechtigung liefert iOS nil)
         return candidates.first { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) != nil } ?? base
     }()
-    static var container: URL? { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: id) }
+    /// Asked for once: another process answers, and the caller stands still until it does (seconds on a busy device).
+    static let container: URL? = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: id)
 
     /// Server + Token für die Teilen-Erweiterung (nur eine Datei im Gruppen-Ordner, bei Abmelden gelöscht).
     /// `server`: Drime API base; `folder`: where shared files go ("Camera uploads/<iPhone>/Shared").
