@@ -281,7 +281,7 @@ struct CollectionsView: View {
         switch sec {
         case .memories: section(String(localized: "Rückblicke"), route: .allMemories) { memoriesRow }
         case .pinned: section(String(localized: "Angepinnt"), route: .allPinned, pill: ("Edit", { editPinned = true })) { pinnedRow }
-        case .albums: section(String(localized: "Alben"), route: model.albums.isEmpty && FolderStore.shared.paths.isEmpty ? nil : .allAlbums) { albumsRow }
+        case .albums: section(String(localized: "Alben"), route: .allAlbums) { albumsRow }
         case .sharedAlbums:
             section(String(localized: "Shared Albums"), route: .allSharedAlbums, pill: ("Activity", { path.append(CollectionRoute.sharedActivity) })) { sharedAlbumsRow }
                 .task { await SharedAlbums.shared.refresh() }
