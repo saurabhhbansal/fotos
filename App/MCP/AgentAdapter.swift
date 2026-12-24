@@ -327,7 +327,7 @@ enum AgentCatalogReader {
             s.phoneTotal = v.volumeTotalCapacity.map(Int64.init)
         }
         if DrimeAPI.shared.isConnected, !Connectivity.shared.serverOffline, let u = try? await DrimeAPI.shared.usage() {
-            s.drimeUsed = u.used; s.drimeAvailable = u.available
+            s.drimeUsed = u.used; s.drimeAvailable = u.free
         }
         return s
     }
