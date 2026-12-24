@@ -228,8 +228,8 @@ struct NewSharedAlbumCard: View {
                     .frame(width: side, height: side)
                     .overlay { Image(systemName: "person.2.badge.plus").font(.system(size: 28, weight: .medium)).foregroundStyle(.blue) }
                     .overlay(alignment: .bottomLeading) {
-                        Text(String(localized: "New Shared Album")).font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.primary).multilineTextAlignment(.leading).padding(12)
+                        Text(String(localized: "New Shared Album")).font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.primary).multilineTextAlignment(.leading).padding(10)
                     }
             }
             .buttonStyle(.plain)
@@ -241,7 +241,10 @@ struct NewSharedAlbumCard: View {
 
 /// Name first, then the people: nobody is invited without the confirmation on the second page.
 struct NewSharedAlbumSheet: View {
+    /// photos that go into it at once
+    var initial: [String] = []
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var app
     @State private var name = ""
     @State private var working = false
     @State private var problem: String?
@@ -288,6 +291,10 @@ struct NewSharedAlbumSheet: View {
                 let id = try await SharedAlbums.shared.create(trimmed)
                 Haptics.success()
                 created = id
+                if !initial.isEmpty {
+                    let app = self.app, ids = initial
+                    Task { await SharedAlbumActions.add(ids, to: id, app: app) }
+                }
             } catch {
                 Haptics.error()
                 problem = SharingError.text(error)

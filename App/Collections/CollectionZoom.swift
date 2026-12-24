@@ -77,7 +77,11 @@ extension CollectionRoute {
         case .day(let d): "day.\(d.day.timeIntervalSinceReferenceDate)"
         case .allAlbums: "allAlbums"
         case .allSharedAlbums: "allSharedAlbums"
+        case .sharedActivity: "sharedActivity"
         case .allPeople: "allPeople"
+        case .allGroups: "allGroups"
+        case .group(let g): "group." + g.id
+        case .allDays: "allDays"
         case .allTrips: "allTrips"
         case .allMemories: "allMemories"
         case .allMediaTypes: "allMediaTypes"

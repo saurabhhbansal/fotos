@@ -239,16 +239,16 @@ struct LibraryHeader: View {
         .background(alignment: .top) { TopBlur() }
     }
 
-    /// Photos' own menu (iOS 26): the order, then Filter and View Options. Settings and Sign Out are behind the avatar.
+    /// Photos' own menu (iOS 26): Added | Captured, the filters, View Options. Settings and Sign Out are behind the avatar.
     @ViewBuilder private var libraryMenu: some View {
         @Bindable var app = app
-        Picker("Sort", selection: $app.sortByAdded) {
-            Text("Sort by Recently Added").tag(true)
-            Text("Sort by Date Captured").tag(false)
+        ControlGroup {
+            Toggle("Added", systemImage: "clock", isOn: Binding(get: { app.sortByAdded }, set: { _ in app.sortByAdded = true }))
+            Toggle("Captured", systemImage: "camera", isOn: Binding(get: { !app.sortByAdded }, set: { _ in app.sortByAdded = false }))
         }
-        .pickerStyle(.inline).labelsHidden()
+        .controlGroupStyle(.menu)
+        Section("Filter:") { FilterRows(selection: $app.filter) }
         Section {
-            Menu("Filter") { FilterRows(selection: $app.filter) }
             Menu("View Options") {
                 Section {
                     Button("Zoom In", systemImage: "plus.magnifyingglass") { step(-1) }.disabled(app.columns <= 1)
@@ -257,7 +257,7 @@ struct LibraryHeader: View {
                 }
                 Section("Show:") {
                     Toggle(isOn: $app.showScreenshots) { Label("Screenshots", systemImage: "camera.viewfinder") }
-                    Toggle(isOn: $app.showShared) { Label("Shared With You", systemImage: "shared.with.you") }
+                    Toggle(isOn: $app.showShared) { Label("Shared with You", systemImage: "shared.with.you") }
                 }
                 Section {
                     // Small libraries may have too few rows to reveal the time scale by scrolling.
@@ -279,18 +279,21 @@ struct LibraryHeader: View {
     }
 }
 
-/// The filters in Photos' order, "All Items" on its own at the top.
+/// The filters in Photos' order; the kinds of media are one level down.
 struct FilterRows: View {
     @Binding var selection: LibraryFilter
     /// Only these are offered (nil = all)
     var only: [LibraryFilter]?
     var body: some View {
-        ForEach(LibraryFilter.groups, id: \.self) { group in
-            Picker("Filter", selection: $selection) {
-                ForEach(group.filter { only?.contains($0) ?? true }) { f in Label(L(f.title), systemImage: f.icon).tag(f) }
-            }
-            .pickerStyle(.inline).labelsHidden()
+        rows(LibraryFilter.main)
+        Menu("Media Types", systemImage: "photo.on.rectangle.angled") { rows(LibraryFilter.media) }
+    }
+
+    private func rows(_ list: [LibraryFilter]) -> some View {
+        Picker("Filter", selection: $selection) {
+            ForEach(list.filter { only?.contains($0) ?? true }) { f in Label(L(f.title), systemImage: f.icon).tag(f) }
         }
+        .pickerStyle(.inline).labelsHidden()
     }
 }
 
@@ -546,6 +549,7 @@ final class LibraryQuery {
         case .screenshots: let s = await ids(.screenshots); all = all.filter { s.contains($0.id) }
         case .edited: let s = await ids(.recentlyEdited); all = all.filter { s.contains($0.id) }
         case .shared: all = all.filter { $0.ownerId != nil && $0.ownerId != app.userID }
+        case .capturedByMe: let s = await ids(.screenshots); all = all.filter { !s.contains($0.id) && LibraryFilter.fromCamera($0) }
         case .notInAlbum:
             let inAlbum = Set(((try? await ImmichClient.shared.search(filter: ["hasAlbums": ["eq": true]], size: 100_000)) ?? []).map(\.id))
             all.removeAll { inAlbum.contains($0.id) }
