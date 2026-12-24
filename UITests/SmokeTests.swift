@@ -498,6 +498,7 @@ final class SmokeTests: XCTestCase {
             XCTAssertTrue(tapFirst(back))
             sleep(1)
         } else { XCTFail("Memories' title opens its page") }
+        XCTAssertTrue(app.buttons["section.albums"].exists, "Albums has a page even without an album")
         for page in ["albums", "recentDays", "trips"] where tapFirst([app.buttons["section.\(page)"]], timeout: 2) {
             sleep(2); shot("10a-\(page)")
             if page == "albums" {
