@@ -587,3 +587,11 @@ review at most 25 people can sign in; the access token has no such limit.
   After that only whether the file is still there (`FreeUp.holds`: entry and SHA-256 in Drime's list, and Drime's trash). The iPhone's file is not read again when this app sent it (`BackupRecord.sent`).
 - Files are hashed as PhotoKit hands them out (`BackupEngine.read`): no copy on the disk (a 14 GB video did not fit twice), and a request that takes too long is really cancelled.
 - **Share Performance Log** has a line every 30 s without progress (what it waits for) and the reasons at the end (`hide: …`), without names.
+
+## 24 Dec 2026: Save to Device, editor and stress tests (beta 6)
+
+- **Save to Device** (`App/Backup/SaveToDevice.swift`): the original of an item that is only in Drime goes back into Photos and takes the place of its compressed copy (iOS asks before that copy is deleted; after "Don't Allow" it stays, still known as a copy). It stays the same item here, nothing is uploaded again. `BackupRecord.kept` (optional) says when it was saved.
+  Free Up Space and Optimize Storage leave it alone for `SaveToDevice.rest` (7 days after saving or the last edit), then offer it like any other. An edit made in Apple Photos is noticed and backed up as usual, the unedited original stays in Drime. Hidden items are left out: in Photos everybody would see them. **Remove from Device** backs up an edit first, then frees the original again.
+- **Editor**: `EditModel` (state, undo, preview) and `EditorStage`/`CropCanvas` (picture, frame) are apart from the controls (`EditorView`, `EditTools`). The crop frame is only there on the Crop page (`idle` elsewhere). Marks of Clean Up stay until the cleaned picture is drawn (`drawn()`).
+- **Stress tests** (`UITests/StressTests.swift`, `stress.yml`, two Macs): `StressReport` divides every freeze of the main thread into its own time (`busy` + `waited`) and time in which the overloaded Mac gave it no processor; only its own time counts against the limit of 4 s.
+  `hangs.txt` of the artifact holds the main thread's stack of long ones. Do not start `sample` on the Mac meanwhile: it took a minute each time and made the Mac slower.
