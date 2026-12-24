@@ -45,7 +45,7 @@ enum PhotoStyle: String, CaseIterable, Identifiable, Codable {
     var title: String {
         switch self {
         case .standard: String(localized: "Standard"); case .amber: String(localized: "Bernstein"); case .gold: String(localized: "Gold"); case .roseGold: String(localized: "Roségold")
-        case .bright: "Bright"; case .neutral: String(localized: "Neutral"); case .coolRose: String(localized: "Kühles Rosé"); case .vibrant: String(localized: "Lebendig"); case .natural: String(localized: "Natürlich")
+        case .bright: "Bright"; case .neutral: String(localized: "Neutral"); case .coolRose: String(localized: "Kühles Rosé"); case .vibrant: "Vibrant"; case .natural: String(localized: "Natürlich")
         case .luminous: String(localized: "Leuchtend"); case .dramatic: String(localized: "Dramatisch"); case .quiet: String(localized: "Ruhig"); case .cozy: String(localized: "Gemütlich")
         case .ethereal: String(localized: "Ätherisch"); case .mutedBW: String(localized: "Gedämpftes S/W"); case .starkBW: String(localized: "Kontrastreiches S/W")
         }

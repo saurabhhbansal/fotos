@@ -43,7 +43,14 @@ struct StyleStrip: View {
     @State private var current: PhotoStyle?
     @State private var placed = false
     @State private var width: CGFloat = 402
-    private static let side: CGFloat = 52
+    /// Where the chosen one really stands
+    @State private var middle: CGFloat?
+    private static let side: CGFloat = 52, space = "styles"
+
+    init(session: EditSession, customise: @escaping () -> Void) {
+        self.session = session; self.customise = customise
+        _current = State(initialValue: session.state.style)
+    }
 
     var body: some View {
         let chosen = session.state.style
@@ -56,6 +63,7 @@ struct StyleStrip: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel(st.title).accessibilityAddTraits(st == chosen ? .isSelected : [])
                             .accessibilityIdentifier("editor.style.\(st.rawValue)")
+                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).midX } action: { if st == session.state.style { middle = $0 } }
                     }
                 }
                 .scrollTargetLayout()
@@ -67,6 +75,7 @@ struct StyleStrip: View {
             .scrollTargetBehavior(.viewAligned(limitBehavior: .automatic, anchor: .center))
             .scrollPosition(id: $current, anchor: .center)
             .scrollIndicators(.hidden)
+            .coordinateSpace(.named(Self.space))
             .onScrollPhaseChange { _, p in if placed { session.interacting = p != .idle } }     // one undo step per swipe
             .frame(height: Self.side)
             .mask(LinearGradient(stops: [.init(color: .clear, location: 0.05), .init(color: .black, location: 0.12),
@@ -86,7 +95,17 @@ struct StyleStrip: View {
             session.choose(st)
         }
         .onChange(of: chosen) { _, st in if current != st { withAnimation(.snappy) { current = st } } }      // undo
-        .onAppear { let start = chosen; Task { @MainActor in current = start; try? await Task.sleep(for: .milliseconds(150)); placed = true } }
+        .task {
+            // the first position is worked out before everything has its size: look where the chosen one landed, and put it right
+            for _ in 0..<4 {
+                try? await Task.sleep(for: .milliseconds(80))
+                guard !Task.isCancelled, let m = middle, abs(m - width / 2) > 2 else { break }
+                current = nil
+                try? await Task.sleep(for: .milliseconds(20))
+                current = session.state.style
+            }
+            placed = true
+        }
         .onDisappear { if placed { session.interacting = false } }
         .task { await session.renderStyleThumb() }
     }
@@ -121,52 +140,34 @@ struct StyleCustomPane: View {
         VStack(spacing: 0) {
             ZStack {
                 StylePad(tone: $session.state.styleTone, color: $session.state.styleColor) { on in field = on; session.interacting = on }
-                    .frame(width: StylePad.side, height: StylePad.side).opacity(palette ? 0 : 1)
+                    .frame(width: StylePad.side, height: StylePad.side).opacity(palette ? 0 : 1).allowsHitTesting(!palette)
                 Text("\(percent)").font(.system(size: 36)).monospacedDigit().contentTransition(.numericText(value: Double(percent)))
                     .animation(.snappy(duration: 0.15), value: percent)
-                    .opacity(palette ? 1 : 0).accessibilityHidden(true)
+                    .opacity(palette ? 1 : 0).allowsHitTesting(false).accessibilityHidden(true)
             }
             .padding(.top, 11.5)
             ZStack {
-                // the ruler takes the touch from the start and only shows itself then
-                TickDial(value: $session.state.stylePalette, scale: DialScale(range: 0...1, spacing: 7, step: 0.025), home: 1, lit: true,
-                         label: "Palette") { on in turn(on) }
-                    .frame(height: 44).opacity(palette ? 1 : 0.02)
-                HStack(spacing: 0) {
+                PaletteDial(value: $session.state.stylePalette, shown: palette) { on in turn(on) }
+                HStack(spacing: 58) {
                     button("minus", "Less Palette", -1)
-                    bars.frame(width: 58).allowsHitTesting(false)
                     button("plus", "More Palette", 1)
                 }
-                .opacity(palette || field ? 0 : 1)
+                .opacity(palette ? 0 : 1)
             }
             .frame(height: 44)
+            .opacity(field ? 0 : 1).allowsHitTesting(!field)
             .animation(.easeInOut(duration: 0.2), value: field)
         }
         .frame(maxWidth: .infinity)
-        .frame(height: EditorView.pane, alignment: .top)       // it reaches over the place of the tabs, which are gone
         .onDisappear { rest?.cancel(); session.interacting = false }
     }
     private var percent: Int { Int((session.state.stylePalette * 100).rounded()) }
 
     private func turn(_ on: Bool) {
         rest?.cancel()
-        if on {
-            session.interacting = true
-            withAnimation(.easeInOut(duration: 0.2)) { palette = true }
-        } else {
-            session.interacting = false
-            rest = Linger.after(0.4) { withAnimation(.easeInOut(duration: 0.25)) { palette = false } }
-        }
-    }
-    private var bars: some View {
-        let on = Int((session.state.stylePalette * 9).rounded())
-        return HStack(alignment: .bottom, spacing: 5.1) {
-            ForEach(0..<9, id: \.self) { i in
-                Capsule().fill(i < on ? Color.yellow : Color(red: 0.55, green: 0.68, blue: 0.74)).frame(width: 1.9, height: i < on ? 9.6 : 4.8)
-            }
-        }
-        .frame(height: 10, alignment: .bottom)
-        .animation(.snappy(duration: 0.2), value: on)
+        session.interacting = on
+        if on { withAnimation(.easeInOut(duration: 0.2)) { palette = true } }
+        else { rest = Linger.after(0.4) { withAnimation(.easeInOut(duration: 0.25)) { palette = false } } }
     }
     private func button(_ icon: String, _ name: String, _ way: Double) -> some View {
         Button {
@@ -176,6 +177,101 @@ struct StyleCustomPane: View {
             Image(systemName: icon).font(.system(size: 11, weight: .medium)).frame(width: 40, height: 44).contentShape(.rect)
         }
         .buttonStyle(.plain).accessibilityLabel(name)
+    }
+}
+
+/// Nine short bars at rest; under a finger a ruler from 0 to 100 that slides below its needle. What the needle has just
+/// passed stands up and sinks back, as on the aperture's ruler.
+private struct PaletteDial: View {
+    @Binding var value: Double
+    let shown: Bool
+    var onEditing: (Bool) -> Void
+    @GestureState private var touched = false
+    @State private var start: Double?
+    @State private var passed: [Int: Date] = [:]
+    private static let marks = 40, gap: CGFloat = 7
+
+    var body: some View {
+        let lit = Int((value * 9).rounded())
+        ZStack {
+            HStack(alignment: .bottom, spacing: 5.1) {
+                ForEach(0..<9, id: \.self) { i in
+                    Capsule().fill(i < lit ? Color.yellow : Color(red: 0.55, green: 0.68, blue: 0.74)).frame(width: 1.9, height: i < lit ? 9.6 : 4.8)
+                }
+            }
+            .frame(height: 10, alignment: .bottom)
+            .animation(.snappy(duration: 0.2), value: lit)
+            .opacity(shown ? 0 : 1)
+            TimelineView(.animation(paused: !shown)) { time in ruler(time.date) }.opacity(shown ? 1 : 0)
+        }
+        .frame(maxWidth: .infinity).frame(height: 44)
+        .contentShape(.rect)
+        .gesture(DragGesture(minimumDistance: 3)
+            .updating($touched) { _, on, _ in on = true }
+            .onChanged { g in
+                if start == nil { start = value; passed = [:]; onEditing(true) }
+                let moved: Double = Double(g.translation.width) / Double(Self.gap) / Double(Self.marks)
+                set((start ?? 0) - moved)
+            }
+            .onEnded { _ in release() })
+        .onChange(of: touched) { _, on in if !on { release() } }
+        .onDisappear { release() }
+        .accessibilityElement().accessibilityLabel("Palette").accessibilityIdentifier("editor.style.ruler")
+        .accessibilityValue("\(Int((value * 100).rounded()))")
+        .accessibilityAdjustableAction { set(value + ($0 == .increment ? 0.05 : -0.05)) }
+    }
+    private func release() {
+        guard start != nil else { return }
+        start = nil
+        onEditing(false)
+    }
+    private func set(_ wanted: Double) {
+        let new: Double = (max(0, min(1, wanted)) * 100).rounded() / 100
+        guard new != value else { return }
+        let a = Int((value * Double(Self.marks)).rounded()), b = Int((new * Double(Self.marks)).rounded())
+        if a != b {
+            let now = Date.now
+            for i in min(a, b)...max(a, b) { passed[i] = now }
+            if new == 0 || new == 1 { Haptics.rigid() } else { Haptics.selection() }
+        }
+        value = new
+    }
+    private func ruler(_ now: Date) -> some View {
+        Canvas { ctx, size in
+            let mid = size.width / 2, base = size.height - 8
+            for i in 0...Self.marks {
+                let x: CGFloat = mid + CGFloat(i) * Self.gap - CGFloat(value) * CGFloat(Self.marks) * Self.gap
+                guard abs(x - mid) > 1.5, x > 0, x < size.width else { continue }
+                let age: Double = passed[i].map { now.timeIntervalSince($0) } ?? 1
+                let left: Double = max(0, min(1, 1 - (age - 0.05) / 0.4)), up: Double = left * left * (3 - 2 * left)
+                let h: CGFloat = 12 + 11 * CGFloat(up)
+                let colour = Color(red: 0.62, green: 0.74, blue: 0.80).opacity((i % 5 == 0 ? 0.75 : 0.45) + 0.25 * up)
+                ctx.fill(Path(CGRect(x: x - 0.75, y: base - h, width: 1.5, height: h)), with: .color(colour))
+            }
+            ctx.fill(Path(CGRect(x: mid - 1, y: base - 23, width: 2, height: 23)), with: .color(.yellow))
+        }
+        .mask(LinearGradient(stops: [.init(color: .clear, location: 0.02), .init(color: .black, location: 0.14),
+                                     .init(color: .black, location: 0.86), .init(color: .clear, location: 0.98)], startPoint: .leading, endPoint: .trailing))
+    }
+}
+
+/// The tab's symbol: a field of dots like the one for Tone and Color
+struct StylesGlyph: View {
+    let on: Bool
+    var body: some View {
+        Canvas { ctx, size in
+            let r = CGRect(origin: .zero, size: size).insetBy(dx: 0.75, dy: 0.75), frame = Path(roundedRect: r, cornerRadius: 4.5, style: .continuous)
+            if on { ctx.fill(frame, with: .foreground) } else { ctx.stroke(frame, with: .foreground, lineWidth: 1.5) }
+            if on { ctx.blendMode = .destinationOut }
+            for i in -2...2 {
+                for j in -2...2 {
+                    let d: CGFloat = i == 0 && j == 0 ? 4.5 : 1.6
+                    let x: CGFloat = size.width / 2 + CGFloat(i) * 3.3, y: CGFloat = size.height / 2 + CGFloat(j) * 3.3
+                    ctx.fill(Path(ellipseIn: CGRect(x: x - d / 2, y: y - d / 2, width: d, height: d)), with: .foreground)
+                }
+            }
+        }
+        .frame(width: 21, height: 21)
     }
 }
 
