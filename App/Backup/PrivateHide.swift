@@ -33,15 +33,42 @@ enum PrivateHide {
         static let shared = Progress()
         fileprivate(set) var done = 0
         fileprivate(set) var total = 0
-        var running: Bool { total > 0 }
+        /// Photos are on their way, and it is worth saying: many, or it takes longer than a moment, or somebody asked
+        fileprivate(set) var running = false
+        /// "Try Again" was tapped: something has to be seen from the first moment
+        fileprivate(set) var asked = false
         /// Hidden here but still in Photos, after the last try
         fileprivate(set) var waiting = 0
         /// The others have left; these are the ones that take longer
         fileprivate(set) var last = false
-        /// A very large video is being compared with its copy in Drime: how far that is
-        fileprivate(set) var comparing: Double?
-        fileprivate func start(_ n: Int) { done = 0; total = n; BackupEngine.shared.keepAwake() }
-        fileprivate func end() { done = 0; total = 0; last = false; comparing = nil; BackupEngine.shared.keepAwake() }
+        /// One that is being worked on: what is done with it, and how far that is
+        struct Doing: Equatable, Identifiable { var id: String; var text: String; var part: Double? }
+        /// The last few of them, once no more are left
+        fileprivate(set) var now: [Doing] = []
+        /// Of everything, with what is done of those being worked on. Never goes back.
+        fileprivate(set) var fraction = 0.0
+        /// How the last run that could be seen ended
+        fileprivate(set) var result: (report: Report, at: Date)?
+        fileprivate func start(_ n: Int) { done = 0; total = n; fraction = 0; result = nil; if n >= PrivateHide.large || asked { show() } }
+        fileprivate func show() { guard total > 0, !running else { return }; running = true; BackupEngine.shared.keepAwake() }
+        fileprivate func ask() { asked = true; result = nil; show() }
+        fileprivate func answered(_ r: Report) { asked = false; if result == nil { result = (r, Date()) } }
+        fileprivate func end(_ r: Report) {
+            if running { result = (r, Date()) }
+            done = 0; total = 0; last = false; now = []; fraction = 0; running = false
+            BackupEngine.shared.keepAwake()
+        }
+        /// What `HideWatch` sees. Sets only what has changed: the page is drawn again each time.
+        fileprivate func look() {
+            let sending = BackupEngine.shared.uploading, work = HideWatch.shared.working
+            func part(_ w: (id: String, step: HideTrouble, part: Double?)) -> Double? { w.step == .upload ? sending[w.id] : w.part }
+            let f = min(0.99, (Double(done) + work.reduce(0) { $0 + $1.step.share(part($1) ?? 0) }) / Double(max(total, 1)))
+            if f > fraction { fraction = f }
+            let few = total - done > 3 ? [] : work.prefix(3).map { w in
+                Doing(id: PhotoIndex.shared.id(forLocal: w.id) ?? w.id, text: w.step.doing, part: part(w).map { ($0 * 100).rounded() / 100 })
+            }
+            if few != now { now = few }
+        }
     }
     struct Report {
         var removed = 0, waiting = 0
@@ -85,14 +112,26 @@ enum PrivateHide {
     /// `auto`: nobody asked for it. Photos that could not leave a moment ago are left alone then (`retryAfter`).
     @discardableResult
     static func finishPending(auto: Bool = false) async -> Report {
-        if let run { return await run.value }
-        guard !finishing else { return Report() }
-        let t = Task { await finishAllPending(auto) }
-        run = t
-        defer { run = nil }
-        return await t.value
+        if !auto { Progress.shared.ask() }
+        var answer = Report()
+        defer { if !auto { Progress.shared.answered(answer) } }
+        while let now = run {
+            let everything = !runIsAuto, r = await now.value
+            // the one that was running left out those that could not leave a while ago: that is what "Try Again" is for
+            if auto || everything { answer = r; return r }
+        }
+        if auto, finishing { return Report() }
+        let t = Task {
+            defer { run = nil }
+            // (a hide is on its way: what it leaves behind is tried after it)
+            while finishing, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
+            return await finishAllPending(auto)
+        }
+        run = t; runIsAuto = auto
+        answer = await t.value
+        return answer
     }
-    private static var run: Task<Report, Never>?
+    private static var run: Task<Report, Never>?, runIsAuto = false
     /// iOS ends the time it gave at night
     static func stop() { run?.cancel() }
 
@@ -171,24 +210,29 @@ enum PrivateHide {
         while finishing { try? await Task.sleep(for: .milliseconds(200)); if Task.isCancelled { return Report(waiting: items.count) } }
         finishing = true
         let time = BackgroundTime.begin("hide"), progress = Progress.shared
-        defer { finishing = false; lastRun = Date(); progress.end(); time.end() }
+        var report = Report()
+        defer { finishing = false; lastRun = Date(); progress.end(report); time.end() }
         // The quick ones first: freed already, then proven in Drime already, then those Drime is said to have. What takes
         // longer – to be uploaded, or not provable the last time – comes after them and never keeps them waiting.
         let known = Ledger.shared, many = items.count >= large
         func rank(_ it: CatalogItem) -> Int {
             if slow.contains(key(it)) { return 4 }
             guard it.isLocal else { return 0 }
-            return it.localID.flatMap { known.record(local: $0) }?.verified == true ? 1 : known.record(asset: it.asset.id) != nil ? 2 : 3
+            let mine = it.localID.flatMap { known.record(local: $0) }
+            if mine?.verified == true { return 1 }
+            if let mine, mine.size >= FreeUp.large { return 4 }   // comparing takes minutes: not begun twice
+            return known.record(asset: it.asset.id) != nil ? 2 : 3
         }
         // (the slow ones in another order each time: a few that never work must not hide the others behind them)
         let ranked = items.filter(inPhotos).shuffled().map { (rank($0), $0) }.sorted { $0.0 < $1.0 }, list = ranked.map(\.1)
         let first = ranked.filter { $0.0 < (many ? 3 : 4) }, quick = first.prefix { $0.0 <= 1 }.count
         var later = ranked.dropFirst(first.count).map(\.1)
         if !list.isEmpty { UserDefaults.standard.set(true, forKey: "hidden.unfinished") }
-        if list.count >= large { progress.start(list.count); LongWork.shared.begin(list.count) }
+        progress.start(list.count)
+        if list.count >= large { LongWork.shared.begin(list.count) }
         let began = Date(), log = Task { await tellLog() }
         defer { log.cancel() }
-        var report = Report(), settled = 0, asked = false, ended = false, trashed: Set<Int64>?
+        var settled = 0, asked = false, ended = false, trashed: Set<Int64>?
         /// false: no use going on
         func go(_ list: [CatalogItem], patient: Bool) async {
             var at = 0
@@ -200,10 +244,10 @@ enum PrivateHide {
                 let size = patient ? batch : max(batch, min(quick - at, batch * 5))
                 let part = Array(list[at..<min(list.count, at + size)])
                 let base = settled
-                let (r, late) = await finish(part, of: items, patient: patient, many: many, trashed: &trashed) { n in if progress.running { progress.done = max(progress.done, min(progress.total, base + n)) } }
+                let (r, late) = await finish(part, of: items, patient: patient, many: many, trashed: &trashed) { n in progress.done = max(progress.done, min(progress.total, base + n)) }
                 at += part.count; settled += part.count - late.count
                 later += late
-                if progress.running { progress.done = settled }
+                progress.done = settled
                 report.removed += r.removed; report.waiting += r.waiting; report.ready += r.ready
                 report.postponed = report.postponed || r.postponed
                 if r.declined || r.stopped || Task.isCancelled {
@@ -218,7 +262,9 @@ enum PrivateHide {
         await go(first.map(\.1), patient: false)
         let slower = later; later = []
         if ended { report.waiting += slower.count } else if !slower.isEmpty {
-            if !first.isEmpty { progress.last = progress.running; PerfLog.mark("hide: \(first.count) looked at, \(report.removed) removed after \(Int(Date().timeIntervalSince(began))) s, \(slower.count) take longer") }
+            if !first.isEmpty { progress.last = true; PerfLog.mark("hide: \(first.count) looked at, \(report.removed) removed after \(Int(Date().timeIntervalSince(began))) s, \(slower.count) take longer") }
+            // iOS may end the app in the middle of it: then the next start goes on with them at once
+            UserDefaults.standard.removeObject(forKey: "hidden.slowAt")
             await go(slower, patient: true)
         }
         if !list.isEmpty {
@@ -229,7 +275,7 @@ enum PrivateHide {
             let mine = list.map(key), still = Set(pending.map(key) + mine)
             slow.formIntersection(still)
             UserDefaults.standard.set(Array(slow), forKey: "hidden.slow")
-            if mine.contains(where: slow.contains) { UserDefaults.standard.set(Date(), forKey: "hidden.slowAt") }
+            if mine.contains(where: slow.contains), !Task.isCancelled { UserDefaults.standard.set(Date(), forKey: "hidden.slowAt") }
             HideWatch.shared.save(still)
             let text = "hide: \(list.count) items, \(report.removed) removed, \(report.waiting) waiting\(report.declined ? ", declined" : "")\(report.stopped ? ", stopped: Drime out of reach" : "")\(report.postponed ? ", postponed" : "")"
             Log.note(text)
@@ -239,21 +285,23 @@ enum PrivateHide {
         return report
     }
 
-    /// While it runs: what is being waited for, every half minute that nothing was finished
+    /// While it runs: how far it is, every second, and for the log what is being waited for, every half minute that
+    /// nothing was finished. A few items show nothing as long as they are quick; what takes longer may go on after the
+    /// app has been left.
     private static func tellLog() async {
         let p = Progress.shared
         var last = -1, seconds = 0
         while !Task.isCancelled {
-            if seconds % 30 == 0 {
+            if seconds % 30 == 0, p.total > 0 {
                 if p.done == last { PerfLog.mark("hide: \(p.done) of \(p.total), waiting for \(HideWatch.shared.doing)") }
                 last = p.done
             }
-            seconds += 2
-            let c = HideWatch.shared.comparing.map { ($0 * 100).rounded() / 100 }
-            if c != p.comparing { p.comparing = c }
-            try? await Task.sleep(for: .seconds(2))
+            seconds += 1
+            p.look()
+            if seconds == 3 { p.show() }
+            if seconds % 8 == 0 { LongWork.shared.begin(max(LongWork.enough, p.total)) }   // (does nothing when it runs already)
+            try? await Task.sleep(for: .seconds(1))
         }
-        p.comparing = nil
     }
 
     /// The answer of `work`, or nil once it has taken `total` seconds, or nothing about this photo has moved for `idle` –

@@ -611,3 +611,16 @@ review at most 25 people can sign in; the access token has no such limit.
   never lost to an empty one there. Looked through with the app opened, at most every ten minutes.
 - **At night on the processor** (`Processors`): iOS 27 refuses the Neural Engine in the background; its entitlement is not given to sideloaded apps.
 - **Not tried on a device yet:** all of the above.
+
+## 24 Dec 2026: After the test of beta 7 (for beta 8)
+
+- **Large videos said nothing while they were hidden.** Progress, the line under Library and the Live Activity began only from 20 items on. Now (`PrivateHide.Progress`):
+  Try Again shows the card at once, everything else after 3 s; the last three items appear with what is being done (`HideTrouble.doing`) and how far it is; `fraction` never goes back.
+  After 8 s iOS is asked to let it go on in the background, also for one item. At the end the card says how it went (`Progress.result`).
+  Try Again while an automatic run was on its way (which leaves out what failed in the last 6 h) was swallowed: it is a run of its own now. A run cut off by leaving the app goes on at the next start, not 6 h later.
+- **Live Activity with an error**: iOS ends a continued processing task whose progress stands still, and shows that as failed. Drime needs up to two minutes for one large video, so the
+  progress now always creeps on (each job gives up by itself after `idleLimit`), and when iOS takes the time back it says "Paused".
+- **Very large files are compared by the storage's checksum** (`StoredSum`, `DrimeAPI.storedTag`, `FreeUp.compared`): the ETag of Drime's storage is the MD5 of the file, or of the parts' MD5s.
+  Made again from the original in Photos, it proves the copy without Drime's server (which gives up from about 5 GB on) and without loading GBs back. Checked in `LiveCheck`. Reading back stays as the last way, for Hide only.
+  Free Up Space uses it, too: videos above 5 GB can leave the iPhone now.
+- **Hidden and Recently Deleted lock when their page is left** (`LockGate`), not only when the app is. A Face ID question still open then is withdrawn. A photo, slideshow or sheet above the page does not count as leaving.

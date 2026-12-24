@@ -261,8 +261,32 @@ struct LockGate<Content: View>: View {
     @Environment(\.scenePhase) private var phase
     @State private var hint: String?
     @State private var asking = false
+    @State private var visit = Visit()
 
+    /// Whether the page is on screen, and the question iOS is asking for it
+    @MainActor private final class Visit { var here = false; var question: LAContext? }
+
+    /// Locked again as soon as the page is left, as in Photos: whoever opens it next is asked. (The viewer, sheets and iOS'
+    /// own questions lie above the page, which stays.) A question still open goes, too: answered later, it would unlock an
+    /// album nobody is looking at.
     var body: some View {
+        ZStack { page }
+            .onAppear { visit.here = true }
+            .onDisappear {
+                visit.here = false
+                visit.question?.invalidate(); visit.question = nil
+                // something that covers the whole screen may count as leaving: the page is back after it
+                @MainActor func covered() -> Bool { app.viewer != nil || app.memory != nil || app.sheet != nil }
+                guard covered() else { app.privateUnlocked = false; return }
+                Task {
+                    while covered() { try? await Task.sleep(for: .milliseconds(300)) }
+                    try? await Task.sleep(for: .milliseconds(800))
+                    if !visit.here { app.privateUnlocked = false }
+                }
+            }
+    }
+
+    @ViewBuilder private var page: some View {
         // nur am Entsperrt-Zustand hängen (nicht an der Szenen-Phase): Während der Face-ID-/Code-Abfrage ist die App
         // „inaktiv“ – das ließ die Ansicht zwischen Sperre und Inhalt springen und die Abfrage abbrechen (GitHub #69)
         if app.privateUnlocked {
@@ -321,7 +345,7 @@ struct LockGate<Content: View>: View {
 
     /// Face ID mit Code als Ausweg (wie Fotos). Jede Abfrage mit frischem Kontext; abgebrochene System-Abfragen einmal wiederholen.
     private func unlock(retry: Bool = true) async {
-        guard !Task.isCancelled, !app.privateUnlocked, !asking, UIApplication.shared.applicationState == .active else { return }
+        guard !Task.isCancelled, visit.here, !app.privateUnlocked, !asking, UIApplication.shared.applicationState == .active else { return }
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.environment["HR_TEST_ALBUM_AUTH"] == "manual" {
             app.privateUnlocked = true
@@ -330,6 +354,8 @@ struct LockGate<Content: View>: View {
         #endif
         asking = true; defer { asking = false }
         let ctx = LAContext()
+        visit.question = ctx
+        defer { if visit.question === ctx { visit.question = nil } }
         ctx.localizedCancelTitle = String(localized: "Abbrechen")
         ctx.localizedFallbackTitle = String(localized: "Code eingeben")
         var err: NSError?
@@ -348,7 +374,7 @@ struct LockGate<Content: View>: View {
             if try await ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: String(localized: "Geschützte Alben anzeigen")) {
                 // Face ID's own window closes first: the album comes once, with its buttons
                 for _ in 0..<20 where UIApplication.shared.applicationState == .inactive { try? await Task.sleep(for: .milliseconds(50)) }
-                guard !Task.isCancelled, UIApplication.shared.applicationState != .background else { return }
+                guard !Task.isCancelled, visit.here, UIApplication.shared.applicationState != .background else { return }
                 app.privateUnlocked = true
             }
         } catch let e as LAError where retry && (e.code == .systemCancel || e.code == .appCancel) {

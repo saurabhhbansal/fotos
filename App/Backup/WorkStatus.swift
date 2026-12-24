@@ -23,9 +23,13 @@ enum WorkStatus {
     static var current: Line? {
         let b = BackupEngine.shared, hide = PrivateHide.Progress.shared, sync = OfflineSync.shared, vision = VisionIndexer.shared
         if hide.running {
-            return Line(kind: .hiding, title: hide.last ? String(localized: "\(hide.total - hide.done) Hidden Photos Take Longer …") : String(localized: "Moving \(hide.total - hide.done) Hidden Photos …"), symbol: "arrow.up.circle",
-                        lockTitle: String(localized: "Moving \(hide.total - hide.done) Photos to Drime …"), detail: String(localized: "\(hide.done.formatted()) of \(hide.total.formatted()) done"),
-                        fraction: min(1, (Double(hide.done) + b.uploading.values.reduce(0, +)) / Double(max(hide.total, 1))))
+            let left = max(1, hide.total - hide.done), first = hide.now.first
+            // the last few: what is being done with them says more than a number that stands still
+            let detail = first.map { d in d.part.map { String(localized: "\(d.text): \($0.formatted(.percent.precision(.fractionLength(0))))") } ?? d.text }
+            return Line(kind: .hiding, title: left == 1 ? String(localized: "Moving 1 Hidden Item …")
+                            : hide.last ? String(localized: "\(left) Hidden Photos Take Longer …") : String(localized: "Moving \(left) Hidden Photos …"), symbol: "arrow.up.circle",
+                        lockTitle: left == 1 ? String(localized: "Moving 1 Item to Drime …") : String(localized: "Moving \(left) Photos to Drime …"),
+                        detail: detail ?? String(localized: "\(hide.done.formatted()) of \(hide.total.formatted()) done"), fraction: hide.fraction)
         }
         if b.phase == .uploading, b.total > 0 {
             let part = b.uploading.values.reduce(0, +), left = b.total - b.finished

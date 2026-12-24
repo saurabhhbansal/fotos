@@ -39,6 +39,9 @@ final class FakeDrime: @unchecked Sendable {
     /// Files Drime can't check in time (several GB): 504
     var tooLarge: Set<Int64> { get { lock.withLock { _tooLarge } } set { lock.withLock { _tooLarge = newValue } } }
     private var _tooLarge = Set<Int64>()
+    /// The storage tells its checksum of a file, as of one that came in parts of this many bytes. nil: it tells none.
+    var tagged: Int64? { get { lock.withLock { _tagged } } set { lock.withLock { _tagged = newValue } } }
+    private var _tagged: Int64?
     /// How often a call whose path contains this came
     func asked(_ s: String) -> Int { lock.withLock { _asked.filter { $0.key.contains(s) }.values.reduce(0, +) } }
     /// The search by hash also finds what lies in the trash
@@ -84,20 +87,28 @@ final class FakeDrime: @unchecked Sendable {
             if let d { got.append(d) }
             if let split = got.range(of: Data("\r\n\r\n".utf8)) {
                 let head = String(decoding: got[..<split.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
-                var length = 0, type = ""
+                var length = 0, type = "", range = ""
                 for l in head.dropFirst() {
                     let kv = l.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
                     guard kv.count == 2 else { continue }
                     if kv[0].lowercased() == "content-length" { length = Int(kv[1]) ?? 0 }
                     if kv[0].lowercased() == "content-type" { type = kv[1] }
+                    if kv[0].lowercased() == "range" { range = kv[1] }
                 }
                 let body = got[split.upperBound...]
                 if body.count >= length {
                     let first = head[0].split(separator: " ").map(String.init)
                     if first.count > 1 { self.lock.withLock { self._asked[first[1], default: 0] += 1 } }
+                    if first.count > 1, !range.isEmpty, range != "bytes=0-1" { self.lock.withLock { self._asked["piece of \(first[1].split(separator: "/").last ?? "")", default: 0] += 1 } }
                     if let s = self.silent, first.count > 1, first[1].contains(s) { self.note("\(first[1]) → no answer"); self.drain(c); return }
-                    let (status, data) = first.count > 1 ? self.answer(first[0], first[1], type, Data(body.prefix(length))) : (400, Data())
-                    let h = "HTTP/1.1 \(status) X\r\nContent-Type: application/json\r\nContent-Length: \(data.count)\r\nConnection: close\r\n\r\n"
+                    var more = "", (status, data) = first.count > 1 ? self.answer(first[0], first[1], type, Data(body.prefix(length))) : (400, Data())
+                    // the first bytes of a file, with its checksum
+                    if let part = self.tagged, status == 200, range == "bytes=0-1", first[1].contains("file-entries/download/"), data.count > 1 {
+                        var sum = StoredSum(part: part); sum.add(data)
+                        more = "ETag: \"\(sum.tag())\"\r\nContent-Range: bytes 0-1/\(data.count)\r\n"
+                        status = 206; data = data.prefix(2)
+                    }
+                    let h = "HTTP/1.1 \(status) X\r\n\(more)Content-Type: application/json\r\nContent-Length: \(data.count)\r\nConnection: close\r\n\r\n"
                     self.note("\(first.prefix(2).joined(separator: " ")) \(length) → \(status)")
                     // the connection ends when the client has read the answer and closed its side
                     c.send(content: Data(h.utf8) + data, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] e in
