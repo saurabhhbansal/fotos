@@ -34,6 +34,8 @@ final class LongWork {
     private static var registered = false
     @ObservationIgnored private var task: BGContinuedProcessingTask?
     @ObservationIgnored private var activity: Activity<WorkAttributes>?
+    /// What iOS is asked to show first, until it has answered
+    @ObservationIgnored private var asking: Task<Void, Never>?
     @ObservationIgnored private var watch: Task<Void, Never>?
     @ObservationIgnored private var submitted = false
     @ObservationIgnored private var began = Date()
@@ -177,11 +179,21 @@ final class LongWork {
             if activity.activityState == .active || activity.activityState == .stale { Task { await activity.update(content) } }
             return
         }
-        guard ActivityAuthorizationInfo().areActivitiesEnabled, UIApplication.shared.applicationState == .active else { return }
-        activity = try? Activity.request(attributes: WorkAttributes(), content: content, pushType: nil)
+        guard asking == nil, UIApplication.shared.applicationState == .active else { return }
+        // Not on the main thread: iOS answers from another process, which took up to ten seconds in the stress test.
+        asking = Task {
+            let a = await Task.detached { () -> Activity<WorkAttributes>? in
+                guard ActivityAuthorizationInfo().areActivitiesEnabled else { return nil }
+                return try? Activity.request(attributes: WorkAttributes(), content: content, pushType: nil)
+            }.value
+            // over meanwhile (`endActivity`): nobody would take it away again
+            if Task.isCancelled { await a?.end(nil, dismissalPolicy: .immediate); return }
+            asking = nil; activity = a
+        }
     }
 
     private func endActivity(_ last: WorkAttributes.ContentState?) {
+        asking?.cancel(); asking = nil
         guard let a = activity else { return }
         activity = nil
         let inFront = UIApplication.shared.applicationState == .active
