@@ -246,17 +246,20 @@ struct StylePad: View {
             .onChanged { v in
                 if !active { rest?.cancel(); withAnimation(.snappy(duration: 0.2)) { active = true }; onEditing(true) }
                 set(v.location)
-            })
-        .onChange(of: touched) { _, on in
-            guard !on, active else { return }
-            rest = Linger.after(0) { withAnimation(.snappy(duration: 0.25)) { active = false }; onEditing(false) }
-        }
+            }
+            .onEnded { _ in release() })
+        .onChange(of: touched) { _, on in if !on { release() } }
         .onDisappear { rest?.cancel(); if active { active = false; onEditing(false) } }
         .onChange(of: Int((tone * 5).rounded()) * 100 + Int((color * 5).rounded())) { if active { Haptics.selection() } }
         .accessibilityElement()
         .accessibilityLabel(String(localized: "Steuerfeld Ton und Farbe")).accessibilityIdentifier("editor.style.pad")
         .accessibilityValue(String(localized: "Ton \(Int((tone * 100).rounded())), Farbe \(Int((color * 100).rounded()))"))
         .accessibilityAdjustableAction { tone = max(-1, min(1, tone + ($0 == .increment ? 0.1 : -0.1))) }
+    }
+    private func release() {
+        guard active else { return }
+        rest?.cancel()
+        rest = Linger.after(0) { withAnimation(.snappy(duration: 0.25)) { active = false }; onEditing(false) }
     }
     private func set(_ p: CGPoint) {
         let x: CGFloat = max(-1, min(1, (p.x - Self.side / 2) / (5 * Self.gap)))

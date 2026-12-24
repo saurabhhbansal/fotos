@@ -566,6 +566,9 @@ final class EditSession {
     private(set) var marks: [CleanStroke] = []
     /// An AI service is at work
     private(set) var cleaning = false
+    @ObservationIgnored private var cleanRun = 0
+    /// Cancel: the marks can be used again at once. The step that is still being calculated ends by itself, and nothing comes of it.
+    func stopCleaning() { cleanRun += 1; cleaning = false }
     /// Files made since the editor was opened, and those the saved settings need
     @ObservationIgnored private var made: Set<String> = []
     @ObservationIgnored private var kept: Set<String> = []
@@ -653,8 +656,9 @@ final class EditSession {
     func clean(_ wish: String, here: Bool) async throws {
         let ai = AIEditor.shared, service = ai.service, quality = ai.quality
         guard !cleaning, !(marks.isEmpty && (wish.isEmpty || here)) else { return }
-        cleaning = true
-        defer { cleaning = false }
+        cleaning = true; cleanRun += 1
+        let run = cleanRun
+        defer { if run == cleanRun { cleaning = false } }
         let time = BackgroundTime.begin("ai edit")
         defer { time.end() }
         let s = state, strokes = marks, r = renderer
@@ -700,8 +704,9 @@ final class EditSession {
         guard draft.cropSpace(size).beyond(draft.cropFrame(size)).contains(where: { $0 > 0.5 }) else { state = draft; return }
         let ai = AIEditor.shared, service = ai.service, quality = ai.quality
         guard let key = ai.key else { throw AIFailure(kind: .key, text: "Add your key first.") }
-        cleaning = true
-        defer { cleaning = false }
+        cleaning = true; cleanRun += 1
+        let run = cleanRun
+        defer { if run == cleanRun { cleaning = false } }
         let time = BackgroundTime.begin("ai edit")
         defer { time.end() }
         let s = state, r = renderer, canvas = AICanvas(draft)

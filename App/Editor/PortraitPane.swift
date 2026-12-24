@@ -57,7 +57,8 @@ struct ApertureDial: View {
                 guard let s = start else { return }
                 let steps = Int(((g.location.x - s.x) / Self.spacing).rounded())
                 go(to: s.index - steps)
-            })
+            }
+            .onEnded { _ in settle() })
         .onChange(of: touched) { _, on in if !on { settle() } }
         .onDisappear { rest?.cancel(); if start != nil || moving { start = nil; moving = false; onEditing(false) } }
         .accessibilityElement()
@@ -154,7 +155,7 @@ struct LightWheel: View {
                 turn = t; choose(Int(t.rounded()))
             }
             .onEnded { g in
-                guard from == nil else { return }
+                guard abs(g.translation.width) <= 6, from == nil else { release(); return }
                 // a tap on a lamp
                 let x: CGFloat = g.location.x - half
                 let i = Self.lamps.indices.min { abs(lampX($0) - x) < abs(lampX($1) - x) } ?? chosen
@@ -162,12 +163,7 @@ struct LightWheel: View {
                 withAnimation(.snappy) { choose(i) }
                 sink(after: 0.6)
             })
-        .onChange(of: touched) { _, on in
-            guard !on, from != nil else { return }
-            from = nil
-            withAnimation(.snappy) { turn = nil }
-            sink(after: 0.35)
-        }
+        .onChange(of: touched) { _, on in if !on { release() } }        // also when the system took the finger away
         .onGeometryChange(for: CGFloat.self) { $0.size.width / 2 } action: { half = $0 }
         .onDisappear { rest?.cancel(); if raised { raised = false; onEditing(false) } }
         .accessibilityElement()
@@ -194,6 +190,12 @@ struct LightWheel: View {
         return LampBall(light: l, ring: l == .natural ? 1 : 1 - near)
             .scaleEffect(size).opacity(max(0, min(1, seen)))
             .position(x: mid + place.x, y: top + place.y)
+    }
+    private func release() {
+        guard from != nil else { return }
+        from = nil
+        withAnimation(.snappy) { turn = nil }
+        sink(after: 0.35)
     }
     private func rise() {
         rest?.cancel()
