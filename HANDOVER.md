@@ -25,6 +25,9 @@ Requirements that were stated explicitly:
 ## Where things are
 
 - Branch `main` = everything (fast-forwarded from `claude/friendly-darwin-jc6ptg`, commit `f250ccc`).
+- **What's New in Fotos** (`WhatsNew.swift`): the page Apple's Photos shows after an update, once per version, and all of them behind the profile picture. Its texts are the short,
+  simple list of changes in `Resources/whats-new.json`: **every version gets an entry before its release** (up to four things, only what people notice, no fixes; `check-whats-new.py` fails
+  without it). The full list goes into the release's notes.
 - Releases: tag `v*` on `main`, pre-release. *Build IPA* attaches `Fotos.ipa` to it (up to 2.0.11 the file was called `HomeRollDrime.ipa`).
   Then run the *Website* workflow, which points the Download links at it.
 - **2.1.0 is in beta** (`v2.1.0-beta.3`, next is beta 4). The Cloudflare client is public since 23 Dec 2026 (`AgentConfig.cloudflareForEveryone`,

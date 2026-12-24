@@ -41,6 +41,27 @@ final class WorkTests: XCTestCase {
         sleep(1); shot("23-background-activity")
     }
 
+    /// The page "What's New in Fotos": after an update, once
+    @MainActor
+    func testWhatsNewAfterAnUpdate() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-backup.consented", "YES", "-whatsnew.seen", "1"]      // as after an update from an older version
+        app.launchEnvironment = ["HR_WHATS_NEW": "1"]
+        app.launch()
+        let go = app.buttons["whatsnew.continue"]
+        XCTAssertTrue(go.waitForExistence(timeout: 40), "shown once after an update")
+        sleep(1); shot("34-whats-new")
+        let title = app.staticTexts["whatsnew.title"]
+        XCTAssertEqual(title.label, "What’s New in Fotos")
+        XCTAssertEqual(title.frame.minX, 38, accuracy: 2); XCTAssertEqual(go.frame.height, 52, accuracy: 4, "the button is as high as Photos'")
+        go.tap()
+        XCTAssertTrue(go.waitForNonExistence(timeout: 10))
+        app.terminate(); app.launchArguments = ["-backup.consented", "YES"]; app.launch()
+        XCTAssertTrue(app.buttons["library.select"].waitForExistence(timeout: 40)); sleep(6)
+        XCTAssertFalse(go.exists, "once per version")
+    }
+
     /// The Portrait and the Live page of the editor, with depth and motion made up by the app
     @MainActor
     func testPortraitAndLive() throws {
