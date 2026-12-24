@@ -44,7 +44,7 @@ final class WorkTests: XCTestCase {
     @MainActor
     func testPortraitAndLive() throws {
         let app = XCUIApplication(), springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        app.launchEnvironment = ["HR_EDIT_SAMPLE": "1"]
+        app.launchEnvironment = ["HR_EDIT_SAMPLE": "1", "HR_EDIT_LINGER": "2.5"]       // what only a finger shows stays long enough for a picture
         app.launch()
         let later = app.buttons.matching(NSPredicate(format: "label ==[c] 'Not Now'")).firstMatch
         if later.waitForExistence(timeout: 6) { later.tap() }
@@ -55,20 +55,24 @@ final class WorkTests: XCTestCase {
         XCTAssertTrue(ready.waitForExistence(timeout: 30))
         let portrait = app.buttons["editor.mode.portrait"], live = app.buttons["editor.mode.live"]
         XCTAssertTrue(portrait.waitForExistence(timeout: 10) && live.exists)
-        // the order of Photos: Portrait, Live, Adjust, Filters, Crop, Tools
-        let order = ["portrait", "live", "adjust", "filter", "crop", "tools"].map { app.buttons["editor.mode.\($0)"].frame.minX }
+        // the order of Photos: Portrait, Styles, Live, Adjust, Crop, Tools; a photo taken with styles has no Filters
+        XCTAssertFalse(app.buttons["editor.mode.filter"].exists)
+        let order = ["portrait", "styles", "live", "adjust", "crop", "tools"].map { app.buttons["editor.mode.\($0)"].frame.minX }
         XCTAssertEqual(order, order.sorted(), "the tabs stand as in Photos")
 
         portrait.tap(); sleep(1)
         shot("30-portrait")
         let on = app.descendants(matching: .any)["editor.portrait"].firstMatch, number = app.staticTexts["editor.aperture"], dial = app.descendants(matching: .any)["editor.aperture.dial"].firstMatch
-        XCTAssertEqual(number.label, "ƒ2.8", "as it was taken")
+        XCTAssertEqual(number.label, "OFF", "at the end of the ruler")
         on.tap(); sleep(1)
+        XCTAssertEqual(number.label, "ƒ2.8", "as it was taken")
         XCTAssertTrue(done.isEnabled, "Portrait is on")
         let middle = dial.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
         middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 75, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.2)
-        sleep(1)
+        shot("30-portrait-depth-finger")
         XCTAssertNotEqual(number.label, "ƒ2.8", "the ruler sets the aperture")
+        sleep(4)
+        XCTAssertTrue(app.buttons["editor.cancel"].isHittable, "the bars are back")
         ready.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.4)).tap(); sleep(2)
         shot("30a-portrait-depth")
         app.buttons["editor.portrait.light"].tap(); sleep(1)
@@ -77,13 +81,47 @@ final class WorkTests: XCTestCase {
         let natural = wheel.value as? String
         let top = wheel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
         top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: -106, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.2)
-        sleep(2)
+        shot("30b-portrait-light-finger"); sleep(4)
         shot("30b-portrait-light")
         XCTAssertEqual(wheel.value as? String, "CONTOUR LIGHT", "two lamps further")
         XCTAssertNotEqual(natural, wheel.value as? String)
-        top.withOffset(CGVector(dx: 53, dy: 7)).tap(); sleep(2)
+        top.withOffset(CGVector(dx: 48, dy: 0)).tap(); sleep(5)
         XCTAssertEqual(wheel.value as? String, "STAGE LIGHT", "a tap on the next lamp")
         shot("30c-portrait-stage")
+
+        // Styles: the strip, Customize with its field and the palette, and back
+        app.buttons["editor.mode.styles"].tap(); sleep(1)
+        shot("33-styles")
+        let vibrant = app.buttons["editor.style.vibrant"], customize = app.buttons["editor.style.customize"]
+        XCTAssertTrue(vibrant.waitForExistence(timeout: 5) && app.buttons["editor.style.standard"].isSelected)
+        XCTAssertEqual(app.buttons["editor.style.standard"].frame.midX, app.frame.midX, accuracy: 3, "the chosen one stands in the middle")
+        vibrant.tap(); sleep(2)
+        XCTAssertTrue(vibrant.isSelected); XCTAssertEqual(vibrant.frame.midX, app.frame.midX, accuracy: 3)
+        shot("33a-styles-vibrant")
+        customize.tap(); sleep(1)
+        let pad = app.descendants(matching: .any)["editor.style.pad"].firstMatch, reset = app.buttons["editor.style.reset"], close = app.buttons["editor.style.close"]
+        func set(_ n: String) -> String? { app.descendants(matching: .any)["editor.style.\(n)"].firstMatch.value as? String }
+        XCTAssertTrue(pad.waitForExistence(timeout: 5)); XCTAssertFalse(reset.isEnabled, "nothing set yet")
+        XCTAssertFalse(app.buttons["editor.mode.crop"].isHittable, "only the field is left")
+        shot("33b-styles-customize")
+        pad.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05, thenDragTo: pad.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.2)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        shot("33c-styles-field-finger"); sleep(3)
+        XCTAssertNotEqual(set("tone"), "0"); XCTAssertNotEqual(set("color"), "0"); XCTAssertEqual(set("palette"), "100")
+        let ruler = app.descendants(matching: .any)["editor.dial"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        ruler.press(forDuration: 0.05, thenDragTo: ruler.withOffset(CGVector(dx: 110, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        shot("33d-styles-palette-finger"); sleep(4)
+        XCTAssertNotEqual(set("palette"), "100", "the palette can be dragged")
+        shot("33e-styles-set")
+        close.tap(); sleep(1)
+        XCTAssertTrue(customize.isHittable && app.buttons["editor.mode.crop"].isHittable)
+        customize.tap(); sleep(1)
+        XCTAssertTrue(reset.isEnabled); reset.tap(); sleep(1)
+        XCTAssertEqual(set("tone"), "0"); XCTAssertEqual(set("palette"), "100")
+        close.tap(); sleep(1)
+        app.buttons["editor.undo"].tap()
+        XCTAssertTrue(app.staticTexts["editor.undo.note"].waitForExistence(timeout: 3), "says what was taken back")
+        shot("33f-styles-undo"); sleep(2)
+        XCTAssertTrue(vibrant.isSelected)
 
         live.tap(); sleep(3)
         let frames = app.descendants(matching: .any)["editor.live.frames"].firstMatch, key = app.buttons["editor.live.key"]

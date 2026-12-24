@@ -39,12 +39,13 @@ enum PhotoFilter: String, CaseIterable, Identifiable, Codable {
 /// erst Zuschnitt (normiert, im Original, Ursprung oben links), dann Drehung im Uhrzeigersinn, dann Spiegeln.
 /// Fotografische Stile wie in Apple Fotos (PISemanticStyle): Grundstimmung + Ton/Farbe (Steuerfeld) + Palette.
 enum PhotoStyle: String, CaseIterable, Identifiable, Codable {
-    case standard, amber, gold, roseGold, neutral, coolRose, vibrant, natural, luminous, dramatic, quiet, cozy, ethereal, mutedBW, starkBW
+    /// As they stand in Photos, from left to right
+    case coolRose, neutral, bright, roseGold, gold, amber, standard, vibrant, natural, luminous, dramatic, quiet, cozy, ethereal, mutedBW, starkBW
     var id: String { rawValue }
     var title: String {
         switch self {
         case .standard: String(localized: "Standard"); case .amber: String(localized: "Bernstein"); case .gold: String(localized: "Gold"); case .roseGold: String(localized: "Roségold")
-        case .neutral: String(localized: "Neutral"); case .coolRose: String(localized: "Kühles Rosé"); case .vibrant: String(localized: "Lebendig"); case .natural: String(localized: "Natürlich")
+        case .bright: "Bright"; case .neutral: String(localized: "Neutral"); case .coolRose: String(localized: "Kühles Rosé"); case .vibrant: String(localized: "Lebendig"); case .natural: String(localized: "Natürlich")
         case .luminous: String(localized: "Leuchtend"); case .dramatic: String(localized: "Dramatisch"); case .quiet: String(localized: "Ruhig"); case .cozy: String(localized: "Gemütlich")
         case .ethereal: String(localized: "Ätherisch"); case .mutedBW: String(localized: "Gedämpftes S/W"); case .starkBW: String(localized: "Kontrastreiches S/W")
         }
@@ -56,6 +57,7 @@ enum PhotoStyle: String, CaseIterable, Identifiable, Codable {
         case .amber: (0.35, 0.05, 0.05, 0.02, 0.05, false)
         case .gold: (0.28, -0.05, 0.12, 0.04, 0.03, false)
         case .roseGold: (0.18, 0.22, 0.05, 0, 0.05, false)
+        case .bright: (0.04, 0.1, 0.03, -0.04, 0.2, false)
         case .neutral: (-0.12, 0, -0.08, -0.02, 0.04, false)
         case .coolRose: (-0.25, 0.18, 0, 0, 0.04, false)
         case .vibrant: (0.02, 0, 0.32, 0.08, 0, false)
@@ -344,7 +346,9 @@ struct EditState: Equatable, Codable {
         if let k = Adjust.allCases.first(where: { a.values[$0] != b.values[$0] || a.disabled.contains($0) != b.disabled.contains($0) }) { return k.title }
         if a.style != b.style || a.styleTone != b.styleTone || a.styleColor != b.styleColor || a.stylePalette != b.stylePalette
             || a.styleTexture != b.styleTexture || a.styleGrain != b.styleGrain { return "Style" }
-        if a.aperture != b.aperture || a.light != b.light || a.portraitOff != b.portraitOff || a.focus != b.focus || a.lightStrength != b.lightStrength { return "Portrait" }
+        if a.aperture != b.aperture || a.light != b.light || a.portraitOff != b.portraitOff || a.focus != b.focus || a.lightStrength != b.lightStrength {
+            return a.light != b.light || a.lightStrength != b.lightStrength ? "Lighting Effect" : "Portrait"
+        }
         if a.markup != b.markup { return "Markup" }
         if a.redEye != b.redEye { return "Red-Eye" }
         if a.keyFrame != b.keyFrame { return "Key Photo" }
