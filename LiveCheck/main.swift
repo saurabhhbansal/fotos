@@ -41,7 +41,8 @@ do {
         let me = try await api.me()
         check("account", me.id > 0)
         let u = try await api.usage()
-        check("space usage", u.used >= 0, "\(u.used / 1_000_000_000) GB used")
+        check("space usage", u.used >= 0 && u.total > 0)
+        check("the available space is the size of the plan", u.available % (1 << 30) == 0)
 
         // ---- read-only: Camera uploads ----
         let roots = try await api.children(of: nil, type: "folder", query: "Camera uploads").filter { $0.name == "Camera uploads" && $0.isFolder }

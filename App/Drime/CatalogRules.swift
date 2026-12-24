@@ -226,6 +226,19 @@ enum CatalogRules {
         return false
     }
 
+    // MARK: Space in Drime
+
+    /// The bar of the Drime storage: how wide the photos and everything else are drawn, in a bar of this width.
+    /// What is there stays visible, however large the plan is.
+    static func spaceBar(photos: Int64, used: Int64, total: Int64, width: Double, least: Double = 5) -> (photos: Double, other: Double) {
+        let photos = max(0, photos), other = max(0, used - photos), all = max(total, photos + other)
+        guard all > 0, width > 0 else { return (0, 0) }
+        func part(_ b: Int64) -> Double { b > 0 ? max(least, width * Double(b) / Double(all)) : 0 }
+        var p = part(photos), o = part(other)
+        if p + o > width { if p > o { p = max(0, width - o) } else { o = max(0, width - p) } }
+        return (p, o)
+    }
+
     // MARK: Counting
 
     /// Visible items (ID, is a video) and the library's files in Drime (entry ID → size).

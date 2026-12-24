@@ -145,5 +145,15 @@ enum CheckCatalog {
         let c = R.count([("a", false), ("b", true), ("a", false), ("c", false)], files: [1: 100, 2: 50, 3: -1])
         expect(c == LibraryCounts(photos: 2, videos: 1, drimeFiles: 3, drimeBytes: 150), "counts")
         expect(R.count([], files: [:]) == LibraryCounts(), "empty")
+        // the bar of the Drime storage
+        let gb: Int64 = 1 << 30, b = R.spaceBar(photos: 100 * gb, used: 300 * gb, total: 1000 * gb, width: 200)
+        expect(abs(b.photos - 20) < 0.001 && abs(b.other - 40) < 0.001, "in proportion")
+        let small = R.spaceBar(photos: gb, used: 3 * gb, total: 5 * 1024 * gb, width: 300)
+        expect(small.photos == 5 && small.other == 5, "little stays visible")
+        expect(R.spaceBar(photos: 0, used: 0, total: gb, width: 300) == (0, 0) && R.spaceBar(photos: 0, used: 0, total: 0, width: 300) == (0, 0), "empty")
+        for (p, u, t) in [(10, 10, 10), (0, 10, 10), (1, 1000, 1000), (999, 1000, 1000), (20, 10, 5), (5, 50, 10)] as [(Int64, Int64, Int64)] {
+            let b = R.spaceBar(photos: p * gb, used: u * gb, total: t * gb, width: 300)
+            expect(b.photos + b.other <= 300.001 && b.photos >= (p > 0 ? 4.999 : 0) && b.other >= (u > p ? 4.999 : 0), "full \(p) \(u) \(t) \(b)")
+        }
     }
 }
