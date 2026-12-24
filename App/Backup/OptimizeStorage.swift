@@ -142,7 +142,7 @@ final class OptimizeStorage {
             guard !protectFavorites || !a.isFavorite, age == 0 || (a.creationDate ?? Date()) <= cutoff else { return }
             // hidden since: Hide removes it without a copy (which would show it in Photos)
             guard BackupEngine.shared.currentVersionBackedUp(a), let r = Ledger.shared.record(local: a.localIdentifier), r.verified,
-                  !a.isHidden, !Ledger.shared.isHidden(r), r.alternateOnly != true else { return }
+                  !a.isHidden, !Ledger.shared.isHidden(r), r.alternateOnly != true, !SaveToDevice.isResting(r) else { return }
             assets.append(a)
         }
         let removed = await FreeUp.shared.remove(assets, estimate: readyBytes)

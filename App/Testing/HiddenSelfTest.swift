@@ -586,22 +586,33 @@ enum HiddenSelfTest {
             var there = false
             PHAssetCollection.fetchAssetCollectionsContaining(a, with: .album, options: nil).enumerateObjects { c, _, _ in there = there || c.localIdentifier == album }
             expect(there, "\(name): in its album")
-            expect(BackupEngine.shared.currentVersionBackedUp(a) && ledger.record(local: lid)?.keep == true, "\(name): backed up, and stays")
+            expect(BackupEngine.shared.currentVersionBackedUp(a) && ledger.record(local: lid)?.kept != nil, "\(name): backed up, and stays")
         }
         try await list()
         expect(drime.files.count == files, "nothing was uploaded again")
         let mine = Set(ids.compactMap { index.item($0)?.localID })
         let plan = await FreeUp.shared.plan(olderThan: 0, keepFavorites: false)
-        expect(plan?.assets.contains { mine.contains($0.localIdentifier) } == false, "Free Up Space leaves them alone")
+        expect(plan?.assets.contains { mine.contains($0.localIdentifier) } == false, "Free Up Space leaves them alone for a while")
+        let rest = SaveToDevice.rest
+        SaveToDevice.rest = 0
+        let later = await FreeUp.shared.plan(olderThan: 0, keepFavorites: false)
+        let due = Set((later?.assets ?? []).map(\.localIdentifier))
+        expect(mine.isSubset(of: due), "later it offers them again: \(mine.intersection(due).count) of \(mine.count)")
+        SaveToDevice.rest = rest
         expect(SaveToDevice.offer(ids) == .remove, "can be removed again")
 
         begin("Save to Device, edited in Photos, then removed")
         if let a = index.item(ids[0])?.localID.flatMap(asset) { let ok = await edit(a, picture(count, "in Photos")); expect(ok, "edited in Photos") }
         await active(); await index.linkCopies()
+        SaveToDevice.rest = 0
+        let early = await FreeUp.shared.plan(olderThan: 0, keepFavorites: false)
+        SaveToDevice.rest = rest
+        let first = index.item(ids[0])?.localID
+        expect(first != nil && early?.assets.contains { $0.localIdentifier == first } == false, "not offered before the edit is in Drime")
         let out = await SaveToDevice.remove([ids[0]])
         await active(); await index.linkCopies()
         let rec = ledger.record(asset: ids[0])
-        expect(out.removed == 1 && out.stayed == 0 && rec?.freed == true && rec?.keep == nil, "removed: \(out)")
+        expect(out.removed == 1 && out.stayed == 0 && rec?.freed == true && rec?.kept == nil, "removed: \(out)")
         expect(rec?.editedEntryID.flatMap(drime.file) != nil, "the edit went to Drime first")
         expect(rec?.standIn.map(inPhotos) == true && shown(ids[0]), "a compressed copy in its place")
 

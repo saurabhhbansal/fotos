@@ -5,7 +5,8 @@ import UIKit
 /// "Save to Device": the full original of a photo that is only in Drime goes back into Photos – with its motion, edit,
 /// date, place and albums – so that Apple's Photos and every other app can work with it. It stays the same item in this app
 /// (people, caption and favorite are kept), nothing is uploaded again, and what is edited elsewhere is backed up like any
-/// other edit. Free Up Space leaves it alone until "Remove from Device".
+/// other edit. "Remove from Device" takes it away again at once; Free Up Space offers it like any other photo once it has
+/// been left alone for `rest`.
 @MainActor
 enum SaveToDevice {
     struct Report {
@@ -16,6 +17,13 @@ enum SaveToDevice {
     }
 
     // MARK: What the menus offer
+
+    /// Seconds after saving or the last edit before Free Up Space offers the original again
+    static var rest: Double = 7 * 86_400
+    static func isResting(_ r: BackupRecord) -> Bool {
+        guard let kept = r.kept else { return false }
+        return Date().timeIntervalSince1970 < max(kept, r.modified) + rest
+    }
 
     enum Offer { case save, remove }
     static func offer(_ ids: [String]) -> Offer? {
@@ -33,7 +41,7 @@ enum SaveToDevice {
         }
     }
     static func isKept(_ id: String) -> Bool {
-        PhotoIndex.shared.ownItem(id)?.localID.flatMap { Ledger.shared.record(local: $0) }?.keep == true
+        PhotoIndex.shared.ownItem(id)?.localID.flatMap { Ledger.shared.record(local: $0) }?.kept != nil
     }
 
     // MARK: Save
