@@ -31,12 +31,13 @@ final class WorkTests: XCTestCase {
         app.activate()
         XCTAssertTrue(line.waitForExistence(timeout: 10))
         line.tap()
-        XCTAssertTrue(app.navigationBars["Backup & Offline"].waitForExistence(timeout: 8), "the line leads to the backup page")
+        XCTAssertTrue(app.navigationBars["Backup"].waitForExistence(timeout: 8), "the line leads to the backup page")
         let row = app.descendants(matching: .any)["backup.background"].firstMatch
         for _ in 0..<4 where !(row.exists && row.isHittable) { app.swipeUp() }
-        row.tap()
         XCTAssertTrue(app.switches["background.continue"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.switches["background.notify"].exists)
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
+        XCTAssertTrue(app.navigationBars["Recent Activity"].waitForExistence(timeout: 8))
         sleep(1); shot("23-background-activity")
     }
 

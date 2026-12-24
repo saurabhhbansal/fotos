@@ -446,7 +446,7 @@ final class FreeUp {
     }
 }
 
-/// "Free Up Space" in Backup & Offline: which items may leave the iPhone, how Optimize asks, and a check by hand.
+/// "Free Up Space" under Storage: which items may leave the iPhone, how Optimize asks, and a check by hand.
 /// Dialogs hang on the button that opens them: a presentation on a `Section` of a `List` is made once per row.
 struct FreeUpPage: View {
     @State private var free = FreeUp.shared
@@ -472,8 +472,6 @@ struct FreeUpPage: View {
                 Text(String(localized: "1 Jahr")).tag(365); Text(String(localized: "Alle")).tag(0)
             }
             Toggle(String(localized: "Favoriten auf dem iPhone behalten"), isOn: $keepFavorites)
-        } header: {
-            HeaderWithInfo(title: String(localized: "iPhone-Speicher"), topic: .storage)
         }
     }
 
@@ -487,7 +485,7 @@ struct FreeUpPage: View {
                 Text("100 MB").tag(100); Text("500 MB").tag(500); Text("2 GB").tag(2000); Text("10 GB").tag(10000)
             }
         } header: {
-            Text("Optimize Automatically")
+            Text("When Optimize iPhone Storage Is On")
         }
     }
 

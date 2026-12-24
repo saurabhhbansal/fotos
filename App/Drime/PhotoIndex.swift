@@ -88,7 +88,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
     @ObservationIgnored private(set) var sharedItems: [String: CatalogItem] = [:]
     @ObservationIgnored private(set) var sharedAlbums: [SharedAlbum] = []
     /// Clips of Live Photos whose photo is not in the library (left over from shared albums, say): not videos anybody
-    /// made, so they are listed under Backup & Offline → Drime only. Nothing deletes them on its own.
+    /// made, so they are listed under Storage only. Nothing deletes them on its own.
     private(set) var clips: [String: CatalogItem] = [:]
     /// Videos that could be such clips, not looked into yet (`ClipCheck`)
     @ObservationIgnored private(set) var unsureClips: [CatalogItem] = []

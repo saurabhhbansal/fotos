@@ -899,7 +899,7 @@ enum VisionSync {
 }
 
 extension VisionIndexer {
-    /// Why the analysis is not running although photos are left (for the Backup & Offline page).
+    /// Why the analysis is not running although photos are left (for the Search & People page).
     var waitReason: String? {
         guard enabled, !running else { return nil }
         if ProcessInfo.processInfo.isLowPowerModeEnabled { return String(localized: "Paused in Low Power Mode") }

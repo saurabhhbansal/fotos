@@ -116,14 +116,6 @@ enum AIClient {
 
 // MARK: - Settings
 
-struct AIEditingRow: View {
-    @State private var ai = AIEditor.shared
-    var body: some View {
-        NavigationLink { AIEditingPage() } label: { LabeledContent("AI Editing") { if ai.hasKey { Text(ai.service.title) } } }
-            .accessibilityIdentifier("account.ai")
-    }
-}
-
 /// Which AI service edits photos, and the owner's key for it: two rows, always. The key's row changes only inside, and only
 /// once the keyboard is gone: a row that disappears together with its text field leaves the keyboard's space empty.
 struct AIEditingPage: View {
