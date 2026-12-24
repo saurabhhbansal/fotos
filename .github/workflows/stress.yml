@@ -17,9 +17,11 @@ jobs:
       matrix:
         include:
           - part: library
-            tests: testLibrary testCollections testHidingHundreds
+            tests: testLibrary
+          - part: collections
+            tests: testCollections testSearch testHidingHundreds testAtRandom
           - part: editor
-            tests: testViewer testPhotoEditor testTools testVideo testAtRandom
+            tests: testViewer testPhotoEditor testEditorTools testSavingEdits testTools testVideo
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
     steps:
@@ -86,7 +88,7 @@ jobs:
         run: |
           rm -rf /tmp/hr-stress-shots; mkdir -p /tmp/hr-stress-shots
           only=""; for t in ${{ matrix.tests }}; do only="$only -only-testing:HomeRollUITests/StressTests/$t"; done
-          # what the app is doing while its main thread stands still for more than a second
+          # what the Mac is doing while the app's main thread stands still
           python3 scripts/watch-hangs.py /tmp/hr-stress.json /tmp/hr-stress-shots & watcher=$!
           result=0
           xcodebuild -project HomeRollDrime.xcodeproj -scheme HomeRoll -configuration Debug \

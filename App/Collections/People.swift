@@ -398,6 +398,7 @@ private struct PersonTile: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(.rect)
             .opacity(person.isHidden == true ? 0.45 : 1)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(person.name.isEmpty ? "Unnamed" : person.name)

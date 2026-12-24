@@ -568,7 +568,7 @@ enum HiddenSelfTest {
         let copies = ids.compactMap { ledger.record(asset: $0)?.standIn }
         expect(n == lids.count && copies.count == n, "freed first: \(n), \(copies.count) copies")
         expect(SaveToDevice.offer(ids) == .save, "offered")
-        let files = drime.files.count
+        let files = kept
         var steps = 0
         let r = await SaveToDevice.save(ids) { _ in steps += 1 }
         await active(); await index.linkCopies()
@@ -589,7 +589,7 @@ enum HiddenSelfTest {
             expect(BackupEngine.shared.currentVersionBackedUp(a) && ledger.record(local: lid)?.kept != nil, "\(name): backed up, and stays")
         }
         try await list()
-        expect(drime.files.count == files, "nothing was uploaded again")
+        expect(kept == files, "nothing was uploaded again: \(files.count) before, \(kept.count) now")
         let mine = Set(ids.compactMap { index.item($0)?.localID })
         let plan = await FreeUp.shared.plan(olderThan: 0, keepFavorites: false)
         expect(plan?.assets.contains { mine.contains($0.localIdentifier) } == false, "Free Up Space leaves them alone for a while")
@@ -637,13 +637,13 @@ enum HiddenSelfTest {
         let data = jpeg(count), e = drime.add("ELSEWHERE_\(count).JPG", data, mime: "image/jpeg", in: camera()).id, c = PhotoIndex.cloudID(e)
         try await list()
         expect(shown(c) && SaveToDevice.offer([c]) == .save, "offered for a photo from another device")
-        let all = drime.files.count
+        let all = kept
         let s = await SaveToDevice.save([c])
         await active(); try await list()
         guard let lid = index.item(c)?.localID else { expect(false, "in Photos under the same ID: \(s)"); return }
         let bytes = await original(lid)
         expect(s.saved == 1 && bytes == data && shown(c), "in Photos: \(s)")
-        expect(drime.files.count == all && index.months.values.flatMap { $0 }.filter { $0 == c }.count == 1, "once, not uploaded again")
+        expect(kept == all && index.months.values.flatMap { $0 }.filter { $0 == c }.count == 1, "once, not uploaded again")
         let h = await hide([c])
         expect(h.removed == 1 && SaveToDevice.offer([c]) == nil, "not offered for a hidden photo")
     }

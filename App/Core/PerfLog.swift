@@ -14,13 +14,14 @@ enum PerfLog {
     nonisolated(unsafe) private static var screen = "Start"
     nonisolated(unsafe) private static var activity = ""
     /// Stress tests listen here
-    nonisolated(unsafe) static var onHang: ((Double, String) -> Void)?
+    nonisolated(unsafe) static var onHang: ((_ ms: Double, _ busy: Double, _ what: String) -> Void)?
     /// The main thread has not answered since then
     nonisolated(unsafe) private(set) static var blocked: Date?
 
     @MainActor static func start() {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         _ = t0
+        mainThread = mach_thread_self()
         trim()
         let info = Bundle.main.infoDictionary
         let version = "\(info?["CFBundleShortVersionString"] ?? "?") (\(info?["CFBundleVersion"] ?? "?"))"
@@ -31,7 +32,7 @@ enum PerfLog {
             Thread.current.name = "Hang watcher"
             while true {
                 let sem = DispatchSemaphore(value: 0)
-                let start = Date()
+                let start = Date(), worked = cpu()
                 DispatchQueue.main.async { sem.signal() }
                 if sem.wait(timeout: .now() + 0.25) == .timedOut {
                     blocked = start
@@ -39,11 +40,27 @@ enum PerfLog {
                     blocked = nil
                     let ms = Date().timeIntervalSince(start) * 1000
                     // nicht im Hintergrund zählen (iOS friert die App dort ein)
-                    if ms < 30_000 { line(String(format: "HANG %.0f ms", ms)); onHang?(ms, activity.isEmpty ? screen : "\(screen), \(activity)") }
+                    if ms < 30_000 { 
+                        // busy itself (its own work) or only waiting for something else?
+                        let busy = (cpu() - worked) * 1000
+                        line(String(format: "HANG %.0f ms (busy %.0f ms)", ms, busy))
+                        onHang?(ms, busy, activity.isEmpty ? screen : "\(screen), \(activity)")
+                    }
                 }
                 Thread.sleep(forTimeInterval: 0.05)
             }
         }
+    }
+
+    nonisolated(unsafe) private(set) static var mainThread: thread_act_t = 0
+    /// Seconds the main thread has worked so far
+    private static func cpu() -> Double {
+        var info = thread_basic_info(), n = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<integer_t>.size)
+        let ok = withUnsafeMutablePointer(to: &info) { p in
+            p.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { thread_info(mainThread, thread_flavor_t(THREAD_BASIC_INFO), $0, &n) }
+        }
+        guard ok == KERN_SUCCESS else { return 0 }
+        return Double(info.user_time.seconds + info.system_time.seconds) + Double(info.user_time.microseconds + info.system_time.microseconds) / 1e6
     }
 
     static func setScreen(_ s: String) { screen = s }
