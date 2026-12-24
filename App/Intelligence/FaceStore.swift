@@ -362,6 +362,7 @@ final class FaceStore: @unchecked Sendable {
 
     /// `others` become `target` (their faces too). A name is kept if the target has none.
     func merge(into target: String, _ others: [String]) {
+        if self === Self.shared { Task { @MainActor in PeopleGroups.shared.merged(others, into: target) } }
         let moved = allFaces().filter { f in f.person.map { others.contains($0) } ?? false }.map { f -> FaceRecord in
             var f = f; f.person = target; f.manual = true; return f
         }

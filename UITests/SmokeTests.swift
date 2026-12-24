@@ -188,9 +188,14 @@ final class SmokeTests: XCTestCase {
         shot("2a-selected")
         if tapFirst([app.buttons["More"]], timeout: 3) {
             sleep(1); shot("2a-selected-menu")
-            XCTAssertTrue(app.buttons["Adjust Date & Time"].exists, "The menu of a selection")
+            XCTAssertTrue(app.buttons["Adjust Info"].exists, "The menu of a selection")
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap(); sleep(1)
         }
+        // only what is chosen, on a sheet; the check goes back
+        app.buttons["library.selectionCount"].tap()
+        XCTAssertTrue(app.buttons["selected.done"].waitForExistence(timeout: 5))
+        sleep(1); shot("2a-show-selected")
+        app.buttons["selected.done"].tap(); sleep(1)
         XCTAssertTrue(tapFirst([cancel]))
         XCTAssertTrue(select.waitForExistence(timeout: 5))
         shot("2b-cancel")
@@ -209,7 +214,7 @@ final class SmokeTests: XCTestCase {
             sleep(1)
             let away = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95))
             if tapFirst([app.buttons["viewer.more"]], timeout: 5) {
-                XCTAssertTrue(app.buttons["Adjust Location"].waitForExistence(timeout: 4), "Photos' rows stand in the menu itself")
+                XCTAssertTrue(app.buttons["Adjust Info"].waitForExistence(timeout: 4) && app.buttons["Start Slideshow"].exists, "Photos' rows stand in the menu itself")
                 shot("4b-menu"); away.tap(); sleep(1)
             }
             let edit = app.buttons["viewer.edit"]
@@ -454,6 +459,15 @@ final class SmokeTests: XCTestCase {
             XCTAssertTrue(tapFirst(back))
             sleep(1)
         } else { XCTFail("Memories' title opens its page") }
+        for page in ["albums", "recentDays", "trips"] where tapFirst([app.buttons["section.\(page)"]], timeout: 2) {
+            sleep(2); shot("10a-\(page)")
+            if page == "albums" {
+                XCTAssertTrue(app.segmentedControls.buttons["Shared"].exists, "Personal, Shared, Activity")
+                app.segmentedControls.buttons["Shared"].tap(); sleep(1); shot("10a-albums-shared")
+                if tapFirst([app.buttons["albums.more"]], timeout: 3) { sleep(1); shot("10a-albums-menu"); app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.9)).tap(); sleep(1) }
+            }
+            XCTAssertTrue(tapFirst(back)); sleep(1)
+        }
         for key in ["hidden", "trash"] {
             let pin = app.buttons["pin.\(key)"]
             guard tapFirst([pin]) else { XCTFail("Missing private album \(key)"); continue }
@@ -571,9 +585,16 @@ final class SmokeTests: XCTestCase {
             XCTAssertTrue(first.waitForExistence(timeout: 8), "The page of all people shows them")
             sleep(3)
             shot("11-people-all")
-            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == 'People'")).allElementsBoundByIndex.contains { $0.frame.height > 30 },
-                          "The page has a large title")
+            XCTAssertTrue(app.navigationBars.staticTexts["People"].exists, "The page has its title in the bar")
             XCTAssertGreaterThan(spread(first.screenshot().image), 20, "A person's tile shows their picture")
+            XCTAssertGreaterThan(first.frame.height, first.frame.width * 1.2, "Upright tiles")
+            if tapFirst([app.buttons["people.edit"]]) {
+                let choose = app.buttons["people.choose"].firstMatch
+                XCTAssertTrue(choose.waitForExistence(timeout: 5)); choose.tap(); sleep(1)
+                XCTAssertTrue(app.staticTexts["1 Person Selected"].exists)
+                shot("11-people-edit")
+                XCTAssertTrue(tapFirst([app.buttons["people.cancel"]])); sleep(1)
+            }
             XCTAssertTrue(tapFirst(back))
             sleep(1)
         }

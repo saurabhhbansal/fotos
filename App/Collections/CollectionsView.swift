@@ -5,7 +5,8 @@ enum CollectionRoute: Hashable {
     case assets(title: String, ids: [String])
     case category(Category)
     case album(AlbumRef), person(PersonRef)
-    case allAlbums, allSharedAlbums, allPeople, allTrips, allMemories, allMediaTypes, allOthers, allPinned
+    case allAlbums, allSharedAlbums, sharedActivity, allPeople, allGroups, allTrips, allDays, allMemories, allMediaTypes, allOthers, allPinned
+    case group(PeopleGroup)
     case albumFolder(String)
     /// Server-Ordner (GitHub #42): Übersicht eines Ordners bzw. nur seine Fotos
     case folder(String), folderPhotos(String)
@@ -22,6 +23,7 @@ struct Trip: Identifiable, Hashable {
     let end: Date
     let assets: [Asset]
     var id: String { title + start.description }
+    var cover: String? { assets.first(where: \.isImage)?.id ?? assets.first?.id }
 }
 
 @MainActor @Observable
@@ -33,6 +35,10 @@ final class CollectionsModel {
     var people: [PersonDTO] = []
     var featured: [Asset] = []
     var markers: [MapMarkerDTO] = []
+    /// the last days with photos and their covers, and the trips
+    var days: [DayGroup] = []
+    var dayCovers: [Date: String] = [:]
+    var trips: [Trip] = []
     var userName = ""
     var loaded = false
 
@@ -56,7 +62,7 @@ final class CollectionsModel {
     func reloadAlbums() async {
         guard let a = try? await ImmichClient.shared.albums() else { return }
         albums = a
-        AlbumNames.update(a)
+        AlbumNames.update(a); AlbumNames.position = Albums.positions()
         if let s = try? await ImmichClient.shared.sharedAlbums() { sharedAlbums = s }
     }
 
@@ -71,7 +77,7 @@ final class CollectionsModel {
         async let me = try? c.me()
         async let folders: Void = FolderStore.shared.load()
         memories = (await m ?? []).filter { !$0.assets.isEmpty }
-        if let a = await a { albums = a; AlbumNames.update(a) }
+        if let a = await a { albums = a; AlbumNames.update(a); AlbumNames.position = Albums.positions() }
         if let s = await sa { sharedAlbums = s; AlbumNames.remember(s) }
         people = (await p ?? []).filter { !$0.name.isEmpty } + (await p ?? []).filter { $0.name.isEmpty }
         let account = (await me)?.id ?? ""
@@ -110,6 +116,7 @@ struct CollectionsView: View {
     @Namespace private var space
     @Environment(\.zoomNamespace) private var memorySpace
     @State private var tiles = PhotoTiles()
+    @State private var groups = PeopleGroups.shared
     /// Like Photos: tile width from the screen width so the next tile peeks in – 3 across (≈ 118 pt) or 2 across
     /// (≈ 181 pt); 16 pt margins and 8 pt gaps. cardSize: 2 = big Memories + 3 across, 1 = 3 across, 0 = 2 across.
     private var side: CGFloat { Self.side(cardSize) }
@@ -128,10 +135,6 @@ struct CollectionsView: View {
     @State private var newAlbum = false
     @State private var showAccount = false
     @State private var createMemory = false
-    @State private var recentDays: [DayGroup] = []
-    /// Titelbild je Tag ohne Bildschirmfotos/Dokumente (wie Apple), sonst das erste Foto des Tages
-    @State private var dayCovers: [Date: String] = [:]
-    @State private var trips: [Trip] = []
     @State private var albumName = ""
 
     /// The sections of the page, in order – the page and "Reorder" show exactly these.
@@ -144,7 +147,7 @@ struct CollectionsView: View {
         case .folders: false     // no section of Photos: Drime's folders are found under Albums, or pinned
         case .sharedAlbums: !model.sharedAlbums.isEmpty || DrimeAPI.shared.isConnected
         case .featured: !model.featured.isEmpty
-        case .trips: !trips.isEmpty
+        case .trips: !model.trips.isEmpty
         default: true
         }
     }
@@ -222,15 +225,15 @@ struct CollectionsView: View {
 
     private var sectionsScroll: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 30) {
+            VStack(alignment: .leading, spacing: 29) {
                 ForEach(order, id: \.self) { sec in sectionView(sec) }
                 // like Photos: a blue "Reorder" at the end of the page
                 Button("Reorder") { startReorder() }
-                    .font(.system(size: 17)).foregroundStyle(.blue)
+                    .font(.system(size: 20, weight: .semibold)).foregroundStyle(.blue)
                     .buttonStyle(.plain)
-                    .padding(.horizontal, 16).padding(.top, -8)
+                    .padding(.horizontal, 16).padding(.top, -4)
             }
-            .padding(.bottom, 120)
+            .padding(.top, 11).padding(.bottom, 120)
         }
         .scrollPosition($position)
         .scrollIndicators(.hidden)
@@ -277,16 +280,16 @@ struct CollectionsView: View {
     @ViewBuilder private func sectionView(_ sec: Sec) -> some View {
         switch sec {
         case .memories: section(String(localized: "Rückblicke"), route: .allMemories) { memoriesRow }
-        case .pinned: section(String(localized: "Angepinnt"), route: .allPinned, edit: true) { pinnedRow }
+        case .pinned: section(String(localized: "Angepinnt"), route: .allPinned, pill: ("Edit", { editPinned = true })) { pinnedRow }
         case .albums: section(String(localized: "Alben"), route: model.albums.isEmpty && FolderStore.shared.paths.isEmpty ? nil : .allAlbums) { albumsRow }
         case .sharedAlbums:
-            section(String(localized: "Shared Albums"), route: .allSharedAlbums) { sharedAlbumsRow }
+            section(String(localized: "Shared Albums"), route: .allSharedAlbums, pill: ("Activity", { path.append(CollectionRoute.sharedActivity) })) { sharedAlbumsRow }
                 .task { await SharedAlbums.shared.refresh() }
         case .folders:
             section(String(localized: "Ordner"), route: .folder(FolderStore.shared.root)) { foldersRow }
         case .people: section(String(localized: "Personen"), route: model.people.isEmpty ? nil : .allPeople) { peopleRow }
-        case .featured: section(String(localized: "Empfohlene Fotos")) { featuredRow }
-        case .recentDays: section(String(localized: "Letzte Tage")) { recentDaysRow }
+        case .featured: section(String(localized: "Empfohlene Fotos"), route: .assets(title: "Featured Photos", ids: model.featured.map(\.id))) { featuredRow }
+        case .recentDays: section(String(localized: "Letzte Tage"), route: model.days.isEmpty ? nil : .allDays) { recentDaysRow }
         case .trips: section(String(localized: "Reisen"), route: .allTrips) { tripsRow }
         case .mediaTypes: section(String(localized: "Medienarten"), route: .allMediaTypes) { CategoryRows(items: Category.mediaTypes) }
         case .others: section(String(localized: "Sonstige"), route: .allOthers) { CategoryRows(items: Category.others) }
@@ -300,7 +303,8 @@ struct CollectionsView: View {
         ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
             .sharedBackgroundVisibility(.hidden)
         ToolbarItem(placement: .topBarLeading) {
-            Text("Collections").font(.system(size: 34, weight: .bold)).lineLimit(1).fixedSize()
+            // (the bar insets a plain text by 20; Photos' title stands above the section titles)
+            Text("Collections").font(.system(size: 34, weight: .bold)).lineLimit(1).fixedSize().offset(x: -4)
                 .accessibilityAddTraits(.isHeader).accessibilityIdentifier("collections.title")
         }
         .sharedBackgroundVisibility(.hidden)
@@ -337,11 +341,10 @@ struct CollectionsView: View {
             // like Photos: the avatar opens an account sheet (counts, settings, sign out), not a menu
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showAccount = true } label: {
-                    AccountAvatar(name: model.userName, size: 34)
-                        .frame(width: 44, height: 44).contentShape(.circle)
+                    AccountAvatar(name: model.userName, size: 44).contentShape(.circle)
                 }
                 .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .circle)
+                .offset(x: 4)
                 .accessibilityLabel(String(localized: "Account"))
             }
             .sharedBackgroundVisibility(.hidden)
@@ -350,15 +353,17 @@ struct CollectionsView: View {
 
     // MARK: Abschnitts-Gerüst (einklappbar wie in Fotos)
 
-    private func section<C: View>(_ title: String, route: CollectionRoute? = nil, edit: Bool = false,
+    /// Measured in Photos: title row 28 high, 8 above the cards; round button and pill 28 high, 8 apart.
+    private func section<C: View>(_ title: String, route: CollectionRoute? = nil, pill: (title: String, action: () -> Void)? = nil,
                                   @ViewBuilder content: () -> C) -> some View {
         let collapsed = collapsedRaw.split(separator: "|").contains(Substring(title))
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
+        let id = Sec.allCases.first { $0.title == title }?.rawValue ?? ""
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
                 Button {
                     if let route { path.append(route) }
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 7) {
                         Text(title).font(.system(size: 22, weight: .bold))
                         // Photos shows the chevron only while the section is open
                         if route != nil && !collapsed {
@@ -367,36 +372,43 @@ struct CollectionsView: View {
                         }
                     }
                     .foregroundStyle(.primary)
+                    .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .accessibilityIdentifier("section." + (Sec.allCases.first { $0.title == title }?.rawValue ?? ""))
+                .accessibilityIdentifier("section." + id)
                 Spacer(minLength: 0)
-                if edit {
-                    Button(String(localized: "Bearbeiten")) { editPinned = true }
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(.blue)
-                        .lineLimit(1).layoutPriority(1)
-                        .buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.small)
+                if let pill, !collapsed {
+                    Button(action: pill.action) {
+                        Text(pill.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.blue).lineLimit(1).fixedSize()
+                    }
+                    .buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.small)
+                    .accessibilityIdentifier("section." + id + ".pill")
+                    .transition(.opacity)
                 }
                 Button {
                     Haptics.selection()
-                    withAnimation(.snappy) { toggle(title) }
+                    withAnimation(.smooth(duration: 0.3)) { toggle(title) }
                 } label: {
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.system(size: 12, weight: .bold))
                         .rotationEffect(.degrees(collapsed ? -90 : 0))
                         .foregroundStyle(.blue)
-                        .frame(width: 16, height: 16)
+                        .frame(width: 14, height: 14)
                 }
                 .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.small)
+                .accessibilityLabel(collapsed ? "Expand" : "Collapse")
+                .accessibilityIdentifier("section." + id + ".fold")
             }
+            .frame(height: 28)
             .padding(.horizontal, 16)
             if collapsed {
                 // Photos closes a collapsed section with a hairline
                 Rectangle().fill(Color(uiColor: .separator)).frame(height: 1 / UIScreen.main.scale)
-                    .padding(.horizontal, 16).padding(.top, 2)
+                    .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, -18)
                     .transition(.opacity)
             } else {
-                content()
+                // comes in where it stands while the sections below make room
+                content().transition(.opacity)
             }
         }
     }
@@ -429,19 +441,19 @@ struct CollectionsView: View {
             row {
                 Button { createMemory = true } label: {
                     CreateMemoryTile(assetID: model.featured.first?.id ?? memories.items.last?.key.id, size: memorySide,
-                                     label: cardSize == 1 ? String(localized: "Erstellen") : String(localized: "Type to Create"))
+                                     label: cardSize == 1 ? "Create" : "Type to Create")
                 }
                 .buttonStyle(.plain)
                 if memories.items.isEmpty {
                     // wie Fotos: graue Karten, solange die Rückblicke noch berechnet werden
                     ForEach(0..<2, id: \.self) { _ in
-                        RoundedRectangle(cornerRadius: cardSize == 2 ? 16 : 14, style: .continuous).fill(Color.appFill)
+                        RoundedRectangle(cornerRadius: cardSize == 2 ? 24 : 14, style: .continuous).fill(Color.appFill)
                             .frame(width: memorySide, height: memorySide)
                     }
                 }
                 ForEach(memories.items.prefix(12)) { m in
                     Button { MemoryZoom.open(m, from: "row", app: app) } label: {
-                        memoryTile(m).memoryCard(m, place: "row", radius: cardSize == 2 ? 16 : 14, in: memorySpace)
+                        memoryTile(m).memoryCard(m, place: "row", radius: cardSize == 2 ? 24 : 14, in: memorySpace)
                     }
                         .buttonStyle(.plain)
                         .contextMenu { MemoryMenuItems(memory: m) }
@@ -455,7 +467,7 @@ struct CollectionsView: View {
             BigCard(assetID: m.key.id, title: m.title, subtitle: m.subtitle)
                 .frame(width: memorySide, height: memorySide)
         } else {
-            SmallCard(assetID: m.key.id, title: m.title)
+            SmallCard(assetID: m.key.id, title: m.title, large: true)
         }
     }
 
@@ -494,7 +506,9 @@ struct CollectionsView: View {
         row {
             ForEach(AlbumSort.modified.apply(model.sharedAlbums)) { a in
                 CollectionTile(route: .album(AlbumRef(id: a.id, name: a.albumName)), place: "shared") {
-                    SmallCard(assetID: a.albumThumbnailAssetId, title: a.albumName, badge: "person.2.fill").tilePicture()
+                    SmallCard(assetID: a.albumThumbnailAssetId, title: a.albumName)
+                        .overlay(alignment: .topTrailing) { OwnerBadge(album: a.id, size: 26).padding(8) }
+                        .tilePicture()
                 }
                 .sharedAlbumContextMenu(a.id)
             }
@@ -523,14 +537,22 @@ struct CollectionsView: View {
 
     private var peopleList: some View {
         row {
+            ForEach(groups.all.prefix(2)) { g in
+                CollectionTile(route: .group(g), place: "people") {
+                    PeopleGroupPicture(group: g)
+                        .frame(width: side, height: side)
+                        .overlay(alignment: .bottomLeading) { CardLabel(g.title(model.people), large: true) }
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .tilePicture()
+                }
+            }
             ForEach(model.people.prefix(20)) { p in
                 CollectionTile(route: .person(PersonRef(id: p.id, name: p.name)), place: "people") {
                     PersonThumb(id: p.id)
                         .frame(width: side, height: side)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(alignment: .bottomLeading) {
-                            Text(p.name.isEmpty ? String(localized: "Unbenannt") : p.name).font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(.white).shadow(radius: 6).padding(12)
+                            CardLabel(p.name.isEmpty ? String(localized: "Unbenannt") : p.name, large: true)
                         }
                         .tilePicture()
                 }
@@ -579,32 +601,30 @@ struct CollectionsView: View {
             let limit = Date().addingTimeInterval(2 * 86_400)
             let tail = (all + local).filter { $0.date < limit && $0.trashedAt == nil }.sorted { $0.date > $1.date }.prefix(5000)
             let g = Dictionary(grouping: tail) { Calendar.wall.startOfDay(for: $0.date) }
-            let days = g.keys.sorted(by: >).prefix(10).map { DayGroup(day: $0, assets: g[$0]!) }
+            let days = g.keys.sorted(by: >).prefix(60).map { DayGroup(day: $0, assets: g[$0]!) }
             return (days, CollectionsView.trips(from: all))
         }
         let (days, t) = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
         guard !Task.isCancelled else { return }
-        recentDays = days; trips = t
-        for d in days where dayCovers[d.day] == nil {
+        if model.days != days { model.days = days }
+        if model.trips != t { model.trips = t }
+        for d in days.prefix(12) where model.dayCovers[d.day] == nil {
             let pool = [d.keyAsset] + d.assets.filter { $0.isImage && $0.id != d.keyAsset.id && !MemoryEngine.looksLikeScreenshot($0) }
             for c in pool.prefix(8) where !MemoryEngine.looksLikeScreenshot(c) {
-                if await !TextHeavy.check(c) { dayCovers[d.day] = c.id; break }
+                if await !TextHeavy.check(c) { model.dayCovers[d.day] = c.id; break }
             }
         }
     }
 
     private var recentDaysRow: some View {
         row {
-            ForEach(recentDays) { d in
+            ForEach(model.days.prefix(10)) { d in
                 CollectionTile(route: .day(d), place: "days") {
-                    SmallCard(assetID: dayCovers[d.day] ?? d.keyAsset.id, title: dayLabel(d.day)).tilePicture()
+                    SmallCard(assetID: model.dayCovers[d.day] ?? d.keyAsset.id, title: Fmt.relativeDay(d.day, fallback: Fmt.dayMonthYear)).tilePicture()
                 }
             }
         }
     }
-
-    private func dayLabel(_ d: Date) -> String { Fmt.relativeDay(d, fallback: Fmt.dayMonthYear) }
-
 
     /// Reisen = zusammenhängende Tage außerhalb des Heimatlandes (häufigstes Land).
     nonisolated static func trips(from input: [Asset]) -> [Trip] {
@@ -632,9 +652,9 @@ struct CollectionsView: View {
 
     private var tripsRow: some View {
         row {
-            ForEach(trips) { t in
+            ForEach(model.trips) { t in
                 CollectionTile(route: .trip(t), place: "trips") {
-                    SmallCard(assetID: t.assets.first(where: \.isImage)?.id, title: t.title).tilePicture()
+                    SmallCard(assetID: t.cover, title: t.title, large: true).tilePicture()
                 }
             }
         }
@@ -644,33 +664,45 @@ struct CollectionsView: View {
 
 // MARK: - Karten-Bausteine
 
-/// Memory hero card ("Memories Large"): title ≈ 19 pt heavy and a small uppercase subtitle, no play button (like Photos).
+/// Name at the lower left of a card. Photos' own sizes: 13 pt, 10 in from the edges; people, memories and trips 15 pt, 13 in.
+struct CardLabel: View {
+    let text: String
+    var large = false
+    init(_ text: String, large: Bool = false) { self.text = text; self.large = large }
+    var body: some View {
+        Text(text).font(.system(size: large ? 15 : 13, weight: .medium)).foregroundStyle(.white)
+            .lineLimit(2).multilineTextAlignment(.leading).shadow(color: .black.opacity(0.35), radius: 4)
+            .padding(large ? 13 : 10)
+    }
+}
+
+/// Memory hero card ("Memories Large"): title 20 pt heavy and a small uppercase subtitle, no play button (like Photos).
 struct BigCard: View {
     let assetID: String?
     let title: String
     let subtitle: String
     var body: some View {
         ZStack {
-            if let assetID { AssetThumb(id: assetID).id(assetID) } else { Color.appFill }
+            if let assetID { AssetThumb(id: assetID, size: .preview).id(assetID) } else { Color.appFill }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay {
             LinearGradient(colors: [.clear, .clear, .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         }
         .overlay(alignment: .bottomLeading) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 19, weight: .heavy)).lineLimit(2)
+                Text(title).font(.system(size: 20, weight: .heavy)).lineLimit(2)
                 if !subtitle.isEmpty {
                     Text(subtitle.uppercased()).font(.system(size: 11, weight: .semibold)).lineLimit(1).opacity(0.9)
                 }
             }
-            .foregroundStyle(.white).shadow(color: .black.opacity(0.3), radius: 4).padding(14)
+            .foregroundStyle(.white).shadow(color: .black.opacity(0.3), radius: 4).padding(16)
         }
     }
 }
 
-/// First tile of the Memories row: a photo with a glass capsule – "Create" in the 3-up layout, "Type to Create" in the
+/// First tile of the Memories row: a photo with a light capsule – "Create" in the 3-up layout, "Type to Create" in the
 /// 2-up and hero layouts. Opens the memory creation sheet.
 struct CreateMemoryTile: View {
     let assetID: String?
@@ -678,29 +710,23 @@ struct CreateMemoryTile: View {
     let label: String
     private var hero: Bool { size > 200 }
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: hero ? 16 : 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: hero ? 24 : 14, style: .continuous)
         ZStack {
             if let assetID { AssetThumb(id: assetID, size: .preview) } else { Color.appFill }
         }
         .frame(width: size, height: size)
-        .overlay { Color.black.opacity(0.12) }
         .clipShape(shape)
         .overlay(alignment: .bottom) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) {
-                    Image(systemName: "sparkles").font(.system(size: hero ? 17 : 14, weight: .semibold))
-                    Text(label)
-                }
-                Text(label)
-                Text(String(localized: "Erstellen")).minimumScaleFactor(0.8)
+            HStack(spacing: 4) {
+                Image(systemName: "sparkles").font(.system(size: hero ? 15 : 12, weight: .semibold))
+                Text(label).font(.system(size: hero ? 16 : 13, weight: .medium)).fixedSize()
             }
-            .font(.system(size: hero ? 17 : 15, weight: .semibold))
-            .lineLimit(1)
-            .foregroundStyle(.white)
-            .padding(.horizontal, size < 150 ? 8 : 12)
-            .frame(maxWidth: .infinity, minHeight: hero ? 34 : 30, alignment: size < 150 ? .center : .leading)
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .padding(8)
+            .foregroundStyle(.black.opacity(0.85))
+            .padding(.horizontal, hero ? 14 : 8)
+            .frame(height: hero ? 36 : 28)
+            .background(.regularMaterial, in: .capsule)
+            .environment(\.colorScheme, .light)
+            .padding(.bottom, hero ? 14 : 8)
         }
         .contentShape(shape)
         .accessibilityElement(children: .combine)
@@ -712,23 +738,19 @@ struct SmallCard: View {
     let assetID: String?
     let title: String
     var badge: String? = nil
+    /// the larger label of memories and trips
+    var large = false
     @Environment(\.cardSide) private var side
     var body: some View {
         ZStack {
             if let assetID { AssetThumb(id: assetID, size: .preview) } else { Color.appFill }
         }
         .frame(width: side, height: side)
+        .overlay { LinearGradient(colors: [.clear, .black.opacity(0.4)], startPoint: .center, endPoint: .bottom) }
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay {
-            LinearGradient(colors: [.clear, .black.opacity(0.45)], startPoint: .center, endPoint: .bottom)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
-        .overlay(alignment: .bottomLeading) {
-            Text(title).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
-                .lineLimit(2).shadow(radius: 4).padding(12)
-        }
+        .overlay(alignment: .bottomLeading) { CardLabel(title, large: large) }
         .overlay(alignment: .topTrailing) {
-            if let badge { Image(systemName: badge).font(.system(size: 16)).foregroundStyle(.white).shadow(radius: 3).padding(12) }
+            if let badge { Image(systemName: badge).font(.system(size: 17)).foregroundStyle(.white).shadow(radius: 3).padding(11) }
         }
     }
 }
@@ -752,7 +774,7 @@ struct MosaicCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .overlay(alignment: .bottomLeading) {
-            Text(title).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).lineLimit(2).padding(12)
+            CardLabel(title)
         }
     }
 }
@@ -773,7 +795,7 @@ struct MapCard: View {
         .frame(width: side, height: side, alignment: .top)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(alignment: .bottomLeading) {
-            Text(String(localized: "Karte")).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).shadow(radius: 4).padding(12)
+            CardLabel(String(localized: "Karte"))
         }
         .task(id: markers.count) {
             if let last = Self.last, last.count == markers.count { image = last.image; return }

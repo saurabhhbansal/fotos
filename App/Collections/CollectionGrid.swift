@@ -16,6 +16,8 @@ struct AssetGridScreen: View {
     var cover: String? = nil
     /// false: a plain large title without a key photo (Hidden, like in Photos)
     var hero = true
+    /// in front of the number of items
+    var symbol = "photo.on.rectangle.angled"
     /// a "…" menu next to the filter
     var menu: AnyView? = nil
     var onRemove: ((String) -> Void)? = nil
@@ -104,20 +106,20 @@ struct AssetGridScreen: View {
 
     private func headerHeight(width: CGFloat, bar: CGFloat, screen: CGFloat) -> CGFloat {
         guard hero else { return bar + 78 }
-        return max(bar + 120, min(width * 1.12, 560, screen * 0.62))
+        return max(bar + 120, min(width * 1.225, 600, screen * 0.563))   // 492 of 874
     }
 
     private func header(_ list: [Asset], bar: CGFloat) -> some View {
         CollectionHeader(title: title, detail: detail(list), cover: hero ? cover ?? list.first(where: \.isImage)?.id ?? list.first?.id : nil,
-                         hero: hero, bar: bar, play: list.isEmpty || !hero ? nil : { app.sheet = .slideshow(list) })
+                         hero: hero, symbol: symbol, play: list.isEmpty || !hero ? nil : { app.sheet = .slideshow(list) })
     }
 
     private func detail(_ list: [Asset]) -> String {
         if loading && list.isEmpty && total == nil { return "" }
-        let count = CollectionText.count((filter == .all ? total : nil) ?? list.count)
-        let when = subtitle.isEmpty ? CollectionText.range(list.first?.date, list.last?.date) : subtitle
-        return when.isEmpty ? count : count + " · " + when
+        return (subtitle.isEmpty ? "" : subtitle + " · ") + itemCount(list)
     }
+
+    private func itemCount(_ list: [Asset]) -> String { CollectionText.count((filter == .all ? total : nil) ?? list.count) }
 
     private var empty: some View {
         ContentUnavailableView {
@@ -149,10 +151,19 @@ struct AssetGridScreen: View {
     @ToolbarContentBuilder private func bar(_ list: [Asset]) -> some ToolbarContent {
         ToolbarItem(placement: .principal) {
             // the title is in the header; it moves into the bar when the header is gone
-            Text(title).font(.headline).lineLimit(1).opacity(titleShown ? 1 : 0).accessibilityHidden(!titleShown)
+            VStack(spacing: 0) {
+                Text(title).font(.headline).lineLimit(1)
+                if !list.isEmpty { Text(itemCount(list)).font(.system(size: 12)).foregroundStyle(.secondary) }
+            }
+            .opacity(titleShown ? 1 : 0).accessibilityHidden(!titleShown)
         }
         .sharedBackgroundVisibility(.hidden)
         if app.selecting {
+            ToolbarItem(placement: .topBarLeading) {
+                let every = app.selected.count >= list.count
+                Button(every ? "Deselect All" : "Select All") { app.selected = every ? [] : Set(list.map(\.id)) }
+                    .accessibilityIdentifier("collection.selectAll")
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Menu { selectionMenu(list) } label: { Image(systemName: "ellipsis") }
                     .accessibilityLabel(String(localized: "More"))
@@ -181,11 +192,9 @@ struct AssetGridScreen: View {
         }
     }
 
-    /// Photos' "…" of a collection: Share, Show Map, Slideshow.
+    /// Photos' "…" of a collection
     private func pageMenu(_ list: [Asset]) -> some View {
         Menu {
-            Button("Share", systemImage: "square.and.arrow.up") { Task { await ShareService.share(list.map(\.id), app: app) } }
-                .disabled(list.isEmpty || list.count > 500)
             Button("Show Map", systemImage: "map") {
                 let ids = Set(list.map(\.id))
                 Task {
@@ -194,7 +203,7 @@ struct AssetGridScreen: View {
                 }
             }
             .disabled(list.isEmpty)
-            Button("Slideshow", systemImage: "play.rectangle") { app.sheet = .slideshow(list) }.disabled(list.isEmpty)
+            Button("Start Slideshow", systemImage: "play.rectangle") { app.sheet = .slideshow(list) }.disabled(list.isEmpty)
         } label: { Image(systemName: "ellipsis") }
             .accessibilityLabel("More")
             .accessibilityIdentifier("collection.more")
@@ -208,8 +217,13 @@ struct AssetGridScreen: View {
                 Text("Sort by Oldest First").tag(false)
             }
             .pickerStyle(.inline).labelsHidden()
+            Section("Filter:") {
+                Picker("Filter", selection: $filter) {
+                    ForEach(Self.filters) { f in Label(L(f.title), systemImage: f.icon).tag(f) }
+                }
+                .pickerStyle(.inline).labelsHidden()
+            }
             Section {
-                Menu("Filter") { FilterRows(selection: $filter, only: Self.filters) }
                 Menu("View Options") {
                     Button("Zoom In", systemImage: "plus.magnifyingglass") { columns = GridZoom.steps.last { $0 < columns } ?? columns }
                         .disabled(columns == GridZoom.steps.first)
@@ -309,7 +323,7 @@ private struct CollectionHeader: View {
     let detail: String
     let cover: String?
     let hero: Bool
-    let bar: CGFloat
+    let symbol: String
     let play: (() -> Void)?
 
     var body: some View {
@@ -321,25 +335,27 @@ private struct CollectionHeader: View {
             if let cover { AssetThumb(id: cover, size: .preview).id(cover) } else { Color.appFill }
             LinearGradient(colors: [.black.opacity(0.35), .clear, .clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
             HStack(alignment: .bottom, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(.system(size: 36, weight: .bold)).lineLimit(2).minimumScaleFactor(0.7)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 34, weight: .bold)).lineLimit(2).minimumScaleFactor(0.7)
                     if !detail.isEmpty {
-                        Text(detail).font(.system(size: 16, weight: .semibold)).lineLimit(2)
-                            .accessibilityIdentifier("collection.count")
+                        HStack(spacing: 4) {
+                            Image(systemName: symbol).font(.system(size: 11, weight: .medium)).accessibilityHidden(true)
+                            Text(detail).lineLimit(1).accessibilityIdentifier("collection.count")
+                        }
+                        .font(.system(size: 13, weight: .medium))
                     }
                 }
                 .foregroundStyle(.white).shadow(color: .black.opacity(0.4), radius: 8)
                 Spacer(minLength: 0)
                 if let play {
                     Button(action: play) {
-                        Image(systemName: "play.fill").font(.system(size: 20)).foregroundStyle(.white).frame(width: 50, height: 50).contentShape(.circle)
+                        Image(systemName: "play.fill").font(.system(size: 16)).foregroundStyle(.white).frame(width: 24, height: 24)
                     }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.interactive(), in: .circle)
+                    .buttonStyle(.glass).buttonBorderShape(.circle)
                     .accessibilityLabel(String(localized: "Diashow"))
                 }
             }
-            .padding(20)
+            .padding(.horizontal, 16).padding(.bottom, 16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
@@ -350,8 +366,11 @@ private struct CollectionHeader: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.system(size: 34, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7)
             if !detail.isEmpty {
-                Text(detail).font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
-                    .accessibilityIdentifier("collection.count")
+                HStack(spacing: 5) {
+                    Image(systemName: symbol).accessibilityHidden(true)
+                    Text(detail).lineLimit(1).accessibilityIdentifier("collection.count")
+                }
+                .font(.system(size: 13, weight: .medium))
             }
         }
         .padding(.horizontal, 16).padding(.bottom, 12)

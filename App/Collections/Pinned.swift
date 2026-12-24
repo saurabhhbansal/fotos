@@ -109,15 +109,17 @@ struct PinCard: View {
         case .section(.folders):
             FolderCard(path: FolderStore.shared.root)
         case .category(let c) where c.locked:
+            // the album's own symbol, not a lock
             RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.appFill2)
                 .frame(width: side, height: side)
-                .overlay { Image(systemName: "lock.fill").font(.system(size: 26)).foregroundStyle(.secondary) }
+                .overlay { Image(systemName: c.icon).font(.system(size: 24)).foregroundStyle(.secondary) }
                 .overlay(alignment: .bottomLeading) {
-                    Text(item.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary).lineLimit(2).padding(12)
+                    Text(item.title).font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
+                        .lineLimit(2).multilineTextAlignment(.leading).padding(10)
                 }
         default:
             SmallCard(assetID: currentCover, title: item.title,
-                      badge: item == .category(.favorites) ? "heart.fill" : item == .category(.videos) ? "video.fill" : nil)
+                      badge: item == .category(.favorites) ? "heart.fill" : nil)
                 .overlay {
                     if currentCover == nil {
                         Image(systemName: item.icon).font(.system(size: 28)).foregroundStyle(.secondary).offset(y: -10)
@@ -196,25 +198,135 @@ struct PinnedEditor: View {
     }
 }
 
-/// Tippen auf „Angepinnt >“: alle angepinnten Einträge groß.
+/// Two columns of square cards, 16 from the edges and 8 apart (Pinned, Days); more of them on an iPad.
+struct CardGrid<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    @State private var width: CGFloat = min(UIScreen.main.bounds.width, 500)
+    var body: some View {
+        // the window's width, not the screen's (Split View)
+        let n = max(2, Int((width - 32) / 200))
+        ScrollView {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: n), spacing: 8, content: content)
+                .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 90)
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .environment(\.cardSide, (width - 32 - CGFloat(n - 1) * 8) / CGFloat(n))
+        .background(Color.appBackground)
+    }
+}
+
+/// Tap on "Pinned ›": everything pinned, large.
 struct PinnedScreen: View {
     let items: [PinItem]
     let model: CollectionsModel
-    @State private var width: CGFloat = 390
+    @AppStorage("pinned") private var pinnedRaw = PinItem.defaults
+    @State private var editing = false
     var body: some View {
-        // iPad: mehr Spalten statt riesiger Karten; Breite aus dem Fenster, nicht vom Bildschirm (Split View)
-        let n = max(2, Int((width - 40) / 200))
-        ScrollView {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: n), spacing: 16) {
-                ForEach(items, id: \.self) { p in PinCard(item: p, model: model, place: "allPinned") }
+        CardGrid { ForEach(items, id: \.self) { p in PinCard(item: p, model: model, place: "allPinned") } }
+            .navigationTitle(String(localized: "Angepinnt"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Edit") { editing = true } } }
+            .sheet(isPresented: $editing) { PinnedEditor(raw: $pinnedRaw) }
+    }
+}
+
+/// Tap on "Recent Days ›": the same cards, one per day.
+struct DaysScreen: View {
+    let model: CollectionsModel
+    var body: some View {
+        CardGrid {
+            ForEach(model.days) { d in
+                CollectionTile(route: .day(d), place: "allDays") {
+                    SmallCard(assetID: model.dayCovers[d.day] ?? d.keyAsset.id, title: Fmt.relativeDay(d.day, fallback: Fmt.dayMonthYear)).tilePicture()
+                }
             }
-            .padding(20)
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .environment(\.cardSide, (width - 40 - CGFloat(n - 1) * 16) / CGFloat(n))
+        .navigationTitle("Days")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Tap on "Trips ›": one large card per trip with its dates, all of them or those of one year.
+struct TripsScreen: View {
+    let model: CollectionsModel
+    @State private var year = 0
+
+    var body: some View {
+        let years: [Int] = Array(Set(model.trips.map { Calendar.wall.component(.year, from: $0.end) }).sorted(by: >).prefix(4))
+        let list = model.trips.filter { year == 0 || Calendar.wall.component(.year, from: $0.end) == year }
+        ScrollView {
+            if !years.isEmpty {
+                GlassSegments(items: [0] + years, selection: $year) { $0 == 0 ? "All" : String($0) }.fixedSize()
+                    .padding(.top, 10)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 20)], spacing: 20) {
+                ForEach(list) { t in
+                    CollectionTile(route: .trip(t), place: "allTrips") {
+                        LargeCard(assetID: t.cover, title: t.title, subtitle: CollectionText.range(t.start, t.end)).tilePicture(radius: LargeCard.radius)
+                    }
+                }
+            }
+            .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 90)
+        }
         .background(Color.appBackground)
-        .navigationTitle(String(localized: "Angepinnt"))
-        .navigationBarTitleDisplayMode(.large)
+        .overlay { if list.isEmpty { ContentUnavailableView("No Trips", systemImage: "airplane") } }
+        .navigationTitle(String(localized: "Reisen"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Photos' large square card (Memories, Trips): corners 27, title 26 bold, dates in small capitals.
+struct LargeCard: View {
+    static let radius: CGFloat = 27
+    let assetID: String?
+    let title: String
+    let subtitle: String
+    /// a memory: a play button at the lower right
+    var play = false
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+        Color.appFill
+            .aspectRatio(1, contentMode: .fit)
+            .overlay { if let assetID { AssetThumb(id: assetID, size: .preview) } }
+            .overlay { LinearGradient(colors: [.clear, .clear, .black.opacity(0.5)], startPoint: .top, endPoint: .bottom) }
+            .clipShape(shape)
+            .overlay(alignment: .bottom) {
+                HStack(alignment: .bottom, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(title).font(.system(size: 26, weight: .bold)).lineLimit(2).minimumScaleFactor(0.8)
+                        if !subtitle.isEmpty {
+                            Text(subtitle.uppercased()).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                        }
+                    }
+                    .foregroundStyle(.white).shadow(color: .black.opacity(0.35), radius: 6)
+                    .multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                    if play {
+                        Image(systemName: "play.fill").font(.system(size: 17)).foregroundStyle(.white)
+                            .frame(width: 44, height: 44).glassEffect(.regular, in: .circle)
+                            .environment(\.colorScheme, .dark)
+                    }
+                }
+                .padding(.leading, 21).padding(.trailing, 16).padding(.bottom, 18)
+            }
+            .contentShape(shape)
+    }
+}
+
+/// The switch under the bar of Albums and Trips: the system's segmented control in its large size, on glass.
+struct GlassSegments<T: Hashable>: View {
+    let items: [T]
+    @Binding var selection: T
+    let title: (T) -> String
+
+    var body: some View {
+        Picker("View", selection: $selection.animation(.smooth(duration: 0.25))) {
+            ForEach(items, id: \.self) { Text(title($0)).tag($0) }
+        }
+        .pickerStyle(.segmented).labelsHidden()
+        .controlSize(.extraLarge)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .sensoryFeedback(.selection, trigger: selection)
     }
 }
 
@@ -253,7 +365,7 @@ struct NewAlbumCard: View {
             .frame(width: side, height: side)
             .overlay { Image(systemName: "plus").font(.system(size: 30, weight: .medium)).foregroundStyle(.blue) }
             .overlay(alignment: .bottomLeading) {
-                Text(String(localized: "Neues Album")).font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary).padding(12)
+                Text(String(localized: "Neues Album")).font(.system(size: 13, weight: .medium)).foregroundStyle(.primary).padding(10)
             }
     }
 }

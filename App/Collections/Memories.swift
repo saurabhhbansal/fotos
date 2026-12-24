@@ -742,37 +742,18 @@ final class Synth: @unchecked Sendable {
 /// uppercase semibold.
 struct MemoryCard: View {
     let memory: Memory
-    var height: CGFloat = 270
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        // no scaledToFill() here: it makes the tile as wide as it is high, wider than the screen
-        AssetThumb(id: memory.key.id, size: .preview)
-            .frame(maxWidth: .infinity).frame(height: height)
-            .clipShape(shape)
-            .overlay {
-                LinearGradient(colors: [.clear, .clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
-                    .clipShape(shape)
-            }
-            .overlay(alignment: .bottomLeading) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(memory.title).font(.system(size: 28, weight: .heavy)).lineLimit(2)
-                    if !memory.subtitle.isEmpty {
-                        Text(memory.subtitle.uppercased()).font(.system(size: 12, weight: .semibold)).lineLimit(1).opacity(0.9)
-                    }
-                }
-                .foregroundStyle(.white).shadow(color: .black.opacity(0.3), radius: 6).padding(20)
-            }
+        LargeCard(assetID: memory.key.id, title: memory.title, subtitle: memory.subtitle, play: true)
             .overlay(alignment: .topTrailing) {
                 if MemoryPrefs.shared.favorites.contains(memory.id) {
-                    Image(systemName: "heart.fill").foregroundStyle(.white).shadow(radius: 4).padding(16)
+                    Image(systemName: "heart.fill").foregroundStyle(.white).shadow(radius: 4).padding(18)
                 }
             }
-            .contentShape(shape)
     }
 }
 
-/// Tippen auf „Rückblicke >“: alle Rückblicke groß – like Photos an inline title and a glass "Create" capsule at the
-/// top right; filter (All/Favourites) and the notification switch sit in the "…" menu next to it.
+/// Tippen auf „Rückblicke >“: alle Rückblicke groß – like Photos an inline title and "Create" at the top right. This
+/// app's own two choices (favourites only, the morning notification) stand below the cards.
 struct MemoriesScreen: View {
     @Environment(AppModel.self) private var app
     @State private var center = MemoryCenter.shared
@@ -787,10 +768,10 @@ struct MemoriesScreen: View {
         let favs = MemoryPrefs.shared.favorites
         let list = center.items.filter { !onlyFavs || favs.contains($0.id) }
         ScrollView {
-            LazyVStack(spacing: 16) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 20)], spacing: 20) {
                 ForEach(list) { m in
                     Button { MemoryZoom.open(m, from: "list", app: app) } label: {
-                        MemoryCard(memory: m, height: 460).memoryCard(m, place: "list", radius: 20, in: space)
+                        MemoryCard(memory: m).memoryCard(m, place: "list", radius: LargeCard.radius, in: space)
                     }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("memories.card")
@@ -803,37 +784,38 @@ struct MemoriesScreen: View {
                         .padding(.top, 60)
                 }
             }
-            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 90)
+            .padding(.horizontal, 16).padding(.top, 10)
+            options.padding(16).padding(.bottom, 90)
         }
         .background(Color.appBackground)
         .navigationTitle(String(localized: "Rückblicke"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Picker(String(localized: "Filter"), selection: $onlyFavs) {
-                        Label(String(localized: "Alle"), systemImage: "square.stack").tag(false)
-                        Label(String(localized: "Favoriten"), systemImage: "heart").tag(true)
-                    }
-                    .pickerStyle(.inline)
-                    Section {
-                        Toggle(isOn: Binding(get: { notify }, set: { on in
-                            Task { notify = await MemoryNotifications.set(on, timeline: timeline); planned = await MemoryNotifications.pendingCount() }
-                        })) { Label(String(localized: "Mitteilung „Heute vor … Jahren“"), systemImage: "bell") }
-                        if notify { Text(planned == 1 ? String(localized: "1 Mitteilung geplant") : String(localized: "\(planned) Mitteilungen geplant")) }
-                    }
-                } label: {
-                    Image(systemName: onlyFavs ? "line.3.horizontal.decrease" : "ellipsis")
-                }
-                .accessibilityLabel(String(localized: "More"))
-            }
-            ToolbarSpacer(.fixed, placement: .topBarTrailing)
-            ToolbarItem(placement: .topBarTrailing) {
                 Button(String(localized: "Erstellen")) { create = true }
             }
         }
         .task { planned = await MemoryNotifications.pendingCount() }
         .sheet(isPresented: $create) { CreateMemorySheet() }
+    }
+
+    private var options: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle("Show Favourites Only", isOn: $onlyFavs.animation(.snappy))
+            Divider()
+            Toggle(isOn: Binding(get: { notify }, set: { on in
+                Task { notify = await MemoryNotifications.set(on, timeline: timeline); planned = await MemoryNotifications.pendingCount() }
+            })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(String(localized: "Mitteilung „Heute vor … Jahren“"))
+                    if notify {
+                        Text(planned == 1 ? String(localized: "1 Mitteilung geplant") : String(localized: "\(planned) Mitteilungen geplant"))
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .padding(16).background(Color.appFill, in: .rect(cornerRadius: 20))
     }
 }
 
