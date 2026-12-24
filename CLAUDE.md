@@ -20,6 +20,9 @@ The owner uses the app daily; an update must never lose backup progress, preview
   Never removed: small previews, and the large preview of a freed or hidden item without a compressed copy (its only
   offline picture). `Ledger.reset()` only on an explicit Disconnect.
 - `backup-issues.json` (same folder) holds why items are not backed up yet.
+- People on iOS 27 started from zero with Apple's own grouping, as the owner asked (Dec 2026): no names or corrections taken over.
+  They live in `faces-apple.sqlite` and `faces-apple/`; `faces.sqlite` (iOS 26) stays where it is and is not touched. Not a precedent:
+  from here on names and corrections made with Apple's grouping are kept like everything else.
 - Codable structs stored there (BackupRecord, CloudItem, ItemExtra, ItemSnapshot, ContentAnalysis, EditState, DetectedFace,
   FaceRecord, PersonRecord, AnalysisFile.*): **new fields must be Optional** (synthesized decoding ignores defaults
   of non-optional fields, and a row that fails to decode is silently skipped). Never rename or retype fields.

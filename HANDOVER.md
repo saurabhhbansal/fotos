@@ -593,7 +593,21 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Save to Device** (`App/Backup/SaveToDevice.swift`): the original of an item that is only in Drime goes back into Photos and takes the place of its compressed copy (iOS asks before that copy is deleted; after "Don't Allow" it stays, still known as a copy). It stays the same item here, nothing is uploaded again. `BackupRecord.kept` (optional) says when it was saved.
   Free Up Space and Optimize Storage leave it alone for `SaveToDevice.rest` (7 days after saving or the last edit), then offer it like any other. An edit made in Apple Photos is noticed and backed up as usual, the unedited original stays in Drime. Hidden items are left out: in Photos everybody would see them. **Remove from Device** backs up an edit first, then frees the original again.
 - **Editor**: `EditModel` (state, undo, preview) and `EditorStage`/`CropCanvas` (picture, frame) are apart from the controls (`EditorView`, `EditTools`). The crop frame is only there on the Crop page (`idle` elsewhere). Marks of Clean Up stay until the cleaned picture is drawn (`drawn()`).
-- **Stress tests** (`UITests/StressTests.swift`, `stress.yml`, two Macs): `StressReport` divides every freeze of the main thread into its own time (`busy` + `waited` for locks and other processes), `disk` (the simulator's own files being read in) and time in which the overloaded Mac gave it no processor; only its own time counts against the limit of 4 s.
+- **Stress tests** (`UITests/StressTests.swift`, `stress.yml`, three Macs): `StressReport` divides every freeze of the main thread into its own time (`busy` + `waited` for locks and other processes), `disk` (the simulator's own files being read in) and time in which the overloaded Mac gave it no processor; only its own time counts against the limit of 4 s.
   `hangs.txt` of the artifact holds the main thread's stack of long ones. Do not start `sample` on the Mac meanwhile: it took a minute each time and made the Mac slower.
 - **Not on the main thread**, found that way: `Activity.request` and `ActivityAuthorizationInfo` (`LongWork.show`), the widget's file and reload (`WorkStatus.publish`), the group's folder (`AppGroup.container`, asked for once). Each waits for another process.
 - A picture that is cut off by `clipped`/`clipShape` still takes taps outside its tile: `AssetThumb` and `PersonThumb` switch that off for the image.
+- A stall inside iOS' own keyboard queue, or while the share sheet asks iCloud Drive, is written down but not counted (`waitsForIOS`).
+
+## 24 Dec 2026: iOS 27 (`docs/ios27.md`)
+
+- **Built with Xcode 27** (runner `xcode-27`), runs from iOS 26 on. New interfaces sit behind `#if canImport(MediaIntelligence)` (the iOS 27 SDK is there)
+  and `if #available(iOS 27, *)`; the smoke and stress tests still build with Xcode 26 and so test the way iOS 26 takes.
+- **People** (`ApplePeople`, `AppleGroups`, `FaceStore.usesApple`): on iOS 27 Media Intelligence finds the faces and groups them. `AppleGroups.assign` only decides which group is which
+  person from before; faces placed by hand never move. Groups of one photo are shown too: the owner wants to see the raw result. Assistants get people from 3 photos on.
+  In this mode people are neither read from nor written to Drime, and Contacts don't name them: **a name given on iOS 27 is lost with a reinstall** (open item).
+  Media Intelligence does not work in a simulator; only `scripts/check-people-groups.swift` tests the rules.
+- **Captions** (`PhotosCaptions`): `ItemExtra.captionInPhotos` is what both sides had when they last agreed; `CaptionMerge` decides. The newer change in Photos wins, a caption written here is
+  never lost to an empty one there. Looked through with the app opened, at most every ten minutes.
+- **At night on the processor** (`Processors`): iOS 27 refuses the Neural Engine in the background; its entitlement is not given to sideloaded apps.
+- **Not tried on a device yet:** all of the above.

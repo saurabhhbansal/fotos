@@ -531,7 +531,7 @@ final class EditSession {
         guard !cleaning, let dot = marks.last, let base else { return }
         let at = state.shown(photoSize).toPhoto(p), img = renderer.patched(base, state)
         Task {
-            guard let cg = await small(img, 1024), let outline = await VisionWork.run(.userInitiated, { ThingOutline.at(at, in: cg) }),
+            guard let cg = await small(img, 1024), let outline = await ThingOutline.best(at, in: cg),
                   let i = marks.lastIndex(of: dot) else { return }
             marks[i] = outline
         }

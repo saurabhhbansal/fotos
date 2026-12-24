@@ -948,7 +948,7 @@ final class BackupEngine {
                     let res = PHAssetResource.assetResources(for: a)
                     let mainType: PHAssetResourceType = a.mediaType == .video ? .video : .photo
                     guard let main = res.first(where: { $0.type == mainType }), !StandIn.isMarked(main.originalFilename),
-                          let size = (main.value(forKey: "fileSize") as? NSNumber)?.int64Value,
+                          let size = main.bytes,
                           let c = byKey["\(main.originalFilename.lowercased())|\(size)"] else { return }
                     var r = BackupRecord(localID: a.localIdentifier, assetID: PhotoIndex.assetID(forLocal: a.localIdentifier),
                                          modified: (a.modificationDate ?? a.creationDate ?? Date()).timeIntervalSince1970,
@@ -956,7 +956,7 @@ final class BackupEngine {
                     if a.mediaSubtypes.contains(.photoLive) {
                         // motion not in Drime yet → back up normally (the still is then found by its hash)
                         guard let pv = res.first(where: { $0.type == .pairedVideo }),
-                              let ps = (pv.value(forKey: "fileSize") as? NSNumber)?.int64Value,
+                              let ps = pv.bytes,
                               let v = byKey["\(pv.originalFilename.lowercased())|\(ps)"] else { return }
                         r.liveEntryID = v.entryID; r.liveEntryHash = v.hash
                     }

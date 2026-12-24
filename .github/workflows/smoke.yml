@@ -64,6 +64,7 @@ jobs:
         run: |
           swiftc App/Viewer/ViewerFit.swift App/Library/LibraryScrollState.swift App/Core/ShareProgress.swift App/Viewer/CaptionLines.swift scripts/check-viewer.swift -o /tmp/check-viewer
           /tmp/check-viewer
+          swiftc -O -parse-as-library App/Intelligence/AppleGroups.swift App/Drime/CaptionMerge.swift scripts/check-people-groups.swift -o /tmp/check-people-groups && /tmp/check-people-groups
           python3 scripts/check-english.py
           swiftc App/Sharing/SharedManifest.swift scripts/check-sharing.swift -o /tmp/check-sharing && /tmp/check-sharing
       - name: Check backup and preview rules
