@@ -51,7 +51,7 @@ jobs:
         run: |
           swiftc -O -o vision-check App/Intelligence/VisionAnalyzer.swift App/Intelligence/FaceEmbedder.swift \
             App/Intelligence/DetectedFace.swift App/Intelligence/FaceGrouping.swift App/Intelligence/ContactMatcher.swift \
-            App/Intelligence/FaceStore.swift App/Intelligence/PeopleClusterer.swift App/Intelligence/PeopleEdits.swift App/Intelligence/PeopleFit.swift App/Intelligence/CLIPEncoder.swift \
+            App/Intelligence/FaceStore.swift App/Intelligence/ApplePeople.swift App/Intelligence/AppleGroups.swift App/Intelligence/PeopleClusterer.swift App/Intelligence/PeopleEdits.swift App/Intelligence/PeopleFit.swift App/Intelligence/CLIPEncoder.swift \
             App/Intelligence/CLIPTokenizer.swift App/Intelligence/VisionStore.swift VisionCheck/*.swift -lsqlite3
       - name: Run
         run: |
