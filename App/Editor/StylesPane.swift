@@ -43,6 +43,8 @@ struct StyleStrip: View {
     @State private var current: PhotoStyle?
     @State private var placed = false
     @State private var width: CGFloat = 402
+    /// Shown once the chosen one stands under the dot
+    @State private var ready = false
     /// Where the chosen one really stands
     @State private var middle: CGFloat?
     private static let side: CGFloat = 52, space = "styles"
@@ -56,6 +58,7 @@ struct StyleStrip: View {
         let chosen = session.state.style
         VStack(spacing: 0) {
             Circle().fill(.primary).frame(width: 5, height: 5).padding(.top, 6).padding(.bottom, 6)
+            ScrollViewReader { reader in
             ScrollView(.horizontal) {
                 HStack(spacing: 3) {
                     ForEach(PhotoStyle.allCases, id: \.self) { st in       // the id has to be of `current`'s type
@@ -80,7 +83,10 @@ struct StyleStrip: View {
                 if p == .interacting { placed = true }
                 if placed { session.interacting = p != .idle }
             }     // one undo step per swipe
+            .task { await place(reader) }
+            }
             .frame(height: Self.side)
+            .opacity(ready ? 1 : 0).animation(.easeOut(duration: 0.15), value: ready)
             .mask(LinearGradient(stops: [.init(color: .clear, location: 0.05), .init(color: .black, location: 0.12),
                                          .init(color: .black, location: 0.88), .init(color: .clear, location: 0.95)], startPoint: .leading, endPoint: .trailing))
             Button { Haptics.light(); customise() } label: {
@@ -98,24 +104,32 @@ struct StyleStrip: View {
             session.choose(st)
         }
         .onChange(of: chosen) { _, st in if current != st { withAnimation(.snappy) { current = st } } }      // undo
-        .task {
-            // the first position is worked out before everything has its size: look where the chosen one landed, and put it right
-            // (a busy iPhone takes longer to tell; a finger ends it)
-            var good = 0
-            for _ in 0..<30 where good < 3 {
-                try? await Task.sleep(for: .milliseconds(80))
-                guard !Task.isCancelled, !placed else { return }
-                guard let m = middle else { continue }
-                if abs(m - width / 2) <= 2 { good += 1; continue }
-                good = 0
-                current = nil
-                try? await Task.sleep(for: .milliseconds(20))
-                current = session.state.style
-            }
-            placed = true
-        }
         .onDisappear { if placed { session.interacting = false } }
         .task { await session.renderStyleThumb() }
+    }
+
+    /// The first position is worked out before everything has its size and can end one tile off: look where the chosen one
+    /// landed, and put it right (a busy iPhone takes longer to tell; a finger ends it)
+    private func place(_ reader: ScrollViewProxy) async {
+        var good = 0, tries = 0
+        for _ in 0..<40 where good < 3 {
+            try? await Task.sleep(for: .milliseconds(ready ? 80 : 30))
+            guard !Task.isCancelled else { return }
+            guard !placed else { break }
+            guard let m = middle else { continue }
+            if abs(m - width / 2) <= 2 { good += 1; ready = true; continue }
+            good = 0; tries += 1
+            let style = session.state.style
+            if tries % 2 == 1 { reader.scrollTo(style, anchor: .center); continue }
+            // the same place again is not a change: by way of the neighbour
+            let all = PhotoStyle.allCases, at = all.firstIndex(of: style) ?? 0
+            current = all[at > 0 ? at - 1 : at + 1]
+            try? await Task.sleep(for: .milliseconds(40))
+            guard !Task.isCancelled else { return }
+            if !placed { current = style }
+        }
+        if tries > 0 { Log.note("styles: placed after \(tries) corrections, \(Int((middle ?? 0) - width / 2)) pt off") }
+        placed = true; ready = true
     }
 
     private func tile(_ st: PhotoStyle) -> some View {
