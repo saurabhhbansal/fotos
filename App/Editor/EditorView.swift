@@ -39,6 +39,7 @@ struct EditorView: View {
     @Environment(\.editorHome) private var home
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.accessibilityReduceMotion) private var calm
+    @Environment(\.colorScheme) private var scheme
     @Environment(AppModel.self) private var app
     @AppStorage(EditorLook.key) private var look: EditorLook = .system
 
@@ -127,7 +128,7 @@ struct EditorView: View {
             Color(uiColor: .systemBackground)
             if mode == .crop || tool == .extend {
                 Color(uiColor: CropView.back)
-                    .overlay { if let back { Image(uiImage: back).resizable().scaledToFill().opacity(look.scheme == .dark ? 0.42 : 0.6) } }
+                    .overlay { if let back { Image(uiImage: back).resizable().scaledToFill().opacity(scheme == .dark ? 0.42 : 0.6) } }
                     .clipped().transition(.opacity)
             }
         }
