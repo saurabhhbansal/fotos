@@ -14,6 +14,7 @@ struct FotosApp: App {
         #if DEBUG && targetEnvironment(simulator)
         HiddenSelfTest.begin()
         #endif
+        FaceStore.onMerge = { others, target in Task { @MainActor in PeopleGroups.shared.merged(others, into: target) } }
         BackupEngine.registerBackgroundTask()
         VisionIndexer.registerBackgroundTask()
         LongWork.register()

@@ -51,6 +51,8 @@ extension PersonRecord {
 /// Faces and people (SQLite next to the analysis, all in memory). Thread-safe.
 final class FaceStore: @unchecked Sendable {
     static let shared = FaceStore()
+    /// The groups of people follow a merge (set once at the start of the app; this file also compiles without the app)
+    nonisolated(unsafe) static var onMerge: (([String], String) -> Void)?
     /// Shown in People from this many photos on (named people always).
     static let minPhotos = 3
 
@@ -362,7 +364,7 @@ final class FaceStore: @unchecked Sendable {
 
     /// `others` become `target` (their faces too). A name is kept if the target has none.
     func merge(into target: String, _ others: [String]) {
-        if self === Self.shared { Task { @MainActor in PeopleGroups.shared.merged(others, into: target) } }
+        if self === Self.shared { Self.onMerge?(others, target) }
         let moved = allFaces().filter { f in f.person.map { others.contains($0) } ?? false }.map { f -> FaceRecord in
             var f = f; f.person = target; f.manual = true; return f
         }
