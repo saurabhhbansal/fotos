@@ -106,6 +106,7 @@ struct ViewerView: View {
 
     private var config: StageConfig {
         StageConfig(assets: assets, selection: selection, revisions: revisions, geometry: geometry,
+                    place: { geometry(of: $0) }, turns: Orientation.free(nil),
                     hasInfo: current.map(hasInfo) ?? false, locked: editing != nil, scrubbing: stripScrubbing, opening: from,
                     page: { page($0) }, info: { infoPanel }, tile: { tile },
                     onOpening: { opened() },
@@ -122,9 +123,14 @@ struct ViewerView: View {
         guard let a = current else {
             return InfoGeometry(screen: screen, safeTop: safeTop, rest: CGRect(origin: .zero, size: screen), ratio: 1)
         }
-        let r = ratio(a)
-        return InfoGeometry(screen: screen, safeTop: safeTop, rest: fit(a).frame(ratio: r), ratio: r)
+        return geometry(of: a)
     }
+    private func geometry(of a: Asset) -> InfoGeometry {
+        let r = ratio(a)
+        return InfoGeometry(screen: screen, safeTop: safeTop, rest: fit(a).frame(ratio: r), ratio: r, beside: beside ? safe.trailing : nil)
+    }
+    /// A wide window (iPad, open iPhone Duo): the info stands beside the photo, and the bars stay
+    private var beside: Bool { InfoGeometry.fitsBeside(screen) }
 
     /// Frame of the tile to fly back to: only the grid that opened this viewer knows it
     private var tile: CGRect? { app.viewer != nil && app.zoomID == selection ? app.zoomRect : nil }
@@ -138,7 +144,8 @@ struct ViewerView: View {
     @ViewBuilder private var infoContent: some View {
         if let a = current {
             InfoPanel(asset: a, active: stage.infoOpen,
-                      lookUp: analysis.hasLookUp(a.id) ? { stage.setInfo(false); analysis.lookUp = true } : nil)
+                      lookUp: analysis.hasLookUp(a.id) ? { stage.setInfo(false); analysis.lookUp = true } : nil,
+                      edges: beside ? EdgeInsets(top: safe.top, leading: 0, bottom: safe.bottom, trailing: safe.trailing) : nil)
                 .id(a.id)
         }
     }
@@ -162,7 +169,7 @@ struct ViewerView: View {
 
     /// Top bar, filmstrip and toolbar; Photos cross-fades them in while the photo is still flying out of its tile
     private func chromeLayer(_ a: Asset) -> some View {
-        let open = stage.infoVisible
+        let open = stage.infoVisible && !beside
         return VStack(spacing: 0) {
             VStack(spacing: 8) {
                 topBar(a)
@@ -195,6 +202,8 @@ struct ViewerView: View {
         .animation(.easeInOut(duration: 0.18), value: video.scrubbing)
         // one short fade when the info starts to move – glass that changes with every point of the finger stutters
         .animation(.easeOut(duration: 0.18), value: open)
+        .padding(.trailing, beside && stage.infoOpen ? InfoGeometry.column(screen) : 0)   // over the photo, not over its info
+        .animation(.smooth(duration: 0.32), value: stage.infoOpen)
         .ignoresSafeArea(.keyboard)   // the caption field in the info must not lift the toolbar
         .transition(.opacity)
     }
@@ -1079,6 +1088,8 @@ private struct InfoPanel: View {
     let active: Bool
     /// nil = nichts zum Nachschlagen im Foto
     var lookUp: (() -> Void)? = nil
+    /// Beside the photo: what the edges of the screen take of it (nil: below the photo)
+    var edges: EdgeInsets? = nil
     /// The spring has come to rest: now the expensive cards
     @State private var full = false
     @Environment(AppModel.self) private var app
@@ -1136,8 +1147,8 @@ private struct InfoPanel: View {
                 }
                 ForEach(albums.filter { sharedAlbums.contains($0.id) }) { AlbumActivityView(album: $0, assetId: asset.id) }
             }
-            .padding(.horizontal, 16).padding(.top, 16)
-            .padding(.bottom, 120)   // room for the toolbar that stays over the info
+            .padding(.horizontal, 16).padding(.top, 16 + (edges?.top ?? 0)).padding(.trailing, edges?.trailing ?? 0)
+            .padding(.bottom, edges.map { $0.bottom + 16 } ?? 120)   // room for the toolbar that stays over the info
         }
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.immediately)

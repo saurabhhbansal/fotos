@@ -510,6 +510,16 @@ struct AllGrid: View {
                 zoomRect = grid.frame(of: i, reveal: true)
                 if app.zoomRect != nil { app.zoomRect = zoomRect }   // nur wenn die Mediathek das Foto geöffnet hat
             }
+            // turned while a photo is open: its tile stands somewhere else now
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+                guard app.viewer != nil, app.tab == .library, !app.showSearch else { return }
+                Task {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    guard app.viewer != nil, app.zoomRect != nil, let i = cellIndex[app.zoomID] else { return }
+                    zoomRect = grid.frame(of: i, reveal: true)
+                    app.zoomRect = zoomRect
+                }
+            }
             .onReceive(NotificationCenter.default.publisher(for: .scrollToNewest)) { _ in grid.scrollToEnd() }
             .task(id: query.key(app, timeline)) {
                 if app.libraryCustomized { await query.refresh(app: app, timeline: timeline) }

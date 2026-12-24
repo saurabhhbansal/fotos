@@ -69,7 +69,9 @@ struct EditorView: View {
     }
 
     /// iPhone on its side: the tools stand next to the photo instead of below it.
-    private var sideways: Bool { height == .compact }
+    /// The tools stand beside the photo: an iPhone on its side, or a wide window (iPad, open iPhone Duo)
+    private var sideways: Bool { height == .compact || (window.width >= 800 && window.width > window.height * 1.1) }
+    @State private var window = AppWindow.bounds.size
     /// Cancel and Done stand beside the camera, where the status bar was
     private var beside: Bool { !sideways && safe.top >= 44 }
 
@@ -97,6 +99,9 @@ struct EditorView: View {
                 }
                 .transition(.opacity)
             }
+        }
+        .background {
+            Color.clear.onGeometryChange(for: CGSize.self) { $0.size } action: { window = $0 }.ignoresSafeArea()
         }
         .statusBarHidden()
         .allowsHitTesting(!session.saving && open)
@@ -474,7 +479,7 @@ struct EditorView: View {
     private var cropSize: CGSize { EditState.oriented(session.photoSize, session.state.angle) }
     private var fixedRatio: Double? {
         if let locked { return locked }
-        return aspect.ratio(cropSize, wide: aspectWide, screen: UIScreen.main.bounds.size).map { Double($0) }
+        return aspect.ratio(cropSize, wide: aspectWide, screen: AppWindow.bounds.size).map { Double($0) }
     }
     private func choose(_ a: AspectChoice, wide: Bool? = nil) {
         // a new ratio starts the way the photo lies
@@ -889,7 +894,7 @@ enum EditorLook: String, CaseIterable, Identifiable {
         switch self {
         case .dark: .dark
         case .light: .light
-        case .system: AppTheme.saved.scheme ?? (UIScreen.main.traitCollection.userInterfaceStyle == .light ? .light : .dark)
+        case .system: AppTheme.saved.scheme ?? (AppWindow.systemStyle == .light ? .light : .dark)
         }
     }
 }

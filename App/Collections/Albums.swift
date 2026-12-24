@@ -461,7 +461,7 @@ struct PhotoPicker: View {
         let list = timeline.allLoaded
         NavigationStack {
             ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
+                FitGrid(columns: 3) {
                     ForEach(list) { a in
                         let already = exclude.contains(a.id)
                         Button { toggle(a.id) } label: {

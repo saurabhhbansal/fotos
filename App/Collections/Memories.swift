@@ -950,7 +950,7 @@ struct MemoryGrid: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
+                FitGrid(columns: 3) {
                     ForEach(Array(assets.enumerated()), id: \.element.id) { i, a in
                         Button { open(i) } label: { GridCell(asset: a) }.buttonStyle(.plain)
                             .contextMenu {

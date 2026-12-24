@@ -70,6 +70,14 @@ struct AssetGridScreen: View {
             guard openedHere, app.viewer != nil, app.zoomRect != nil, let i = list.firstIndex(where: { $0.id == id }) else { return }
             app.zoomRect = grid.frame(of: i, reveal: true)
         }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+            guard openedHere, app.viewer != nil else { return }
+            Task {   // turned while a photo is open: its tile stands somewhere else now
+                try? await Task.sleep(for: .milliseconds(500))
+                guard openedHere, app.viewer != nil, app.zoomRect != nil, let i = list.firstIndex(where: { $0.id == app.zoomID }) else { return }
+                app.zoomRect = grid.frame(of: i, reveal: true)
+            }
+        }
         .onChange(of: app.viewer == nil) { _, closed in if closed { openedHere = false } }
     }
 

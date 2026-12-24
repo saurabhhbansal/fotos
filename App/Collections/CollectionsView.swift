@@ -114,16 +114,18 @@ struct CollectionsView: View {
     @State private var path = NavigationPath()
     @State private var position = ScrollPosition(edge: .top)
     @Namespace private var space
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.zoomNamespace) private var memorySpace
     @State private var tiles = PhotoTiles()
     @State private var groups = PeopleGroups.shared
     /// Like Photos: tile width from the screen width so the next tile peeks in – 3 across (≈ 118 pt) or 2 across
     /// (≈ 181 pt); 16 pt margins and 8 pt gaps. cardSize: 2 = big Memories + 3 across, 1 = 3 across, 0 = 2 across.
-    private var side: CGFloat { Self.side(cardSize) }
-    static func side(_ size: Int) -> CGFloat {
-        let w = min(UIScreen.main.bounds.width, 500), n: CGFloat = size == 0 ? 2 : 3
-        return ((w - 32 - (n - 1) * 8) / n).rounded(.down)
+    private var side: CGFloat {
+        let w = min(width, 500), n: CGFloat = cardSize == 0 ? 2 : 3
+        return max(60, ((w - 32 - (n - 1) * 8) / n).rounded(.down))
     }
+    /// The window's width, not the screen's
+    @State private var width = AppWindow.bounds.width
     private var memorySide: CGFloat { cardSize == 2 ? side * 2 + 8 : side }
     @AppStorage("collapsedSections") private var collapsedRaw = ""
     @AppStorage("sectionOrder") private var orderRaw = ""
@@ -168,7 +170,8 @@ struct CollectionsView: View {
             .navigationDestination(for: CollectionLink.self) { l in destination(l.route).grown(from: l.source, in: space) }
         }
         .environment(\.collectionSpace, space)
-        .environment(\.cardSide, Self.side(cardSize))
+        .environment(\.cardSide, side)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .task {
             await PhotoIndex.shared.settled()
             model.restore(account: timeline.account)
@@ -403,7 +406,7 @@ struct CollectionsView: View {
             .padding(.horizontal, 16)
             if collapsed {
                 // Photos closes a collapsed section with a hairline
-                Rectangle().fill(Color(uiColor: .separator)).frame(height: 1 / UIScreen.main.scale)
+                Rectangle().fill(Color(uiColor: .separator)).frame(height: 1 / displayScale)
                     .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, -18)
                     .transition(.opacity)
             } else {

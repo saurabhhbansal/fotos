@@ -244,7 +244,7 @@ struct SearchView: View {
                     .accessibilityLabel(recentsExpanded ? String(localized: "Show Less") : String(localized: "Show More"))
                 }
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+            FitGrid(columns: 3, spacing: 8) {
                 ForEach(recentsExpanded ? items : Array(items.prefix(3)), id: \.self) { item in
                     recentCard(item, thumbs: thumbs)
                 }
@@ -490,7 +490,7 @@ struct SearchView: View {
     }
 
     private func grid(_ list: [Asset], all: [Asset]) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
+        FitGrid(columns: 3) {
             ForEach(list) { a in
                 Button {
                     if selecting { if selected.contains(a.id) { selected.remove(a.id) } else { selected.insert(a.id) } }
