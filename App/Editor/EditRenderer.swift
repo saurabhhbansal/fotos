@@ -57,7 +57,9 @@ final class EditRenderer: @unchecked Sendable {
     /// edge: preview only – the longest side the result needs, the photo is made smaller first.
     /// geometry=false: the whole photo without crop and turns (the crop view does those itself).
     func prepare(_ base: CIImage, _ s: EditState, disparity: DepthMaps? = nil, edge: CGFloat? = nil, geometry: Bool = true) -> Prepared {
-        let start = patched(base, s)
+        // the depth belongs to the first photo: on a canvas of Extend or Reframe the effect is part of what lies there
+        let early = s.isExtended
+        let start = patched(early ? portrait(base, s, disparity) : base, s)
         var img = s.redEye == true ? withoutRedEyes(start) ?? start : start
         if let edge {
             let e = img.extent, f = s.cropFrame(e.size)
@@ -69,10 +71,17 @@ final class EditRenderer: @unchecked Sendable {
             }
         }
         let photo = img.extent.size
-        if !s.portraitOff, let f = s.aperture, let disparity { img = depthBlur(img, depth: disparity, aperture: f, focus: s.focus) }
-        if s.hasPortrait, s.light != .natural, let disparity { img = portraitLight(img, depth: disparity, s) }
+        if !early { img = portrait(img, s, disparity) }
         guard geometry else { return Prepared(image: Self.toOrigin(img), photo: photo) }
         return Prepared(image: s.geometryVersion == nil ? savedGeometry(img, s) : place(img, s), photo: photo)
+    }
+
+    private func portrait(_ input: CIImage, _ s: EditState, _ disparity: DepthMaps?) -> CIImage {
+        guard let disparity, s.hasPortrait else { return input }
+        var img = input
+        if let f = s.aperture { img = depthBlur(img, depth: disparity, aperture: f, focus: s.focus) }
+        if s.light != .natural { img = portraitLight(img, depth: disparity, s) }
+        return img
     }
 
     func finish(_ p: Prepared, _ s: EditState, markup drawn: Bool = true) -> CIImage {

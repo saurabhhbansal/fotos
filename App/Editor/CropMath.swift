@@ -55,11 +55,12 @@ struct CropSpace {
     private let planes: [(n: CropPoint, d: Double)]
 
     /// `vertical` > 0 narrows the top, `horizontal` > 0 narrows the right side.
-    init(width: Double, height: Double, vertical: Double = 0, horizontal: Double = 0) {
+    /// `margin`: how far a frame may leave the photo, as part of its sides (Extend and Reframe).
+    init(width: Double, height: Double, vertical: Double = 0, horizontal: Double = 0, margin: Double = 0) {
         self.width = width; self.height = height
         let m = max(1, max(width, height) / 2)
         kx = horizontal * Self.strength / m; ky = -vertical * Self.strength / m
-        let w = width / 2, h = height / 2, kx = kx, ky = ky
+        let w = width / 2 * (1 + 2 * margin), h = height / 2 * (1 + 2 * margin), kx = kx, ky = ky
         let c = [CropPoint(-w, -h), .init(w, -h), .init(w, h), .init(-w, h)].map { p in
             p * (1 / (1 + kx * p.x + ky * p.y))
         }
@@ -72,6 +73,11 @@ struct CropSpace {
     }
 
     private func reach(_ n: CropPoint, _ f: CropFrame) -> Double { abs(n.dot(f.u)) * f.a + abs(n.dot(f.v)) * f.b }
+
+    /// How far a frame leaves the photo on each side (top, right, bottom, left); 0 or less = not at all.
+    func beyond(_ f: CropFrame) -> [Double] { planes.map { $0.n.dot(f.center) + reach($0.n, f) - $0.d } }
+    /// Where perspective moves a point of the photo
+    func warp(_ p: CropPoint) -> CropPoint { p * (1 / (1 + kx * p.x + ky * p.y)) }
 
     func contains(_ f: CropFrame, slack: Double = 0.01) -> Bool {
         planes.allSatisfy { $0.n.dot(f.center) + reach($0.n, f) <= $0.d + slack }
@@ -192,13 +198,25 @@ struct Affine: Equatable {
 }
 
 /// Crop, turn and mirror of an edit as numbers for a photo of `size` pixels (before any turn).
+extension AICanvas {
+    /// In whole pixels, for a photo of this size
+    func size(_ photo: CGSize) -> CGSize {
+        let f = state.cropFrame(photo)
+        return CGSize(width: max(1, (2 * f.a).rounded()), height: max(1, (2 * f.b).rounded()))
+    }
+}
+
 extension EditState {
     static func oriented(_ size: CGSize, _ angle: Int) -> CGSize {
         angle / 90 % 2 == 0 ? size : CGSize(width: size.height, height: size.width)
     }
-    func cropSpace(_ size: CGSize) -> CropSpace {
+    func cropSpace(_ size: CGSize, margin: Double = 0) -> CropSpace {
         let o = Self.oriented(size, angle)
-        return CropSpace(width: Double(o.width), height: Double(o.height), vertical: perspV, horizontal: perspH)
+        return CropSpace(width: Double(o.width), height: Double(o.height), vertical: perspV, horizontal: perspH, margin: margin)
+    }
+    /// The size of the photo everything else counts from: that of the last canvas, if there is one.
+    func canvasSize(_ photo: CGSize) -> CGSize {
+        (patches ?? []).compactMap(\.canvas).reduce(photo) { size, c in c.size(size) }
     }
     func cropFrame(_ size: CGSize) -> CropFrame {
         let o = Self.oriented(size, angle), r = displayCrop

@@ -53,6 +53,7 @@ targets:
         NSPhotoLibraryAddUsageDescription: "So edited photos and photos from Drime can be saved to this iPhone."
         NSFaceIDUsageDescription: "So only you can open “Hidden” and “Recently Deleted”."
         NSContactsUsageDescription: "So you can name people in your photos from your contacts, also by their contact photos. This happens only on your iPhone."
+        NSSpeechRecognitionUsageDescription: "So spoken words in your videos can be shown as captions. This happens only on your iPhone."
         NSLocalNetworkUsageDescription: "So an AI assistant on your own computer can reach this app while you have switched that on."
         CFBundleURLTypes:
           - CFBundleURLName: org.homeroll.drime

@@ -32,7 +32,7 @@ enum AIService: String, CaseIterable, Identifiable, Sendable {
 enum AIQuality: String, CaseIterable, Identifiable, Sendable {
     case fast, best
     var id: String { rawValue }
-    var title: String { self == .fast ? "Faster" : "Finest Detail" }
+    var title: String { self == .fast ? "Fast" : "High Quality" }
 }
 
 struct AICall: Equatable, Sendable {
@@ -122,6 +122,13 @@ enum AIEdit {
             return "\(first)Remove everything inside \(area), and continue the surroundings there so that it looks as if nothing had ever been there. Do not put anything new in its place. Leave everything outside that area exactly as it is. \(keep) Return only the edited photo."
         }
         return "\(first)Change only \(area), like this: \(wish)\nLet it blend in with the surroundings. Leave everything outside that area exactly as it is. \(keep) Return only the edited photo."
+    }
+
+    /// Extend and Reframe: the photo lies on a larger canvas, what is around it has to be made up.
+    static func surroundings(for service: AIService) -> String {
+        let area = service == .google ? "the area that is white in the second image, a mask of the same size" : "the transparent area of the mask"
+        let first = service == .google ? "The first image is a photo on a larger gray canvas. " : "The image is a photo on a larger gray canvas. "
+        return "\(first)Fill \(area) by continuing the scene of the photo naturally beyond its edges, as if the camera had seen more of it. Nothing gray may be left. Keep the photo itself exactly where and as it is: the same framing, size, perspective, light, colors, sharpness and grain, and every person looking exactly the same. Do not add new people, text, borders or watermarks. Return only the finished photo."
     }
 
     /// photo and mask show the same region in the same size. Google: photo JPEG, mask white on black. OpenAI: both PNG, mask

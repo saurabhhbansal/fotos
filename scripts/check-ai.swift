@@ -225,6 +225,41 @@ enum Pictures {
             AIPatchStore.delete([patch.id, whole.id])
             check(!AIPatchStore.has([patch]) && AIPatchStore.has(nil) && AIPatchStore.has([]), "thrown away")
         }
+        // Extend: half as wide again; Reframe: tilted
+        for service in AIService.allCases {
+            var wide = EditState(); wide.crop = CGRect(x: -0.25, y: 0, width: 1.5, height: 1)
+            var tilted = EditState(); tilted.straighten = 12; tilted.perspH = 0.5
+            for (s, name) in [(wide, "extend"), (tilted, "reframe")] {
+                let canvas = AICanvas(s), size = canvas.size(e.size)
+                let job = try AIPicture.job(photo, canvas: canvas, service: service, quality: .fast, key: "not-a-real-key-0123456789", context: c)
+                let files = sent(job.call, service)
+                check(files.count == 2, "photo and mask")
+                let p = CIImage(data: files[0])!, m = CIImage(data: files[1])!
+                check(p.extent == m.extent && p.extent.size == CGSize(width: job.region.width, height: job.region.height), "same size")
+                let mid = at(m, 0.5, 0.5)
+                check(service == .google ? mid.r < 0.05 : mid.a > 0.95, "\(name): the photo stays \(mid)")
+                let r = job.region.rect, side = at(m, (20 - r.minX) / r.width, (size.height / 2 - r.minY) / r.height)
+                if name == "extend" { check(service == .google ? side.r > 0.95 : side.a < 0.05, "what is beside it is free \(side)") }
+                let patch = try AIPicture.patch(c.pngRepresentation(of: fill(0.1, 0.7, 0.2, p.extent), format: .RGBA8, colorSpace: sRGB)!, job, context: c)
+                let done = AIPicture.laid([patch], on: photo)
+                var after = EditState(); after.patches = [patch]
+                check(done.extent == CGRect(origin: .zero, size: size) && after.canvasSize(e.size) == size, "\(name): the canvas is the new photo \(done.extent)")
+                if name == "extend" {
+                    check(size == CGSize(width: 6000, height: 3000), "size \(size)")
+                    check(like(at(done, 1.0 / 6 + 0.3 * 4 / 6, 0.25), 0.8, 0.1, 0.1, 0.01) && like(at(done, 1.0 / 6 + 0.8 * 4 / 6, 0.5), 0.2, 0.3, 0.7, 0.01), "the photo's own pixels")
+                    check(like(at(done, 1.0 / 6 + 0.1, 0.001), 0.5, 0.5, 0.5, 0.01), "no soft edge where nothing follows")
+                    let new = at(done, 0.05, 0.5)
+                    check(new.g > new.r * 2 && at(done, 0.999, 0.999).a > 0.99, "the new part \(new)")
+                } else {
+                    check(like(at(done, 0.5, 0.5), 0.5, 0.5, 0.5, 0.02), "the photo's own pixels \(at(done, 0.5, 0.5))")
+                    let corner = at(done, 0.004, 0.004)
+                    check(corner.g > corner.r * 2, "no empty corner \(corner)")
+                }
+                let preview = AIPicture.laid([patch], on: photo.transformed(by: CGAffineTransform(scaleX: 0.25, y: 0.25)))
+                check(abs(preview.extent.width - size.width / 4) <= 1, "preview")
+                AIPatchStore.delete([patch.id])
+            }
+        }
         // around something: the inside counts too
         let ring = CleanStroke(points: (0..<40).map { CGPoint(x: 0.5 + 0.2 * cos(Double($0) / 40 * 6.28), y: 0.5 + 0.2 * sin(Double($0) / 40 * 6.28)) }, width: 0.02, filled: true)
         let m = CIImage(cgImage: AIMask.gray([ring], photo: CGSize(width: 1000, height: 1000), rect: CGRect(x: 0, y: 0, width: 1000, height: 1000), width: 200, height: 200)!)
