@@ -1,9 +1,17 @@
 import SwiftUI
 import UIKit
+import CoreImage
 
 /// Crop like Photos: drag corners and edges, move and pinch the photo below the frame. The picture is rendered once
 /// (colours only); tilt, perspective, turns and zoom are a layer transform, so it all follows the finger at full rate.
+///
+/// The same view does Extend (the frame may leave the photo) and Reframe (the frame stays, one finger tilts the photo below
+/// it, two move, zoom and turn it). What lies beyond the photo is its own blurred surroundings.
 struct CropCanvas: UIViewRepresentable {
+    enum Style { case crop, extend, reframe }
+    var style = Style.crop
+    /// Extend and Reframe: there is a service that can fill what the photo leaves free
+    var free = false
     let image: UIImage
     let state: EditState
     let size: CGSize
@@ -13,10 +21,12 @@ struct CropCanvas: UIViewRepresentable {
     let dialing: Bool
     let onEditing: (Bool) -> Void
     let onCrop: (CropFrame) -> Void
+    /// Reframe: perspective, turn and frame together
+    var onDraft: (EditState) -> Void = { _ in }
 
-    func makeUIView(context: Context) -> CropView { CropView() }
+    func makeUIView(context: Context) -> CropView { CropView(style: style) }
     func updateUIView(_ v: CropView, context: Context) {
-        v.onEditing = onEditing; v.onCrop = onCrop; v.ratio = ratio; v.dialing = dialing
+        v.free = free; v.onDraft = onDraft; v.onEditing = onEditing; v.onCrop = onCrop; v.ratio = ratio; v.dialing = dialing
         v.show(image, state, size)
     }
     static func dismantleUIView(_ v: CropView, coordinator: ()) { v.stop() }
@@ -25,6 +35,9 @@ struct CropCanvas: UIViewRepresentable {
 final class CropView: UIView, UIGestureRecognizerDelegate {
     var onEditing: (Bool) -> Void = { _ in }
     var onCrop: (CropFrame) -> Void = { _ in }
+    var onDraft: (EditState) -> Void = { _ in }
+    var free = false
+    let style: CropCanvas.Style
     var ratio: Double?
     var dialing = false { didSet { if dialing != oldValue { decorate() } } }
 
@@ -45,42 +58,81 @@ final class CropView: UIView, UIGestureRecognizerDelegate {
 
     /// A plain layer. As an image view the photo stayed invisible here (seen on iOS 26.4; why is not known).
     private let picture = CALayer()
+    /// The frame's own window on the photo. Outside only `ghost` shows, and only while something moves: behind the whole
+    /// page lies the blurred photo, which nothing may cover.
+    private let window_ = CALayer(), ghost = CALayer()
+    /// Extend and Reframe: the photo's blurred surroundings below it, twice its size
+    private let glow = CALayer(), edges = CALayer()
     private var image: UIImage?
-    private let shade = CAShapeLayer(), grid = CAShapeLayer(), border = CAShapeLayer(), corners = CAShapeLayer()
+    private let grid = CAShapeLayer(), border = CAShapeLayer(), corners = CAShapeLayer()
     private var state = EditState()
     private var photo = CGSize.zero
     private var space = CropSpace(width: 1, height: 1)
     private var pose: Pose?
     private var laid = CGSize.zero
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    init(style: CropCanvas.Style) {
+        self.style = style
+        super.init(frame: .zero)
         clipsToBounds = true; backgroundColor = .clear
-        picture.contentsGravity = .resize
-        picture.allowsEdgeAntialiasing = true; picture.minificationFilter = .trilinear
-        layer.addSublayer(picture)
-        for l in [shade, grid, border, corners] { l.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull()]; layer.addSublayer(l) }
-        shade.fillRule = .evenOdd; shade.opacity = 0.78
+        window_.masksToBounds = true
+        for l in [picture, ghost, glow, edges] {
+            l.contentsGravity = .resize; l.allowsEdgeAntialiasing = true; l.minificationFilter = .trilinear
+        }
+        ghost.opacity = 0
+        layer.addSublayer(ghost); layer.addSublayer(window_)
+        if style != .crop { window_.addSublayer(glow); edges.contents = Self.softEdges }
+        window_.addSublayer(picture)
+        for l in [grid, border, corners] { l.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull()]; layer.addSublayer(l) }
         for l in [grid, border, corners] { l.fillColor = nil; l.strokeColor = UIColor.white.cgColor }
-        grid.lineWidth = 0.7; grid.opacity = 0.35
+        grid.lineWidth = 0.7; grid.opacity = 0
+        border.isHidden = style == .reframe; corners.isHidden = style == .reframe
         border.lineWidth = 1; corners.lineWidth = 3.5
         let pan = UIPanGestureRecognizer(target: self, action: #selector(panned)); pan.maximumNumberOfTouches = 1
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched))
         pan.delegate = self; pinch.delegate = self
         addGestureRecognizer(pan); addGestureRecognizer(pinch)
-        tint(); registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (v: CropView, _) in v.tint() }
-        isAccessibilityElement = true; accessibilityTraits = .image; accessibilityIdentifier = "editor.crop"
-        accessibilityLabel = String(localized: "Zuschneiden")
+        if style == .reframe {
+            let turn = UIRotationGestureRecognizer(target: self, action: #selector(turned)), move = UIPanGestureRecognizer(target: self, action: #selector(moved))
+            move.minimumNumberOfTouches = 2; move.maximumNumberOfTouches = 2
+            for g in [turn, move] { g.delegate = self; addGestureRecognizer(g) }
+            twoFingers = (pinch, turn, move)
+        }
+        isAccessibilityElement = true; accessibilityTraits = .image; accessibilityIdentifier = style == .crop ? "editor.crop" : style == .extend ? "editor.extend" : "editor.reframe"
+        accessibilityLabel = style == .crop ? String(localized: "Zuschneiden") : style == .extend ? "Extend" : "Reframe"
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    /// Around the frame: the same as behind the whole page, else the canvas shows as a box
-    static let back = UIColor { $0.userInterfaceStyle == .light ? .secondarySystemBackground : UIColor(white: 0.08, alpha: 1) }
-    private func tint() { shade.fillColor = Self.back.resolvedColor(with: traitCollection).cgColor }
+    /// Behind the page while cropping a video, and until the blurred photo is there
+    static let back = UIColor { $0.userInterfaceStyle == .light ? .secondarySystemBackground : UIColor(white: 0.11, alpha: 1) }
+
+    /// White, see-through towards the edges
+    private static let softEdges: CGImage? = {
+        let n = 128, soft = 0.09
+        var px = [UInt8](repeating: 0, count: n * n * 4)
+        func ramp(_ i: Int) -> Double { let t = min(1, Double(min(i, n - 1 - i)) / (Double(n) * soft)); return t * t * (3 - 2 * t) }
+        for y in 0..<n { for x in 0..<n {
+            let v = UInt8(255 * ramp(x) * ramp(y))
+            for k in 0..<4 { px[(y * n + x) * 4 + k] = v }
+        } }
+        return px.withUnsafeMutableBytes { b in
+            CGContext(data: b.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4, space: CGColorSpaceCreateDeviceRGB(),
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+        }
+    }()
 
     // MARK: State
 
-    private var room: CGRect { bounds.insetBy(dx: 22, dy: 20) }
+    private var room: CGRect {
+        switch style {
+        case .crop: bounds.insetBy(dx: 22, dy: 10)
+        case .extend: bounds.insetBy(dx: 52, dy: 62)       // leaves a way for the finger to pull the frame outwards
+        case .reframe: bounds
+        }
+    }
+    /// As far as the finger may take the frame
+    private var reach: CGRect { style == .extend ? bounds.insetBy(dx: 12, dy: 12) : room.insetBy(dx: -10, dy: -10) }
+    private func limits(_ s: EditState) -> CropSpace { s.cropSpace(photo, margin: style != .crop && free ? 0.5 : 0) }
 
     /// The frame as large as it fits, in the middle.
     private func resting(_ f: CropFrame) -> Pose {
@@ -92,14 +144,15 @@ final class CropView: UIView, UIGestureRecognizerDelegate {
         if self.image !== image {
             self.image = image
             CATransaction.begin(); CATransaction.setDisableActions(true)
-            picture.contents = image.cgImage
+            picture.contents = image.cgImage; ghost.contents = image.cgImage
+            if style != .crop { glow.contents = SoftPicture.make(image, margin: 0.5)?.cgImage }
             CATransaction.commit()
         }
         let old = state, resized = size != photo
         guard resized || old.crop != s.crop || old.angle != s.angle || old.mirrored != s.mirrored || old.straighten != s.straighten
                 || old.perspV != s.perspV || old.perspH != s.perspH else { return }
         guard touch == nil else { return }          // the finger has the frame; its result comes back afterwards
-        state = s; photo = size; space = s.cropSpace(size)
+        state = s; photo = size; space = limits(s)
         guard laid.width > 0 else { return }
         settle?.cancel(); settle = nil
         let to = resting(s.cropFrame(size))
@@ -133,10 +186,8 @@ final class CropView: UIView, UIGestureRecognizerDelegate {
     private func set(_ p: Pose) {
         pose = p
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        let l = picture
-        l.transform = CATransform3DIdentity
-        l.bounds = CGRect(origin: .zero, size: photo)
-        l.position = p.center
+        let r = CGRect(x: p.center.x - CGFloat(p.w / 2), y: p.center.y - CGFloat(p.h / 2), width: CGFloat(p.w), height: CGFloat(p.h))
+        window_.frame = r
         // photo → turned and mirrored → perspective → frame's centre to 0/0 → tilt → screen
         var t = CATransform3DMakeRotation(CGFloat(state.angle % 360) * .pi / 180, 0, 0, 1)
         if state.mirrored { t = CATransform3DConcat(t, CATransform3DMakeScale(-1, 1, 1)) }
@@ -146,13 +197,21 @@ final class CropView: UIView, UIGestureRecognizerDelegate {
         t = CATransform3DConcat(t, CATransform3DMakeTranslation(-CGFloat(p.frame.center.x), -CGFloat(p.frame.center.y), 0))
         t = CATransform3DConcat(t, CATransform3DMakeRotation(CGFloat(p.frame.turn + p.spin), 0, 0, 1))
         t = CATransform3DConcat(t, CATransform3DMakeScale(CGFloat(p.zoom * p.fold), CGFloat(p.zoom), 1))
-        l.transform = t
-
-        let r = CGRect(x: p.center.x - CGFloat(p.w / 2), y: p.center.y - CGFloat(p.h / 2), width: CGFloat(p.w), height: CGFloat(p.h))
-        let outside = UIBezierPath(rect: bounds); outside.append(UIBezierPath(rect: r))
-        shade.path = outside.cgPath
+        for (l, size, at) in [(picture, photo, CGPoint(x: r.width / 2, y: r.height / 2)), (ghost, photo, p.center),
+                              (glow, CGSize(width: photo.width * 2, height: photo.height * 2), CGPoint(x: r.width / 2, y: r.height / 2))] {
+            l.transform = CATransform3DIdentity
+            l.bounds = CGRect(origin: .zero, size: size)
+            l.position = at
+            l.transform = t
+        }
+        if style != .crop {
+            // the photo dissolves into its surroundings only where there are some
+            let over = state.cropSpace(photo).beyond(p.frame).contains { $0 > 1 }
+            edges.frame = CGRect(origin: .zero, size: photo)
+            if over != (picture.mask != nil) { picture.mask = over ? edges : nil }
+        }
         border.path = UIBezierPath(rect: r).cgPath
-        let lines = UIBezierPath(), n = dialing ? 9 : 3
+        let lines = UIBezierPath(), n = dialing && style == .crop ? 9 : 3
         for i in 1..<n {
             let k = CGFloat(i) / CGFloat(n), x = r.minX + r.width * k, y = r.minY + r.height * k
             lines.move(to: CGPoint(x: x, y: r.minY)); lines.addLine(to: CGPoint(x: x, y: r.maxY))
@@ -175,8 +234,8 @@ final class CropView: UIView, UIGestureRecognizerDelegate {
     private func decorate() {
         let active = dialing || touch != nil
         CATransaction.begin(); CATransaction.setAnimationDuration(0.2)
-        shade.opacity = active ? 0.5 : 0.78
-        grid.opacity = active ? 0.5 : 0.35
+        ghost.opacity = active && style == .crop ? 0.4 : 0
+        grid.opacity = active && style != .extend ? 0.5 : 0
         CATransaction.commit()
         if let pose { set(pose) }
     }
@@ -237,9 +296,14 @@ final class CropView: UIView, UIGestureRecognizerDelegate {
         guard touch != nil, let pose else { return }
         touch = nil
         state.setCropFrame(pose.frame, photo)       // the same value comes back through `show` and changes nothing
-        onCrop(pose.frame); onEditing(false)
+        if style == .reframe {
+            state.straighten = pose.frame.turn * 180 / .pi
+            onDraft(state)
+        } else { onCrop(pose.frame) }
+        onEditing(false)
         decorate()
         // like Photos: after a short pause the new frame fills the screen again
+        guard style != .reframe else { return }
         let w = DispatchWorkItem { [weak self] in
             guard let self, self.touch == nil, let now = self.pose else { return }
             self.animate(now, self.resting(self.state.cropFrame(self.photo)))
@@ -251,7 +315,57 @@ final class CropView: UIView, UIGestureRecognizerDelegate {
     /// Screen distance → distance on the photo
     private func onPhoto(_ dx: Double, _ dy: Double, _ p: Pose) -> CropPoint { (p.frame.u * dx + p.frame.v * dy) * (1 / p.zoom) }
 
+    // MARK: Reframe
+
+    private var twoFingers: (pinch: UIPinchGestureRecognizer, turn: UIRotationGestureRecognizer, move: UIPanGestureRecognizer)?
+    /// Perspective when the finger came down
+    private var tiltFrom = (v: 0.0, h: 0.0)
+
+    private func tilt(_ g: UIPanGestureRecognizer) {
+        switch g.state {
+        case .began:
+            tiltFrom = (state.perspV, state.perspH)
+            _ = begin()
+        case .changed:
+            guard let t = touch, bounds.width > 0 else { return }
+            let d = g.translation(in: self), way = Double(min(bounds.width, bounds.height)) * 0.7
+            func value(_ from: Double, _ d: CGFloat) -> Double { (min(1, max(-1, from + Double(d) / way)) * 100).rounded() / 100 }
+            let v = value(tiltFrom.v, -d.y), h = value(tiltFrom.h, d.x)
+            if (v == 0) != (state.perspV == 0) || (h == 0) != (state.perspH == 0) { Haptics.light() }
+            state.perspV = v; state.perspH = h
+            space = limits(state)
+            var p = t.start
+            p.frame = space.fit(p.frame); p.zoom = p.w / (2 * p.frame.a)
+            set(p)
+        case .ended, .cancelled, .failed: finish()
+        default: break
+        }
+    }
+    @objc private func turned(_ g: UIRotationGestureRecognizer) { together(g) }
+    @objc private func moved(_ g: UIPanGestureRecognizer) { together(g) }
+    /// Two fingers move, zoom and turn at once.
+    private func together(_ g: UIGestureRecognizer) {
+        guard let (pinch, turn, move) = twoFingers else { return }
+        func on(_ g: UIGestureRecognizer) -> Bool { g.state == .began || g.state == .changed }
+        switch g.state {
+        case .began: if touch == nil { _ = begin() }
+        case .changed:
+            guard let t = touch else { return }
+            let p = t.start, d = on(move) ? move.translation(in: self) : .zero
+            var f = p.frame.scaled(1 / min(6, max(0.3, on(pinch) ? Double(pinch.scale) : 1)))
+            f.turn += on(turn) ? Double(turn.rotation) : 0
+            if abs(f.turn) < 0.015 { f.turn = 0 }
+            f.center = p.frame.center - onPhoto(Double(d.x), Double(d.y), p)
+            var q = p
+            q.frame = space.fit(f); q.zoom = p.w / (2 * q.frame.a)
+            set(q)
+        case .ended, .cancelled, .failed: if ![pinch, turn, move].contains(where: { $0 !== g && on($0) }) { finish() }
+        default: break
+        }
+    }
+
     @objc private func panned(_ g: UIPanGestureRecognizer) {
+        if style == .reframe { return tilt(g) }
         let d = g.translation(in: self)
         switch g.state {
         case .began:
@@ -292,7 +406,7 @@ final class CropView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func resize(_ t: inout Touch, _ d: CGPoint) {
-        let p = t.start, r = room.insetBy(dx: -10, dy: -10)
+        let p = t.start, r = reach
         // the frame stays on the screen
         var dx = Double(d.x), dy = Double(d.y)
         let l = Double(p.center.x) - p.w / 2, top = Double(p.center.y) - p.h / 2
@@ -312,6 +426,7 @@ final class CropView: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func pinched(_ g: UIPinchGestureRecognizer) {
+        if style == .reframe { return together(g) }
         switch g.state {
         case .began: _ = begin()
         case .changed:
@@ -330,5 +445,19 @@ final class CropView: UIView, UIGestureRecognizerDelegate {
         case .ended, .cancelled, .failed: finish()
         default: break
         }
+    }
+}
+
+/// A tiny blurred copy of a photo, stretched over everything behind it: costs nothing while it is on screen.
+enum SoftPicture {
+    private static let context = CIContext(options: [.cacheIntermediates: false])
+    /// margin: how much of its surroundings is made up, as part of its sides
+    static func make(_ image: UIImage, margin: CGFloat = 0) -> UIImage? {
+        guard let cg = image.cgImage, cg.width > 0, cg.height > 0 else { return nil }
+        let k = 96 / CGFloat(max(cg.width, cg.height))
+        let small = CIImage(cgImage: cg).transformed(by: CGAffineTransform(scaleX: k, y: k), highQualityDownsample: true)
+        let e = CGRect(x: 0, y: 0, width: max(1, (CGFloat(cg.width) * k).rounded(.down)), height: max(1, (CGFloat(cg.height) * k).rounded(.down)))
+        let soft = small.cropped(to: e).clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 5])
+        return context.createCGImage(soft, from: e.insetBy(dx: -e.width * margin, dy: -e.height * margin)).map { UIImage(cgImage: $0) }
     }
 }

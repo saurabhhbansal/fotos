@@ -106,6 +106,28 @@ struct AIPatch: Equatable, Codable, Hashable {
     var area: CGRect
     /// Only what was marked is taken from it. Empty = all of it
     var strokes: [CleanStroke]
+    /// Extend and Reframe: it fills what the photo leaves free on a larger or tilted canvas; `area` is a part of that canvas,
+    /// and everything that comes later sees the canvas as the photo (nil = lies on the photo)
+    var canvas: AICanvas?
+}
+
+/// How the photo lies on its new canvas: the same numbers as a crop, but the frame may reach over the photo's edge.
+struct AICanvas: Equatable, Codable, Hashable {
+    var crop: CGRect
+    var angle: Int
+    var mirrored: Bool
+    var straighten: Double
+    var perspV: Double
+    var perspH: Double
+
+    init(_ s: EditState) {
+        crop = s.crop; angle = s.angle; mirrored = s.mirrored; straighten = s.straighten; perspV = s.perspV; perspH = s.perspH
+    }
+    var state: EditState {
+        var s = EditState()
+        s.crop = crop; s.angle = angle; s.mirrored = mirrored; s.straighten = straighten; s.perspV = perspV; s.perspH = perspH
+        return s
+    }
 }
 
 /// What the Video tab changes: the kept part, sound, the slow part of a slo-mo clip. Seconds of the unedited video.
@@ -115,6 +137,8 @@ struct VideoTrim: Equatable, Codable {
     var muted: Bool?
     var slowStart: Double?
     var slowEnd: Double?
+    /// Playback speed of the whole video (nil = 1)
+    var speed: Double?
     var isMuted: Bool { muted ?? false }
 }
 
@@ -295,6 +319,34 @@ struct EditState: Equatable, Codable {
     var hasGeometry: Bool { angle % 360 != 0 || mirrored || !crop.isApprox(Self.unit) }
     var isIdentity: Bool { !hasColor && !hasGeometry && video == nil && !hasPatches }
     var hasPatches: Bool { patches?.isEmpty == false }
+    /// The photo lies on a canvas made by Extend or Reframe: the depth map and the first photo's own places no longer fit it
+    var isExtended: Bool { patches?.contains { $0.canvas != nil } == true }
+
+    /// What changed between two steps, for "Undo Rotation" in the menu
+    static func change(_ a: EditState, _ b: EditState) -> String? {
+        if (a.patches ?? []) != (b.patches ?? []) {
+            let more = (a.patches ?? []).count > (b.patches ?? []).count ? a.patches : b.patches
+            guard let c = more?.last?.canvas else { return "Clean Up" }
+            return c.perspV != 0 || c.perspH != 0 ? "Reframe" : "Extend"
+        }
+        if a.angle != b.angle { return "Rotation" }
+        if a.mirrored != b.mirrored { return "Flip" }
+        if a.straighten != b.straighten { return "Straighten" }
+        if a.perspV != b.perspV || a.perspH != b.perspH { return "Perspective" }
+        if a.crop != b.crop { return "Crop" }
+        if a.filter != b.filter || a.filterAmount != b.filterAmount { return "Change Filter" }
+        if a.auto != b.auto || a.autoStrength != b.autoStrength { return "Auto" }
+        if let k = Adjust.allCases.first(where: { a.values[$0] != b.values[$0] || a.disabled.contains($0) != b.disabled.contains($0) }) { return k.title }
+        if a.style != b.style || a.styleTone != b.styleTone || a.styleColor != b.styleColor || a.stylePalette != b.stylePalette
+            || a.styleTexture != b.styleTexture || a.styleGrain != b.styleGrain { return "Style" }
+        if a.aperture != b.aperture || a.light != b.light || a.portraitOff != b.portraitOff || a.focus != b.focus || a.lightStrength != b.lightStrength { return "Portrait" }
+        if a.markup != b.markup { return "Markup" }
+        if a.redEye != b.redEye { return "Red-Eye" }
+        if a.keyFrame != b.keyFrame { return "Key Photo" }
+        if a.video?.isMuted != b.video?.isMuted, a.video?.isMuted == true || b.video?.isMuted == true { return "Sound" }
+        if a.video?.speed != b.video?.speed { return "Speed" }
+        return a.video == b.video ? nil : "Trim"
+    }
 
     /// Wirksamer Wert: ausgeschaltet → 0, sonst Nutzerwert, sonst Auto-Vorschlag.
     func value(_ a: Adjust) -> Double {

@@ -101,88 +101,6 @@ enum ThingOutline {
     }
 }
 
-// MARK: - Clean Up in the editor
-
-/// Photos' Clean Up with the owner's own AI service: mark something and it is gone, or say what should change.
-struct CleanUpPane: View {
-    let session: EditSession
-    @State private var ai = AIEditor.shared
-    @State private var text = ""
-    @State private var settings = false
-    @State private var failure: AIFailure?
-    @State private var work: Task<Void, Never>?
-    @FocusState private var typing: Bool
-
-    private var wish: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-
-    var body: some View {
-        VStack(spacing: 12) {
-            if session.cleaning {
-                Text(wish.isEmpty ? "Cleaning Up…" : "Editing…").font(.system(size: 15, weight: .medium))
-                HStack(spacing: 14) {
-                    LoadingIndicator(diameter: 24).tint(.primary)
-                    Button("Cancel") { work?.cancel() }.buttonStyle(.glass).accessibilityIdentifier("editor.clean.cancel")
-                }
-                .frame(minHeight: 48)
-                note("This can take a minute.")
-            } else if ai.hasKey {
-                Text("Tap, brush, or circle what you want to remove.").font(.system(size: 15, weight: .medium)).multilineTextAlignment(.center)
-                HStack(spacing: 10) {
-                    TextField(session.marks.isEmpty ? "Or describe a change" : "Or say what should be there", text: $text, axis: .vertical)
-                        .lineLimit(1...3).focused($typing).submitLabel(.done)
-                        .onChange(of: text) { _, t in if t.contains("\n") { text = t.replacingOccurrences(of: "\n", with: " "); typing = false } }
-                        .padding(.horizontal, 16).padding(.vertical, 12)
-                        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
-                        .accessibilityIdentifier("editor.clean.text")
-                    let ready = !session.marks.isEmpty || !wish.isEmpty
-                    Button { start() } label: {
-                        Text(wish.isEmpty ? "Remove" : "Apply").font(.system(size: 16, weight: .semibold)).foregroundStyle(ready ? Color.black : .secondary)
-                            .padding(.horizontal, 18).frame(minHeight: 48).contentShape(.capsule)
-                    }
-                    .buttonStyle(.plain).glassEffect(.regular.tint(ready ? .yellow : nil).interactive(ready), in: .capsule)
-                    .disabled(!ready).accessibilityIdentifier("editor.clean.go")
-                }
-                note(session.asset.isLivePhoto && !session.marks.isEmpty ? "The Live Photo is saved as a still photo."
-                     : session.marks.isEmpty && !wish.isEmpty ? "The whole photo is sent to \(ai.service.company)." : "The part you mark and what is around it are sent to \(ai.service.company).")
-            } else {
-                Text("Remove things from your photos, or describe a change.").font(.system(size: 15, weight: .medium)).multilineTextAlignment(.center)
-                Button("Set Up AI Editing") { settings = true }.buttonStyle(.glass).controlSize(.large).accessibilityIdentifier("editor.clean.setup")
-                note("Works with your own key from Google or OpenAI.")
-            }
-        }
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .frame(minHeight: 150)
-        .onDisappear { work?.cancel() }
-        .sheet(isPresented: $settings) {
-            NavigationStack {
-                AIEditingPage().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { settings = false } } }
-            }
-        }
-        .alert("AI Editing", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
-            if failure?.kind == .key || failure?.kind == .refused { Button("Open Settings") { settings = true } }
-            Button("OK", role: .cancel) {}
-        } message: { Text(verbatim: failure?.text ?? "") }
-    }
-
-    private func note(_ s: String) -> some View {
-        Text(s).font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
-    }
-
-    private func start() {
-        typing = false
-        Haptics.light()
-        let wish = wish
-        work = Task {
-            do { try await session.clean(wish); text = ""; Haptics.success() }
-            catch {
-                if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { return }
-                Haptics.error()
-                failure = error as? AIFailure ?? AIFailure(kind: .other, text: error.localizedDescription)
-            }
-        }
-    }
-}
-
 // MARK: - Settings
 
 struct AIEditingRow: View {
@@ -207,7 +125,7 @@ struct AIEditingPage: View {
                 Picker("Service", selection: $ai.service) { ForEach(AIService.allCases) { Text($0.title).tag($0) } }
                 Picker("Quality", selection: $ai.quality) { ForEach(AIQuality.allCases) { Text($0.title).tag($0) } }
             } footer: {
-                Text("Clean Up in the editor removes things from your photos and makes changes you describe. \(ai.service.company) bills every edit to your own account there; the finest detail costs more.")
+                Text("Clean Up in the editor removes things from your photos and makes changes you describe. \(ai.service.company) bills every edit to your own account there; High Quality costs more.")
             }
             Section {
                 if ai.hasKey {

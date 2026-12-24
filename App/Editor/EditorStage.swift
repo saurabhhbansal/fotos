@@ -16,17 +16,17 @@ struct EditorStage: View {
 
     var body: some View {
         ZStack {
-            if session.cropShown, let img = session.flat {
-                CropCanvas(image: img, state: session.state, size: session.photoSize, ratio: ratio, dialing: dialing,
-                           onEditing: { session.interacting = $0 }, onCrop: { session.crop(to: $0) })
-                    .transition(.opacity)
-            } else if playing, let v = session.video, session.ready {
+            if playing, let v = session.video, session.ready {
                 PlayerSurface(player: v.player)
                     .background { if let img = session.preview { Image(uiImage: img).resizable().scaledToFit() } }     // until the first frame is there
                     .padding(.horizontal, 12)
                     .contentShape(Rectangle())
                     .onTapGesture { v.toggle() }
                     .accessibilityElement().accessibilityLabel(String(localized: "Video")).accessibilityIdentifier("editor.player")
+            } else if session.cropShown, let img = session.flat {
+                CropCanvas(image: img, state: session.state, size: session.photoSize, ratio: ratio, dialing: dialing,
+                           onEditing: { session.interacting = $0 }, onCrop: { session.crop(to: $0) })
+                    .transition(.opacity)
             } else if let img = session.preview {
                 EditPhotoView(image: comparing ? session.original ?? img : img, ready: session.ready, focusing: focusing,
                               marking: marking && session.ready && !session.cleaning, marks: session.shownMarks, working: session.cleaning,
@@ -147,7 +147,7 @@ final class EditZoomView: UIScrollView, UIScrollViewDelegate {
         guard laid != bounds.size, bounds.width > 40, bounds.height > 20, shape.width > 0, shape.height > 0 else { return }
         laid = bounds.size
         zoomScale = 1
-        let box = CGSize(width: bounds.width - 24, height: bounds.height - 12)
+        let box = CGSize(width: bounds.width - 24, height: bounds.height)
         let k = min(box.width / shape.width, box.height / shape.height)
         picture.frame = CGRect(x: 0, y: 0, width: shape.width * k, height: shape.height * k)
         contentSize = picture.frame.size

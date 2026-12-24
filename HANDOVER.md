@@ -317,20 +317,31 @@ Albums shared between people who use this app, with Drime's own accounts and per
   without encoding. A new Live Photo key frame saves a still. Photographic Styles saved earlier that used warmth/tint look
   different when saved again.
 
-- **Looks like Photos** (iOS 26, iPhone 17 Pro simulator, 402 × 874 pt, measured from the accessibility frames): `DialRow` (round
-  buttons 50.7, 71 apart, the middle one is active), ruler frame right below, 18 pt to the mode bar; Filters is a wheel of tiles
-  50 × 52 with a 58 pt frame in the middle; Crop has Reset/Auto under the bar and the ratios behind the aspect button. Adjust and
-  Filters are equally high, so the photo stays where it is. Styles and Clean Up are not in the simulator's Photos: own layout.
+- **Looks like Photos** (measured in the owner's recordings, 402 × 874 pt; the recordings stay private): Cancel and Done stand beside
+  the camera (28 pt high, `EditorView.beside`), the tab's tools at y 63–107, the photo from 116 to 652, 131 pt of controls
+  (`EditorView.pane`, the same in every tab so the photo stays where it is), the tab bar 62 pt high, 29 above the edge. The name of what
+  is being set lies on the photo. Tabs: photo Adjust, Filters, Crop, Tools; video Video, Adjust, Filters, Crop. Live, Portrait and
+  Styles are ours: Styles only from the "…" menu or if the photo has one. System glass wherever there is a control for it.
+- **Opening and closing**: `EditorHome` (environment, set by the viewer) says where the photo lies in the viewer; `EditorView.flight`
+  scales the stage from there. The viewer's page keeps its place below the editor.
+- **Video**: `VideoTrim.speed` (nil = as recorded; slo-mo clips: speed of the slow part) becomes a `SlowMo` over the whole clip and is
+  saved with fewer pictures a second. `MiniPlayer` plays in the other tabs, the stage shows the player while playing or scrubbing.
 - **Menus** (`AssetMenu`, `AssetMenuUIKit`, `AssetGridScreen.pageMenu`, `albumMenu`, `libraryMenu`): Photos' rows in Photos' order; what
   only this app has is under *More* or after them.
 
 ### AI editing with the owner's own key (23 Dec 2026)
 
-- **Clean Up** tab: tap (Vision finds the thing under the finger, `ThingOutline`), brush or circle, then *Remove*; or type what should
+- **Tools** tab, each tool on a page of its own (`EditTools.swift`): ✕ goes back to how it was, ✓ keeps it.
+- **Extend and Reframe**: the frame may leave the photo (`CropSpace.margin`), Reframe also changes the perspective with one finger. What is
+  still inside the photo is only cropped, without AI. Otherwise the photo is laid on a grey canvas of the frame's size and sent
+  with a mask of the free part (`AIPicture.job(_:canvas:…)`). The patch then has a `canvas` (`AICanvas`): `AIPicture.laid` makes a new
+  base of that size, with the photo's own pixels on top, and the geometry starts again from nothing (`EditState.canvasSize`).
+  Portrait is applied before such patches, its tab is hidden then. The answer is laid under the photo, so faces never change.
+- **Clean Up**: tap (Vision finds the thing under the finger, `ThingOutline`), brush or circle, then *Clean Up*; or type what should
   change, for the marks or without marks for the whole photo. Nothing is sent before the button: every edit costs the owner money.
 - `AIEdit.swift` (Foundation only: services, models, which part is sent, requests, answers, error texts; `scripts/check-ai.swift`),
   `AIPatches.swift` (masks, putting the answer into the photo; same check with `-D RENDER` on a Mac), `AIEditor.swift` (key in the
-  Keychain `ai.key.*`, UserDefaults `ai.service`/`ai.quality`, network, pane, settings page under Account → AI Editing).
+  Keychain `ai.key.*`, UserDefaults `ai.service`/`ai.quality`, network, settings page under Account → AI Editing).
 - The answer becomes `EditState.patches` (area, strokes) plus a JPEG in `Application Support/Drime/ai-edits/`, laid over the unedited
   photo before everything else (`EditRenderer.patched`), only inside the marks. Such edits are written with format version "2"
   (`PhotoEdits.patchedVersion`). If a file is missing (new iPhone) the settings do not count as ours: the finished photo is edited
@@ -338,6 +349,12 @@ Albums shared between people who use this app, with Drime's own accounts and per
 - Google takes no mask of its own: it gets a second, black and white picture. OpenAI gets a PNG with a hole.
 - Model names are in `AIService.model`; they get old. `HR_TEST_AI=sample` (DEBUG): the app answers itself, nothing is sent.
 - **Not tested with a real key yet** (none was available): requests and answers follow the documentation of December 2026.
+
+## Captions (24 Dec 2026)
+
+`App/Viewer/VideoCaptions.swift`: the bubble in the playback bar. iOS' `SpeechTranscriber` writes them on the iPhone (the language's model
+comes from Apple the first time); kept in memory only. Holding the button chooses the language (`captions.language`). A video that
+lies only in Drime is loaded for it. Simulators have no speech model: there only the message can be tested.
 
 ## Viewer (22 Dec 2026)
 

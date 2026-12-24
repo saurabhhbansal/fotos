@@ -488,6 +488,7 @@ struct PlayerSurface: UIViewRepresentable {
 struct VideoControls: View {
     static let height: CGFloat = 48
     let video: VideoState
+    let captions: VideoCaptions
 
     var body: some View {
         let silent = video.muted || !video.hasAudio
@@ -504,6 +505,10 @@ struct VideoControls: View {
             .opacity(expanded ? 0 : 1).allowsHitTesting(!expanded)
             PlaybackProgress(video: video)
                 .frame(maxWidth: .infinity, minHeight: Self.height)
+            if video.hasAudio {
+                CaptionsButton(video: video, captions: captions, width: expanded ? 0 : 40)
+                    .opacity(expanded ? 0 : 1).allowsHitTesting(!expanded)
+            }
             Button { video.muted.toggle() } label: {
                 Image(systemName: silent ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     .frame(width: inset, height: Self.height).contentShape(.rect)
