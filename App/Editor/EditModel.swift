@@ -198,7 +198,7 @@ final class EditSession {
            let input = await PhotoEdits.input(a), let url = input.url, let image = await PhotoEdits.preview(url) {
             // Only reapply our adjustments to PhotoKit's editing input, never to the already rendered preview.
             photoInput = input
-            hadEdits = PhotoEdits.hasEdits(a)
+            hadEdits = await PhotoEdits.hasEdits(a)
             if let st = input.state { state = st }
             nativeStyles = await Self.hasStyles(url) || Self.sample
             base = image; photoBase = image
@@ -222,7 +222,7 @@ final class EditSession {
         var source: AVAsset?
         if let a = media.phAsset(asset.id), a.canPerform(.content), let input = await PhotoEdits.videoInput(a) {
             photoInput = input
-            hadEdits = PhotoEdits.hasEdits(a)
+            hadEdits = await PhotoEdits.hasEdits(a)
             // our own earlier edit: go on from its settings, on the unedited video
             if let st = input.state, let av = input.input.audiovisualAsset { state = st; source = av }
         }
