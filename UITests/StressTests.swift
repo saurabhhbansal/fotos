@@ -152,6 +152,12 @@ final class StressTests: XCTestCase {
             at(0.5, 0.35 + 0.05 * Double(i)).press(forDuration: 0.8)
             at(0.95, 0.12).tap()
         }
+        // a press on a preview that is still closing opens its photo (as in Apple's app): back to the library then
+        at(0.5, 0.02).tap() // closes a menu that is still open
+        if app.buttons["viewer.edit"].waitForExistence(timeout: 4) {
+            XCTAssertTrue(tapFirst(back), "out of the photo again")
+            XCTAssertTrue(app.buttons["viewer.edit"].waitForNonExistence(timeout: 8), "the photo has closed")
+        }
         check("menus of tiles")
         // tabs, tapped before the last page has come
         XCTAssertTrue(tab("Collections").waitForExistence(timeout: 10) || tapFirst([app.buttons["library.newest"]]))
