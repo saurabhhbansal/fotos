@@ -43,10 +43,21 @@ enum ApplePeople {
         throw Unavailable()
     }
 
-    /// Groups all faces (at once when nothing is new): Apple's face → Apple's group.
-    static func group() async throws -> [String: String] {
+    /// A face with Apple's name for it, and the group it is in (`box` as Apple gives it)
+    struct Grouped: Sendable { let id: String; let group: String; let asset: String; let box: CGRect }
+
+    /// Groups all faces (at once when nothing is new). `assets`: the photos Apple may know.
+    static func group(_ assets: Set<String>) async throws -> [Grouped] {
         #if os(iOS) && canImport(MediaIntelligence)
-        if #available(iOS 27, *) { return try await Analyzer.shared.group() }
+        if #available(iOS 27, *) { return try await Analyzer.shared.group(assets) }
+        #endif
+        throw Unavailable()
+    }
+
+    /// Where Apple sees faces in a picture; nothing is kept.
+    static func boxes(_ file: URL) async throws -> [CGRect] {
+        #if os(iOS) && canImport(MediaIntelligence)
+        if #available(iOS 27, *) { return try await Analyzer.shared.boxes(file) }
         #endif
         throw Unavailable()
     }
@@ -117,11 +128,21 @@ extension ApplePeople {
 
         func remove(_ assets: [String]) async throws { try await analyzer().deleteAssets(assets.map { .init($0) }) }
 
-        func group() async throws -> [String: String] {
+        func group(_ assets: Set<String>) async throws -> [Grouped] {
             let a = try analyzer()
             try await a.update()
-            var out: [String: String] = [:]
-            for try await (group, faces) in a.allFacesByEntityID { for f in faces { out[f.id.rawValue] = group.rawValue } }
+            let ids = Dictionary(uniqueKeysWithValues: assets.map { (MediaIntelligenceImageAsset.ID($0), $0) })
+            var out: [Grouped] = []
+            for try await (group, faces) in a.allFacesByEntityID {
+                for f in faces { out.append(Grouped(id: f.id.rawValue, group: group.rawValue, asset: ids[f.assetID] ?? "", box: f.bounds)) }
+            }
+            return out
+        }
+
+        func boxes(_ file: URL) async throws -> [CGRect] {
+            var out: [CGRect] = []
+            let asset = MediaIntelligenceImageAsset(id: .init("look-" + UUID().uuidString), kind: .url(file))
+            for try await (_, faces) in try await analyzer().identifyFaces(in: [asset]) { out += faces.map(\.bounds) }
             return out
         }
 

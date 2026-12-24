@@ -54,6 +54,27 @@ func people(_ f: [F]) -> [String: Set<String>] {
         let no = group([F(id: "1", group: "A", person: "P"), F(id: "2", group: "A", person: nil, rejected: ["P"])])
         expect(no[1].person == nil, "rejected")
 
+        // merged by hand, then the group doubles and more: still theirs
+        var kept = (0..<3).map { F(id: "k\($0)", group: "B", person: "P", manual: true) } + (0..<20).map { F(id: "a\($0)", group: "A", person: "P") }
+        for i in 0..<30 { kept = group(kept + [F(id: "new\(i)", group: "B")]) }
+        expect(Set(kept.compactMap(\.person)) == ["P"], "a merged group stays merged while it grows")
+        // names outlive joining: the unnamed becomes the named one, two names stay two people
+        func named(_ f: [F], _ names: [String: String]) -> (Set<String>, [String: String]) {
+            let (c, r) = AppleGroups.keepNames(names, f, AppleGroups.assign(f) { "new" })
+            return (Set(f.compactMap { f in let p = c[f.id] ?? f.person; return p.map { r[$0] ?? $0 } }), r)
+        }
+        let two = [F(id: "1", group: "A", person: "P"), F(id: "2", group: "A", person: "P"), F(id: "3", group: "A", person: "Q")]
+        expect(named(two, ["Q": "Ann"]) == (["Q"], ["P": "Q"]), "the name stays")
+        expect(named(two, ["P": "Ann"]) == (["P"], [:]), "the named one takes the other")
+        expect(named(two, ["P": "Ann", "Q": "Ann"]) == (["P"], [:]), "the same name twice")
+        expect(named(two, ["P": "Ann", "Q": "Bea"]) == (["P", "Q"], [:]), "two names, two people")
+        // which way up the boxes are
+        typealias B = FaceBoxes
+        let top = CGRect(x: 0.4, y: 0.1, width: 0.2, height: 0.2)
+        expect(B.vote(top, seen: [top.insetBy(dx: 0.02, dy: 0.02)]) == 1 && B.vote(B.flipped(top), seen: [top]) == -1, "box votes")
+        expect(B.vote(top, seen: []) == 0 && B.vote(CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.2), seen: [CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.2)]) == 0, "says nothing")
+        expect(B.upsideDown([1, 1, -1]) == nil && B.upsideDown([0, -1, -1, -1, -1, -1, -1]) == true && B.upsideDown([1, 1, 1, 1, 1, 1, -1]) == false && B.upsideDown([1, 1, 1, 1, -1, -1, -1]) == nil, "decision")
+
         // at random: nobody gets lost, by hand stays, the same input the same answer, no two untouched groups in one person
         var rng = SystemRandomNumberGenerator()
         for round in 0..<3000 {

@@ -187,18 +187,6 @@ final class ImmichClient: @unchecked Sendable {
         let size: [Int]
         var id: String { faceId }
     }
-    /// "Is this …?": faces not given to anyone that look like this person, most alike first.
-    func similarFaces(_ personId: String) async -> [FaceSuggestion]? {
-        let library = await LocalServer.shared.visibleIDs   // not from deleted or hidden photos
-        return await Task.detached(priority: .userInitiated) {
-            PeopleSuggestions.similar(to: personId, library: library).map {
-                FaceSuggestion(faceId: $0.face.id, assetId: $0.face.asset, distance: Double(1 - $0.similarity),
-                               box: [Int($0.face.face.x * 10_000), Int($0.face.face.y * 10_000),
-                                     Int(($0.face.face.x + $0.face.face.w) * 10_000), Int(($0.face.face.y + $0.face.face.h) * 10_000)],
-                               size: [10_000, 10_000])
-            }
-        }.value
-    }
     func notThisPerson(asset: String, person: String) async throws {
         let wasCover = FaceStore.shared.coverFace(person)?.asset == asset
         FaceStore.shared.reject(asset: asset, person: person)

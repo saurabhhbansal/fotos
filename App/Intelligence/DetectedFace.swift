@@ -1,3 +1,6 @@
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 import Foundation
 
 /// The models that turn a face into a vector. Vectors of different models live in different spaces and are never
@@ -69,17 +72,22 @@ struct DetectedFace: Codable, Sendable, Equatable {
     var triedWith: String?
     /// The face's name in Apple's own data (Media Intelligence, iOS 27)
     var apple: String?
+    /// Apple's box is known to be counted from the top (`FaceBoxes`); nil: not checked yet, or not one of Apple's
+    var fromTop: Bool?
 
     init(x: Float, y: Float, w: Float, h: Float, quality: Float, embedding: [Float]? = nil, tried: Bool? = nil,
          captureQuality: Float? = nil, model: String? = nil, pixels: Float? = nil, strength: Float? = nil,
-         triedWith: String? = nil, apple: String? = nil) {
+         triedWith: String? = nil, apple: String? = nil, fromTop: Bool? = nil) {
         self.x = x; self.y = y; self.w = w; self.h = h
         self.quality = quality; self.embedding = embedding; self.tried = tried
         self.captureQuality = captureQuality; self.model = model; self.pixels = pixels; self.strength = strength
-        self.triedWith = triedWith; self.apple = apple
+        self.triedWith = triedWith; self.apple = apple; self.fromTop = fromTop
     }
 
-    var coverScore: Float { w * quality * (0.5 + (captureQuality ?? 0.5)) }
+    var coverScore: Float { w * quality * (0.5 + (captureQuality ?? 0.5)) * (apple == nil ? 1 : triedWith == nil ? 0.3 : captureQuality == nil ? 0.01 : 1) }
+    // (Apple's faces: one that was looked at here and really shows a face comes first, one where none was seen last)
+
+    var box: CGRect { CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(w), height: CGFloat(h)) }
 
     /// Below this many pixels across, a face says too little about who it is.
     static let minPixels: Float = 20
@@ -108,7 +116,7 @@ struct DetectedFace: Codable, Sendable, Equatable {
     // Same keys as before, so older rows read as they are. Vectors with a model name are written in 8 bits
     // ("vector"): 512 numbers as JSON text would take 6 KB per face.
     private enum CodingKeys: String, CodingKey {
-        case x, y, w, h, quality, embedding, tried, captureQuality, model, pixels, strength, triedWith, vector
+        case x, y, w, h, quality, embedding, tried, captureQuality, model, pixels, strength, triedWith, vector, apple, fromTop
     }
 
     init(from decoder: Decoder) throws {
@@ -122,6 +130,8 @@ struct DetectedFace: Codable, Sendable, Equatable {
         pixels = try c.decodeIfPresent(Float.self, forKey: .pixels)
         strength = try c.decodeIfPresent(Float.self, forKey: .strength)
         triedWith = try c.decodeIfPresent(String.self, forKey: .triedWith)
+        apple = try c.decodeIfPresent(String.self, forKey: .apple)
+        fromTop = try c.decodeIfPresent(Bool.self, forKey: .fromTop)
         if let packed = try c.decodeIfPresent(String.self, forKey: .vector) {
             embedding = Self.unpack(packed)
         } else {
@@ -140,6 +150,8 @@ struct DetectedFace: Codable, Sendable, Equatable {
         try c.encodeIfPresent(pixels, forKey: .pixels)
         try c.encodeIfPresent(strength, forKey: .strength)
         try c.encodeIfPresent(triedWith, forKey: .triedWith)
+        try c.encodeIfPresent(apple, forKey: .apple)
+        try c.encodeIfPresent(fromTop, forKey: .fromTop)
         if model != nil, let embedding {
             try c.encode(Self.pack(embedding), forKey: .vector)
         } else {

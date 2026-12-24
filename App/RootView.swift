@@ -21,7 +21,7 @@ struct RootView: View {
 
     private var browsingLibrary: Bool { !app.outsideLibrary && !app.selecting && !app.hideTabBar }
     private var showScale: Bool {
-        browsingLibrary && (app.scale != .all || !app.libraryShowsTabs)
+        browsingLibrary && folded
     }
 
     @State private var compact = false
@@ -44,9 +44,13 @@ struct RootView: View {
         }
     }
 
-    /// Fold while the scroll is still moving (the morph follows `showScale` at once, not when scrolling stops).
+    /// The grid is where the time scale belongs. Also true while photos are being selected or another tab is open: back
+    /// from there our bar is on at once. If it only came a moment later, iOS showed its tab bar in between and left it there.
+    private var folded: Bool { app.scale != .all || !app.libraryShowsTabs }
+
+    /// Fold while the scroll is still moving (the morph follows `folded` at once, not when scrolling stops).
     private func updateLibraryBar() {
-        let target = showScale
+        let target = folded
         guard target != compact else { return }
         guard browsingLibrary, !reduceMotion else { compact = target; return }
         withAnimation(.smooth(duration: target ? 0.24 : 0.18)) { compact = target }
@@ -113,7 +117,7 @@ struct RootView: View {
                 .allowsHitTesting(ownBar)
                 .accessibilityHidden(!ownBar)
         }
-        .onChange(of: showScale, initial: true) { updateLibraryBar() }
+        .onChange(of: folded, initial: true) { updateLibraryBar() }
         .overlay(alignment: .bottom) {
             if !app.showSearch && !app.hideTabBar {
                 if app.selecting {
