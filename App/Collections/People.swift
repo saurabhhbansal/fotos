@@ -27,7 +27,8 @@ final class PeopleGroups {
     private var covers: [String: String] = [:]
     @ObservationIgnored private var working = false
 
-    private static let madeKey = "people.groups", removedKey = "people.groups.removed"
+    // Apple's people (iOS 27) are others than the ones before
+    private static let madeKey = FaceStore.usesApple ? "people.groups.apple" : "people.groups", removedKey = madeKey + ".removed"
 
     private init() {
         let d = UserDefaults.standard

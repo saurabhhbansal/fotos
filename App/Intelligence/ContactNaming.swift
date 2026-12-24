@@ -40,7 +40,7 @@ final class ContactNaming {
     /// After people were grouped, or the contacts were allowed (`rescan`: read the contacts again).
     func refresh(rescan: Bool = false) {
         if rescan { cards = nil }
-        guard enabled, ContactSearch.access == .allowed, FaceEmbedder.shared?.works ?? false else { questions = []; return }
+        guard enabled, ContactSearch.access == .allowed, VisionIndexer.recognisesFaces else { questions = []; return }
         guard task == nil else { again = true; return }
         task = Task {
             await run()

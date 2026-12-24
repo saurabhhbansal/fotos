@@ -67,14 +67,16 @@ struct DetectedFace: Codable, Sendable, Equatable {
     var strength: Float?
     /// The last model that looked at this face, with or without a result: it is not asked again and again.
     var triedWith: String?
+    /// The face's name in Apple's own data (Media Intelligence, iOS 27)
+    var apple: String?
 
     init(x: Float, y: Float, w: Float, h: Float, quality: Float, embedding: [Float]? = nil, tried: Bool? = nil,
          captureQuality: Float? = nil, model: String? = nil, pixels: Float? = nil, strength: Float? = nil,
-         triedWith: String? = nil) {
+         triedWith: String? = nil, apple: String? = nil) {
         self.x = x; self.y = y; self.w = w; self.h = h
         self.quality = quality; self.embedding = embedding; self.tried = tried
         self.captureQuality = captureQuality; self.model = model; self.pixels = pixels; self.strength = strength
-        self.triedWith = triedWith
+        self.triedWith = triedWith; self.apple = apple
     }
 
     var coverScore: Float { w * quality * (0.5 + (captureQuality ?? 0.5)) }
