@@ -12,6 +12,8 @@ struct EditorStage: View {
     let marking: Bool
     let ratio: Double?
     let dialing: Bool
+    /// Crop tab. The crop view is on screen a moment longer, until the finished picture is there, and for Extend and Reframe
+    var cropping = false
     @State private var comparing = false
 
     var body: some View {
@@ -24,7 +26,7 @@ struct EditorStage: View {
                     .onTapGesture { v.toggle() }
                     .accessibilityElement().accessibilityLabel(String(localized: "Video")).accessibilityIdentifier("editor.player")
             } else if session.cropShown, let img = session.flat {
-                CropCanvas(image: img, state: session.state, size: session.photoSize, ratio: ratio, dialing: dialing,
+                CropCanvas(image: img, state: session.state, size: session.photoSize, ratio: ratio, dialing: dialing, idle: !cropping,
                            onEditing: { session.interacting = $0 }, onCrop: { session.crop(to: $0) })
                     .transition(.opacity)
             } else if let img = session.preview {
