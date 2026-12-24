@@ -102,7 +102,7 @@ jobs:
           cp stress.log /tmp/hr-stress-shots/ || true
           if ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i homeroll; then
             head -90 ~/Library/Logs/DiagnosticReports/*HomeRoll*; cp ~/Library/Logs/DiagnosticReports/*HomeRoll* /tmp/hr-stress-shots/ || true
-            echo "::error::The app crashed"; exit 1
+            python3 scripts/crash-reports.py stress.log ~/Library/Logs/DiagnosticReports/*HomeRoll* || { echo "::error::The app crashed"; exit 1; }
           fi
           exit "$result"
       - name: Save evidence
