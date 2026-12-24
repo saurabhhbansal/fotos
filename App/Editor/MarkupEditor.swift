@@ -15,8 +15,6 @@ struct MarkupEditor: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ZStack {
-            Text("Markup").font(.system(size: 17, weight: .semibold))
             HStack(spacing: 10) {
                 button("xmark", String(localized: "Abbrechen")) { if model.changed { confirmDiscard = true } else { done(nil) } }
                     .confirmationDialog(String(localized: "Möchtest du deine Änderungen wirklich verwerfen?"), isPresented: $confirmDiscard, titleVisibility: .visible) {
@@ -27,7 +25,8 @@ struct MarkupEditor: View {
                     step("arrow.uturn.forward", "Redo") { model.canvas.undoManager?.redo() }
                 }
                 .glassEffect(.regular.interactive(), in: .capsule)
-                Spacer()
+                Text("Markup").font(.system(size: 17, weight: .semibold)).lineLimit(1).fixedSize().padding(.leading, 4)
+                Spacer(minLength: 0)
                 Button {
                     let d = model.canvas.drawing
                     done((d.strokes.isEmpty ? nil : d.dataRepresentation(), model.size))
@@ -36,7 +35,6 @@ struct MarkupEditor: View {
                 }
                 .buttonStyle(.glassProminent).buttonBorderShape(.circle).tint(.blue)
                 .accessibilityLabel(String(localized: "Fertig")).accessibilityIdentifier("markup.done")
-            }
             }
             .frame(height: 44).padding(.horizontal, 16).padding(.bottom, 9)
             GeometryReader { g in

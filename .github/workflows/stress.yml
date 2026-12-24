@@ -19,7 +19,7 @@ jobs:
           - part: library
             tests: testLibrary testCollections testHidingHundreds
           - part: editor
-            tests: testViewer testPhotoEditor testVideo testAtRandom
+            tests: testViewer testPhotoEditor testTools testVideo testAtRandom
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
     steps:

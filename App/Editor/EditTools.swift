@@ -78,18 +78,21 @@ struct EditToolPage: View {
 
     private var header: some View {
         ZStack {
+            // like Photos: the name goes once something was done
             Text(tool.title.uppercased()).font(.system(size: 17)).foregroundStyle(.secondary)
+                .opacity(moved || made || !session.marks.isEmpty ? 0 : 1).animation(.easeInOut(duration: 0.2), value: moved || made || !session.marks.isEmpty)
             HStack(spacing: 10) {
                 circle("xmark", "Close") { if made { discard = true } else { close() } }
                     .accessibilityIdentifier("editor.tool.close")
                     .confirmationDialog("Discard what you changed here?", isPresented: $discard, titleVisibility: .visible) {
                         Button("Discard Changes", role: .destructive) { session.state = opened; close() }
                     }
+                if tool == .clean {
+                    circle("arrow.uturn.backward", "Undo") { Haptics.light(); session.undo() }
+                        .disabled(session.cleaning || session.marks.isEmpty && !made).accessibilityIdentifier("editor.tool.undo")
+                }
                 Spacer(minLength: 0)
                 if tool == .clean {
-                    if !session.marks.isEmpty || made {
-                        circle("arrow.uturn.backward", "Undo") { Haptics.light(); session.undo() }.disabled(session.cleaning)
-                    }
                     if ai.hasKey {
                         circle("character.cursor.ibeam", "Describe a Change") {
                             describing.toggle(); typing = describing

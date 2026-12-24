@@ -186,6 +186,7 @@ final class CropView: UIView, UIGestureRecognizerDelegate {
 
     private func set(_ p: Pose) {
         pose = p
+        if style == .reframe { accessibilityValue = "Vertical \(Int((state.perspV * 100).rounded())), horizontal \(Int((state.perspH * 100).rounded()))" }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         let r = CGRect(x: p.center.x - CGFloat(p.w / 2), y: p.center.y - CGFloat(p.h / 2), width: CGFloat(p.w), height: CGFloat(p.h))
         window_.frame = r
@@ -326,21 +327,24 @@ final class CropView: UIView, UIGestureRecognizerDelegate {
         switch g.state {
         case .began:
             tiltFrom = (state.perspV, state.perspH)
-            _ = begin()
-        case .changed:
-            guard let t = touch, bounds.width > 0 else { return }
-            let d = g.translation(in: self), way = Double(min(bounds.width, bounds.height)) * 0.7
-            func value(_ from: Double, _ d: CGFloat) -> Double { (min(1, max(-1, from + Double(d) / way)) * 100).rounded() / 100 }
-            let v = value(tiltFrom.v, -d.y), h = value(tiltFrom.h, d.x)
-            if (v == 0) != (state.perspV == 0) || (h == 0) != (state.perspH == 0) { Haptics.light() }
-            state.perspV = v; state.perspH = h
-            space = limits(state)
-            var p = t.start
-            p.frame = space.fit(p.frame); p.zoom = p.w / (2 * p.frame.a)
-            set(p)
-        case .ended, .cancelled, .failed: finish()
+            if begin() { tilted(g) }
+        case .changed: tilted(g)
+        case .ended: tilted(g); finish()       // a quick flick may come without a step in between
+        case .cancelled, .failed: finish()
         default: break
         }
+    }
+    private func tilted(_ g: UIPanGestureRecognizer) {
+        guard let t = touch, bounds.width > 0 else { return }
+        let d = g.translation(in: self), way = Double(min(bounds.width, bounds.height)) * 0.7
+        func value(_ from: Double, _ d: CGFloat) -> Double { (min(1, max(-1, from + Double(d) / way)) * 100).rounded() / 100 }
+        let v = value(tiltFrom.v, -d.y), h = value(tiltFrom.h, d.x)
+        if (v == 0) != (state.perspV == 0) || (h == 0) != (state.perspH == 0) { Haptics.light() }
+        state.perspV = v; state.perspH = h
+        space = limits(state)
+        var p = t.start
+        p.frame = space.fit(p.frame); p.zoom = p.w / (2 * p.frame.a)
+        set(p)
     }
     @objc private func turned(_ g: UIRotationGestureRecognizer) { together(g) }
     @objc private func moved(_ g: UIPanGestureRecognizer) { together(g) }
