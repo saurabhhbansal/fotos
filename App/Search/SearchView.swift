@@ -507,9 +507,10 @@ struct SearchView: View {
 
     private var selectionBar: some View {
         HStack(spacing: 12) {
-            Button { Task { await ShareService.share(Array(selected), app: app) } } label: {
+            ShareButton(ids: Array(selected), options: { sheet = .shareOptions(Array(selected)) }) {
                 Image(systemName: "square.and.arrow.up").frame(width: 30, height: 30).contentShape(.rect)
             }
+            .accessibilityLabel("Share")
             .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
             .disabled(selected.isEmpty)
             Menu {

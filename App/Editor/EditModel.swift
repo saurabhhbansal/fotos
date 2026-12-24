@@ -132,6 +132,7 @@ final class EditSession {
     /// On this iPhone: Photos' own editing input (original + our earlier settings)
     @ObservationIgnored private var photoInput: PhotoEdits.Input?
     let renderer = EditRenderer()
+    @ObservationIgnored private let alive = Alive("EditSession")
 
     init(asset: Asset) {
         self.asset = asset; originalID = asset.id

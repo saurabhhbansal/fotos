@@ -26,11 +26,75 @@ enum CheckEditor {
     static func near(_ a: Double, _ b: Double, _ e: Double = 1e-6) -> Bool { abs(a - b) <= e }
 
     static func main() throws {
-        dial(); history(); try canvas(); auto(); crop(); turns(); markup(); try saved()
+        dial(); history(); try canvas(); try fuzz(); auto(); crop(); turns(); markup(); try saved()
         #if RENDER
         Pixels.run()
         #endif
         print("Passed", checks, "editor checks")
+    }
+
+    struct Dice: RandomNumberGenerator {
+        var s: UInt64
+        mutating func next() -> UInt64 { s &+= 0x9E3779B97F4A7C15; var z = s; z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9; z = (z ^ (z >> 27)) &* 0x94D049BB133111EB; return z ^ (z >> 31) }
+    }
+    /// One thing a finger can do in the editor
+    static func touch(_ s: inout EditState, _ size: CGSize, _ d: inout Dice) {
+        let photo = s.canvasSize(size)
+        func some(_ r: ClosedRange<Double>) -> Double { Double.random(in: r, using: &d) }
+        switch Int.random(in: 0..<14, using: &d) {
+        case 0: s.rotateLeft()
+        case 1: s.flip()
+        case 2, 3:
+            if Bool.random(using: &d) { s.straighten = some(-45...45) } else { s.perspV = some(-1...1); s.perspH = some(-1...1) }
+            var f = s.cropFrame(photo); f.turn = s.straighten * .pi / 180
+            s.setCropFrame(s.cropSpace(photo).fit(f), photo)
+        case 4, 5:
+            let f = s.cropFrame(photo), space = s.cropSpace(photo), far = Double(max(photo.width, photo.height))
+            let edges: [CropSpace.Edge] = [.near, .none, .far]
+            let g = space.resize(f, x: edges.randomElement(using: &d)!, y: edges.randomElement(using: &d)!, by: CropPoint(some(-far...far), some(-far...far)),
+                                 ratio: Bool.random(using: &d) ? some(0.3...3) : nil, least: 20)
+            s.setCropFrame(g, photo)
+        case 6: s.setCropFrame(s.cropSpace(photo).largest(ratio: some(0.2...5), near: s.cropFrame(photo)), photo)
+        case 7: s.resetGeometry()
+        case 8: s.filter = PhotoFilter.allCases.randomElement(using: &d)!; s.filterAmount = some(0...1)
+        case 9, 10: let a = Adjust.allCases.randomElement(using: &d)!; s.values[a] = some(a.range)
+        case 11: s.style = PhotoStyle.allCases.randomElement(using: &d)!; s.styleTone = some(-1...1); s.styleColor = some(-1...1)
+        case 12: s.auto.toggle()
+        default:
+            guard (s.patches ?? []).count < 3 else { return }
+            var wide = s
+            let f = s.cropFrame(photo)
+            wide.setCropFrame(s.cropSpace(photo, margin: 0.5).fit(f.scaled(some(1...1.6))), photo)
+            s.patches = (s.patches ?? []) + [AIPatch(id: "x\(Int.random(in: 0...99, using: &d))", area: EditState.unit, strokes: [], canvas: AICanvas(wide))]
+            s.resetGeometry()
+        }
+    }
+    /// Thousands of edits in any order: the frame never leaves the photo, undo and redo find every step again, and what is saved is read
+    /// back the same.
+    static func fuzz() throws {
+        for seed in 1...150 as ClosedRange<UInt64> {
+            var d = Dice(s: seed)
+            let size = CGSize(width: Double.random(in: 40...6000, using: &d).rounded(), height: Double.random(in: 40...6000, using: &d).rounded())
+            var s = EditState(), h = EditHistory(s), steps = [s]
+            for _ in 0..<60 {
+                let before = s
+                touch(&s, size, &d)
+                let photo = s.canvasSize(size), f = s.cropFrame(photo)
+                check(s.cropSpace(photo).contains(f, slack: 1), "seed \(seed): the frame stays on the photo \(f) in \(photo)")
+                check(f.a > 0 && f.b > 0 && f.a.isFinite && f.b.isFinite && f.center.x.isFinite, "seed \(seed): a frame has a size \(f)")
+                check(photo.width >= 1 && photo.height >= 1 && photo.width < 200_000, "seed \(seed): canvas \(photo)")
+                let m = s.shown(photo), p = CGPoint(x: Double.random(in: 0...1, using: &d), y: Double.random(in: 0...1, using: &d)), q = m.fromPhoto(m.toPhoto(p))
+                if s.perspV == 0, s.perspH == 0 { check(near(q.x, p.x, 1e-4) && near(q.y, p.y, 1e-4), "seed \(seed): there and back \(p) \(q)") }
+                if s != before { steps.append(s); check(EditState.change(before, s) != nil || s.markup == before.markup, "named") }
+                h.commit(s)
+            }
+            for want in steps.dropLast().reversed() { check(h.undo(from: h.committed) == want, "seed \(seed): undo") }
+            check(!h.canUndo && h.undo(from: h.committed) == nil, "nothing before the start")
+            for want in steps.dropFirst() { check(h.redo() == want, "seed \(seed): redo") }
+            check(!h.canRedo, "nothing after the end")
+            let back = try JSONDecoder().decode(EditState.self, from: JSONEncoder().encode(s))
+            check(back == s, "seed \(seed): read back")
+        }
     }
 
     /// Extend and Reframe
@@ -235,7 +299,25 @@ enum Pixels {
     static func light(_ c: (r: Double, g: Double, b: Double)) -> Double { (c.r + c.g + c.b) / 3 }
     static func colour(_ c: (r: Double, g: Double, b: Double)) -> Double { max(c.r, c.g, c.b) - min(c.r, c.g, c.b) }
 
-    static func run() { sliders(); filters(); geometry(); older(); drawing() }
+    static func run() { sliders(); filters(); geometry(); older(); drawing(); chaos() }
+
+    /// Any edits in any order, really drawn: the size that was promised, and no empty spot in it.
+    static func chaos() {
+        for seed in 1...70 as ClosedRange<UInt64> {
+            var d = CheckEditor.Dice(s: seed), s = EditState()
+            let size = CGSize(width: Double.random(in: 200...900, using: &d).rounded(), height: Double.random(in: 200...900, using: &d).rounded())
+            let white = fill((1, 1, 1), CGRect(origin: .zero, size: size))
+            for _ in 0..<12 { CheckEditor.touch(&s, size, &d); if s.isExtended { s.patches = nil; s.resetGeometry() } }
+            let o = r.apply(white, s), f = s.cropFrame(size)
+            check(abs(o.extent.width - 2 * f.a) <= 2 && abs(o.extent.height - 2 * f.b) <= 2, "seed \(seed): \(o.extent) for \(f)")
+            guard o.extent.width > 12, o.extent.height > 12 else { continue }
+            let g = r.apply(white, s.geometryOnly)
+            for (x, y) in [(0.0, 0.0), (1, 0), (0, 1), (1, 1), (0.5, 0.5)] {
+                let px = min(g.extent.width - 3, max(3, g.extent.width * x)) / g.extent.width, py = min(g.extent.height - 3, max(3, g.extent.height * y)) / g.extent.height
+                check(light(at(g, px, py, 1)) > 0.95, "seed \(seed): empty at \(x)/\(y): \(at(g, px, py, 1)), \(s.crop) \(s.straighten) \(s.perspV) \(s.perspH)")
+            }
+        }
+    }
 
     static func sliders() {
         let e = CGRect(x: 0, y: 0, width: 800, height: 600)

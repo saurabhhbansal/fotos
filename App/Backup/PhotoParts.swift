@@ -194,6 +194,8 @@ enum PhotoParts {
     struct Made: Sendable {
         var files: [(type: Int, file: URL, name: String)] = []
         var about: PhotoFrame
+        /// Taken from the file by Photos: the app does not know better (photos that never were on this iPhone)
+        var dateInFile = false, placeInFile = false
     }
 
     /// Makes these photos in Photos, all in one change: a burst is a burst again. Photos that iOS does not take with all their
@@ -212,7 +214,7 @@ enum PhotoParts {
             for m in photos { guard let c = choice(m, level) else { return nil }; use.append(c) }
             guard use != last else { break }
             last = use
-            let plan = zip(photos, use).map { m, types in Made(files: m.files.filter { types.contains($0.type) }, about: m.about) }
+            let plan = zip(photos, use).map { m, types in Made(files: m.files.filter { types.contains($0.type) }, about: m.about, dateInFile: m.dateInFile, placeInFile: m.placeInFile) }
             let box = Lids()
             do {
                 try await PHPhotoLibrary.shared().performChanges {
@@ -224,8 +226,10 @@ enum PhotoParts {
                             o.originalFilename = f.name
                             if let t = PHAssetResourceType(rawValue: f.type) { req.addResource(with: t, fileURL: f.file, options: o) }
                         }
-                        req.creationDate = m.about.date
-                        req.location = m.about.latitude.flatMap { la in m.about.longitude.map { CLLocation(latitude: la, longitude: $0) } }
+                        if !m.dateInFile { req.creationDate = m.about.date }
+                        if !m.placeInFile {
+                            req.location = m.about.latitude.flatMap { la in m.about.longitude.map { CLLocation(latitude: la, longitude: $0) } }
+                        }
                         req.isFavorite = m.about.favorite
                         guard let ph = req.placeholderForCreatedAsset else { continue }
                         box.lids.append(ph.localIdentifier)

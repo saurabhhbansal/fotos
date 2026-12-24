@@ -5,6 +5,7 @@ import UIKit.UIGestureRecognizerSubclass
 /// One player for the selected clip. Keep the sound preference across swipes.
 @MainActor @Observable
 final class VideoState {
+    @ObservationIgnored private let alive = Alive("VideoState")
     private(set) var id = ""
     private(set) var player: AVPlayer?
     /// The player's oriented size supersedes a missing or approximate poster.

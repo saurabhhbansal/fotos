@@ -643,7 +643,6 @@ struct AssetMenu: View {
                 pasteEditsButton
                 Menu("More", systemImage: "ellipsis.circle") {
                     copyPasteInfo
-                    shareOptionsButton
                     printButton
                     memoryButton
                     stackButton
@@ -667,7 +666,6 @@ struct AssetMenu: View {
             Menu("More", systemImage: "ellipsis.circle") {
                 if picture { copyEditsButton }
                 copyPasteInfo
-                shareOptionsButton
                 printButton
                 stackButton
                 extra
@@ -679,8 +677,9 @@ struct AssetMenu: View {
     private var topRow: some View {
         ControlGroup { copyButton; duplicateButton; hideButton }.controlGroupStyle(.menu)
     }
+    /// (Share Options and Save to Device are in here and behind the share button of the bars, not in the menus)
     private var shareButton: some View {
-        Button("Share", systemImage: "square.and.arrow.up") { Task { await ShareService.share(ids, app: app) } }
+        Menu("Share", systemImage: "square.and.arrow.up") { ShareChoices(ids: ids) { present(.shareOptions(ids)) } }
     }
     private var addToMenu: some View {
         Menu("Add To", systemImage: "rectangle.stack.badge.plus") {
@@ -716,9 +715,6 @@ struct AssetMenu: View {
         if assets.count == 1, let a = assets.first, app.outsideLibrary, !a.isHidden {
             Button("Show in Library", systemImage: "photo.on.rectangle") { app.showInLibrary(a.id) }
         }
-    }
-    private var shareOptionsButton: some View {
-        Button("Share Options…", systemImage: "slider.horizontal.3") { present(.shareOptions(ids)) }
     }
     @ViewBuilder private var printButton: some View {
         if assets.contains(where: \.isImage) {
@@ -830,8 +826,15 @@ enum AssetMenuUIKit {
                 }
                 : UIAction(title: "Hide", image: img("eye.slash")) { _ in app.sheet = .confirmHide([a], done: { onRemove?() }) },
         ])
+        var how: [UIMenuElement] = [UIAction(title: "Share…", image: img("square.and.arrow.up")) { _ in Task { await ShareService.share(ids, app: app) } }]
+        switch SaveToDevice.offer(ids) {
+        case .save: how.append(UIAction(title: "Save to Device", image: img("square.and.arrow.down")) { _ in Task { await SaveToDevice.save(ids, app: app) } })
+        case .remove: how.append(UIAction(title: "Remove from Device", image: img("iphone.slash")) { _ in Task { await SaveToDevice.remove(ids, app: app) } })
+        case nil: break
+        }
+        how.append(UIAction(title: "Share Options…", image: img("slider.horizontal.3")) { _ in app.sheet = .shareOptions(ids) })
         let share = UIMenu(options: .displayInline, children: [
-            UIAction(title: "Share", image: img("square.and.arrow.up")) { _ in Task { await ShareService.share(ids, app: app) } },
+            UIMenu(title: "Share", image: img("square.and.arrow.up"), children: how),
             UIAction(title: a.isFavorite ? "Unfavourite" : "Favourite", image: img(a.isFavorite ? "heart.slash" : "heart")) { _ in
                 AssetActions.setFavorite([a], !a.isFavorite, timeline: timeline)
             },

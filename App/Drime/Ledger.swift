@@ -67,6 +67,9 @@ struct BackupRecord: Codable, Sendable, Hashable {
     /// SHA-256 of the files as this app read them from Photos when it sent them (or found the same bytes in Drime): they need
     /// not be read again to compare. Not there for photos matched by name and size, nor from earlier versions.
     var sent: [FileProof]? = nil
+    /// "Save to Device": when the original was put back (seconds since 1970). Free Up Space offers it again only a while
+    /// after that, or after its last edit (`SaveToDevice.rest`).
+    var kept: Double? = nil
 
     private var backedUp: [Int64] { [entryID] + [liveEntryID, editedEntryID].compactMap { $0 } }
     /// Every file in Drime that is this photo

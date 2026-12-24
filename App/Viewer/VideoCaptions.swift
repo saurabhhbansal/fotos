@@ -6,7 +6,7 @@ import Speech
 /// Kept in memory only: a video that comes up again has them at once.
 @MainActor @Observable
 final class VideoCaptions {
-    struct Line: Equatable { let start: Double, end: Double, text: String }
+    typealias Line = CaptionLine
     private(set) var on = false
     /// nil = the iPhone's own language
     private(set) var language: String? = UserDefaults.standard.string(forKey: "captions.language")
@@ -42,7 +42,7 @@ final class VideoCaptions {
     /// t: seconds of the video itself
     func text(at t: Double, of id: String) -> String? {
         guard on, id == self.id else { return nil }
-        if let l = lines[key]?.last(where: { $0.start <= t }), t < l.end { return l.text }
+        if let l = lines[key], let s = CaptionLine.at(t, in: l) { return s }
         return message
     }
 
@@ -107,7 +107,7 @@ final class VideoCaptions {
                 let words = r.text.runs.map { run in
                     (text: String(r.text[run.range].characters), start: (run.audioTimeRange ?? r.range).start.seconds, end: (run.audioTimeRange ?? r.range).end.seconds)
                 }
-                await found(split(words))
+                await found(CaptionLine.split(words))
             }
         }
         try await withTaskCancellationHandler {
@@ -142,24 +142,6 @@ final class VideoCaptions {
         guard !comp.tracks.isEmpty, let ex = AVAssetExportSession(asset: comp, presetName: AVAssetExportPresetAppleM4A) else { throw Trouble.noSound }
         let out = FileManager.default.temporaryDirectory.appendingPathComponent("captions-\(UUID().uuidString).m4a")
         try await ex.export(to: out, as: .m4a)
-        return out
-    }
-
-    /// Two short lines at a time; a pause or the end of a sentence starts a new one.
-    nonisolated static func split(_ words: [(text: String, start: Double, end: Double)]) -> [Line] {
-        var out: [Line] = [], text = "", start = 0.0, end = 0.0
-        func close() {
-            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !t.isEmpty { out.append(Line(start: start, end: max(end + 0.4, start + 1), text: t)) }
-            text = ""
-        }
-        for w in words where !w.text.isEmpty {
-            if !text.isEmpty, w.start - end > 1.2 || text.count + w.text.count > 70 { close() }
-            if text.isEmpty { start = w.start }
-            text += w.text; end = w.end
-            if text.count > 25, let c = text.trimmingCharacters(in: .whitespaces).last, ".?!。？！।".contains(c) { close() }
-        }
-        close()
         return out
     }
 }

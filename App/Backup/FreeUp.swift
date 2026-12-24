@@ -23,6 +23,7 @@ final class FreeUp {
         let records = ledger.records.filter { !$0.value.freed }
         guard !records.isEmpty else { if !quiet { phase = .done(0, 0) }; return Plan(assets: [], bytes: 0) }
         let hidden = Set(records.values.filter { ledger.isHidden($0) }.map(\.localID))
+        let resting = Set(records.values.filter(SaveToDevice.isResting).map(\.localID))
         // compressed copies are what Free Up leaves behind: never removed for another one
         let copies = ledger.markedCopies.union(ledger.standIns.keys)
         let limit = Calendar.current.date(byAdding: .day, value: -days, to: Date()) ?? Date()
@@ -36,6 +37,7 @@ final class FreeUp {
                 if a.isHidden || hidden.contains(r.localID) { return }
                 // Drime holds another form of it only (edited/converted by Drime's app): the original can't be proven
                 if r.alternateOnly == true { return }
+                if resting.contains(r.localID) { return }   // saved to the device or edited there only just now
                 if (a.modificationDate?.timeIntervalSince1970 ?? 0) > r.modified + 1 { return }   // current version not in Drime
                 let res = PHAssetResource.assetResources(for: a)
                 guard Self.complete(a, res) else { return }   // a burst or RAW + JPEG: not everything is in Drime
@@ -198,6 +200,7 @@ final class FreeUp {
             // Once Photos no longer owns this item, its hidden flag must survive in our catalog.
             if a.isHidden || Ledger.shared.isHidden(r) { Ledger.shared.setHidden(r.assetID, true) }
             r.freed = true
+            r.kept = nil
             r.snapshot = snapshots[a.localIdentifier]
             Ledger.shared.save(r)
             bytes += r.size
