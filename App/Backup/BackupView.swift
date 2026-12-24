@@ -11,6 +11,7 @@ struct BackupView: View {
     @State private var indexer = VisionIndexer.shared
     @State private var drime = DrimeConnection.shared
     @State private var askBackup = false
+    @State private var askPreviews = false
     private var connected: Bool { drime.connected }
 
     var body: some View {
@@ -20,7 +21,6 @@ struct BackupView: View {
                 if !connected { connect }
                 backup
                 storage
-                offline
                 details
             }
             .navigationTitle(String(localized: "Backup & Offline"))
@@ -28,7 +28,10 @@ struct BackupView: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(String(localized: "Fertig")) { dismiss() } } }
         }
         .onAppear { drime.refresh(); ShareInboxSender.shared.count() }
-        .task { await engine.refreshPending(); sync.refreshStats(); indexer.refreshCounts() }
+        .task {
+            await engine.refreshPending(); indexer.refreshCounts()
+            while !Task.isCancelled { sync.refreshStats(); try? await Task.sleep(for: .seconds(2)) }
+        }
         .sheet(isPresented: $askBackup) { BackupConsentView() }
         .onChange(of: engine.enabled) { engine.schedule(); if engine.enabled { engine.start() } }
         .onChange(of: engine.chargingOnly) { if !engine.chargingOnly { engine.runIfDue() } }
@@ -51,12 +54,31 @@ struct BackupView: View {
             Toggle(String(localized: "Fotos sichern"), isOn: $engine.enabled)
                 .accessibilityIdentifier("backup.enabled")
             if engine.enabled {
-                Toggle(String(localized: "Nur im WLAN"), isOn: $engine.wifiOnly)
-                Toggle(String(localized: "Only While Charging"), isOn: $engine.chargingOnly)
+                Picker("When", selection: when) { ForEach(When.allCases) { Text($0.title).tag($0) } }
+                    .accessibilityIdentifier("backup.when")
             }
-        } footer: {
-            Text("New photos and videos go to your Drime in full quality, also in the background. Nothing is removed from this iPhone.")
         }
+    }
+
+    /// The two switches Wi-Fi and charger as one choice
+    private enum When: Int, CaseIterable, Identifiable {
+        case always, wifi, charging, both
+        var id: Int { rawValue }
+        var title: LocalizedStringKey {
+            switch self {
+            case .always: "Always"
+            case .wifi: "On Wi-Fi"
+            case .charging: "While Charging"
+            case .both: "On Wi-Fi While Charging"
+            }
+        }
+    }
+    private var when: Binding<When> {
+        Binding(get: { engine.wifiOnly ? (engine.chargingOnly ? .both : .wifi) : (engine.chargingOnly ? .charging : .always) }, set: { w in
+            let wifi = w == .wifi || w == .both, charging = w == .charging || w == .both
+            if engine.wifiOnly != wifi { engine.wifiOnly = wifi }
+            if engine.chargingOnly != charging { engine.chargingOnly = charging }
+        })
     }
 
     private var storage: some View {
@@ -72,22 +94,37 @@ struct BackupView: View {
                 .accessibilityIdentifier("optimize.review")
             }
             NavigationLink(String(localized: "Free Up Space")) { FreeUpPage() }
+            Toggle(isOn: previews) {
+                Text("Offline Previews")
+                Text(verbatim: previewState).monospacedDigit()
+            }
+            .accessibilityIdentifier("offline.enabled")
+            .confirmationDialog("Remove the saved previews, too?", isPresented: $askPreviews, titleVisibility: .visible) {
+                Button("Remove Previews", role: .destructive) { OfflineStore.shared.clear(); sync.refreshStats() }
+                Button("Keep Them") {}
+            }
         } footer: {
-            Text("Older originals are kept in Drime, compressed copies on this iPhone. You are asked before anything is removed.")
+            Text("Originals stay in Drime. You are asked before anything is removed from this iPhone.")
         }
     }
 
-    private var offline: some View {
-        @Bindable var sync = sync
-        return Section {
-            Toggle(String(localized: "Vorschauen auf dem iPhone speichern"), isOn: $sync.enabled)
-            NavigationLink { OfflinePage() } label: {
-                LabeledContent(String(localized: "Offline Previews"),
-                               value: ByteCountFormatter.string(fromByteCount: Int64(sync.thumbBytes + sync.previewBytes), countStyle: .file))
-            }
-        } footer: {
-            Text("Small previews of photos that are only in Drime, so the library opens without a connection.")
+    /// Which photos need a preview, how big and for how long is the app's business: here is only how it stands.
+    private var previews: Binding<Bool> {
+        Binding(get: { sync.enabled }, set: { on in
+            sync.enabled = on
+            if !on, sync.thumbBytes + sync.previewBytes > 0 { askPreviews = true }
+        })
+    }
+    private var previewState: String {
+        let bytes = sync.thumbBytes + sync.previewBytes, left = max(0, sync.total - sync.thumbs)
+        let size = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+        if !sync.enabled { return bytes > 0 ? String(localized: "\(size) kept") : String(localized: "For photos that are only in Drime") }
+        if left > 0 {
+            if sync.lowSpace { return String(localized: "\(left.formatted()) left – this iPhone is almost full") }
+            if let wait = Connectivity.shared.networkWait { return String(localized: "\(left.formatted()) left") + " – " + wait }
+            return String(localized: "\(left.formatted()) left")
         }
+        return bytes > 0 ? String(localized: "Up to date · \(size)") : String(localized: "Up to date")
     }
 
     private var details: some View {
@@ -116,165 +153,54 @@ struct BackupView: View {
     }
 }
 
-/// Previews kept on the iPhone for what is only in Drime (browsing without a connection).
-private struct OfflinePage: View {
-    @State private var sync = OfflineSync.shared
-    @State private var connectivity = Connectivity.shared
-    @State private var confirmClear = false
-    @State private var confirmLarge = false
-    @State private var batch = 25
-    @State private var rate = RateMeter()
-
-    var body: some View {
-        List {
-            small
-            large
-            Section {
-                Button(String(localized: "Offline-Speicher leeren"), role: .destructive) { confirmClear = true }
-                    .confirmationDialog(String(localized: "Gespeicherte Vorschauen löschen?"), isPresented: $confirmClear, titleVisibility: .visible) {
-                        Button(String(localized: "Löschen"), role: .destructive) { sync.stop(); OfflineStore.shared.clear(); sync.refreshStats() }
-                    } message: { Text(String(localized: "Auf dem Server bleibt alles. Die Vorschauen werden danach im WLAN neu geladen.")) }
-            }
-        }
-        .navigationTitle(String(localized: "Offline Previews"))
-        .navigationBarTitleDisplayMode(.inline)
-        .task {
-            while !Task.isCancelled {
-                sync.refreshStats(); rate.add(sync.thumbs)
-                try? await Task.sleep(for: .seconds(2))
-            }
-        }
-    }
-
-    private var small: some View {
-        @Bindable var sync = sync
-        return Section {
-            if sync.enabled {
-                ActivityStatusRow(title: String(localized: "Kleine Vorschauen"), state: state,
-                                  progress: sync.thumbs < sync.total ? (sync.thumbs, sync.total) : nil)
-            }
-            LabeledContent("Space Used", value: size(sync.thumbBytes))
-            if sync.enabled {
-                Toggle(isOn: $sync.prioritise) {
-                    Text("Download While Browsing")
-                    Text("Keep loading previews while you scroll or watch a video. This can slow down browsing.")
-                }
-                if !sync.running && sync.thumbs < sync.total {
-                    Button("Retry Missing Previews") { sync.retry() }
-                        .disabled(!connectivity.previewNetworkOK)
-                }
-            }
-        } header: { HeaderWithInfo(title: String(localized: "Kleine Vorschauen"), topic: .previews) }
-    }
-
-    private var large: some View {
-        @Bindable var sync = sync
-        return Section {
-            LabeledContent("Space Used", value: size(sync.previewBytes))
-            Toggle("Keep Large Previews Offline", isOn: $sync.keepLarge)
-            if sync.keepLarge {
-                if sync.enabled { download }
-            } else {
-                Picker(String(localized: "Große Vorschauen höchstens"), selection: $sync.previewLimitGB) {
-                    Text(String(localized: "Keine")).tag(-1)
-                    Text("2 GB").tag(2); Text("10 GB").tag(10); Text("30 GB").tag(30); Text(String(localized: "Alle")).tag(0)
-                }
-            }
-        } header: { Text(String(localized: "Große Vorschauen")) } footer: {
-            Text(sync.keepLarge
-                 ? "Every large preview stays on this iPhone, so photos that are only in Drime open full screen without a connection."
-                 : "Saved when you open a photo that is only in Drime, so it opens at once the next time. The ones not seen for longest make room. Photos on this iPhone need none.")
-        }
-    }
-
-    @ViewBuilder private var download: some View {
-        let remaining = max(0, sync.total - sync.previews)
-        let count = batch == 0 ? remaining : min(batch, remaining)
-        if sync.fetchingLarge {
-            Button("Stop Large Previews") { sync.cancelLarge() }
-        } else if remaining > 0 {
-            Picker("Large previews per download", selection: $batch) {
-                Text("25").tag(25)
-                Text("100").tag(100)
-                Text("All missing").tag(0)
-            }
-            Button("Download \(count) Large Previews") { confirmLarge = true }
-                .disabled(!connectivity.previewNetworkOK)
-                .confirmationDialog("Download up to \(count) large previews?", isPresented: $confirmLarge, titleVisibility: .visible) {
-                    Button("Download") { sync.downloadLarge(limit: count) }
-                } message: {
-                    Text("This may fetch full originals over Wi-Fi, newest first. Keep the app open. You can stop at any time. Saved previews are kept.")
-                }
-        }
-        if let progress = sync.largeProgress {
-            Text(progress).font(.footnote).foregroundStyle(.secondary)
-        }
-    }
-
-    private func size(_ bytes: Int) -> String { ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) }
-
-    private var state: ActivityState {
-        let left = max(0, sync.total - sync.thumbs)
-        if sync.lowSpace { return .paused(String(localized: "iPhone storage almost full – keeps 10 GB free")) }
-        if left == 0, sync.total > 0, !sync.preparing { return .done(String(localized: "All small previews are on this iPhone")) }
-        if sync.total == 0, !sync.preparing, sync.timeline?.restoring == false, sync.timeline?.loading == false {
-            return .done("No cloud-only previews needed")
-        }
-        if let reason = connectivity.networkWait { return .waiting(reason) }
-        if !sync.running, sync.failedCount > 0 {
-            if sync.failedVideos == sync.failedCount {
-                return .problem("Couldn’t create \(sync.failedVideos) video thumbnails. Tap Retry Missing Previews below.")
-            }
-            return .problem("\(left.formatted()) small previews missing. Tap Retry Missing Previews below.")
-        }
-        if sync.running {
-            if sync.preparing { return .working(String(localized: "Finding what is missing …")) }
-            if sync.yielding { return .waiting(String(localized: "Held back while you scroll or watch – goes on right after")) }
-            return .working(rate.describe(remaining: left) ?? String(localized: "\(left.formatted()) left – measuring speed …"))
-        }
-        if sync.total == 0 { return .done(String(localized: "Nothing to store – every photo is on this iPhone")) }
-        return .waiting("\(left.formatted()) small previews left. Tap Retry Missing Previews below.")
-    }
-}
-
-/// On-device search: how far the analysis is (it runs on the charger, like Photos).
+/// On-device search and people: how far they are, and the few things to do about it.
 private struct SearchAnalysisPage: View {
     @State private var rate = RateMeter()
-    /// People at a glance (to tell whether faces are found and recognised on this iPhone); counted now and then,
-    /// not with every redraw
-    @State private var faces = (found: 0, usable: 0, once: 0)
     @State private var confirmStartOver = false
     @State private var confirmRegroup = false
     @State private var confirmRescan = false
     @State private var indexer = VisionIndexer.shared
 
     var body: some View {
-        List { section }
-            .navigationTitle(String(localized: "On-Device Search"))
-            .navigationBarTitleDisplayMode(.inline)
-            .task {
-                while !Task.isCancelled {
-                    indexer.refreshCounts()
-                    rate.add(indexer.analyzed + (indexer.faceProgress?.done ?? 0))
-                    let visible = LocalServer.shared.visibleIDs
-                    let all = FaceStore.shared.allFaces().filter { visible.contains($0.asset) }
-                    let once = FaceStore.usesApple ? FaceStore.shared.photoCounts(visible: visible).values.filter { $0 == 1 }.count : 0
-                    faces = (all.count, all.filter { $0.face.usable }.count, once)
-                    try? await Task.sleep(for: .seconds(3))
+        @Bindable var indexer = indexer
+        List {
+            Section {
+                Toggle(String(localized: "Analyse Photos on iPhone"), isOn: $indexer.enabled)
+                if indexer.enabled {
+                    ActivityStatusRow(title: String(localized: "On-Device Search"), state: state, progress: progress)
+                    if indexer.retryCount > 0 && !indexer.running {
+                        Button("Retry Analysis (\(indexer.retryCount))") { indexer.retryFailed() }
+                    }
+                }
+            } header: { HeaderWithInfo(title: String(localized: "On-Device Search"), topic: .analysis) }
+            if indexer.enabled {
+                Section("People") {
+                    LabeledContent("People Found") {
+                        HStack(spacing: 8) {
+                            if indexer.grouping || indexer.regrouping { ProgressView() }
+                            Text(indexer.peopleShown.formatted()).monospacedDigit()
+                        }
+                    }
+                    if FaceStore.usesApple { applePeople } else { ownPeople }
                 }
             }
+        }
+        .navigationTitle(String(localized: "On-Device Search"))
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            while !Task.isCancelled {
+                indexer.refreshCounts()
+                rate.add(indexer.analyzed + (indexer.faceProgress?.done ?? 0))
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
     }
 
-    /// iOS 27: Apple's face grouping, as it comes
+    /// iOS 27: Apple's face grouping
     @ViewBuilder private var applePeople: some View {
-        LabeledContent("Faces") { Text("\(faces.found.formatted()) found").monospacedDigit() }
-        LabeledContent("People") {
-            Text("\(indexer.peopleShown.formatted()), \(faces.once.formatted()) of them in one photo").monospacedDigit()
-        }
-        if indexer.grouping { LabeledContent("Grouping Faces") { ProgressView() } }
         if let problem = indexer.peopleProblem { Text(problem).font(.footnote).foregroundStyle(.secondary) }
         if indexer.facesDue > 0 {
-            Button("Group Faces Now") { indexer.findPeopleNow() }.disabled(indexer.running || indexer.regrouping)
+            Button("Group \(indexer.facesDue.formatted()) Photos Now") { indexer.findPeopleNow() }.disabled(indexer.running || indexer.regrouping)
         }
         Button("Start People Over…") { confirmStartOver = true }
             .disabled(indexer.running || indexer.regrouping)
@@ -286,10 +212,6 @@ private struct SearchAnalysisPage: View {
     }
 
     @ViewBuilder private var ownPeople: some View {
-        LabeledContent(String(localized: "Faces")) {
-            Text(String(localized: "\(faces.found.formatted()) found · \(faces.usable.formatted()) recognisable · \(indexer.peopleShown.formatted()) people"))
-                .monospacedDigit()
-        }
         if indexer.rescanning {
             Button("Stop Rescan") { indexer.stopRescan() }
         } else {
@@ -298,7 +220,7 @@ private struct SearchAnalysisPage: View {
                 .confirmationDialog("Rescan faces with Apple Vision?", isPresented: $confirmRescan, titleVisibility: .visible) {
                     Button("Rescan and Regroup") { indexer.rescanPeople() }
                 } message: {
-                    Text("Keep the app open. This uses photos on your iPhone and downloaded large previews to refresh existing detections. Unnamed groups can change. Names and manual choices are kept. Results sync to Drime like other analysis.")
+                    Text("Keep the app open. Unnamed groups can change; names and manual choices are kept.")
                 }
         }
         if let note = indexer.rescanNote { Text(note).font(.footnote).foregroundStyle(.secondary) }
@@ -307,69 +229,24 @@ private struct SearchAnalysisPage: View {
             .confirmationDialog("Regroup unnamed people?", isPresented: $confirmRegroup, titleVisibility: .visible) {
                 Button("Regroup") { Task { await indexer.regroupPeople() } }
             } message: {
-                Text("Automatic groups may split or combine. Names, favorites, hidden people, key photos and manual choices are kept. This uses existing face data on your iPhone.")
+                Text("Automatic groups may split or combine. Names, favorites, hidden people, key photos and manual choices are kept.")
             }
     }
 
-    private var section: some View {
-        @Bindable var indexer = indexer
-        return Section {
-            if indexer.enabled {
-                ActivityStatusRow(title: String(localized: "On-Device Search"), state: state,
-                                  progress: indexer.analyzed < indexer.total ? (indexer.analyzed, indexer.total) : nil)
-            }
-            Toggle(String(localized: "Analyse Photos on iPhone"), isOn: $indexer.enabled)
-            if indexer.enabled {
-                LabeledContent(String(localized: "Analysed")) {
-                    HStack(spacing: 6) {
-                        if indexer.running {
-                            LoadingIndicator(value: Double(indexer.analyzed), total: Double(indexer.total), diameter: 22)
-                        }
-                        Text(String(localized: "\(indexer.analyzed.formatted()) of \(indexer.total.formatted())")).monospacedDigit()
-                    }
-                }
-                // what the total is made of: the whole library = this iPhone + what only Drime has
-                LabeledContent(String(localized: "On This iPhone")) {
-                    Text(String(localized: "\(indexer.localAnalyzed.formatted()) of \(indexer.localTotal.formatted())")).monospacedDigit()
-                }
-                if FaceStore.usesApple { applePeople } else { ownPeople }
-                if indexer.retryCount > 0 && !indexer.running {
-                    Button("Retry Analysis (\(indexer.retryCount))") { indexer.retryFailed() }
-                }
-                // faces found before that are being recognised again (faces-only pass, also on battery)
-                if let p = indexer.faceProgress {
-                    LabeledContent(String(localized: "Recognising Faces")) {
-                        HStack(spacing: 6) {
-                            LoadingIndicator(value: Double(p.done), total: Double(p.total), diameter: 22)
-                            Text(String(localized: "\(p.done.formatted()) of \(p.total.formatted())")).monospacedDigit()
-                        }
-                    }
-                } else if indexer.facesDue > 0 {
-                    LabeledContent(String(localized: "Faces Waiting")) {
-                        Text(String(localized: "\(indexer.facesDue.formatted()) photos")).monospacedDigit()
-                    }
-                }
-                LabeledContent(String(localized: "Only in Drime")) {
-                    Text(String(localized: "\((indexer.analyzed - indexer.localAnalyzed).formatted()) of \((indexer.total - indexer.localTotal).formatted())"))
-                        .monospacedDigit()
-                }
-            }
-        } header: { HeaderWithInfo(title: String(localized: "On-Device Search"), topic: .analysis) }
+    private var progress: (Int, Int)? {
+        if let p = indexer.faceProgress, p.total > 0 { return (p.done, p.total) }
+        return indexer.analyzed < indexer.total ? (indexer.analyzed, indexer.total) : nil
     }
 
     private var state: ActivityState {
-        if let p = indexer.faceProgress {
-            return .working(String(localized: "Recognising faces: \(p.done.formatted()) of \(p.total.formatted())"))
-        }
+        if indexer.faceProgress != nil { return .working(String(localized: "Finding people")) }
         let left = max(0, indexer.total - indexer.analyzed)
-        if indexer.running {
-            return .working(rate.describe(remaining: left) ?? String(localized: "\(left.formatted()) left – measuring speed …"))
-        }
+        if indexer.running { return .working(rate.describe(remaining: left) ?? String(localized: "\(left.formatted()) left")) }
         if indexer.regrouping { return .working("Regrouping unnamed people…") }
-        if indexer.retryCount > 0 { return .problem("Some items couldn’t be analysed. Use Retry Analysis below.") }
+        if indexer.retryCount > 0 { return .problem("Some items couldn’t be analysed.") }
         if left == 0, indexer.facesDue == 0 { return .done(String(localized: "All photos analysed")) }
         if let why = indexer.waitReason { return .waiting(why) }
-        return .waiting(String(localized: "\(left.formatted()) left – continues when the app is open or at night on the charger"))
+        return .waiting(String(localized: "Continues when the app is open or at night on the charger"))
     }
 }
 
@@ -578,7 +455,7 @@ private struct BackupHeader: View {
 
     /// What keeps a backup from running now, if anything
     private var obstacle: String? {
-        if engine.waitingForPower { return "Waiting for power (Only While Charging is on)" }
+        if engine.waitingForPower { return "Waiting for power" }
         if connectivity.serverOffline { return "No network connection" }
         return engine.wifiOnly ? connectivity.networkWait : nil
     }

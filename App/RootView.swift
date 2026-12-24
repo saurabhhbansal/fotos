@@ -239,7 +239,7 @@ struct RootView: View {
             WorkStatus.publish()
             AgentCenter.left()
             CLIPEncoder.shared?.unloadText()
-            if !(LongWork.shared.granted && OfflineSync.shared.fetchingLarge) { OfflineSync.shared.stop() }
+            OfflineSync.shared.stop()
             Task { await timeline.saveLaunchSnapshot(columns: app.columns) }
             Task { await MemoryNotifications.schedule(timeline: timeline); await WidgetFeeder.update(timeline: timeline) }
             // Locked again: whatever was opened from a protected album goes too (slideshow, sheets, a memory made of it)

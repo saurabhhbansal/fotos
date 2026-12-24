@@ -11,7 +11,6 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
-                AppearanceSection()
                 ViewOptionsSection()
                 SupportSection()
             }
@@ -24,66 +23,20 @@ struct SettingsView: View {
     }
 }
 
-/// Erscheinungsbild: Automatisch / Hell / Dunkel (Abschnitt einer Liste).
-struct AppearanceSection: View {
-    @Environment(AppModel.self) private var app
-    @Environment(\.colorScheme) private var colorScheme
-
-    /// Was das iPhone selbst vorgibt (Bildschirm-Merkmale, nicht die der App): der Bogen kann ein hängengebliebenes „Dunkel“
-    /// tragen, dann stimmte „Gerade: …“ mit der Systemeinstellung nicht überein.
-    private var systemIsDark: Bool {
-        _ = colorScheme   // neu zeichnen, wenn sich das Erscheinungsbild ändert
-        let screen = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.screen
-        return (screen?.traitCollection.userInterfaceStyle ?? UITraitCollection.current.userInterfaceStyle) == .dark
-    }
-
-    var body: some View {
-        Section {
-            ForEach(AppTheme.allCases) { t in
-                Button {
-                    withAnimation(.snappy) { app.theme = t }
-                } label: {
-                    HStack(spacing: 14) {
-                        Image(systemName: t.icon).frame(width: 26).foregroundStyle(.tint)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(t.title)
-                            // bei „Automatisch“ zeigen, was das iPhone gerade vorgibt
-                            if t == .auto, app.theme == .auto {
-                                Text(systemIsDark ? String(localized: "Gerade: Dunkel", table: "Theme")
-                                                          : String(localized: "Gerade: Hell", table: "Theme"))
-                                    .font(.footnote).foregroundStyle(.secondary)
-                            }
-                        }
-                        Spacer()
-                        if app.theme == t {
-                            Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(.tint)
-                        }
-                    }
-                    .contentShape(.rect)
-                }
-                .foregroundStyle(.primary)
-                .accessibilityAddTraits(app.theme == t ? .isSelected : [])
-            }
-        } header: {
-            Text(String(localized: "Erscheinungsbild", table: "Theme"))
-        } footer: {
-            Text(String(localized: "„Automatisch“ folgt der Einstellung deines iPhones und wechselt mit ihr zwischen Hell und Dunkel. Hell und Dunkel gelten dauerhaft, egal was das iPhone vorgibt.", table: "Theme"))
-        }
-    }
-}
-
-/// Darstellungsoptionen wie „View Options“ in Fotos: Autoplay und HDR-Original (dieselben Schalter wie im Mediathek-Menü).
+/// Look and playback in one short section (also in the account sheet): the same switches as in the library's menu.
 struct ViewOptionsSection: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
         @Bindable var app = app
-        Section {
+        Section(String(localized: "Darstellungsoptionen")) {
+            Picker(String(localized: "Erscheinungsbild", table: "Theme"), selection: $app.theme) {
+                ForEach(AppTheme.allCases) { Text($0.title).tag($0) }
+            }
+            .accessibilityIdentifier("view.theme")
             Toggle(String(localized: "Videos & Live Photos automatisch abspielen"), isOn: $app.autoplay)
                 .accessibilityIdentifier("view.autoplay")
             Toggle(String(localized: "Original immer anzeigen (HDR)"), isOn: $app.alwaysOriginal)
-        } header: { Text(String(localized: "Darstellungsoptionen")) } footer: {
-            Text("Autoplay: when you open a video or Live Photo, and in the library with one photo per row. Originals: photos on this iPhone open in full quality with HDR; when off, only once you zoom in. Photos that are only in Drime show their preview.")
         }
     }
 }

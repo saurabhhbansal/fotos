@@ -170,7 +170,7 @@ struct HeaderWithInfo: View {
 
 /// The explanations of the Backup & Offline page, shown by ⓘ and together on the Help page at the bottom.
 enum HelpTopic: String, CaseIterable, Identifiable {
-    case status, backup, drime, storage, previews, analysis, performance
+    case status, backup, drime, storage, previews, analysis, performance, assistants
     var id: String { rawValue }
 
     var title: String {
@@ -182,6 +182,7 @@ enum HelpTopic: String, CaseIterable, Identifiable {
         case .previews: String(localized: "Offline Previews")
         case .analysis: String(localized: "On-Device Search")
         case .performance: String(localized: "Performance Log")
+        case .assistants: String(localized: "AI Assistants")
         }
     }
     var symbol: String {
@@ -193,6 +194,7 @@ enum HelpTopic: String, CaseIterable, Identifiable {
         case .previews: "photo.stack"
         case .analysis: "sparkle.magnifyingglass"
         case .performance: "waveform.path.ecg"
+        case .assistants: "sparkles"
         }
     }
     var text: String {
@@ -206,11 +208,13 @@ enum HelpTopic: String, CaseIterable, Identifiable {
         case .storage:
             String(localized: "Optimize iPhone Storage checks in the background which originals Drime holds. Check All Eligible Items runs a fresh check using your filters. Both keep originals in Drime and ask for confirmation before removing anything from Photos. A compressed copy (≈ 2048 px, videos 720p) takes each original’s place in Photos, so Apple’s Photos and other apps’ photo pickers still show it; nothing is removed whose copy could not be made. If iCloud Photos is on, removal syncs to your other Apple devices – and with “Optimize iPhone Storage” iOS may offload the copies too: choose “Download and Keep Originals” (Settings → Photos).")
         case .previews:
-            String(localized: "Previews are only needed for photos that are not on this iPhone: iOS draws the others from their originals, or from the compressed copies in Photos. Small previews fill the grid. A large preview is saved when you open a photo that is only in Drime, so it shows full screen at once the next time and without a connection. Large previews clean themselves up: the ones not seen for longest go when the limit is reached, and any whose photo is back on this iPhone. “Keep Large Previews Offline” keeps them all.")
+            String(localized: "Only photos without any copy in the Photos app need a preview; all others are drawn from there. A small one fills the grid, and one as sharp as the screen is kept when you open such a photo. The app loads them, keeps them within limits and clears them out by itself.")
         case .analysis:
             String(localized: "Search finds what is in your photos – things, places, text, receipts, documents, pets – using the iPhone’s Neural Engine. Nothing leaves the iPhone except a copy of the results in your Drime, so your other devices skip the work. The full library is analysed while the iPhone is charging; on battery only recent photos are. It pauses in Low Power Mode and when the iPhone is hot.")
         case .performance:
             String(localized: "The app notes when it hangs or stutters while scrolling – without photos or names. Send the log when something is slow.")
+        case .assistants:
+            String(localized: "Allow Changes: albums, favourites and captions, and with Share People also putting a person’s photos together, merging, naming and hiding people. For that they see how alike faces are, as numbers from this iPhone. You can undo it under Activity; deleting is only ever a proposal. Share Originals: assistants can download the files, never change or delete them. A download link works for 15 minutes, for anyone who has it. Through your Cloudflare server, files always contain the place where they were taken.")
         }
     }
 }

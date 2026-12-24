@@ -16,22 +16,22 @@ struct BackgroundPage: View {
             Section {
                 Toggle("Continue in Background", isOn: $work.enabled).accessibilityIdentifier("background.continue")
                 Toggle("Notifications", isOn: $notify).accessibilityIdentifier("background.notify")
-            } footer: {
-                Text("A backup or hiding many photos goes on when you leave the app, with its progress on the Lock Screen. You are notified when it is finished or needs you.")
-            }
-            Section {
-                LabeledContent("Background App Refresh", value: refresh == .available ? String(localized: "On") : String(localized: "Off"))
-                LabeledContent("Low Power Mode", value: lowPower ? String(localized: "On") : String(localized: "Off"))
-                LabeledContent("iOS Lets Backups Continue", value: work.works.map { $0 ? String(localized: "Yes") : String(localized: "No") } ?? String(localized: "Not Tried Yet"))
-                if refresh != .available {
-                    Button("Open Settings") { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } }
+            } footer: { Text("Don’t swipe the app away in the app switcher: that stops everything until you open it again.") }
+            // only what stands in the way
+            if refresh != .available || lowPower || work.works == false {
+                Section("Held Back By") {
+                    if refresh != .available {
+                        Button { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } } label: {
+                            LabeledContent("Background App Refresh", value: String(localized: "Off"))
+                        }
+                    }
+                    if lowPower { LabeledContent("Low Power Mode", value: String(localized: "On")) }
+                    if work.works == false { LabeledContent("Continuing After Leaving", value: String(localized: "Not Allowed by iOS")) }
                 }
-            } header: { Text("On This iPhone") } footer: {
-                Text("iOS decides when an app may work in the background: often at night, on Wi-Fi and on the charger, and more often for apps you open every day. Don’t swipe the app away in the app switcher, that stops everything until you open it again.")
             }
             Section("Lately in the Background") {
                 if history.entries.isEmpty { Text("Nothing yet").foregroundStyle(.secondary) }
-                ForEach(history.entries.prefix(15)) { e in
+                ForEach(history.entries.prefix(5)) { e in
                     LabeledContent {
                         Text(e.date, format: .dateTime.day().month().hour().minute())
                     } label: {

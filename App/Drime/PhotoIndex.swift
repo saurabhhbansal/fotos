@@ -42,6 +42,8 @@ struct CatalogItem: Sendable {
     var copyEntries: [Int64] = []
     var isLocal: Bool { if case .local = source { return true }; return false }
     var localID: String? { if case .local(let l) = source { return l }; return nil }
+    /// Neither the original nor a compressed copy is in Photos: only then the app stores previews of its own.
+    var needsPreview: Bool { !isLocal && standIn == nil }
 }
 
 /// An iCloud Shared Album (view-only): shown under "Shared Albums", never part of the library – not in the

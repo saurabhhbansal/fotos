@@ -440,7 +440,7 @@ final class SmokeTests: XCTestCase {
         // Pin both protected albums so these checks do not depend on scroll position.
         app.terminate()
         app.launchArguments = ["-pinned", "hidden,trash,recentlySaved,favorites"]
-        app.launchEnvironment["HR_TEST_AI"] = nil
+        app.launchEnvironment["HR_TEST_AI"] = "key"      // no key yet; the check of a new one is answered by the app itself
         app.launchEnvironment["HR_TEST_ALBUM_AUTH"] = "manual"
         app.launchEnvironment["HR_TEST_TRASH"] = "sample"
         app.launchEnvironment["HR_AGENTS_DEMO"] = "1"
@@ -469,7 +469,19 @@ final class SmokeTests: XCTestCase {
             if tapFirst([app.buttons["account.ai"]], timeout: 3) {
                 sleep(1)
                 shot("10-ai")
-                XCTAssertTrue(app.secureTextFields["ai.key"].exists, "Without a key there is a field for one")
+                let field = app.secureTextFields["ai.key"], remove = app.buttons["ai.remove"]
+                XCTAssertTrue(field.exists, "Without a key there is a field for one")
+                // saving must leave the page as it was: no empty space where the keyboard stood, the other rows still there
+                if field.exists {
+                    let row = field.frame.midY
+                    field.tap(); field.typeText("test-key-0123456789")
+                    XCTAssertTrue(tapFirst([app.buttons["ai.save"]], timeout: 3))
+                    XCTAssertTrue(remove.waitForExistence(timeout: 8), "The key must be kept")
+                    sleep(1); shot("10-ai-saved")
+                    XCTAssertFalse(app.keyboards.firstMatch.exists, "The keyboard must be gone")
+                    XCTAssertTrue(remove.isHittable)
+                    XCTAssertEqual(remove.frame.midY, row, accuracy: 3, "The rows must stay where they were")
+                }
                 _ = tapFirst([app.navigationBars.buttons["BackButton"], app.navigationBars.buttons.element(boundBy: 0)], timeout: 3)
                 sleep(1)
             }
