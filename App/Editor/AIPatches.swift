@@ -89,6 +89,9 @@ struct AIJob: @unchecked Sendable {
     let strokes: [CleanStroke]
     /// What was sent, small: the answer gets the same light and colours
     let sent: [UInt8]
+    /// Extend and Reframe: the canvas, and (small) where the photo lies on it
+    var canvas: AICanvas?
+    var cover: [UInt8]?
 }
 
 enum AIPicture {
@@ -125,12 +128,68 @@ enum AIPicture {
         return AIJob(call: call, region: region, photo: size, strokes: strokes, sent: pixels(part, context))
     }
 
+    /// The photo in its place on a larger canvas, lower left corner at 0/0, and a mask: white where the photo is, soft
+    /// towards the sides where something new follows.
+    static func lying(_ photo: CIImage, on c: AICanvas) -> (photo: CIImage, mask: CIImage, size: CGSize) {
+        let s = c.state, size = photo.extent.size, f = s.cropFrame(size), space = s.cropSpace(size), out = c.size(size)
+        var up = photo
+        for _ in 0..<(s.angle / 90 % 4) { up = up.oriented(.right) }
+        if s.mirrored { up = up.oriented(.upMirrored) }
+        up = up.transformed(by: CGAffineTransform(translationX: -up.extent.midX, y: -up.extent.midY))
+        let e = up.extent, soft = max(e.width, e.height) * 0.005, over = space.beyond(f).map { $0 > 0.5 }
+        // y runs up here: the top is the largest y
+        func edge(_ side: Int) -> CGFloat { over[side] ? 3 * soft : -9 * soft }
+        let full = CGRect(x: e.minX + edge(3), y: e.minY + edge(2), width: e.width - edge(3) - edge(1), height: e.height - edge(2) - edge(0))
+        let room = e.insetBy(dx: -12 * soft, dy: -12 * soft)
+        let mask = CIImage(color: .white).cropped(to: full).composited(over: CIImage(color: .black).cropped(to: room))
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: soft]).cropped(to: room)
+        func laid(_ img: CIImage) -> CIImage {
+            var img = img
+            if s.perspV != 0 || s.perspH != 0 {
+                let r = img.extent
+                func corner(_ x: CGFloat, _ y: CGFloat) -> CIVector {
+                    let q = space.warp(CropPoint(Double(x), -Double(y)))
+                    return CIVector(x: CGFloat(q.x), y: -CGFloat(q.y))
+                }
+                img = img.applyingFilter("CIPerspectiveTransform", parameters: [
+                    "inputTopLeft": corner(r.minX, r.maxY), "inputTopRight": corner(r.maxX, r.maxY),
+                    "inputBottomRight": corner(r.maxX, r.minY), "inputBottomLeft": corner(r.minX, r.minY)])
+            }
+            return img.transformed(by: CGAffineTransform(translationX: -CGFloat(f.center.x), y: CGFloat(f.center.y))
+                .concatenating(CGAffineTransform(rotationAngle: -CGFloat(f.turn)))
+                .concatenating(CGAffineTransform(translationX: out.width / 2, y: out.height / 2)))
+        }
+        let all = CGRect(origin: .zero, size: out)
+        return (laid(up).cropped(to: all), laid(mask).cropped(to: all).composited(over: CIImage(color: .black).cropped(to: all)), out)
+    }
+
+    /// Extend and Reframe: the photo on its canvas is sent, and which part of that is still free.
+    static func job(_ photo: CIImage, canvas c: AICanvas, service: AIService, quality: AIQuality, key: String, context: CIContext) throws -> AIJob {
+        let (lies, mask, size) = lying(photo, on: c)
+        let region = AIRegion.plan(photo: size, marked: nil, for: service), r = region.rect
+        let all = CGRect(x: 0, y: 0, width: region.width, height: region.height)
+        func part(_ img: CIImage) -> CIImage {
+            img.transformed(by: CGAffineTransform(translationX: -r.minX, y: -(size.height - r.maxY)))
+                .transformed(by: CGAffineTransform(scaleX: all.width / r.width, y: all.height / r.height), highQualityDownsample: true)
+                .cropped(to: all)
+        }
+        let picture = part(lies).composited(over: CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: all))
+        let covered = part(mask).composited(over: CIImage(color: .black).cropped(to: all))
+        let q = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.95]
+        let photoData = service == .google ? context.jpegRepresentation(of: picture, colorSpace: sRGB, options: q)
+            : context.pngRepresentation(of: picture, format: .RGBA8, colorSpace: sRGB)
+        let maskImage = service == .google ? covered.applyingFilter("CIColorInvert") : covered.applyingFilter("CIMaskToAlpha")
+        guard let photoData, let maskData = context.pngRepresentation(of: maskImage, format: .RGBA8, colorSpace: sRGB) else { throw EditError.render }
+        let call = try AIEdit.call(service, quality: quality, key: key, photo: photoData, mask: maskData, prompt: AIEdit.surroundings(for: service), region: region)
+        return AIJob(call: call, region: region, photo: size, strokes: [], sent: pixels(picture, context), canvas: c, cover: pixels(covered, context))
+    }
+
     /// The answer becomes a file and an entry for the settings.
     static func patch(_ answer: Data, _ job: AIJob, context: CIContext) throws -> AIPatch {
         guard let src = CGImageSourceCreateWithData(answer as CFData, nil), let cg = CGImageSourceCreateImageAtIndex(src, 0, nil),
               cg.width >= 64, cg.height >= 64 else { throw AIFailure(kind: .other, text: "The picture that came back can’t be read. Try again.") }
         var img = CIImage(cgImage: cg)
-        if !job.strokes.isEmpty, let g = gain(job, pixels(img, context)) {
+        if !job.strokes.isEmpty || job.canvas != nil, let g = gain(job, pixels(img, context)) {
             img = img.applyingFilter("CIColorMatrix", parameters: [
                 "inputRVector": CIVector(x: g[0], y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: g[1], z: 0, w: 0),
                 "inputBVector": CIVector(x: 0, y: 0, z: g[2], w: 0)])
@@ -139,15 +198,18 @@ enum AIPicture {
         else { throw EditError.render }
         let r = job.region.rect, p = job.photo
         return AIPatch(id: try AIPatchStore.save(jpeg),
-                       area: CGRect(x: r.minX / p.width, y: r.minY / p.height, width: r.width / p.width, height: r.height / p.height), strokes: job.strokes)
+                       area: CGRect(x: r.minX / p.width, y: r.minY / p.height, width: r.width / p.width, height: r.height / p.height), strokes: job.strokes, canvas: job.canvas)
     }
 
     /// The photo with all AI edits. What was not marked stays the photo's own pixels.
     static func laid(_ patches: [AIPatch], on photo: CIImage) -> CIImage {
         var img = photo
-        let e = photo.extent
         for p in patches {
-            guard let cg = AIPatchStore.picture(p.id), p.area.width > 0, p.area.height > 0 else { continue }
+            guard p.area.width > 0, p.area.height > 0 else { continue }
+            let picture = AIPatchStore.picture(p.id)
+            let onCanvas = p.canvas.map { lying(img, on: $0) }
+            let e = onCanvas.map { CGRect(origin: .zero, size: $0.size) } ?? img.extent
+            guard let cg = picture else { if let c = onCanvas { img = c.photo.composited(over: CIImage(color: .gray).cropped(to: e)) }; continue }
             let at = CGRect(x: e.minX + p.area.minX * e.width, y: e.minY + (1 - p.area.maxY) * e.height, width: p.area.width * e.width, height: p.area.height * e.height)
             func placed(_ c: CGImage) -> CIImage {
                 CIImage(cgImage: c).clampedToExtent()
@@ -155,6 +217,10 @@ enum AIPicture {
                     .transformed(by: CGAffineTransform(translationX: at.minX, y: at.minY)).cropped(to: at.intersection(e))
             }
             let new = placed(cg)
+            if let c = onCanvas {
+                img = c.photo.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: new, kCIInputMaskImageKey: c.mask]).cropped(to: e)
+                continue
+            }
             guard !p.strokes.isEmpty else { img = new.composited(over: img).cropped(to: e); continue }
             // the size of the photo only matters for its shape here
             let long = 1400 / max(p.area.width * e.width, p.area.height * e.height)
@@ -186,6 +252,18 @@ enum AIPicture {
     /// Services shift light and colours a little. Around the marked part both pictures show the same thing: the factors
     /// (in linear light) that make them alike there.
     private static func gain(_ job: AIJob, _ got: [UInt8]) -> [CGFloat]? {
+        func linear(_ v: UInt8) -> Double { let x = Double(v) / 255; return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4) }
+        func factors(_ same: (Int) -> Bool) -> [CGFloat]? {
+            var a = [0.0, 0, 0], b = [0.0, 0, 0], n = 0
+            for i in 0..<(small * small) where same(i) {
+                n += 1
+                for k in 0..<3 { a[k] += linear(job.sent[i * 4 + k]); b[k] += linear(got[i * 4 + k]) }
+            }
+            guard n > 30 else { return nil }
+            return (0..<3).map { CGFloat(min(1.25, max(0.8, (a[$0] / Double(n) + 0.002) / (b[$0] / Double(n) + 0.002)))) }
+        }
+        guard job.sent.count == got.count else { return nil }
+        if let cover = job.cover { return cover.count == got.count ? factors { cover[$0 * 4] > 250 } : nil }
         func ring(_ grow: CGFloat) -> [UInt8]? {
             guard let m = AIMask.gray(job.strokes, photo: job.photo, rect: job.region.rect, width: small, height: small, grow: grow) else { return nil }
             var px = [UInt8](repeating: 0, count: small * small)
@@ -196,14 +274,7 @@ enum AIPicture {
             }
             return ok ? px : nil
         }
-        guard job.sent.count == got.count, let near = ring(2), let far = ring(12) else { return nil }
-        func linear(_ v: UInt8) -> Double { let x = Double(v) / 255; return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4) }
-        var a = [0.0, 0, 0], b = [0.0, 0, 0], n = 0
-        for i in 0..<(small * small) where far[i] > 127 && near[i] < 10 {
-            n += 1
-            for k in 0..<3 { a[k] += linear(job.sent[i * 4 + k]); b[k] += linear(got[i * 4 + k]) }
-        }
-        guard n > 30 else { return nil }
-        return (0..<3).map { CGFloat(min(1.25, max(0.8, (a[$0] / Double(n) + 0.002) / (b[$0] / Double(n) + 0.002)))) }
+        guard let near = ring(2), let far = ring(12) else { return nil }
+        return factors { far[$0] > 127 && near[$0] < 10 }
     }
 }

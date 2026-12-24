@@ -104,11 +104,11 @@ final class EditSession {
 
     /// Unedited picture the preview is calculated from (up to 2880 px; the key frame or the current video frame)
     private(set) var base: CIImage?
-    var photoSize: CGSize { base?.extent.size ?? CGSize(width: 3, height: 2) }
+    var photoSize: CGSize { base.map { state.canvasSize($0.extent.size) } ?? CGSize(width: 3, height: 2) }
 
     /// Tiefenkarte (Porträtfotos) – dann gibt es „Porträt“
     private(set) var disparity: DepthMaps?
-    var hasDepth: Bool { disparity != nil }
+    var hasDepth: Bool { disparity != nil && !state.isExtended }
     /// Porträtlicht braucht die Personen-Maske (Bühne/High-Key stellen die Person frei)
     var hasMatte: Bool { disparity?.matte != nil }
 
@@ -135,6 +135,8 @@ final class EditSession {
 
     init(asset: Asset) {
         self.asset = asset; originalID = asset.id
+        // there at once: the photo flies from the viewer to its place in the editor
+        preview = ImageCache.shared.get("\(asset.id)-preview") ?? ImageCache.shared.placeholder(asset.id)
         video = asset.isVideo ? EditVideo() : nil
     }
 
@@ -162,6 +164,14 @@ final class EditSession {
         ready = true
         if disparity == nil { await loadDepth() }
     }
+
+    /// "Change Filter" for "Undo Change Filter"
+    var undoName: String? {
+        guard marks.isEmpty else { return nil }
+        if history.committed != state { return EditState.change(history.committed, state) }
+        return history.undoSteps.last.flatMap { EditState.change($0, history.committed) }
+    }
+    var redoName: String? { history.redoSteps.last.flatMap { EditState.change(history.committed, $0) } }
 
     private func fail(_ text: String) { if !Task.isCancelled { error = text } }
 
@@ -358,8 +368,8 @@ final class EditSession {
     }
 
     /// The existing drawing for Markup, moved along if the crop has changed since it was made.
-    func drawing() -> (data: Data, canvas: CGSize)? {
-        let s = state, size = photoSize
+    func drawing(in target: EditState? = nil) -> (data: Data, canvas: CGSize)? {
+        let s = target ?? state, size = photoSize
         guard let data = s.markup, let canvas = s.markupCanvas, canvas.width > 0, canvas.height > 0 else { return nil }
         guard let m = s.markupFrame, m != s.currentMarkupFrame, let d = try? PKDrawing(data: data) else { return (data, canvas) }
         var old = s
@@ -461,7 +471,7 @@ final class EditSession {
 
     /// Automatisch begradigen wie Apple (_suggestedStraightenAngle): Horizont mit Vision erkennen.
     func suggestedStraighten() async -> Double? {
-        guard let base, let cg = await small(base, 1024) else { return nil }
+        guard let base, let cg = await small(renderer.patched(base, state), 1024) else { return nil }
         let flipped = state.mirrored
         return await VisionWork.run(.userInitiated) {
             let req = VNDetectHorizonRequest()
@@ -543,12 +553,43 @@ final class EditSession {
         marks = []
         state.patches = (state.patches ?? []) + [patch]
     }
+    /// Extend and Reframe: `draft` carries the frame, which may reach over the photo's edge, and the perspective. What is on the
+    /// photo is simply cropped; what is not comes from the AI service, and the photo then lies on a canvas of that size.
+    func extend(_ draft: EditState) async throws {
+        guard !cleaning else { return }
+        let size = photoSize
+        guard draft.cropSpace(size).beyond(draft.cropFrame(size)).contains(where: { $0 > 0.5 }) else { state = draft; return }
+        let ai = AIEditor.shared, service = ai.service, quality = ai.quality
+        guard let key = ai.key else { throw AIFailure(kind: .key, text: "Add your key first.") }
+        cleaning = true
+        defer { cleaning = false }
+        let time = BackgroundTime.begin("ai edit")
+        defer { time.end() }
+        let s = state, r = renderer, canvas = AICanvas(draft)
+        let full = try await fullPicture(s).image
+        let job = try await EditWork.run { Result { try AIPicture.job(r.patched(full, s), canvas: canvas, service: service, quality: quality, key: key, context: r.context) } }.get()
+        try Task.checkCancellation()
+        let answer = try await AIClient.send(job.call)
+        let picture = try AIEdit.picture(service, status: answer.status, answer.data)
+        try Task.checkCancellation()
+        let patch = try await EditWork.run { Result { try AIPicture.patch(picture, job, context: r.context) } }.get()
+        made.insert(patch.id)
+        try Task.checkCancellation()
+        // what was drawn stays on its place of the photo
+        let ink = drawing(in: draft)
+        var n = s
+        n.patches = (n.patches ?? []) + [patch]
+        n.resetGeometry()
+        if let ink { n.markup = ink.data; n.markupCanvas = ink.canvas; n.markupFrame = n.currentMarkupFrame }
+        state = n
+    }
     private func keepPatches() { kept = Set((state.patches ?? []).map(\.id)) }
 
     /// Another picture of the Live Photo: AI edits belonged to the one before.
     func setKeyFrame(_ t: Double?) {
         guard t != state.keyFrame else { return }
         var s = state
+        if s.isExtended { s.resetGeometry() }       // the crop belonged to the canvas
         s.keyFrame = t; s.patches = nil
         state = s
     }
@@ -705,6 +746,20 @@ final class EditSession {
         var t = state.video ?? VideoTrim()
         change(&t)
         state.video = video.normal(t)
+    }
+
+    /// "Save Video Frame as Photo": the frame under the playhead in full size, as it looks now
+    func saveFrame() async throws {
+        guard let video, let img = await video.frame(full: true) else { throw EditError.render }
+        saving = true; defer { saving = false }
+        var s = state; s.video = nil
+        let look = s, r = renderer
+        guard let jpeg = await EditWork.run({ r.jpeg(r.apply(img, look), originalData: Data()) }) else { throw EditError.render }
+        let api = ImmichClient.shared, orig = try await api.asset(asset.id)
+        let name = ((orig.originalFileName ?? "VIDEO") as NSString).deletingPathExtension + "_frame.jpg"
+        let id = try await api.upload(jpeg, filename: name, created: orig.fileCreatedAt)
+        Self.keepCaptureTime(id, of: orig)
+        await PrivateHide.inherit(from: asset.id, to: id)
     }
 
     private func exportVideo(_ v: EditVideo) async throws -> URL {

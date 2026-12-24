@@ -8,32 +8,37 @@ struct MarkupEditor: View {
     let image: UIImage
     let drawing: Data?
     let canvas: CGSize?
-    let done: (Data?, CGSize) -> Void
-    @Environment(\.dismiss) private var dismiss
+    /// nil = nothing changes
+    let done: ((data: Data?, size: CGSize)?) -> Void
     @State private var model = MarkupModel()
     @State private var confirmDiscard = false
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                button("xmark", String(localized: "Abbrechen")) { if model.changed { confirmDiscard = true } else { dismiss() } }
+            ZStack {
+            Text("Markup").font(.system(size: 17, weight: .semibold))
+            HStack(spacing: 10) {
+                button("xmark", String(localized: "Abbrechen")) { if model.changed { confirmDiscard = true } else { done(nil) } }
                     .confirmationDialog(String(localized: "Möchtest du deine Änderungen wirklich verwerfen?"), isPresented: $confirmDiscard, titleVisibility: .visible) {
-                        Button(String(localized: "Änderungen verwerfen"), role: .destructive) { dismiss() }
+                        Button(String(localized: "Änderungen verwerfen"), role: .destructive) { done(nil) }
                     }
-                button("arrow.uturn.backward", String(localized: "Widerrufen")) { model.canvas.undoManager?.undo() }
-                button("arrow.uturn.forward", "Redo") { model.canvas.undoManager?.redo() }
+                HStack(spacing: 8) {
+                    step("arrow.uturn.backward", String(localized: "Widerrufen")) { model.canvas.undoManager?.undo() }
+                    step("arrow.uturn.forward", "Redo") { model.canvas.undoManager?.redo() }
+                }
+                .glassEffect(.regular.interactive(), in: .capsule)
                 Spacer()
                 Button {
                     let d = model.canvas.drawing
-                    done(d.strokes.isEmpty ? nil : d.dataRepresentation(), model.size)
-                    dismiss()
+                    done((d.strokes.isEmpty ? nil : d.dataRepresentation(), model.size))
                 } label: {
-                    Image(systemName: "checkmark").font(.system(size: 18, weight: .bold)).foregroundStyle(.black).frame(width: 34, height: 34)
+                    Image(systemName: "checkmark").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white).frame(width: 32, height: 32)
                 }
-                .buttonStyle(.glassProminent).buttonBorderShape(.circle).tint(.yellow)
+                .buttonStyle(.glassProminent).buttonBorderShape(.circle).tint(.blue)
                 .accessibilityLabel(String(localized: "Fertig")).accessibilityIdentifier("markup.done")
             }
-            .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 8)
+            }
+            .frame(height: 44).padding(.horizontal, 16).padding(.bottom, 9)
             GeometryReader { g in
                 let fit = fitted(image.size, in: g.size)
                 ZStack {
@@ -46,14 +51,20 @@ struct MarkupEditor: View {
             }
             .padding(.bottom, 90)       // Platz für die Werkzeugleiste
         }
-        .background(Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255).ignoresSafeArea())
-        .preferredColorScheme(.dark)
+        .foregroundStyle(.white)
+        .background(Color.black.ignoresSafeArea())
+        .environment(\.colorScheme, .dark)
         .onDisappear { model.close() }
     }
 
     private func button(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: icon).font(.system(size: 18, weight: .semibold)).frame(width: 34, height: 34) }
+        Button(action: action) { Image(systemName: icon).font(.system(size: 18, weight: .medium)).frame(width: 32, height: 32) }
             .foregroundStyle(.white).buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel(label)
+    }
+
+    private func step(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: icon).font(.system(size: 19, weight: .medium)).frame(width: 44, height: 44).contentShape(.rect) }
+            .buttonStyle(.plain).accessibilityLabel(label)
     }
 
     private func fitted(_ img: CGSize, in box: CGSize) -> CGSize {
@@ -100,6 +111,7 @@ private struct CanvasView: UIViewRepresentable {
         // The photo is no dark-mode page: otherwise PencilKit shows black ink white and white ink black
         c.overrideUserInterfaceStyle = .light
         model.picker.colorUserInterfaceStyle = .light
+        model.picker.overrideUserInterfaceStyle = .dark
         c.drawingPolicy = .anyInput          // auch mit dem Finger
         c.tool = PKInkingTool(.pen, color: .systemRed, width: 6)
         model.picker.setVisible(true, forFirstResponder: c)
