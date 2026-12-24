@@ -685,6 +685,9 @@ enum HiddenSelfTest {
     }
 
     /// Stress: hundreds freed long ago and hidden at once, the app started again in between, and Drime away for a while.
+    /// How many of these are in Photos, asked off the main thread: the stress test measures the app, not its questions
+    static func there(_ lids: [String]) async -> Int { await PhotoIndex.assets(lids).count }
+
     static func crowd(_ n: Int) async {
         begin("Making \(n) photos")
         PrivateHide.batch = 100
@@ -694,35 +697,37 @@ enum HiddenSelfTest {
         await backUp(lids)
         begin("Freeing \(n)")
         let ids = lids.map(id)
-        for x in lids.compactMap(asset) { _ = await FreeUp.shared.prepare(x, storePreviews: false) }
-        let freed = await FreeUp.shared.remove(lids.compactMap(asset))
+        let made = await PhotoIndex.assets(lids)
+        for x in made { _ = await FreeUp.shared.prepare(x, storePreviews: false) }
+        let freed = await FreeUp.shared.remove(made)
         await active(); await index.linkCopies()
         let copies = ids.compactMap { ledger.record(asset: $0)?.standIn }
-        expect(freed == n && copies.filter(inPhotos).count == n, "freed: \(freed), copies \(copies.count)")
+        let all = await there(copies)
+        expect(freed == n && all == n, "freed: \(freed), copies \(copies.count)")
         begin("Hiding \(n)")
         ledger.together { for i in ids { ledger.setHidden(i, true) } }
         index.rebuild(); await index.settled()
         ImageCache.shared.forgetShown()
         // Drime stops answering once the first hundred are gone, and comes back later
         let away = Task {
-            while !Task.isCancelled, copies.filter(inPhotos).count == n { try? await Task.sleep(for: .milliseconds(300)) }
+            while !Task.isCancelled, await there(copies) == n { try? await Task.sleep(for: .milliseconds(300)) }
             drime.refuse = "verify-integrity"
         }
         await active()
         let start = Date()
         let first = await PrivateHide.finishPending()
         away.cancel(); await away.value
-        let between = copies.filter(inPhotos).count
+        let between = await there(copies)
         expect(between < n && first.removed + between >= n, "the first ones left: \(first), \(between) there")
         drime.refuse = nil
         ImageCache.shared.forgetShown()      // the app was started again
         var rounds = 0
-        while rounds < 6, copies.contains(where: inPhotos) {
+        while rounds < 6, await there(copies) > 0 {
             rounds += 1
             PrivateHide.lastRun = nil
             await active(); _ = await PrivateHide.finishPending()
         }
-        let left = copies.filter(inPhotos).count
+        let left = await there(copies)
         expect(left == 0, "all left Photos after \(rounds) more rounds, \(Int(Date().timeIntervalSince(start))) s: \(left) there – \(HideWatch.shared.reasons(ids))")
         expect(ids.allSatisfy(hidden) && !ids.contains(where: shown), "all in Hidden, none in the library")
         let store = OfflineStore.shared

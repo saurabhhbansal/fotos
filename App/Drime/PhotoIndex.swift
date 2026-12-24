@@ -270,6 +270,16 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         return o
     }
 
+    /// Many photos asked for at once and off the main thread: one by one, hundreds of them hold up the app for seconds.
+    nonisolated static func assets(_ lids: [String]) async -> [PHAsset] {
+        guard !lids.isEmpty else { return [] }
+        return await Task.detached(priority: .userInitiated) {
+            var out: [PHAsset] = []
+            PHAsset.fetchAssets(withLocalIdentifiers: lids, options: fetchOptions(hidden: true)).enumerateObjects { a, _, _ in out.append(a) }
+            return out
+        }.value
+    }
+
     /// Those of these items that Photos shows (not the other frames of a burst)
     nonisolated static func visible(_ lids: [String]) -> Set<String> {
         var out = Set<String>()
