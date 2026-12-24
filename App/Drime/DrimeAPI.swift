@@ -754,7 +754,7 @@ final class DrimeAPI: @unchecked Sendable {
         let ref: [String: Any] = ["key": created.key, "uploadId": created.uploadId]
         do {
             // 8 MiB parts, at most 10 000; three in flight like Drime's own clients.
-            let partSize = max(Int64(8 << 20), (u.size + 9_999) / 10_000)
+            let partSize = PartsSum.ownPart(u.size)
             let count = Int((u.size + partSize - 1) / partSize)
             var urls: [Int: URL] = [:]
             for batch in stride(from: 1, through: count, by: 100) {
@@ -865,6 +865,40 @@ private final class DownloadProgress: NSObject, URLSessionTaskDelegate, @uncheck
 import AVFoundation
 import CryptoKit
 
+/// The checksum S3 storage keeps of a file that came in parts: the MD5 of all parts' MD5s, and how many there were ("…-128").
+/// Made here from the file on the iPhone, it proves that the storage holds the same bytes without loading them again.
+struct PartsSum {
+    let part: Int64
+    private var now = Insecure.MD5(), filled: Int64 = 0, all = Insecure.MD5(), count = 0
+    init(part: Int64) { self.part = part }
+
+    mutating func add(_ d: Data) {
+        var rest = d[...]
+        while !rest.isEmpty {
+            let n = Int(min(part - filled, Int64(rest.count)))
+            now.update(data: rest.prefix(n)); rest = rest.dropFirst(n); filled += Int64(n)
+            if filled == part { close() }
+        }
+    }
+    private mutating func close() { now.finalize().withUnsafeBytes { all.update(bufferPointer: $0) }; now = Insecure.MD5(); filled = 0; count += 1 }
+    /// Ends it.
+    mutating func tag() -> String {
+        if filled > 0 { close() }
+        return all.finalize().map { String(format: "%02x", $0) }.joined() + "-\(count)"
+    }
+
+    /// The size of the parts a file of this size was sent in (`multipartUpload`)
+    static func ownPart(_ size: Int64) -> Int64 { max(Int64(8 << 20), (size + 9_999) / 10_000) }
+    /// What the parts can have measured, for a file of `size` that has this checksum. Empty: it did not come in parts.
+    static func parts(_ tag: String, size: Int64) -> [Int64] {
+        guard let n = tag.split(separator: "-").dropFirst().first.flatMap({ Int64($0) }), n > 0, size > 0 else { return [] }
+        let usual = [5, 8, 10, 15, 16, 20, 25, 32, 50, 64, 100, 128].flatMap { [Int64($0) << 20, Int64($0) * 1_000_000] }
+        var out: [Int64] = []
+        for p in [ownPart(size)] + usual where (size + p - 1) / p == n && !out.contains(p) { out.append(p) }
+        return out
+    }
+}
+
 /// A file being read back from Drime and what its content adds up to so far
 final class ReadBack: @unchecked Sendable {
     static let piece: Int64 = 16 << 20
@@ -914,6 +948,17 @@ extension DrimeAPI {
         r.timeoutInterval = 20
         if let url = await storageAddress(r) { return URLRequest(url: url) }
         return try await authorized(try downloadRequest(entryHash), for: 1800)
+    }
+
+    /// What Drime's storage itself says about the content of a file (its ETag), and how many bytes it holds. nil: nothing.
+    func storedTag(_ entryHash: String) async throws -> (tag: String, size: Int64)? {
+        var r = try await pieceRequest(entryHash)
+        r.setValue("bytes=0-1", forHTTPHeaderField: "Range")
+        r.timeoutInterval = 30
+        let (d, resp) = try await session.data(for: r)
+        guard let h = resp as? HTTPURLResponse, h.statusCode == 206, d.count == 2, let tag = h.value(forHTTPHeaderField: "ETag"),
+              let total = h.value(forHTTPHeaderField: "Content-Range")?.split(separator: "/").last.flatMap({ Int64($0) }) else { return nil }
+        return (tag.trimmingCharacters(in: CharacterSet(charactersIn: "\"")).lowercased(), total)
     }
 
     /// SHA-256 of what Drime stores, made on this device from the file itself, piece by piece. `b` keeps what was read, so
