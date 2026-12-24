@@ -158,6 +158,8 @@ struct EditorView: View {
                     controls.frame(minHeight: Self.pane, alignment: .top).transition(.opacity)
                     modeBar.opacity(scrubbing || customizing ? 0 : 1)
                 }
+                // also over the place of the tabs, which are gone
+                .overlay(alignment: .top) { if customizing { StyleCustomPane(session: session).transition(.opacity) } }
                 .frame(maxWidth: sideways ? 380 : .infinity)
                 .disabled(!session.ready)
                 .opacity(open ? 1 : 0)
@@ -189,14 +191,14 @@ struct EditorView: View {
                 else if let group, mode == .styles, !customizing {
                     Text(group).font(.system(size: 12)).kerning(0.2).foregroundStyle(.white).contentTransition(.opacity)
                         .padding(.horizontal, 12).frame(height: 24).background(.ultraThinMaterial, in: .capsule).environment(\.colorScheme, .dark)
-                        .padding(.top, 11).transition(.opacity).allowsHitTesting(false)
+                        .padding(.top, 11 + above).transition(.opacity).allowsHitTesting(false)
                 }
             }
             .overlay(alignment: .top) {
                 if let undoNote {
                     Text(undoNote).font(.system(size: 14)).kerning(0.2).foregroundStyle(.white).contentTransition(.opacity)
                         .padding(.horizontal, 8).frame(height: 24).background(.black.opacity(0.8), in: .rect(cornerRadius: 5))
-                        .padding(.top, 37).transition(.opacity).allowsHitTesting(false)
+                        .padding(.top, 37 + above).transition(.opacity).allowsHitTesting(false)
                         .accessibilityIdentifier("editor.undo.note")
                 }
             }
@@ -243,6 +245,8 @@ struct EditorView: View {
         if let s = session.preview?.size, s.height > 0 { return s.width / s.height }
         return max(0.05, asset.ratio)
     }
+    /// Free room over a photo that does not fill the stage
+    private var above: CGFloat { max(0, (stage.height - min(stage.height, (stage.width - 24) / max(0.05, ratio))) / 2) }
     /// From its place in the viewer the photo shrinks onto the stage, and back.
     private var flight: (scale: CGFloat, move: CGSize)? {
         guard !open, !calm, mode != .crop, stage.width > 60, stage.height > 60, let from = home.rect(ratio) else { return nil }
@@ -636,8 +640,8 @@ struct EditorView: View {
         case .adjust: AdjustPane(session: session, shown: $dial, scrubbing: $scrubbing)
         case .filter: FilterPane(session: session, scrubbing: $scrubbing)
         case .styles:
-            if customizing { StyleCustomPane(session: session).transition(.opacity) }
-            else { StyleStrip(session: session) { withAnimation(.easeInOut(duration: 0.25)) { customizing = true } }.transition(.opacity) }
+            StyleStrip(session: session) { withAnimation(.easeInOut(duration: 0.25)) { customizing = true } }
+                .opacity(customizing ? 0 : 1).allowsHitTesting(!customizing).accessibilityHidden(customizing)
         case .crop: cropControls
         case .tools: tools
         }
@@ -711,7 +715,8 @@ struct EditorView: View {
             Image(systemName: "triangle.fill").font(.system(size: 5)).rotationEffect(.degrees(180)).foregroundStyle(.yellow)
                 .opacity(mode == m ? 1 : 0).offset(y: -24.5)
             Group {
-                if m == .tools { ToolsGlyph().stroke(lineWidth: 1.5).frame(width: 21, height: 21) }
+                if m == .styles { StylesGlyph(on: mode == m) }
+                else if m == .tools { ToolsGlyph().stroke(lineWidth: 1.5).frame(width: 21, height: 21) }
                 else { Image(systemName: Self.symbol(m, on: mode == m)).font(.system(size: 19)) }
             }
             .offset(y: -7.4)

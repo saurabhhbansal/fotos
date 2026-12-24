@@ -107,7 +107,7 @@ final class WorkTests: XCTestCase {
         pad.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05, thenDragTo: pad.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.2)), withVelocity: .slow, thenHoldForDuration: 0.2)
         shot("33c-styles-field-finger"); sleep(3)
         XCTAssertNotEqual(set("tone"), "0"); XCTAssertNotEqual(set("color"), "0"); XCTAssertEqual(set("palette"), "100")
-        let ruler = app.descendants(matching: .any)["editor.dial"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let ruler = app.descendants(matching: .any)["editor.style.ruler"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         ruler.press(forDuration: 0.05, thenDragTo: ruler.withOffset(CGVector(dx: 110, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.2)
         shot("33d-styles-palette-finger"); sleep(4)
         XCTAssertNotEqual(set("palette"), "100", "the palette can be dragged")

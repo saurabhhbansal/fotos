@@ -382,7 +382,7 @@ final class StressTests: XCTestCase {
             for i in 0..<6 {
                 pad.coordinate(withNormalizedOffset: CGVector(dx: some(0.1...0.9), dy: some(0.1...0.9)))
                     .press(forDuration: 0.03, thenDragTo: pad.coordinate(withNormalizedOffset: CGVector(dx: some(-0.2...1.2), dy: some(-0.2...1.2))), withVelocity: .fast, thenHoldForDuration: 0)
-                let ruler = app.descendants(matching: .any)["editor.dial"].firstMatch
+                let ruler = app.descendants(matching: .any)["editor.style.ruler"].firstMatch
                 if i % 2 == 0 {
                     ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
                         .press(forDuration: 0.03, thenDragTo: ruler.coordinate(withNormalizedOffset: CGVector(dx: some(0.1...0.9), dy: 0.5)), withVelocity: .fast, thenHoldForDuration: 0)
