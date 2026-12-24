@@ -47,42 +47,70 @@ struct HiddenAlbum: View {
     }
 }
 
-/// Hidden here but still in Apple's Photos: how far it is, or how to go on.
+/// Hidden here but still in Apple's Photos: how far it is, how it ended, or how to go on.
 private struct LeavingPhotos: View {
     @State private var open = false
+    /// All have left: said for a moment
+    @State private var said: Date?
 
     var body: some View {
         let p = PrivateHide.Progress.shared
-        if p.running {
-            VStack(spacing: 6) {
-                Text(p.last ? String(localized: "\(p.total - p.done) take longer. The others are done.")
-                            : String(localized: "Moving out of iPhone Photos: \(p.done) of \(p.total)")).font(.subheadline.weight(.medium)).monospacedDigit()
-                ProgressView(value: Double(min(p.done, p.total)), total: Double(max(p.total, 1)))
-                Text(p.comparing.map { String(localized: "Comparing a very large video with its copy in Drime: \($0.formatted(.percent.precision(.fractionLength(0))))") } ?? (p.last ? String(localized: "Large videos and originals in iCloud need time. You can leave; they go on later.")
-                            : String(localized: "Keep the app open. iOS asks before photos are removed: tap Delete. They stay here and in Drime."))).font(.caption).foregroundStyle(.secondary)
-            }
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 18).padding(.vertical, 12)
-            .glassEffect(.regular, in: .rect(cornerRadius: 22))
-            .padding(.horizontal, 20).padding(.bottom, 8)
-            .accessibilityElement(children: .combine).accessibilityIdentifier("hidden.progress")
-        } else if p.waiting > 0 {
-            if open { reasons } else {
-                Button(String(localized: "\(p.waiting) Still in iPhone Photos")) { withAnimation(.snappy) { open = true } }
-                    .buttonStyle(.glass).padding(.bottom, 8)
-                    .accessibilityIdentifier("hidden.left")
+        ZStack {
+            if p.running || p.asked { progress(p) }
+            else if p.waiting > 0 {
+                if open { reasons(p.result?.report) } else {
+                    Button(String(localized: "\(p.waiting) Still in iPhone Photos")) { withAnimation(.snappy) { open = true } }
+                        .buttonStyle(.glass).padding(.bottom, 8)
+                        .accessibilityIdentifier("hidden.left")
+                }
+            } else if let r = p.result, r.report.removed > 0, said != r.at, Date().timeIntervalSince(r.at) < 30 {
+                Label(r.report.removed == 1 ? String(localized: "1 Item Has Left iPhone Photos") : String(localized: "\(r.report.removed) Items Have Left iPhone Photos"), systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.weight(.medium)).padding(.horizontal, 18).padding(.vertical, 12)
+                    .glassEffect(.regular, in: .capsule).padding(.bottom, 8)
+                    .accessibilityIdentifier("hidden.done")
+                    .task { try? await Task.sleep(for: .seconds(6)); if !Task.isCancelled { withAnimation(.snappy) { said = r.at } } }
             }
         }
+        .animation(.snappy, value: p.running || p.asked)
+    }
+
+    private func progress(_ p: PrivateHide.Progress) -> some View {
+        VStack(spacing: 10) {
+            Text(p.total == 0 ? String(localized: "Looking at What Is Left …")
+                 : p.total == 1 ? String(localized: "Moving out of iPhone Photos")
+                 : p.last ? String(localized: "\(p.total - p.done) take longer. The others are done.")
+                 : String(localized: "Moving out of iPhone Photos: \(p.done) of \(p.total)")).font(.subheadline.weight(.medium)).monospacedDigit()
+            ForEach(p.now) { d in
+                HStack(spacing: 12) {
+                    AssetThumb(id: d.id).frame(width: 36, height: 36).clipShape(.rect(cornerRadius: 7))
+                    Text(verbatim: d.text).font(.footnote).frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
+                    if let part = d.part { Text(part, format: .percent.precision(.fractionLength(0))).font(.footnote.weight(.semibold)).monospacedDigit() }
+                    else { ProgressView().controlSize(.small) }
+                }
+            }
+            ProgressView(value: p.fraction).animation(.linear(duration: 1), value: p.fraction)
+            Text(p.last || p.total < PrivateHide.large ? String(localized: "Large videos and originals in iCloud can take several minutes. You can use the app meanwhile. iOS asks at the end: tap Delete.")
+                 : String(localized: "Keep the app open. iOS asks before photos are removed: tap Delete. They stay here and in Drime."))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 18).padding(.vertical, 14)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .padding(.horizontal, 20).padding(.bottom, 8)
+        .accessibilityElement(children: .combine).accessibilityIdentifier("hidden.progress")
     }
 
     /// On this page, not in a sheet: the page is behind Face ID.
-    private var reasons: some View {
+    private func reasons(_ last: PrivateHide.Report?) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(String(localized: "Still in iPhone Photos")).font(.headline)
                 Spacer()
                 Button(String(localized: "Close"), systemImage: "xmark.circle.fill") { withAnimation(.snappy) { open = false } }
                     .labelStyle(.iconOnly).foregroundStyle(.secondary)
+            }
+            if let last, let text = Self.ending(last) {
+                Text(verbatim: text).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("hidden.result")
             }
             ForEach(PrivateHide.leftovers().prefix(4), id: \.reason) { g in
                 HStack(spacing: 12) {
@@ -92,13 +120,22 @@ private struct LeavingPhotos: View {
                 }
                 .accessibilityElement(children: .combine)
             }
-            Button { open = false; Task { await PrivateHide.finishPending() } } label: { Text(String(localized: "Try Again")).frame(maxWidth: .infinity) }
+            // (stays open below the progress: how it ended is shown here)
+            Button { Task { await PrivateHide.finishPending() } } label: { Text(String(localized: "Try Again")).frame(maxWidth: .infinity) }
                 .buttonStyle(.glassProminent)
                 .accessibilityIdentifier("hidden.again")
         }
         .padding(18)
         .glassEffect(.regular, in: .rect(cornerRadius: 26))
         .padding(.horizontal, 16).padding(.bottom, 8)
+    }
+
+    private static func ending(_ r: PrivateHide.Report) -> String? {
+        if r.declined { return String(localized: "You tapped Don’t Allow, so nothing was removed.") }
+        if r.stopped { return String(localized: "Drime can’t be reached. It goes on by itself later.") }
+        if r.postponed { return String(localized: "Ready. iOS asks when you tap Try Again.") }
+        guard r.waiting > 0 else { return nil }
+        return r.removed > 0 ? String(localized: "\(r.removed) left iPhone Photos just now. These couldn’t yet:") : String(localized: "Tried just now. These couldn’t leave yet:")
     }
 }
 

@@ -302,6 +302,7 @@ struct ViewerView: View {
                     .foregroundStyle(.white).frame(width: 32, height: 32).contentShape(.rect)
             }
             .buttonStyle(.glass).buttonBorderShape(.circle)   // the system glass button
+            .accessibilityLabel(String(localized: "Back")).accessibilityIdentifier("viewer.back")
             Spacer(minLength: 0)
             VStack(spacing: 1) {
                 if let city = a.city, !city.isEmpty {

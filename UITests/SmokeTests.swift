@@ -516,11 +516,12 @@ final class SmokeTests: XCTestCase {
             let pin = app.buttons["pin.\(key)"]
             guard tapFirst([pin]) else { XCTFail("Missing private album \(key)"); continue }
             XCTAssertTrue(back[1].waitForExistence(timeout: 5))
-            if key == "hidden" {
+            do {
+                // each of them asks for itself: leaving the one before has locked them again
                 let unlock = app.buttons["privateAlbum.unlock"]
-                XCTAssertTrue(unlock.waitForExistence(timeout: 5))
+                XCTAssertTrue(unlock.waitForExistence(timeout: 5), "\(key) must ask")
                 XCTAssertFalse(app.descendants(matching: .any)["hidden.status"].exists)
-                shot("10a-locked")
+                shot("10a-locked-\(key)")
                 XCTAssertTrue(tapFirst([unlock]))
             }
             if key == "trash" {
@@ -881,6 +882,21 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(fixture.waitForExistence(timeout: 10))
         sleep(1)
         shot("16-hidden-after-relaunch")
+        // a photo opened and closed again: still open. The page left: locked, like in Photos.
+        XCTAssertTrue(tapFirst([fixture], timeout: 8))
+        XCTAssertTrue(more.waitForExistence(timeout: 8))
+        XCTAssertTrue(tapFirst([app.buttons["viewer.back"]], timeout: 8))
+        XCTAssertTrue(fixture.waitForExistence(timeout: 8), "Hidden stays open while its photos are looked at")
+        XCTAssertFalse(app.buttons["privateAlbum.unlock"].exists)
+        XCTAssertTrue(tapFirst([app.navigationBars.buttons["Collections"], app.navigationBars.buttons["BackButton"], app.navigationBars.buttons.firstMatch], timeout: 5))
+        XCTAssertTrue(app.buttons["pin.hidden"].waitForExistence(timeout: 8))
+        sleep(1)
+        XCTAssertTrue(tapFirst([app.buttons["pin.hidden"]], timeout: 8))
+        XCTAssertTrue(app.buttons["privateAlbum.unlock"].waitForExistence(timeout: 8), "Hidden asks every time it is opened")
+        XCTAssertFalse(fixture.exists)
+        shot("16b-locked-again")
+        XCTAssertTrue(tapFirst([app.buttons["privateAlbum.unlock"]]))
+        XCTAssertTrue(fixture.waitForExistence(timeout: 10))
         guard tapFirst([fixture], timeout: 8), tapFirst([more], timeout: 8),
               tapFirst([app.buttons["Unhide"], app.buttons["Einblenden"]]) else {
             XCTFail("Expected the same Drime photo and its Unhide action")
