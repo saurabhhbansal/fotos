@@ -772,7 +772,12 @@ enum VisionSync {
             let folder = try await api.folder(named: folderName, in: nil)
             let old = try await copies(in: folder)
             var remote = File(version: 1, items: [:], faces: [:], people: [])
-            if let o = old.first, let packed = try? await api.data(o.hash), let f = try? decode(packed) { remote = f }
+            if let o = old.first {
+                // A copy that can't be loaded now is not an empty one: writing over it would lose what only it has
+                // (other devices' work; on iOS 27 all people and names of the app's own face model). Next time then.
+                let packed = try await api.data(o.hash)
+                if let f = try? decode(packed) { remote = f } else if FaceStore.usesApple { throw CocoaError(.fileReadCorruptFile) }
+            }
             let fromDrime = remote
             let (packed, count) = try await Task.detached(priority: .utility) { () -> (Data, Int) in
                 var out = fromDrime
