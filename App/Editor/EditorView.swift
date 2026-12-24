@@ -45,7 +45,7 @@ struct EditorView: View {
     @Environment(AppModel.self) private var app
     @AppStorage(EditorLook.key) private var look: EditorLook = .system
 
-    enum Mode: String, CaseIterable { case video = "Video", live = "Live", portrait = "Porträt", adjust = "Anpassen", filter = "Filter", styles = "Stile", crop = "Zuschneiden", tools = "Tools" }
+    enum Mode: String, CaseIterable { case video = "Video", portrait = "Porträt", styles = "Stile", live = "Live", adjust = "Anpassen", filter = "Filter", crop = "Zuschneiden", tools = "Tools" }
     enum Geo: String, CaseIterable { case straighten = "Begradigen", vertical = "Vertikal", horizontal = "Horizontal" }
     enum StyleTool: String, CaseIterable { case palette, texture, grain }
     struct MarkupSheet: Identifiable { let id = UUID(); let image: UIImage; let drawing: Data?; let canvas: CGSize? }
@@ -223,6 +223,7 @@ struct EditorView: View {
     private func modeChanged(_ m: Mode) {
         session.wantsCrop = m == .crop
         if m != .video { session.video?.pause() }
+        if m != .live { session.peek = nil }
         levelNote = nil; aspects = false
     }
 
@@ -291,7 +292,15 @@ struct EditorView: View {
 
     /// The tab's name; in Crop Auto (levels the horizon) or, once something is cut or turned, Reset
     @ViewBuilder private var middle: some View {
-        if mode != .crop {
+        if mode == .live {
+            tag("LIVE", session.state.liveOff == true ? "livephoto.slash" : "livephoto", on: session.state.liveOff != true) {
+                session.state.liveOff = session.state.liveOff == true ? nil : true
+            }
+            .accessibilityLabel("Live").accessibilityIdentifier("editor.live")
+        } else if mode == .portrait {
+            tag(L(mode.rawValue).uppercased(), nil, on: portraitActive) { switchPortrait() }
+                .accessibilityLabel("Portrait").accessibilityIdentifier("editor.portrait")
+        } else if mode != .crop {
             Text(L(mode.rawValue).uppercased()).font(.system(size: 17)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
                 .contentTransition(.opacity)
         } else if session.state.croppedOrTurned {
@@ -302,6 +311,21 @@ struct EditorView: View {
                 .buttonStyle(.plain).accessibilityLabel("Straighten automatically").accessibilityIdentifier("editor.level")
                 .disabled(!session.ready)
         }
+    }
+    /// The tab's name as a switch: yellow while it is on
+    private func tag(_ s: String, _ icon: String?, on: Bool, _ press: @escaping () -> Void) -> some View {
+        Button { Haptics.light(); withAnimation(.easeInOut(duration: 0.2), press) } label: {
+            HStack(spacing: 5) {
+                if let icon { Image(systemName: icon).font(.system(size: 14)).contentTransition(.symbolEffect(.replace)) }
+                Text(s).font(.system(size: 16))
+            }
+            .foregroundStyle(on ? Color.black.opacity(0.75) : .secondary)
+            .padding(.horizontal, 6).frame(height: 27)
+            .background(on ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(.regularMaterial), in: .rect(cornerRadius: 4))
+            .frame(minHeight: 44).contentShape(.rect)
+        }
+        .buttonStyle(.plain).disabled(!session.ready)
+        .accessibilityValue(on ? "On" : "Off").accessibilityAddTraits(.isToggle)
     }
     private func note(_ s: String, _ icon: String?) -> some View {
         HStack(spacing: 4) {
@@ -334,6 +358,28 @@ struct EditorView: View {
             .disabled(!session.ready)
         case .video:
             if let v = session.video { SoundButton(session: session, video: v) }
+        case .live:
+            let off = session.state.liveMuted == true
+            Button { Haptics.light(); session.state.liveMuted = off ? nil : true } label: {
+                Image(systemName: off ? "speaker.slash.fill" : "speaker.wave.2.fill").font(.system(size: 17, weight: .medium)).frame(width: 32, height: 32)
+            }
+            .buttonStyle(.glass).buttonBorderShape(.circle).disabled(!session.ready || session.state.liveOff == true)
+            .accessibilityLabel(off ? "Sound Off" : "Sound On").accessibilityIdentifier("editor.live.sound")
+        case .portrait:
+            pill {
+                if session.hasMatte {
+                    Button { Haptics.selection(); withAnimation(.snappy) { portraitPane = .light } } label: {
+                        ZStack { Image(systemName: "hexagon").font(.system(size: 22, weight: .medium)); Image(systemName: "circle.fill").font(.system(size: 9)) }
+                            .frame(width: Self.bar, height: Self.bar).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain).foregroundStyle(lighting ? Color.yellow : .primary)
+                    .accessibilityLabel("Portrait Lighting").accessibilityIdentifier("editor.portrait.light").accessibilityAddTraits(lighting ? .isSelected : [])
+                }
+                item("f.cursive.circle") { Haptics.selection(); withAnimation(.snappy) { portraitPane = .aperture } }
+                    .foregroundStyle(lighting ? Color.primary : .yellow)
+                    .accessibilityLabel("Depth").accessibilityIdentifier("editor.portrait.depth").accessibilityAddTraits(lighting ? [] : .isSelected)
+            }
+            .disabled(!session.ready)
         default:
             pill {
                 item("arrow.uturn.backward", disabled: !session.canUndo) { undo() }
@@ -558,7 +604,7 @@ struct EditorView: View {
         Mode.allCases.filter {
             switch $0 {
             case .video: asset.isVideo
-            case .live: asset.isLivePhoto
+            case .live: session.isLive
             case .portrait: session.hasDepth
             case .styles: showsStyles
             case .tools: !asset.isVideo
@@ -616,7 +662,7 @@ struct EditorView: View {
         switch m {
         case .video: on ? "video.fill" : "video"
         case .live: "livephoto"
-        case .portrait: "f.cursive"
+        case .portrait: on ? "f.cursive.circle.fill" : "f.cursive.circle"
         case .adjust: on ? "dial.low.fill" : "dial.low"
         case .filter: "camera.filters"
         case .styles: on ? "square.grid.2x2.fill" : "square.grid.2x2"
@@ -678,76 +724,53 @@ struct EditorView: View {
 
     private var portraitActive: Bool { session.state.aperture != nil && !session.state.portraitOff }
 
-    /// Porträt wie in Fotos: Schalter „PORTRÄT“ (merkt sich alles), Blende in Drittelstufen mit „AUS“, Porträtlicht mit Stärke.
-    private var portraitControls: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 14) {
-                Button {
-                    Haptics.light()
-                    if session.state.aperture == nil { session.state.aperture = 4.5; session.state.portraitOff = false }
-                    else { session.state.portraitOff.toggle() }
-                } label: {
-                    Text(String(localized: "PORTRÄT")).font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(portraitActive ? Color.black : .primary)
-                        .lineLimit(1).minimumScaleFactor(0.8).padding(.horizontal, 14).frame(minHeight: 34)
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.tint(portraitActive ? .yellow : nil).interactive(), in: .capsule)
-                .accessibilityLabel(String(localized: "Porträtsteuerungen"))
-                // Unterbereiche: Licht | Blende (Licht nur mit Personen-Maske, wie Fotos)
-                if session.hasMatte {
-                    Picker("", selection: $portraitPane) {
-                        Image(systemName: "cube.transparent").tag(PortraitPane.light)
-                        Text(session.state.aperture.map { "ƒ " + FNumber.text($0) } ?? "ƒ").tag(PortraitPane.aperture)
-                    }
-                    .pickerStyle(.segmented).frame(width: 150)
-                }
-            }
-            if portraitPane == .aperture || !session.hasMatte {
-                Text(portraitActive ? String(localized: "Tippe ins Foto, um den Fokus zu setzen") : String(localized: "Porträt ist aus"))
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
-                ApertureDial(value: apertureValue) { scrubbing = $0 }.frame(height: 56)
-            } else {
-                lightControls
-            }
-        }
-        .padding(.vertical, 10)
-    }
-    private var apertureValue: Binding<Double?> {
-        Binding(get: { portraitActive ? session.state.aperture : nil },
-                set: { f in
-                    if let f { session.state.aperture = f; session.state.portraitOff = false }
-                    else { session.state.portraitOff = true }   // „AUS“ = ganzes Porträt aus
-                })
+    /// The lights are shown, not the aperture (they need to know who is in front)
+    private var lighting: Bool { portraitPane == .light && session.hasMatte }
+    /// As the Camera took it
+    private var firstAperture: Double { session.disparity?.aperture ?? 4.5 }
+    private func switchPortrait() {
+        if session.state.aperture == nil { session.state.aperture = firstAperture; session.state.portraitOff = false }
+        else { session.state.portraitOff.toggle() }
     }
 
-    @ViewBuilder private var lightControls: some View {
-        let light = session.state.light
-        Text(light.title).font(.system(size: 12, weight: .bold)).foregroundStyle(.yellow)
-        ScrollView(.horizontal) {
-            HStack(spacing: 10) { ForEach(PortraitLight.allCases) { lightButton($0) } }.padding(.horizontal, 20)
+    /// As in Photos: the aperture's name and number over its ruler, or the wheel of lights with their strength.
+    /// Setting something here switches Portrait on.
+    @ViewBuilder private var portraitControls: some View {
+        if lighting {
+            let light = session.state.light
+            TickDial(value: Binding(get: { session.state.strength(light) }, set: { session.state.lightStrength[light] = $0 }),
+                     scale: DialScale(range: 0...1, step: 0.025), home: 0.5, enabled: portraitActive && light != .natural, lit: portraitActive, label: light.title) { scrubbing = $0 }
+                .id(light).frame(height: 44)
+                .opacity(light == .natural ? 0 : 1).allowsHitTesting(light != .natural)
+                .padding(.top, 71)
+                .frame(maxWidth: .infinity)
+                .overlay(alignment: .top) {
+                    // over the lower edge of the photo
+                    LightWheel(light: lightValue, active: portraitActive) { scrubbing = $0 }.offset(y: -28 - LightWheel.top)
+                }
+        } else {
+            let f = session.state.aperture ?? firstAperture
+            VStack(spacing: 27) {
+                ZStack {
+                    Text("DEPTH").frame(maxWidth: .infinity, alignment: .leading)
+                    Text(verbatim: "ƒ" + FNumber.text(f)).monospacedDigit().accessibilityIdentifier("editor.aperture")
+                }
+                .font(.system(size: 15)).kerning(0.3).foregroundStyle(.secondary).padding(.horizontal, 16).frame(height: 22)
+                ApertureDial(value: Binding(get: { f }, set: { session.state.aperture = $0; session.state.portraitOff = false }),
+                             home: firstAperture, enabled: portraitActive) { scrubbing = $0 }
+                    .frame(height: 44)
+            }
+            .padding(.top, 28)
         }
-        .scrollIndicators(.hidden)
-        TickDial(value: Binding(get: { session.state.strength(light) }, set: { session.state.lightStrength[light] = $0 }),
-                 scale: DialScale(range: 0...1), home: 0.5, enabled: portraitActive && light != .natural, label: light.title) { scrubbing = $0 }
-            .id(light).frame(height: 40)
-            .opacity(light == .natural ? 0 : 1).allowsHitTesting(light != .natural)
     }
-    private func lightButton(_ l: PortraitLight) -> some View {
-        let on = session.state.light == l && portraitActive
-        return Button {
-            Haptics.selection()
+    private var lightValue: Binding<PortraitLight> {
+        Binding(get: { session.state.light }, set: { l in
             var s = session.state
             s.light = l
-            if s.aperture == nil { s.aperture = 4.5 }
+            if s.aperture == nil { s.aperture = firstAperture }
             s.portraitOff = false   // Effekt wählen schaltet das Porträt wieder ein (wie Fotos)
             session.state = s
-        } label: {
-            Image(systemName: l.symbol).font(.system(size: 18)).foregroundStyle(on ? Color.black : .primary).frame(width: 48, height: 48)
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.tint(on ? .yellow : nil).interactive(), in: .circle)
-        .accessibilityLabel(l.title)
+        })
     }
 
     // MARK: Zuschneiden
@@ -1003,50 +1026,80 @@ private struct PhotoTile: View {
 
 // MARK: - Live Photo
 
-/// Schlüsselbild aus dem Video wählen (wie Apple), „Original“ springt zurück zum Foto.
+/// Photos' frame viewer: all pictures of the motion in a grey track, a white frame around the one that is shown, a dot over
+/// the photo itself. Another one is only looked at until "Make Key Photo" is tapped.
 private struct LivePane: View {
     let session: EditSession
+    /// Measured in Apple's pictures of the editor
+    private static let height: CGFloat = 51, side: CGFloat = 18
 
     var body: some View {
-        VStack(spacing: 12) {
-            Text(session.state.keyFrame == nil ? String(localized: "SCHLÜSSELBILD: ORIGINAL") : String(localized: "NEUES SCHLÜSSELBILD"))
-                .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
-            GeometryReader { g in strip(g.size.width) }.frame(height: 60).padding(.horizontal, 20)
-            Button(String(localized: "Original-Schlüsselbild")) { Haptics.light(); session.setKeyFrame(nil) }
-                .font(.system(size: 13, weight: .semibold)).foregroundStyle(.yellow)
-                .opacity(session.state.keyFrame == nil ? 0 : 1).disabled(session.state.keyFrame == nil)
-            Text("With a new key photo the item is saved as a still photo.").font(.system(size: 12)).foregroundStyle(.secondary)
-                .opacity(session.state.keyFrame == nil ? 0 : 1)
-        }
-        .padding(.vertical, 10)
-        .task { await session.loadLive() }
+        GeometryReader { g in viewer(g.size.width) }
+            .frame(height: Self.height).padding(.horizontal, 15)
+            .padding(.top, 18).frame(maxHeight: .infinity, alignment: .top)
+            .task { await session.loadLive() }
     }
 
-    private func strip(_ w: CGFloat) -> some View {
-        let d = max(session.liveDuration, 0.01), n = CGFloat(max(1, session.liveFrames.count))
-        return ZStack(alignment: .leading) {
+    private func viewer(_ width: CGFloat) -> some View {
+        let w = max(1, width - 2 * Self.side), d = max(session.liveDuration, 0.01), n = CGFloat(max(1, session.liveFrames.count))
+        let size = session.photoSize, frame = max(30, min(66, 45 * size.width / max(1, size.height)))
+        let key = session.state.keyFrame ?? session.liveStill, shown = session.peek ?? key
+        func x(_ t: Double) -> CGFloat { Self.side + frame / 2 + CGFloat(max(0, min(1, t / d))) * (w - frame) }
+        return ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 4).fill(Color(.systemGray3))
             HStack(spacing: 0) {
                 ForEach(Array(session.liveFrames.enumerated()), id: \.offset) { _, f in
-                    Image(uiImage: f).resizable().scaledToFill().frame(width: w / n, height: 52).clipped()
+                    Image(uiImage: f).resizable().scaledToFill().frame(width: w / n, height: 41).clipped()
                 }
             }
-            .frame(width: w, height: 52, alignment: .leading).background(Color.appFill2).clipShape(.rect(cornerRadius: 6))
-            if session.liveFrames.isEmpty { LoadingIndicator(diameter: 22).tint(.primary).frame(width: w) }
-            if let k = session.state.keyFrame {
-                RoundedRectangle(cornerRadius: 4).strokeBorder(Color.yellow, lineWidth: 3)
-                    .frame(width: 34, height: 60).offset(x: CGFloat(k / d) * (w - 34))
+            .frame(width: w, height: 41).background(Color.appFill2).offset(x: Self.side, y: 5)
+            .opacity(session.state.liveOff == true ? 0.45 : 1)
+            if session.liveFrames.isEmpty { LoadingIndicator(diameter: 22).tint(.primary).frame(width: width, height: Self.height) }
+            else {
+                Circle().fill(.primary).frame(width: 6, height: 6).position(x: x(session.liveStill), y: -11).accessibilityHidden(true)
+                RoundedRectangle(cornerRadius: 4).strokeBorder(.white, lineWidth: 2.5).shadow(color: .black.opacity(0.35), radius: 1.5)
+                    .frame(width: frame, height: 47).position(x: x(shown), y: Self.height / 2)
             }
         }
-        .contentShape(Rectangle())
+        .frame(width: width, height: Self.height)
+        .contentShape(Rectangle().inset(by: -8))
         .gesture(DragGesture(minimumDistance: 0)
             .onChanged { v in
                 guard !session.liveFrames.isEmpty else { return }
                 session.interacting = true
-                // in steps of a frame: that is what can be told apart, and felt
-                let t = (max(0, min(d, Double((v.location.x - 17) / max(1, w - 34)) * d)) * 30).rounded() / 30
-                if t != session.state.keyFrame { Haptics.selection(); session.setKeyFrame(min(t, max(0, d - 0.04))) }
+                // in steps of a frame: that is what can be told apart, and felt; it catches at the photo itself
+                var t = (Double(max(0, min(1, (v.location.x - Self.side - frame / 2) / max(1, w - frame)))) * d * 30).rounded() / 30
+                t = min(t, max(0, d - 0.04))
+                if abs(x(t) - x(session.liveStill)) < 5 { t = session.liveStill }
+                if t != session.peek { Haptics.selection(); session.peek = t }
             }
-            .onEnded { _ in session.interacting = false })
-        .accessibilityElement(children: .ignore).accessibilityLabel(String(localized: "NEUES SCHLÜSSELBILD"))
+            .onEnded { _ in
+                session.interacting = false
+                if session.peek == key { session.peek = nil }
+            })
+        .accessibilityElement(children: .ignore).accessibilityLabel("Key Photo").accessibilityIdentifier("editor.live.frames")
+        .accessibilityValue(session.state.keyFrame == nil ? "Original" : String(format: "%.1f s", key))
+        .overlay {
+            if let p = session.peek, p != key {
+                Button { Haptics.rigid(); withAnimation(.snappy) { session.setKeyFrame(session.isStill(p) ? nil : p) } } label: {
+                    Text("Make Key Photo").font(.system(size: 17)).foregroundStyle(.primary).fixedSize().padding(.horizontal, 12).frame(height: 44)
+                        .background(alignment: .bottom) { Bubble().fill(.regularMaterial).frame(height: 53).offset(y: 9) }
+                }
+                .buttonStyle(.plain).accessibilityIdentifier("editor.live.key")
+                .position(x: max(78, min(width - 78, x(p))), y: -40)
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: session.peek != nil)
+    }
+
+    /// Rounded, with a point below (9 high)
+    private struct Bubble: Shape {
+        func path(in r: CGRect) -> Path {
+            var p = Path(roundedRect: CGRect(x: r.minX, y: r.minY, width: r.width, height: r.height - 9), cornerRadius: 15, style: .continuous)
+            p.move(to: CGPoint(x: r.midX - 10, y: r.maxY - 9.5)); p.addLine(to: CGPoint(x: r.midX, y: r.maxY)); p.addLine(to: CGPoint(x: r.midX + 10, y: r.maxY - 9.5))
+            p.closeSubpath()
+            return p
+        }
     }
 }

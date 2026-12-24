@@ -266,8 +266,8 @@ final class StressTests: XCTestCase {
     // MARK: Editor
 
     /// A photo open in the editor, nothing changed yet
-    private func openEditor() {
-        launch()
+    private func openEditor(_ more: [String: String] = [:]) {
+        launch(more)
         XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 60)); sleep(3)
         at(0.5, 0.32).tap()
         XCTAssertTrue(app.buttons["viewer.edit"].waitForExistence(timeout: 12)); sleep(1)
@@ -352,6 +352,42 @@ final class StressTests: XCTestCase {
         sleep(1)
         XCTAssertTrue(done.isEnabled && !redo.isEnabled, "and everything done again")
         check("undo and redo")
+    }
+
+    /// Portrait and Live: every control dragged wildly, the tabs changed meanwhile, everything taken back
+    func testPortraitLive() throws {
+        openEditor(["HR_EDIT_SAMPLE": "1"])
+        let portrait = app.buttons["editor.mode.portrait"], live = app.buttons["editor.mode.live"], adjust = app.buttons["editor.mode.adjust"]
+        XCTAssertTrue(portrait.waitForExistence(timeout: 15))
+        for round in 0..<3 {
+            portrait.tap()
+            XCTAssertTrue(tapFirst([app.buttons["editor.portrait.depth"]], timeout: 5))
+            for _ in 0..<8 { drag((some(0.2...0.8), 0.84), (some(0.1...0.9), 0.84)) }
+            for _ in 0..<4 { app.images["editor.ready"].coordinate(withNormalizedOffset: CGVector(dx: some(0.1...0.9), dy: some(0.1...0.9))).tap() }
+            XCTAssertTrue(tapFirst([app.buttons["editor.portrait.light"]], timeout: 5))
+            let wheel = app.descendants(matching: .any)["editor.light"].firstMatch
+            XCTAssertTrue(wheel.waitForExistence(timeout: 5))
+            for _ in 0..<8 {
+                wheel.coordinate(withNormalizedOffset: CGVector(dx: some(0.2...0.8), dy: 0.6))
+                    .press(forDuration: 0.03, thenDragTo: wheel.coordinate(withNormalizedOffset: CGVector(dx: some(0.05...0.95), dy: 0.6)), withVelocity: .fast, thenHoldForDuration: 0)
+            }
+            live.tap()
+            let frames = app.descendants(matching: .any)["editor.live.frames"].firstMatch
+            XCTAssertTrue(frames.waitForExistence(timeout: 8)); if round == 0 { sleep(3) }
+            for i in 0..<8 {
+                frames.coordinate(withNormalizedOffset: CGVector(dx: some(0.1...0.9), dy: 0.5))
+                    .press(forDuration: 0.03, thenDragTo: frames.coordinate(withNormalizedOffset: CGVector(dx: some(0.1...0.9), dy: 0.5)), withVelocity: .fast, thenHoldForDuration: 0)
+                if i % 3 == 0, app.buttons["editor.live.key"].exists { app.buttons["editor.live.key"].tap() }
+            }
+            adjust.tap()
+            check("portrait and live \(round)")
+        }
+        shot("editor-portrait-live")
+        XCTAssertTrue(app.buttons["editor.done"].isEnabled)
+        app.buttons["editor.cancel"].tap()
+        XCTAssertTrue(tapFirst([app.buttons["Discard Changes"]], timeout: 5))
+        XCTAssertTrue(app.buttons["viewer.edit"].waitForExistence(timeout: 10)); sleep(2)
+        gone("EditSession")
     }
 
     /// The tools: opened and closed quickly, an AI edit interrupted by the Home button, and one that is stopped; then Markup

@@ -85,9 +85,18 @@ enum PhotoEdits {
     }
 
     /// Writes a Live Photo edit: every frame of the motion gets the same look, so it stays a Live Photo.
-    static func saveLive(_ a: PHAsset, _ input: Input, state: EditState, render: @escaping @Sendable (CIImage) -> CIImage) async throws {
+    /// `key`: another picture for the still one (a frame of the motion, chosen as key photo).
+    static func saveLive(_ a: PHAsset, _ input: Input, state: EditState, key: CIImage? = nil, render: @escaping @Sendable (CIImage) -> CIImage) async throws {
         guard let ctx = PHLivePhotoEditingContext(livePhotoEditingInput: input.input) else { throw APIError.badURL }
-        ctx.frameProcessor = { frame, _ in render(frame.image) }
+        ctx.frameProcessor = { frame, _ in
+            guard frame.type == .photo, let key else { return render(frame.image) }
+            // as large as the photo was, filled if the motion has another shape
+            let e = frame.image.extent, k = max(e.width / key.extent.width, e.height / key.extent.height)
+            let large = key.transformed(by: CGAffineTransform(translationX: -key.extent.midX, y: -key.extent.midY).concatenating(CGAffineTransform(scaleX: k, y: k))
+                .concatenating(CGAffineTransform(translationX: e.midX, y: e.midY)))
+            return render(large.cropped(to: e))
+        }
+        if state.liveMuted == true { ctx.audioVolume = 0 }
         let output = PHContentEditingOutput(contentEditingInput: input.input)
         output.adjustmentData = PHAdjustmentData(formatIdentifier: format, formatVersion: version,
                                                  data: try JSONEncoder().encode(state))
