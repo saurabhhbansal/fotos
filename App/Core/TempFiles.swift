@@ -21,7 +21,7 @@ enum TempFiles {
         let fm = FileManager.default
         let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         // copies of originals: being hashed or uploaded, or read by an open editor or share right now – hence the hours
-        clean(fm.temporaryDirectory, olderThan: 6 * hour) { $0.hasPrefix("backup-") || $0.hasPrefix("original-") }
+        clean(fm.temporaryDirectory, olderThan: 6 * hour) { $0.hasPrefix("backup-") || $0.hasPrefix("original-") || $0.hasPrefix("captions-") }
         clean(fm.temporaryDirectory, olderThan: day) {
             $0.hasPrefix("frame-") || $0.hasPrefix("new-") || $0.hasPrefix("analysis-") || $0.hasPrefix("hidden-") || $0 == "kuerzen" || $0 == "rueckblick"
         }

@@ -2,20 +2,6 @@ import SwiftUI
 import AVKit
 import MapKit
 
-/// Closes the editor the viewer shows in place (Photos fades it in and out instead of a slide-up cover).
-/// The editors call it like `dismiss()`.
-struct EditorDismissAction {
-    var action: () -> Void = {}
-    func callAsFunction() { action() }
-}
-private struct EditorDismissKey: EnvironmentKey { static let defaultValue = EditorDismissAction() }
-extension EnvironmentValues {
-    var editorDismiss: EditorDismissAction {
-        get { self[EditorDismissKey.self] }
-        set { self[EditorDismissKey.self] = newValue }
-    }
-}
-
 struct ViewerView: View {
     @State var assets: [Asset]
     let start: Int
@@ -31,6 +17,9 @@ struct ViewerView: View {
     @State private var barsReady = false
     @State private var confirmTrash = false
     @State private var editing: Asset?
+    /// The photo flies back from the editor: the bars come already
+    @State private var editorLeaves = false
+    @State private var captions = VideoCaptions()
     /// Edits keep the item's ID (saved into Photos) – a new revision rebuilds its page with the new pixels
     @State private var revisions: [String: Int] = [:]
     @State private var sheet: ActionSheet?
@@ -66,7 +55,7 @@ struct ViewerView: View {
     private func hasInfo(_ a: Asset) -> Bool { !a.isLocalOnly && a.trashedAt == nil }
 
     private var showsBars: Bool {
-        barsReady && (chrome || stage.infoVisible) && !stage.dragging && !stage.closing && editing == nil
+        barsReady && (chrome || stage.infoVisible) && !stage.dragging && !stage.closing && (editing == nil || editorLeaves)
     }
 
     var body: some View {
@@ -74,10 +63,11 @@ struct ViewerView: View {
             ViewerStageView(stage: stage, config: config)
                 .ignoresSafeArea()
             // Photos: the bars cross-fade in while the photo is still flying out of its tile
+            if captions.on, let a = current, a.isVideo, editing == nil { captionLayer(a) }
             if showsBars, let a = current {
                 chromeLayer(a)
             }
-            // Edit in place like Photos: the bars fade out, the editor fades in (no slide-up cover)
+            // Edit in place like Photos: the photo shrinks from here into the editor (no slide-up cover)
             if let a = editing {
                 editorLayer(a)
             }
@@ -182,7 +172,7 @@ struct ViewerView: View {
             .allowsHitTesting(chrome && !open && !video.scrubbing)
             Spacer(minLength: 0)
             if a.isVideo, !video.unplayable {
-                VideoControls(video: video).id(a.id).padding(.bottom, 20)
+                VideoControls(video: video, captions: captions).id(a.id).padding(.bottom, 20)
                     .opacity(open ? 0 : 1).allowsHitTesting(!open)
             }
             VStack(spacing: 0) {
@@ -208,6 +198,26 @@ struct ViewerView: View {
         .transition(.opacity)
     }
 
+    /// What is being said, above the playback bar; it stays when the bars are gone.
+    private func captionLayer(_ a: Asset) -> some View {
+        let bars = showsBars && !stage.infoVisible
+        return VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            if let s = captions.text(at: video.slowMo.map { $0.source(video.time) } ?? video.time, of: a.id) {
+                Text(verbatim: s).font(.system(size: 18, weight: .medium)).foregroundStyle(.white).multilineTextAlignment(.center)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(.black.opacity(0.65), in: .rect(cornerRadius: 8))
+                    .accessibilityIdentifier("video.caption")
+            }
+        }
+        .padding(.horizontal, 28)
+        .padding(.bottom, bars ? max(76, safe.bottom + toolbarHeight) + 50 + VideoControls.height + 32 - safe.bottom : 28)
+        .frame(maxWidth: .infinity)
+        .opacity(stage.infoVisible || stage.dragging || stage.closing ? 0 : 1)
+        .animation(.easeInOut(duration: 0.18), value: bars)
+        .allowsHitTesting(false)
+    }
+
     /// Second row of the top bar: LIVE on the left, spatial scene on the right
     @ViewBuilder private func pills(_ a: Asset) -> some View {
         let live = a.isLivePhoto && a.isImage, offered = spatial.offeredID == a.id
@@ -229,8 +239,10 @@ struct ViewerView: View {
             if a.isVideo { VideoTrimView(asset: a) { result in replace(a, with: result) } }
             else { EditorView(asset: a) { result in replace(a, with: result) } }
         }
-        .environment(\.editorDismiss, EditorDismissAction { withAnimation(.easeInOut(duration: 0.25)) { editing = nil } })
-        .transition(.opacity)
+        .environment(\.editorHome, EditorHome(rect: { [screen] in screen.width > 0 ? fit(a).frame(ratio: $0) : nil },
+                                              leaving: { withAnimation(.easeInOut(duration: 0.25)) { editorLeaves = true } },
+                                              left: { editing = nil; editorLeaves = false }))
+        .transition(.identity)
         .zIndex(3)
     }
 
@@ -242,7 +254,7 @@ struct ViewerView: View {
     }
 
     private func fit(_ a: Asset) -> ViewerFit {
-        guard chrome, editing == nil, screen.height > screen.width else {
+        guard chrome, screen.height > screen.width else {
             return ViewerFit(screen: screen, top: 0, bottom: screen.height)
         }
         // Reserve the extra rows per page, so the next video is already fitted during a swipe.
@@ -267,17 +279,18 @@ struct ViewerView: View {
         RecentStore.add(id, to: .recentlyViewed)
         withAnimation(.easeOut(duration: 0.2)) { spatial.offer(assets.first { $0.id == id }) }
         if let a = assets.first(where: { $0.id == id }), a.isVideo, !Connectivity.shared.serverOffline {
-            if first { video.attach(a); if app.autoplay { video.play() } }
+            if first { video.attach(a); if app.autoplay { video.play() }; captions.follow(id) }
         } else { video.stop() }
     }
 
-    /// Photos edits in place: the bars fade out and the editor fades in over the photo.
+    /// Photos edits in place: the bars fade out and the photo moves into the editor.
     private func openEditor(_ a: Asset) {
         // shared-album photos can't be edited in place (Save to Library first)
         guard !PhotoIndex.shared.isShared(a.id) else { app.toast(String(localized: "Save to Library to edit this photo")); return }
         if a.isVideo { video.pause() }
         if stage.infoVisible { stage.setInfo(false) }
-        withAnimation(.easeInOut(duration: 0.3)) { editing = a }
+        editorLeaves = false
+        withAnimation(.easeInOut(duration: 0.2)) { editing = a }
     }
 
     // MARK: Bars

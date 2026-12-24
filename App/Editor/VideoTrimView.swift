@@ -21,6 +21,9 @@ final class EditVideo {
     private(set) var duration: Double = 0
     private(set) var time: Double = 0
     private(set) var playing = false
+    /// A finger moves the playhead: the player shows where it is
+    private(set) var scrubbing = false
+    private(set) var fps = 30.0
     private(set) var hasAudio = true
     /// Ab 100 fps gilt ein Video als Zeitlupe: Standardbereich und Dehnung
     private(set) var slowDefault: SlowMo?
@@ -42,10 +45,24 @@ final class EditVideo {
         return a...max(a, b)
     }
     func slow(_ t: VideoTrim?) -> SlowMo? {
-        guard var s = slowDefault else { return nil }
+        guard let d = slowDefault else {
+            guard let v = t?.speed, v > 0, abs(v - 1) > 0.01, duration > 0 else { return nil }
+            return SlowMo(range: 0...duration, factor: 1 / v)
+        }
+        var s = SlowMo(range: d.range, factor: (t?.speed).map { $0 > 0 ? 1 / $0 : d.factor } ?? d.factor)
         if let a = t?.slowStart, let b = t?.slowEnd, b >= a { s.range = a...b }
         return s
     }
+    /// "Playback Speed": as slow as the video's own pictures allow (24 a second at least). For slo-mo clips it is the slow part.
+    var speeds: [Double] {
+        [1] + (fps >= 100 ? [60, 30, 24] : abs(fps - 50) < 1 ? [25] : [30, 24]).map { $0 / fps }.filter { $0 < 0.9 }
+    }
+    func speed(_ t: VideoTrim?) -> Double {
+        let now = t?.speed ?? slowDefault.map { 1 / $0.factor } ?? 1
+        return speeds.min { abs($0 - now) < abs($1 - now) } ?? 1
+    }
+    /// Pictures a second in the saved file
+    private func frameRate(_ s: SlowMo) -> Int32 { slowDefault != nil ? 30 : Int32(max(24, min(60, (fps / s.factor).rounded()))) }
     /// Länge beim Abspielen (Zeitlupe dehnt)
     func playLength(_ t: VideoTrim?) -> Double {
         let r = range(t)
@@ -57,6 +74,7 @@ final class EditVideo {
         if t.start < 0.05 { t.start = 0 }
         if let e = t.end, e > duration - 0.05 { t.end = nil }
         if t.muted == false { t.muted = nil }
+        if let v = t.speed, abs(v - (slowDefault.map { 1 / $0.factor } ?? 1)) < 0.01 { t.speed = nil }
         if let d = slowDefault, let a = t.slowStart, let b = t.slowEnd,
            abs(a - d.range.lowerBound) < 0.03, abs(b - d.range.upperBound) < 0.03 { t.slowStart = nil; t.slowEnd = nil }
         return t == VideoTrim() ? nil : t
@@ -68,6 +86,7 @@ final class EditVideo {
         guard let d = try? await av.load(.duration).seconds, d.isFinite, d > 0 else { return false }
         source = av; duration = d; self.trim = trim
         slowDefault = await SlowMo.detect(av)
+        if let track = try? await av.loadTracks(withMediaType: .video).first, let f = try? await track.load(.nominalFrameRate), f > 1 { fps = Double(f) }
         hasAudio = ((try? await av.loadTracks(withMediaType: .audio)) ?? []).isEmpty == false
         time = range(trim).lowerBound
         player.actionAtItemEnd = .pause
@@ -90,10 +109,11 @@ final class EditVideo {
     }
 
     /// The unedited frame under the playhead.
-    func frame() async -> CIImage? {
+    func frame(full: Bool = false) async -> CIImage? {
         guard let source else { return nil }
         let gen = AVAssetImageGenerator(asset: source)
-        gen.appliesPreferredTrackTransform = true; gen.maximumSize = CGSize(width: 1600, height: 1600)
+        gen.appliesPreferredTrackTransform = true
+        if !full { gen.maximumSize = CGSize(width: 1600, height: 1600) }
         let close = CMTime(value: 1, timescale: 30)
         gen.requestedTimeToleranceBefore = close; gen.requestedTimeToleranceAfter = close
         let at = CMTime(seconds: min(time, max(0, duration - 0.05)), preferredTimescale: 600)
@@ -132,6 +152,11 @@ final class EditVideo {
         if !seeking { chase() }
         if settled { Task { await still?() } }
     }
+    func scrub(_ on: Bool) {
+        guard on != scrubbing else { return }
+        if on { pause(); scrubbing = true; Task { await refreshNow() } }
+        else { Task { await still?(); scrubbing = false } }
+    }
     private func chase() {
         guard let t = nextSeek else { return }
         nextSeek = nil; seeking = true
@@ -167,7 +192,7 @@ final class EditVideo {
         }
         guard let item else { return }
         if look.hasColor || look.hasGeometry {
-            item.videoComposition = try? await Self.composition(item.asset, look, renderer, slow: slow != nil)
+            item.videoComposition = try? await Self.composition(item.asset, look, renderer, rate: slow.map(frameRate))
         } else if item.videoComposition != nil { item.videoComposition = nil }
         guard shown?.slow == slow, shown?.look == look else { return }     // something newer is on its way
         if player.currentItem !== item { player.replaceCurrentItem(with: item) }
@@ -187,7 +212,7 @@ final class EditVideo {
 
     /// Every frame goes through the photo renderer. Standard range (Rec. 709): the filters are made for it, and
     /// player, preview picture and saved file then agree.
-    private static func composition(_ asset: AVAsset, _ s: EditState, _ r: EditRenderer, slow: Bool) async throws -> AVMutableVideoComposition {
+    private static func composition(_ asset: AVAsset, _ s: EditState, _ r: EditRenderer, rate: Int32?) async throws -> AVMutableVideoComposition {
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw EditError.render }
         let (natural, turn) = try await track.load(.naturalSize, .preferredTransform)
         let box = CGRect(origin: .zero, size: natural).applying(turn)
@@ -205,7 +230,7 @@ final class EditVideo {
         vc.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
         vc.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
         vc.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
-        if slow { vc.frameDuration = CMTime(value: 1, timescale: 30); vc.sourceTrackIDForFrameTiming = kCMPersistentTrackID_Invalid }
+        if let rate { vc.frameDuration = CMTime(value: 1, timescale: rate); vc.sourceTrackIDForFrameTiming = kCMPersistentTrackID_Invalid }
         return vc
     }
 
@@ -218,11 +243,11 @@ final class EditVideo {
         let preset = look || slow != nil ? AVAssetExportPresetHEVCHighestQuality : AVAssetExportPresetPassthrough
         guard let ex = AVAssetExportSession(asset: comp, presetName: preset) else { throw EditError.render }
         if look {
-            ex.videoComposition = try await Self.composition(comp, s, r, slow: slow != nil)
-        } else if slow != nil {
+            ex.videoComposition = try await Self.composition(comp, s, r, rate: slow.map(frameRate))
+        } else if let slow {
             // Zeitlupe einrechnen: neu kodieren mit 30 Bildern/s, sonst würde das Ergebnis erneut als Zeitlupe gelten
             let vc = try await AVMutableVideoComposition.videoComposition(withPropertiesOf: comp)
-            vc.frameDuration = CMTime(value: 1, timescale: 30)
+            vc.frameDuration = CMTime(value: 1, timescale: frameRate(slow))
             vc.sourceTrackIDForFrameTiming = kCMPersistentTrackID_Invalid   // sonst übernimmt der Export die 240-fps-Bildzeiten
             ex.videoComposition = vc
         }
@@ -242,95 +267,186 @@ final class EditVideo {
     }
 }
 
-/// The Video tab: sound, length, and the filmstrip with the play button, like Photos.
+extension Fmt {
+    /// 00:34.76
+    static func moment(_ t: Double) -> String {
+        let c = Int((max(0, t) * 100).rounded())
+        return String(format: "%02d:%02d.%02d", c / 6000, c / 100 % 60, c % 100)
+    }
+    /// 00:34
+    static func clock(_ t: Double) -> String {
+        let s = Int(max(0, t))
+        return String(format: "%02d:%02d", s / 60, s % 60)
+    }
+}
+
+/// Sound on or off, left in the header of the Video tab
+struct SoundButton: View {
+    let session: EditSession
+    let video: EditVideo
+    var body: some View {
+        let off = session.state.video?.isMuted == true
+        Button { Haptics.light(); session.trim { $0.muted = !$0.isMuted } } label: {
+            Image(systemName: off || !video.hasAudio ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                .font(.system(size: 17, weight: .medium)).foregroundStyle(off ? Color.yellow : .primary).frame(width: 32, height: 32)
+        }
+        .buttonStyle(.glass).buttonBorderShape(.circle)
+        .disabled(!video.hasAudio)
+        .accessibilityLabel(off ? String(localized: "Ton ist aus") : String(localized: "Ton ist an")).accessibilityIdentifier("editor.sound")
+    }
+}
+
+/// "Playback Speed": the video stretched over fewer pictures a second
+struct SpeedMenu: View {
+    let session: EditSession
+    let video: EditVideo
+    var body: some View {
+        let now = video.speed(session.state.video)
+        Menu {
+            Picker("Playback Speed", selection: Binding(get: { now }, set: { v in session.trim { $0.speed = v } })) {
+                ForEach(video.speeds, id: \.self) { s in Text(verbatim: "\(Int((s * 100).rounded()))% (\(Int((s * video.fps).rounded())) fps)").tag(s) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: "gauge.with.dots.needle.67percent").font(.system(size: 20, weight: .medium))
+                .foregroundStyle(session.state.video?.speed != nil ? Color.yellow : .primary)
+                .frame(width: EditorView.bar, height: EditorView.bar).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Playback Speed").accessibilityIdentifier("editor.speed")
+    }
+}
+
+/// Adjust, Filters and Crop of a video: play and find a frame, on the lower part of the picture
+struct MiniPlayer: View {
+    let video: EditVideo
+    let trim: VideoTrim?
+    @State private var from: Double?
+
+    var body: some View {
+        let r = video.range(trim), length = max(0.01, r.upperBound - r.lowerBound)
+        let part = min(1, max(0, (video.time - r.lowerBound) / length))
+        HStack(alignment: .top, spacing: 10) {
+            Button { video.toggle() } label: {
+                Image(systemName: video.playing ? "pause.fill" : "play.fill").font(.system(size: 17)).frame(width: 26, height: 26).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(video.playing ? String(localized: "Pause") : String(localized: "Wiedergabe")).accessibilityIdentifier("editor.play")
+            VStack(spacing: 2) {
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.white.opacity(0.3))
+                        Capsule().fill(.white).frame(width: max(7, g.size.width * part))
+                    }
+                    .frame(height: 7).frame(maxHeight: .infinity)
+                    .contentShape(.rect)
+                    .gesture(DragGesture(minimumDistance: 2)
+                        .onChanged { v in
+                            if from == nil { from = part; video.scrub(true) }
+                            let p = min(1, max(0, (from ?? 0) + v.translation.width / max(1, g.size.width)))
+                            video.seek(r.lowerBound + p * length)
+                        }
+                        .onEnded { _ in from = nil; video.scrub(false) })
+                }
+                .frame(height: 26)
+                HStack {
+                    Text(verbatim: Fmt.clock(video.time - r.lowerBound))
+                    Spacer()
+                    Text(verbatim: Fmt.clock(video.playLength(trim)))
+                }
+                .font(.system(size: 13).monospacedDigit())
+            }
+        }
+        .foregroundStyle(.white).shadow(color: .black.opacity(0.6), radius: 3)
+    }
+}
+
+/// The Video tab: the filmstrip with the play button, like Photos. Slo-mo clips have their slow part below it.
 struct VideoControlsPane: View {
     let session: EditSession
     let video: EditVideo
+    @Binding var scrubbing: Bool
 
     var body: some View {
         let trim = session.state.video
-        VStack(spacing: 12) {
-            HStack {
-                Button {
-                    Haptics.light()
-                    session.trim { $0.muted = !$0.isMuted }
-                } label: {
-                    Image(systemName: trim?.isMuted == true || !video.hasAudio ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .font(.system(size: 17, weight: .semibold)).foregroundStyle(trim?.isMuted == true ? Color.yellow : .primary)
-                        .frame(width: 44, height: 44).contentShape(.circle)
-                }
-                .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .circle)
-                .disabled(!video.hasAudio)
-                .accessibilityLabel(trim?.isMuted == true ? String(localized: "Ton ist aus") : String(localized: "Ton ist an"))
-                Spacer()
-                Text(Fmt.duration(Int(video.playLength(trim) * 1000)))
-                    .font(.system(size: 15, weight: .semibold).monospacedDigit()).foregroundStyle(.secondary)
-                Spacer()
-                Color.clear.frame(width: 44, height: 44)
-            }
-            if let slow = video.slow(trim) { SlowMoBar(session: session, video: video, range: slow.range).frame(height: 30).padding(.leading, 52) }
-            HStack(spacing: 2) {
+        VStack(spacing: 10) {
+            HStack(spacing: 1) {
                 Button { video.toggle() } label: {
-                    Image(systemName: video.playing ? "pause.fill" : "play.fill").font(.system(size: 20))
-                        .frame(width: 50, height: 56).contentShape(.rect)
+                    Image(systemName: video.playing ? "pause.fill" : "play.fill").font(.system(size: 19)).foregroundStyle(.white)
+                        .frame(width: 47, height: 51).background(TrimBar.gray, in: .rect(topLeadingRadius: 5, bottomLeadingRadius: 5)).contentShape(.rect)
                 }
-                .buttonStyle(.plain).background(Color.appFill3)
-                .accessibilityLabel(video.playing ? String(localized: "Pause") : String(localized: "Wiedergabe"))
-                TrimBar(session: session, video: video, range: video.range(trim)).frame(height: 56).background(Color.appFill3)
+                .buttonStyle(.plain)
+                .accessibilityLabel(video.playing ? String(localized: "Pause") : String(localized: "Wiedergabe")).accessibilityIdentifier("editor.play")
+                TrimBar(session: session, video: video, range: video.range(trim), scrubbing: $scrubbing).frame(height: 51)
             }
-            .clipShape(.rect(cornerRadius: 10))
+            if video.slowDefault != nil, let slow = video.slow(trim), slow.factor > 1 {
+                SlowMoBar(session: session, video: video, range: slow.range).frame(height: 30).padding(.leading, 48)
+            }
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
+        .padding(.horizontal, 16).padding(.top, 18)
     }
 }
 
 /// Filmstrip with a handle at both ends; dragging anywhere else moves the playhead.
 private struct TrimBar: View {
+    static let gray = Color(white: 0.42)
     let session: EditSession
     let video: EditVideo
     let range: ClosedRange<Double>
+    @Binding var scrubbing: Bool
     private enum Grip { case start, end, playhead }
     @State private var grip: (Grip, from: Double)?
-    private let handle: CGFloat = 18
+    private let handle: CGFloat = 18, tall: CGFloat = 51, film: CGFloat = 41
 
     var body: some View {
         GeometryReader { g in
             let w = max(1, g.size.width - 2 * handle), d = max(video.duration, 0.01)
             let x0 = CGFloat(range.lowerBound / d) * w, x1 = CGFloat(range.upperBound / d) * w + handle
             let cut = range.lowerBound > 0 || range.upperBound < video.duration || (grip.map { $0.0 != .playhead } ?? false)
+            let head = handle + CGFloat(min(video.time, d) / d) * w, y = (tall - film) / 2
             ZStack(alignment: .topLeading) {
+                UnevenRoundedRectangle(bottomTrailingRadius: 5, topTrailingRadius: 5).fill(Self.gray)
                 HStack(spacing: 0) {
                     ForEach(Array(video.frames.enumerated()), id: \.offset) { _, f in
                         Image(uiImage: f).resizable().scaledToFill()
-                            .frame(width: w / CGFloat(max(1, video.frames.count)), height: 48).clipped()
+                            .frame(width: w / CGFloat(max(1, video.frames.count)), height: film).clipped()
                     }
                 }
-                .frame(width: w, height: 48, alignment: .leading).offset(x: handle, y: 4)
-                Color.black.opacity(0.6).frame(width: max(0, x0), height: 48).offset(x: handle, y: 4)
-                Color.black.opacity(0.6).frame(width: max(0, w + handle - x1), height: 48).offset(x: x1, y: 4)
-                TrimFrame(handle: handle).fill(cut ? Color.yellow : Color.appFill3, style: FillStyle(eoFill: true))
-                    .frame(width: x1 + handle - x0, height: 56).offset(x: x0)
+                .frame(width: w, height: film, alignment: .leading).background(.black).offset(x: handle, y: y)
+                Color.black.opacity(0.6).frame(width: max(0, x0), height: film).offset(x: handle, y: y)
+                Color.black.opacity(0.6).frame(width: max(0, w + handle - x1), height: film).offset(x: x1, y: y)
+                if cut {
+                    TrimFrame(handle: handle, edge: y).fill(.yellow, style: FillStyle(eoFill: true))
+                        .frame(width: x1 + handle - x0, height: tall).offset(x: x0)
+                }
                 chevron("chevron.compact.left", cut).offset(x: x0)
                 chevron("chevron.compact.right", cut).offset(x: x1)
-                Capsule().fill(.white).frame(width: 4, height: 56).shadow(color: .black.opacity(0.5), radius: 2)
-                    .offset(x: handle + CGFloat(min(video.time, d) / d) * w - 2)
+                Capsule().fill(.white).frame(width: 4, height: tall).shadow(color: .black.opacity(0.5), radius: 2).offset(x: head - 2)
+                if grip != nil {
+                    // the time stands over the photo, a thin line leads down to the playhead
+                    Rectangle().fill(.white).frame(width: 1, height: 18).offset(x: head - 0.5, y: -21)
+                    Text(verbatim: Fmt.moment(video.time)).font(.system(size: 16).monospacedDigit()).foregroundStyle(.white)
+                        .padding(.horizontal, 7).frame(height: 28).background(.regularMaterial, in: .rect(cornerRadius: 5))
+                        .environment(\.colorScheme, .dark).fixedSize()
+                        .frame(width: 90).offset(x: min(g.size.width - 90, max(-48, head - 45)), y: -58)
+                }
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { v in drag(v, w: w, x0: x0, x1: x1, d: d) }
                 .onEnded { _ in
                     if let g = grip?.0 { video.seek(g == .playhead ? video.time : g == .start ? range.lowerBound : range.upperBound, settled: true) }
-                    grip = nil; session.interacting = false
+                    grip = nil; session.interacting = false; scrubbing = false
                 })
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(String(localized: "Video"))
+        .accessibilityLabel(String(localized: "Video")).accessibilityIdentifier("editor.trim")
         .accessibilityValue(Fmt.duration(Int((range.upperBound - range.lowerBound) * 1000)))
     }
 
     private func chevron(_ name: String, _ on: Bool) -> some View {
-        Image(systemName: name).font(.system(size: 19, weight: .bold)).foregroundStyle(on ? Color.black : .primary)
-            .frame(width: handle, height: 56)
+        Image(systemName: name).font(.system(size: 19, weight: .bold)).foregroundStyle(on ? Color.black : .white)
+            .frame(width: handle, height: tall)
     }
 
     private func drag(_ v: DragGesture.Value, w: CGFloat, x0: CGFloat, x1: CGFloat, d: Double) {
@@ -340,7 +456,7 @@ private struct TrimBar: View {
             let g: Grip = min(near0, near1) > 26 ? .playhead : near0 <= near1 ? .start : .end
             video.pause()
             grip = (g, g == .start ? range.lowerBound : g == .end ? range.upperBound : Double((x - handle) / w) * d)
-            session.interacting = true
+            session.interacting = true; scrubbing = true
             if g != .playhead { Haptics.selection() }
         }
         guard let (g, from) = grip else { return }
@@ -361,10 +477,10 @@ private struct TrimBar: View {
 
 /// Handles left and right with a thin bar above and below.
 private struct TrimFrame: Shape {
-    let handle: CGFloat
+    let handle: CGFloat, edge: CGFloat
     func path(in r: CGRect) -> Path {
-        var p = Path(roundedRect: r, cornerRadius: 7)
-        p.addRect(CGRect(x: r.minX + handle, y: r.minY + 4, width: max(0, r.width - 2 * handle), height: max(0, r.height - 8)))
+        var p = Path(roundedRect: r, cornerRadius: 5)
+        p.addRect(CGRect(x: r.minX + handle, y: r.minY + edge, width: max(0, r.width - 2 * handle), height: max(0, r.height - 2 * edge)))
         return p
     }
 }

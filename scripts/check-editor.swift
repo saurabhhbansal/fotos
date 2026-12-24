@@ -26,11 +26,37 @@ enum CheckEditor {
     static func near(_ a: Double, _ b: Double, _ e: Double = 1e-6) -> Bool { abs(a - b) <= e }
 
     static func main() throws {
-        dial(); history(); auto(); crop(); turns(); markup(); try saved()
+        dial(); history(); try canvas(); auto(); crop(); turns(); markup(); try saved()
         #if RENDER
         Pixels.run()
         #endif
         print("Passed", checks, "editor checks")
+    }
+
+    /// Extend and Reframe
+    static func canvas() throws {
+        let size = CGSize(width: 4000, height: 3000), whole = EditState().cropFrame(size), space = CropSpace(width: 4000, height: 3000)
+        check(space.beyond(whole).allSatisfy { abs($0) < 1e-6 }, "the whole photo ends at its edges")
+        let more = space.beyond(whole.moving(right: 500))
+        check(near(more[1], 500, 1e-6) && more[3] < 1e-6 && more[0] < 1e-6, "right side \(more)")
+        let loose = CropSpace(width: 4000, height: 3000, margin: 0.5)
+        check(loose.contains(whole.scaled(1.9)) && !loose.contains(whole.scaled(2.1)), "room around the photo")
+        var s = EditState()
+        s.setCropFrame(whole.moving(right: 1000), size)
+        check(AICanvas(s).size(size) == CGSize(width: 5000, height: 3000), "larger canvas")
+        s.patches = [AIPatch(id: "a", area: EditState.unit, strokes: [], canvas: AICanvas(s))]
+        check(s.isExtended && s.canvasSize(size) == CGSize(width: 5000, height: 3000), "everything later counts from it")
+        let back = try JSONDecoder().decode(EditState.self, from: JSONEncoder().encode(s))
+        check(back == s, "kept")
+        let old = try JSONDecoder().decode(AIPatch.self, from: Data(#"{"id":"a","area":[[0,0],[1,1]],"strokes":[]}"#.utf8))
+        check(old.canvas == nil, "edits of earlier versions")
+        var a = EditState(), b = EditState()
+        b.angle = 90; check(EditState.change(a, b) == "Rotation", "names what undo takes back")
+        b = a; b.filter = .vivid; check(EditState.change(a, b) == "Change Filter", "filter")
+        a.video = VideoTrim(); b = a; b.video?.speed = 0.5; check(EditState.change(a, b) == "Speed", "speed")
+        check(EditState.change(a, a) == nil, "nothing")
+        let trim = try JSONDecoder().decode(VideoTrim.self, from: Data(#"{"start":1}"#.utf8))
+        check(trim.speed == nil && trim.start == 1, "trims of earlier versions")
     }
 
     static func dial() {
