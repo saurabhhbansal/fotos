@@ -784,7 +784,7 @@ final class BackupEngine {
     }
 
     /// The bytes of a file in Photos, piece by piece. Ends when nothing has come for `stall` seconds, and cancels the request then.
-    nonisolated static func read(_ res: PHAssetResource, network: Bool, stall: TimeInterval, moved: (@Sendable () -> Void)? = nil,
+    nonisolated static func read(_ res: PHAssetResource, network: Bool, stall: TimeInterval, loading: (@Sendable (Double) -> Void)? = nil,
                                  _ piece: @escaping @Sendable (Data) -> Void) async throws {
         let wait = ExportWait(), request = ReadRequest()
         defer { request.cancel() }   // (nothing to cancel once it has ended by itself)
@@ -795,9 +795,9 @@ final class BackupEngine {
                     guard !wait.ended else { return }
                     let o = PHAssetResourceRequestOptions()
                     o.isNetworkAccessAllowed = network
-                    o.progressHandler = { _ in wait.moved(); moved?() }
+                    o.progressHandler = { p in wait.moved(); loading?(p) }
                     request.set(PHAssetResourceManager.default().requestData(for: res, options: o) { d in
-                        wait.moved(); moved?()
+                        wait.moved()
                         if !wait.ended { piece(d) }
                     } completionHandler: { wait.end($0) })
                 }

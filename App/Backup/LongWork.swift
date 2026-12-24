@@ -96,7 +96,10 @@ final class LongWork {
                 if let task {
                     let done = Int64((l.fraction ?? 0) * 100_000)
                     // never back within one job: iOS takes that for a task that is stuck
-                    if l.kind != kind || done > task.progress.completedUnitCount { task.progress.completedUnitCount = min(done, 99_999) }
+                    // And never still: iOS ends one whose progress stands for a while, with an error in the Live Activity, although
+                    // Drime may need two minutes to check a large video. Each job gives up by itself when nothing moves.
+                    let was = task.progress.completedUnitCount
+                    task.progress.completedUnitCount = min(l.kind != kind || done > was ? done : was + 1, 99_999)
                     if l != shown { task.updateTitle(l.lockTitle ?? l.title, subtitle: l.detail) }
                 } else if n >= 3, l != shown || activity == nil { show(l) }
                 shown = l; kind = l.kind
@@ -133,6 +136,8 @@ final class LongWork {
         Log.note("long work: ended by iOS")
         watch?.cancel(); watch = nil
         task = nil; granted = false
+        // iOS closes its Live Activity now. Nothing has failed: what is left goes on later, and that is what it says.
+        t.updateTitle(String(localized: "Paused"), subtitle: String(localized: "Goes on when you open the app"))
         if UIApplication.shared.applicationState != .active {
             note(.stopped)
             BackupEngine.shared.cancel(); PrivateHide.stop(); OfflineSync.shared.cancelLarge()
@@ -142,7 +147,7 @@ final class LongWork {
         }
         BackupEngine.shared.schedule()
         WorkStatus.publish()
-        t.setTaskCompleted(success: false)
+        t.setTaskCompleted(success: true)
     }
 
     private func note(_ kind: BackgroundHistory.Kind) {

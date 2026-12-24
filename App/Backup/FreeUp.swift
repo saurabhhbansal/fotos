@@ -248,12 +248,21 @@ final class FreeUp {
             guard let entry else { return nil }
             // a burst that was hidden before has another ID in Photos than in Drime
             HideWatch.shared.now(a.localIdentifier, .photos)
-            let sha: String
-            if let known = r.sent?.first(where: { $0.entry == entry })?.sha { sha = known }   // read when it was sent
-            else { sha = try await localHash(file, burst: a.burstIdentifier, as: r.burstIDs?.first) { HideWatch.shared.moved(a.localIdentifier) } }
-            HideWatch.shared.now(a.localIdentifier, .drime)
             let key = entry == r.entryID ? r.entryHash : entry == r.liveEntryID ? r.liveEntryHash : r.editedEntryHash
-            guard try await confirmed(entry, key, sha, size(of: [file]), of: a.localIdentifier, hiding: hiding) else { return nil }
+            let known = r.sent?.first(where: { $0.entry == entry })?.sha, size = Self.size(of: [file])
+            // (read when it was sent: then Drime's server is asked first, and nothing has to be read, or loaded from iCloud)
+            let first = known == nil || size >= serverLimit || tooLarge.contains(entry)
+            if first, let sha = try await compared(file, entry, key, of: a) { proofs.append(FileProof(entry: entry, sha: sha)); continue }
+            let sha: String
+            if let known { sha = known }
+            else { sha = try await localHash(file, burst: a.burstIdentifier, as: r.burstIDs?.first) { HideWatch.shared.moved(a.localIdentifier, $0, part: $1) } }
+            HideWatch.shared.now(a.localIdentifier, .drime)
+            do {
+                guard try await confirmed(entry, key, sha, size, of: a.localIdentifier, hiding: hiding, given: first) else { return nil }
+            } catch is TooLarge {
+                if let sha = try await compared(file, entry, key, of: a) { proofs.append(FileProof(entry: entry, sha: sha)); continue }
+                guard try await confirmed(entry, key, sha, size, of: a.localIdentifier, hiding: hiding, given: true) else { return nil }
+            }
             proofs.append(FileProof(entry: entry, sha: sha))
         }
         return proofs
@@ -261,18 +270,41 @@ final class FreeUp {
 
     /// From this size on a file is read back when Drime can't check it by itself.
     static var large: Int64 = 1_000_000_000
+    /// From about here on its server gives up every time (measured: after 120 s).
+    private static let serverLimit: Int64 = 4_500_000_000
+    private struct TooLarge: Error {}
     private static var readBacks: [Int64: ReadBack] = [:], tooLarge = Set<Int64>()
 
+    /// A large file: Drime's server needs minutes to read it, and gives up from about 5 GB on. Its storage keeps a checksum
+    /// of what it has received, which is made here from the original in Photos: nothing is sent or loaded.
+    /// The SHA-256 of the file if both are the same. nil: no such checksum, or another one – Drime's server is asked then.
+    private static func compared(_ file: PHAssetResource, _ entry: Int64, _ hash: String?, of a: PHAsset) async throws -> String? {
+        let size = Self.size(of: [file]), lid = a.localIdentifier
+        guard size >= large, a.burstIdentifier == nil, let hash, !hash.isEmpty, let stored = try? await DrimeAPI.shared.storedTag(hash), stored.size == size else { return nil }
+        let parts = StoredSum.parts(stored.tag, size: size)
+        guard !parts.isEmpty else { return nil }
+        // (the entry still has this file, and it is not another one by now)
+        guard try await DrimeAPI.shared.entry(entry).hash == hash else { return nil }
+        let sums = StoredSums(parts)
+        let sha = try await localHash(file, also: { sums.add($0) }) { HideWatch.shared.moved(lid, $0, part: $1) }
+        let same = await Task.detached(priority: .utility) { sums.tags().contains(stored.tag) }.value
+        PerfLog.mark("hide: a large file compared by its checksum, \(same ? "the same" : "not the same")")
+        return same ? sha : nil
+    }
+
     /// Drime says that its file has this SHA-256. Several GB are too much for Drime's server: Hide reads such a file back
-    /// from Drime (Wi-Fi) and compares it here.
-    private static func confirmed(_ entry: Int64, _ hash: String?, _ sha: String, _ size: Int64, of lid: String, hiding: Bool) async throws -> Bool {
-        let big = hiding && size >= large && hash?.isEmpty == false
+    /// from Drime (Wi-Fi) and compares it here, if its storage has no checksum to compare. `given`: that was tried
+    /// (`compared`); else it throws `TooLarge` first.
+    private static func confirmed(_ entry: Int64, _ hash: String?, _ sha: String, _ size: Int64, of lid: String, hiding: Bool, given: Bool) async throws -> Bool {
+        let big = size >= large && hash?.isEmpty == false
         if !big || !tooLarge.contains(entry) {
             do { return try await DrimeAPI.shared.verify(entry, sha256: sha, retries: big ? 0 : 2) } catch {
                 guard big, DrimeAPI.gaveUp(error) else { throw error }
                 tooLarge.insert(entry)
+                if !given { throw TooLarge() }
             }
         }
+        guard hiding else { throw URLError(.timedOut) }   // Free Up Space loads nothing back: such a video stays
         guard !Connectivity.shared.expensive, !Connectivity.shared.constrained else { throw HideWatch.Reason(.wifi) }
         guard let hash, let there = try await DrimeAPI.shared.entry(entry).fileSize, there == size else { return false }
         HideWatch.shared.now(lid, .compare)
@@ -340,12 +372,18 @@ final class FreeUp {
 
     /// SHA-256 of a file in Photos, read as it comes: no copy on the disk, and PhotoKit really stops when this is
     /// cancelled or takes too long (a request that is only left alone goes on and keeps the next ones waiting).
-    /// `as`: with this burst ID in place of its own (`BurstID`). `moved`: another piece has arrived.
-    static func localHash(_ res: PHAssetResource, burst: String? = nil, as other: String? = nil, moved: (@Sendable () -> Void)? = nil) async throws -> String {
+    /// `as`: with this burst ID in place of its own (`BurstID`). `moved`: another piece has arrived, and how far that is.
+    static func localHash(_ res: PHAssetResource, burst: String? = nil, as other: String? = nil,
+                          also: (@Sendable (Data) -> Void)? = nil, moved: (@Sendable (HideTrouble, Double?) -> Void)? = nil) async throws -> String {
         let burst = burst != other && other != nil ? burst : nil
         let got = Hashing(whole: burst != nil)
         // (never without a limit: Photos does not always answer for an original in iCloud)
-        try await BackupEngine.read(res, network: true, stall: 90, moved: moved) { got.add($0) }
+        let all = Self.size(of: [res]), read = Counter()
+        try await BackupEngine.read(res, network: true, stall: 90, loading: { if read.add(0) == 0, $0 < 1 { moved?(.icloud, $0) } }) { d in
+            got.add(d); also?(d)
+            let n = read.add(Int64(d.count))
+            moved?(.photos, all > 0 ? min(1, Double(n) / Double(all)) : nil)
+        }
         return try await Task.detached(priority: .utility) {
             guard let burst, let other else { return got.sha() }
             return SHA256.hash(data: try BurstID.replaced(got.data, [burst], with: other)).map { String(format: "%02x", $0) }.joined()
