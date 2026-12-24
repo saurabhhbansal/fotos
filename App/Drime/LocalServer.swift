@@ -365,7 +365,7 @@ final class LocalServer {
         if let cached = details[id + it.token] { d["exifInfo"] = cached; return d }
         var exif = d["exifInfo"] as? [String: Any] ?? [:]
         if case .local = it.source, let a = MediaSource.shared.phAsset(id) {
-            let res = PHAssetResource.assetResources(for: a)
+            let res = await PhotoEdits.resources(a)
             if let r = res.first(where: { $0.type == .photo || $0.type == .video }) {
                 d["originalFileName"] = r.originalFilename
                 if let s = r.bytes { exif["fileSizeInByte"] = s }
