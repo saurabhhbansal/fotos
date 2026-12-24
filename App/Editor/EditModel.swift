@@ -752,7 +752,7 @@ final class EditSession {
     private func loadLiveFile() async -> URL? {
         if let liveFile { return liveFile }
         #if DEBUG
-        if Self.sample, let v = PhotoIndex.shared.items.values.first(where: { $0.asset.isVideo }), let f = try? await MediaSource.shared.namedOriginal(v.asset.id, edited: true) {
+        if Self.sample, let v = PhotoIndex.shared.items.values.first(where: { if case .local = $0.source { $0.asset.isVideo } else { false } }), let f = try? await MediaSource.shared.namedOriginal(v.asset.id, edited: true) {
             liveFile = f.url
             return f.url
         }

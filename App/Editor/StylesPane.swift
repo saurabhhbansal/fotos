@@ -59,7 +59,7 @@ struct StyleStrip: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 3) {
                     ForEach(PhotoStyle.allCases, id: \.self) { st in       // the id has to be of `current`'s type
-                        Button { withAnimation(.snappy) { current = st } } label: { tile(st) }
+                        Button { placed = true; withAnimation(.snappy) { current = st } } label: { tile(st) }
                             .buttonStyle(.plain)
                             .accessibilityLabel(st.title).accessibilityAddTraits(st == chosen ? .isSelected : [])
                             .accessibilityIdentifier("editor.style.\(st.rawValue)")
@@ -76,7 +76,10 @@ struct StyleStrip: View {
             .scrollPosition(id: $current, anchor: .center)
             .scrollIndicators(.hidden)
             .coordinateSpace(.named(Self.space))
-            .onScrollPhaseChange { _, p in if placed { session.interacting = p != .idle } }     // one undo step per swipe
+            .onScrollPhaseChange { _, p in
+                if p == .interacting { placed = true }
+                if placed { session.interacting = p != .idle }
+            }     // one undo step per swipe
             .frame(height: Self.side)
             .mask(LinearGradient(stops: [.init(color: .clear, location: 0.05), .init(color: .black, location: 0.12),
                                          .init(color: .black, location: 0.88), .init(color: .clear, location: 0.95)], startPoint: .leading, endPoint: .trailing))
@@ -97,9 +100,14 @@ struct StyleStrip: View {
         .onChange(of: chosen) { _, st in if current != st { withAnimation(.snappy) { current = st } } }      // undo
         .task {
             // the first position is worked out before everything has its size: look where the chosen one landed, and put it right
-            for _ in 0..<4 {
+            // (a busy iPhone takes longer to tell; a finger ends it)
+            var good = 0
+            for _ in 0..<30 where good < 3 {
                 try? await Task.sleep(for: .milliseconds(80))
-                guard !Task.isCancelled, let m = middle, abs(m - width / 2) > 2 else { break }
+                guard !Task.isCancelled, !placed else { return }
+                guard let m = middle else { continue }
+                if abs(m - width / 2) <= 2 { good += 1; continue }
+                good = 0
                 current = nil
                 try? await Task.sleep(for: .milliseconds(20))
                 current = session.state.style

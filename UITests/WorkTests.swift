@@ -127,6 +127,8 @@ final class WorkTests: XCTestCase {
         live.tap(); sleep(3)
         let frames = app.descendants(matching: .any)["editor.live.frames"].firstMatch, key = app.buttons["editor.live.key"]
         XCTAssertTrue(frames.waitForExistence(timeout: 10))
+        for _ in 0..<20 where frames.value as? String == "Loading" { sleep(1) }
+        XCTAssertEqual(frames.value as? String, "Original", "the pictures of the motion are there")
         shot("31-live")
         XCTAssertFalse(key.exists, "nothing else chosen yet")
         frames.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).tap(); sleep(2)
