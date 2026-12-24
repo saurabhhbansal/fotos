@@ -683,7 +683,7 @@ enum PrivateHide {
     /// all its frames. An edit that Drime only has the result of is applied on top (revertible in Photos). The record then
     /// points at the new Photos item; it keeps its ID, so analysis, people, caption and albums stay.
     /// nil: not put back. false: put back, but iOS did not take the edit; it is tried again (`retryEdits`).
-    /// `keep` (Save to Device): Free Up Space leaves it alone from then on. An edited video or Live Photo comes back also
+    /// `keep` (Save to Device): Free Up Space leaves it alone for a while. An edited video or Live Photo comes back also
     /// where Drime has only the result of the edit; a Live Photo then shows the edited still, and Revert brings the motion back.
     private static func putBack(_ r: BackupRecord, keep: Bool = false, unknown: Bool = false) async -> Bool? {
         guard let s = r.snapshot else { return nil }
@@ -765,7 +765,7 @@ enum PrivateHide {
         back.freed = false
         back.snapshot = nil
         back.standIn = nil; back.standInSize = nil
-        if keep { back.keep = true }
+        if keep { back.kept = Date().timeIntervalSince1970 }
         if back.files == nil { back.nameInPhotos = nil }
         back.modified = (found?.modificationDate ?? Date()).timeIntervalSince1970
         if back.editedEntryHash != nil { back.editedModified = back.modified }   // the edit in Photos is the one in Drime
