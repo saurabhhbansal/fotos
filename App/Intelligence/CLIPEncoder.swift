@@ -25,6 +25,8 @@ final class CLIPEncoder: @unchecked Sendable {
     private let imageLock = NSLock()
     private let textLock = NSLock()
     private var imageModel: MLModel?
+    /// Loaded for the processor only (`Processors`)
+    private var imageOnCPU = false
     /// Own lock: asking whether the model works must not wait for a picture being encoded.
     private let flagLock = NSLock()
     private var imageFailed = false
@@ -35,10 +37,8 @@ final class CLIPEncoder: @unchecked Sendable {
         imageURL = image; textURL = text; mergesURL = merges
     }
 
-    private static func load(_ url: URL) -> MLModel? {
-        let c = MLModelConfiguration()
-        c.computeUnits = .all
-        return try? MLModel(contentsOf: url, configuration: c)
+    private static func load(_ url: URL, cpu: Bool = false) -> MLModel? {
+        try? MLModel(contentsOf: url, configuration: Processors.models(cpu: cpu))
     }
 
     /// The text model is big: loaded on the first search, released when the app is in the background.
@@ -51,8 +51,10 @@ final class CLIPEncoder: @unchecked Sendable {
 
     func embed(image cg: CGImage) -> [Float]? {
         imageLock.withLock {
+            let cpu = Processors.onlyCPU
+            if imageOnCPU != cpu { imageModel = nil; imageOnCPU = cpu }
             if imageModel == nil, imageWorks {
-                imageModel = Self.load(imageURL)
+                imageModel = Self.load(imageURL, cpu: cpu)
                 if imageModel == nil { flagLock.withLock { imageFailed = true } }
             }
             guard let model = imageModel,

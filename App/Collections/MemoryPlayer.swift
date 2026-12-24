@@ -95,6 +95,10 @@ final class StoryClock {
 @MainActor
 final class StoryVideos {
     private var players: [String: AVPlayer] = [:]
+    /// Highlights found so far (iOS 27), also those of memories played before
+    private static var parts: [String: [VideoHighlights.Part]] = [:]
+    /// Where the clip on screen starts in its video: decided when its scene begins, it must not jump later
+    private var shown: (id: String, start: Double)?
     func player(_ a: Asset) -> AVPlayer? {
         if let p = players[a.id] { return p }
         guard a.isVideo else { return nil }
@@ -105,15 +109,20 @@ final class StoryVideos {
         Task { @MainActor [weak p] in
             guard let av = await MediaSource.shared.playable(id), let p else { return }
             p.replaceCurrentItem(with: AVPlayerItem(asset: av))
+            if Self.parts[id] == nil, let file = (av as? AVURLAsset)?.url, file.isFileURL { Self.parts[id] = await VideoHighlights.parts(file) }
         }
         return p
     }
     /// Nur das Video der aktuellen Szene läuft, im Gleichschritt mit der Uhr.
-    func sync(current: Asset?, timeInScene: Double, playing: Bool) {
+    func sync(current: Asset?, timeInScene: Double, length: Double = 0, playing: Bool) {
         for (id, p) in players where id != current?.id { p.pause() }
         guard let a = current, let p = player(a) else { return }
-        let drift = abs(p.currentTime().seconds - timeInScene)
-        if drift > 0.6 { p.seek(to: CMTime(seconds: timeInScene, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) }
+        if shown?.id != a.id {
+            shown = (a.id, VideoHighlights.start(of: Self.parts[a.id] ?? [], video: Double(a.durationMs ?? 0) / 1000, clip: length))
+        }
+        let at = (shown?.start ?? 0) + timeInScene
+        let drift = abs(p.currentTime().seconds - at)
+        if drift > 0.6 { p.seek(to: CMTime(seconds: at, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) }
         if playing { if p.rate == 0 { p.play() } } else { p.pause() }
     }
     func stop() { players.values.forEach { $0.pause() }; players = [:] }
@@ -349,7 +358,7 @@ struct MemoryPlayer: View {
         if total > 0, t >= total, !ended { finish(); return }
         let i = scenes.lastIndex { $0.start <= t } ?? 0
         if scenes.indices.contains(i), case .video(let a) = scenes[i].kind {
-            videos.sync(current: a, timeInScene: t - scenes[i].start, playing: clock.playing)
+            videos.sync(current: a, timeInScene: t - scenes[i].start, length: scenes[i].duration, playing: clock.playing)
         } else { videos.sync(current: nil, timeInScene: 0, playing: false) }
         if Int(t * 10) % 10 == 0 { preload(from: i + 1) }
     }

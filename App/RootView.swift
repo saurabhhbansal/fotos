@@ -223,7 +223,7 @@ struct RootView: View {
             // before iOS takes the picture for the app switcher; stays until the app is in front again
             if p == .active { PrivacyShield.hide() } else if app.privateUnlocked { PrivacyShield.show() }
             // erst nachladen, wenn das Konto feststeht (beim Start erledigt das .task)
-            if p == .active { PhotoIndex.shared.start(); VisionIndexer.shared.kick(); fillSmallPictures(); AgentCenter.appeared { app.toast($0) } }
+            if p == .active { PhotoIndex.shared.start(); VisionIndexer.shared.kick(); Task { await PhotosCaptions.sync() }; fillSmallPictures(); AgentCenter.appeared { app.toast($0) } }
             if p == .active { LongWork.shared.returned() }
             if p == .active { DrimeConnection.shared.refresh(); Task { await ShareInboxSender.shared.send() } }
             if p == .active, !app.userID.isEmpty {

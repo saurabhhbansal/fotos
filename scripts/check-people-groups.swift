@@ -1,6 +1,6 @@
 import Foundation
 
-// swiftc App/Intelligence/AppleGroups.swift scripts/check-people-groups.swift && ./check-people-groups
+// swiftc App/Intelligence/AppleGroups.swift App/Drime/CaptionMerge.swift scripts/check-people-groups.swift && ./check-people-groups
 typealias F = AppleGroups.Face
 nonisolated(unsafe) var checks = 0, made = 0
 func expect(_ ok: Bool, _ what: String) { checks += 1; if !ok { print("FAILED: \(what)"); exit(1) } }
@@ -78,6 +78,26 @@ func people(_ f: [F]) -> [String: Set<String>] {
                 faces = new
             }
         }
+        // captions: here, in Photos, when they last agreed
+        typealias C = CaptionMerge
+        func c(_ h: String?, _ p: String?, _ b: String?) -> C { C.decide(here: h, inPhotos: p, base: b) }
+        expect(c(nil, nil, nil) == .same && c("a", "a", nil) == .same && c("", nil, nil) == .same, "same captions")
+        expect(c(nil, "a", nil) == .take("a"), "first seen in Photos")
+        expect(c("a", nil, nil) == .write("a"), "written here before iOS 27")
+        expect(c("a", "b", "a") == .take("b"), "changed in Photos")
+        expect(c("b", "a", "a") == .write("b"), "changed here")
+        expect(c("a", nil, "a") == .take(nil), "removed in Photos")
+        expect(c(nil, "a", "a") == .write(nil), "removed here")
+        expect(c("b", "c", "a") == .take("c"), "both changed: Photos")
+        expect(c("b", nil, "a") == .write("b"), "removed there, new here: nothing is lost")
+        // whatever happened, both are the same afterwards and nothing more is to do
+        let some: [String?] = [nil, "", "a", "b", "c"]
+        for h in some { for p in some { for b in some {
+            var h2 = h, p2 = p
+            switch c(h, p, b) { case .same: break; case .take(let t): h2 = t; case .write(let t): p2 = t }
+            expect(C.text(h2) == C.text(p2) && c(h2, p2, p2) == .same, "captions agree")
+        } } }
+
         // 60,000 faces in 9,000 groups in a moment
         let many = (0..<60_000).map { F(id: "\($0)", group: "\($0 % 9000)") }
         let t = Date(); _ = group(many); let took = Date().timeIntervalSince(t)
