@@ -542,6 +542,11 @@ review at most 25 people can sign in; the access token has no such limit.
 
 ## 23 Dec 2026: After the test of beta 2
 
+- **Names of stored previews** (`OfflineStore.name`) take the version from the catalog (`CatalogItem.token`), never only from
+  `ImageCache.hash`: that one is filled by what the library shows, so after a start it knows no hidden photo. Up to 2.1.0 (5)
+  every preview of a hidden, freed photo was dropped without a word, and none of them could leave Photos ("Photos didn't
+  deliver a picture"). `HideTrouble.save` now says when storing fails. `FreeUp.keepPreviews` is the only place that makes them.
+  Test: `HiddenSelfTest.freedBefore` (`ImageCache.forgetShown` stands for a restart).
 - **Hiding many** (`PrivateHide`): five photos are checked at once and every check has an end (Drime 240 s, reading back from iCloud 90 s without progress). What gave no answer is tried last
   next time (UserDefaults `hidden.slow`). `FreeUp.prove` tells "not there" from "no answer". Proven photos go straight to iOS' question.
   Before, `waitsForConnectivity` with URLSession's resource limit let one request wait for a day.

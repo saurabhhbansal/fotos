@@ -420,10 +420,10 @@ enum PrivateHide {
         await each(freed, atOnce: 6) { it in
             guard let r = ledger.record(asset: it.asset.id), it.standIn.flatMap({ there[$0] }) != nil else { count.done += 1; step(count.done); return }
             let ok = await limited(it.asset.id, total: patient ? nil : quickLimit, idle: patient ? idleLimit : quickLimit) {
-                guard await FreeUp.originalHeld(r, trashed: trashed) else { watch.failed(it.asset.id, .missing); return false }
+                if let trouble = await FreeUp.originalMissing(r, trashed: trashed) { watch.failed(it.asset.id, trouble); return false }
                 watch.now(it.asset.id, .preview)
-                if await keepPreviews(it.asset.id) { return true }
-                watch.failed(it.asset.id, .preview)
+                guard let trouble = await FreeUp.keepPreviews(it.asset.id) else { return true }
+                watch.failed(it.asset.id, trouble)
                 return false
             }
             if ok == true { count.held[it.asset.id] = r }
@@ -535,7 +535,17 @@ enum PrivateHide {
     /// When Drime last confirmed a photo, in this run of the app
     private static var fresh: [String: Date] = [:]
     /// Could not be proven the last time: these come last, so they never keep the others waiting (localIdentifiers)
-    private static var slow = Set(UserDefaults.standard.stringArray(forKey: "hidden.slow") ?? [])
+    private static var slow: Set<String> = {
+        let d = UserDefaults.standard
+        var s = Set(d.stringArray(forKey: "hidden.slow") ?? [])
+        // Up to 2.1.0 (5) no preview of a hidden photo could be stored after a restart. Those photos are not slow: they
+        // go right after the update, and first.
+        if !d.bool(forKey: "hidden.previewsFixed") {
+            s.subtract(HideWatch.shared.ids(.preview))
+            d.set(Array(s), forKey: "hidden.slow"); d.set(true, forKey: "hidden.previewsFixed")
+        }
+        return s
+    }()
 
     /// Everything in Drime's trash. nil: Drime can't be reached.
     private static func inTrash() async -> Set<Int64>? {
@@ -568,16 +578,6 @@ enum PrivateHide {
         o.includeAllBurstAssets = true   // Photos may show another frame of the burst by now
         PHAsset.fetchAssets(withLocalIdentifiers: lids, options: o).enumerateObjects { a, _, _ in out.append(a) }
         return out
-    }
-
-    /// Thumbnail and large preview in the app's store (from the compressed copy while it is still in Photos).
-    private static func keepPreviews(_ id: String) async -> Bool {
-        for (kind, size) in [(OfflineStore.Kind.thumbnail, ImmichClient.Size.thumbnail), (.preview, .preview)] where !OfflineStore.shared.has(kind, id) {
-            if let img = await MediaSource.shared.image(id, size), let d = img.jpegData(compressionQuality: kind == .thumbnail ? 0.8 : 0.85) {
-                OfflineStore.shared.store(kind, id, d)
-            }
-        }
-        return OfflineStore.shared.has(.thumbnail, id) && OfflineStore.shared.has(.preview, id)
     }
 
     /// A copy, frame, clip or edit made from a hidden photo is hidden, too.

@@ -81,8 +81,8 @@ final class FreeUp {
         func shown() async -> Proof {
             guard storePreviews else { return .proven }
             watch.now(lid, .preview)
-            if await keepPreviews(a, r) { return .proven }
-            watch.failed(lid, .preview)
+            guard let trouble = await keepPreviews(a) else { return .proven }
+            watch.failed(lid, trouble)
             return .unknown
         }
         do {
@@ -163,7 +163,7 @@ final class FreeUp {
             guard !Task.isCancelled else { break }
             if Ledger.shared.isStandIn(a.localIdentifier) { continue }   // stays, like everything without a new copy
             progress = String(localized: "Making previews … \(i + 1) of \(assets.count)")
-            guard let r = Ledger.shared.record(local: a.localIdentifier), await keepPreviews(a, r) else { continue }
+            guard let r = Ledger.shared.record(local: a.localIdentifier), await keepPreviews(a) == nil else { continue }
             let s = Self.snapshot(a, r)
             snapshots[a.localIdentifier] = s
             if let p = await StandIn.prepare(a, name: s.filename, albums: s.albums) { copies.append(p) }
@@ -305,14 +305,22 @@ final class FreeUp {
         (try? await holds(r, trashed: trashed)) ?? false
     }
 
-    /// The original of a freed item is still in Drime: its compressed copy may leave Photos. (Records of earlier
-    /// versions know the hash of the original only.)
-    static func originalHeld(_ r: BackupRecord, trashed: Set<Int64>) async -> Bool {
-        guard BackupRules.stillInDrime([r.entryID, r.liveEntryID, r.editedEntryID], trashed: trashed) else { return false }
-        if let sha = r.proven?.first(where: { $0.entry == r.entryID })?.sha ?? r.sha256 {
-            return (try? await DrimeAPI.shared.verify(r.entryID, sha256: sha)) == true
-        }
-        return (try? await DrimeAPI.shared.entry(r.entryID))?.hash == r.entryHash
+    /// Is the original of a freed item still in Drime, so that its compressed copy may leave Photos? nil: yes, else why not.
+    /// (Records of earlier versions know the hash of the original only.)
+    static func originalMissing(_ r: BackupRecord, trashed: Set<Int64>) async -> HideTrouble? {
+        guard BackupRules.stillInDrime([r.entryID, r.liveEntryID, r.editedEntryID], trashed: trashed) else { return .missing }
+        do {
+            let there = try await DrimeAPI.shared.entry(r.entryID), same = there.hash == r.entryHash
+            let proof = r.proven?.first { $0.entry == r.entryID }?.sha
+            guard let sha = proof ?? r.sha256 else { return same ? nil : .missing }
+            // compared once, before the original left: that it is still the same file is all there is to ask (see `holds`)
+            if proof != nil, let now = there.fileHash { return now == sha.lowercased() ? nil : .missing }
+            do { return try await DrimeAPI.shared.verify(r.entryID, sha256: sha) ? nil : .missing } catch {
+                // a video of several GB: Drime can't read it in time
+                guard proof != nil, same, DrimeAPI.gaveUp(error) else { throw error }
+                return nil
+            }
+        } catch DrimeError.http(404, _) { return .missing } catch { return .drime }
     }
 
     private static func unproven(_ r: BackupRecord) {
@@ -350,18 +358,25 @@ final class FreeUp {
         func sha() -> String { lock.withLock { hash.finalize().map { String(format: "%02x", $0) }.joined() } }
     }
 
-    /// Thumbnail and screen-size preview in the app's store.
-    /// true when both are stored – without a thumbnail the item would show as an empty tile once the original is gone.
-    private func keepPreviews(_ a: PHAsset, _ r: BackupRecord) async -> Bool {
-        guard let id = PhotoIndex.shared.id(forLocal: a.localIdentifier), let it = PhotoIndex.shared.item(id) else { return false }
-        ImageCache.shared.setHash(id, it.token, video: a.mediaType == .video)
-        for (kind, size) in [(OfflineStore.Kind.thumbnail, ImmichClient.Size.thumbnail), (.preview, .preview)] where !OfflineStore.shared.has(kind, id) {
-            if let img = await MediaSource.shared.image(id, size), let d = img.jpegData(compressionQuality: kind == .thumbnail ? 0.8 : 0.85) {
-                OfflineStore.shared.store(kind, id, d)
-            }
+    /// Thumbnail and screen-size preview in the app's store (from the compressed copy while it is still in Photos).
+    /// nil when both are stored – without a thumbnail the item would show as an empty tile once Photos has it no more.
+    nonisolated static func keepPreviews(_ id: String) async -> HideTrouble? {
+        let store = OfflineStore.shared, source = MediaSource.shared
+        for (kind, size) in [(OfflineStore.Kind.preview, ImmichClient.Size.preview), (.thumbnail, .thumbnail)] where !store.has(kind, id) {
+            var img = await source.image(id, size)
+            // (of an original in iCloud, Photos may hand out the large picture only)
+            if img == nil, kind == .thumbnail, let d = store.data(.preview, id) { img = MediaSource.downscale(d, edge: MediaSource.pixels(size)) }
+            guard let d = img?.jpegData(compressionQuality: kind == .thumbnail ? 0.8 : 0.85) else { return .preview }
+            store.store(kind, id, d)
+            guard store.has(kind, id) else { return .save }
         }
-        OfflineStore.shared.touch(.preview, id)   // in use: not a leftover, however old
-        return OfflineStore.shared.has(.thumbnail, id) && OfflineStore.shared.has(.preview, id)
+        store.touch(.preview, id)   // in use: not a leftover, however old
+        return nil
+    }
+    private func keepPreviews(_ a: PHAsset) async -> HideTrouble? {
+        guard let id = PhotoIndex.shared.id(forLocal: a.localIdentifier), let it = PhotoIndex.shared.item(id) else { return .held }
+        ImageCache.shared.setHash(id, it.token, video: a.mediaType == .video)
+        return await Self.keepPreviews(id)
     }
 
     static func snapshot(_ a: PHAsset, _ r: BackupRecord) -> ItemSnapshot {
