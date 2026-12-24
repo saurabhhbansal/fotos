@@ -1,0 +1,569 @@
+import XCTest
+
+/// Uses the app as nobody should: fast, interrupted, hundreds of times and at random. The app reports about itself
+/// (`StressReport`: memory, blocked main thread, objects left behind); a crash, a freeze, growing memory or a screen one cannot leave
+/// is a failure. Runs on Macs of its own (`.github/workflows/stress.yml`), sample photos only.
+final class StressTests: XCTestCase {
+    private let dir = "/tmp/hr-stress-shots"
+    private let file = "/tmp/hr-stress.json"
+    private var app: XCUIApplication!
+    private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    private var pid = 0
+    private var seen = 0
+    /// Longer than this the main thread may not be blocked, in ms. The machines draw without a graphics card and share their
+    /// processor with the analysis of the photos, so what takes 100 ms on an iPhone can take a second here.
+    private let limit = 4000
+
+    private struct Dice: RandomNumberGenerator {
+        var s: UInt64
+        mutating func next() -> UInt64 { s &+= 0x9E3779B97F4A7C15; var z = s; z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9; z = (z ^ (z >> 27)) &* 0x94D049BB133111EB; return z ^ (z >> 31) }
+    }
+    private var dice = Dice(s: 2026)
+    private func some(_ r: ClosedRange<Double>) -> Double { Double.random(in: r, using: &dice) }
+    private func chance(_ p: Double) -> Bool { some(0...1) < p }
+
+    // MARK: Helpers
+
+    override func setUp() {
+        continueAfterFailure = false
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    }
+    override func tearDown() {
+        XCUIDevice.shared.orientation = .portrait
+        if (testRun?.failureCount ?? 0) > 0 { shot("failed-\(name.filter { $0.isLetter })") }
+    }
+    private func shot(_ name: String) {
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+    }
+    private func note(_ s: String) {
+        print("STRESS \(s)")
+        let u = URL(fileURLWithPath: "\(dir)/summary.txt"), d = Data((s + "\n").utf8)
+        if let h = try? FileHandle(forWritingTo: u) { h.seekToEndOfFile(); h.write(d); try? h.close() } else { try? d.write(to: u) }
+    }
+    private func launch(_ more: [String: String] = [:], _ arguments: [String] = []) {
+        if app != nil { app.terminate() }
+        try? FileManager.default.removeItem(atPath: file)
+        app = XCUIApplication()
+        app.launchEnvironment = ["HR_STRESS": "1", "HR_TEST_AI": "sample"].merging(more) { $1 }
+        app.launchArguments = arguments
+        app.launch()
+        _ = tapFirst(["Allow Full Access", "Allow Access to All Photos"].map { springboard.buttons[$0] }, timeout: 12)
+        _ = tapFirst([app.buttons["Not now"], app.buttons["Not Now"]], timeout: 5)
+        let end = Date().addingTimeInterval(20)
+        while report() == nil, Date() < end { usleep(300_000) }
+        pid = report()?["pid"] as? Int ?? 0
+        seen = 0
+        XCTAssertGreaterThan(pid, 0, "The app reports about itself")
+    }
+    private func report() -> [String: Any]? {
+        FileManager.default.contents(atPath: file).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+    }
+    private func memory() -> Int { sleep(2); return report()?["memory"] as? Int ?? 0 }
+
+    /// Still the same process, in front, and never blocked for long since the last look
+    private func check(_ what: String, line: UInt = #line) {
+        if app.state != .runningForeground { shot("gone-\(what.prefix(20))") }
+        XCTAssertEqual(app.state, .runningForeground, "\(what): the app is gone", line: line)
+        guard let r = report() else { return XCTFail("\(what): no report", line: line) }
+        XCTAssertEqual(r["pid"] as? Int, pid, "\(what): the app was started again, so it had crashed", line: line)
+        XCTAssertLessThan(Date().timeIntervalSince1970 - (r["at"] as? Double ?? 0), 15, "\(what): the app stands still", line: line)
+        let hangs = r["hangs"] as? [[String: Any]] ?? [], new = hangs.dropFirst(seen).map { ($0["ms"] as? Int ?? 0, $0["what"] as? String ?? "") }
+        seen = hangs.count
+        let worst = new.max { $0.0 < $1.0 }
+        note("\(what): memory \(r["memory"] ?? "?") MB (most \(r["peak"] ?? "?")), \(new.count) hangs\(worst.map { ", longest \($0.0) ms (\($0.1))" } ?? ""), alive \(r["alive"] ?? [:])")
+        XCTAssertLessThan(worst?.0 ?? 0, limit, "\(what): the app was frozen", line: line)
+    }
+    /// Nothing of a closed screen may stay in memory. SwiftUI keeps the last one for a while.
+    private func gone(_ kind: String, most: Int = 1, line: UInt = #line) {
+        let end = Date().addingTimeInterval(12)
+        var n = 0
+        repeat { sleep(1); n = (report()?["alive"] as? [String: Int])?[kind] ?? 0 } while n > most && Date() < end
+        XCTAssertLessThanOrEqual(n, most, "\(kind): \(n) stayed in memory", line: line)
+    }
+
+    @discardableResult
+    private func tapFirst(_ q: [XCUIElement], timeout: TimeInterval = 5) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if let e = q.first(where: { $0.exists && $0.isHittable }) { e.tap(); return true }
+            usleep(200_000)
+        }
+        return false
+    }
+    private func at(_ x: Double, _ y: Double) -> XCUICoordinate { app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
+    private func drag(_ a: (Double, Double), _ b: (Double, Double), _ v: XCUIGestureVelocity = .fast, hold: TimeInterval = 0) {
+        at(a.0, a.1).press(forDuration: 0.03, thenDragTo: at(b.0, b.1), withVelocity: v, thenHoldForDuration: hold)
+    }
+    private func tab(_ title: String) -> XCUIElement { app.tabBars.buttons[title] }
+    /// The middle of a button now, to tap it again later without looking it up: faster than a person can be
+    private func spot(_ e: XCUIElement) -> XCUICoordinate {
+        let f = e.frame
+        return app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY))
+    }
+    private var back: [XCUIElement] { [app.navigationBars.buttons["BackButton"], app.navigationBars.buttons.element(boundBy: 0)] }
+
+    // MARK: Library
+
+    func testLibrary() throws {
+        launch()
+        XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 60))
+        sleep(3)
+        check("library open")
+        for _ in 0..<14 { drag((0.5, 0.3), (0.5, 0.9)) }
+        for _ in 0..<8 { drag((0.5, 0.3), (0.5, 0.9)); drag((0.5, 0.8), (0.5, 0.2)) }
+        check("flinging through the library")
+        XCTAssertTrue(app.images["tile.loading"].firstMatch.waitForNonExistence(timeout: 25), "every visible tile gets its picture")
+
+        // Years, Months, All as fast as possible, also while the grid still moves
+        let scale = app.tabBars["library.scale"]
+        if !scale.exists { drag((0.5, 0.3), (0.5, 0.7)) }
+        if scale.waitForExistence(timeout: 6) {
+            let spots = (0..<3).map { spot(scale.buttons.element(boundBy: $0)) }
+            for i in 0..<30 { spots[[0, 1, 0, 1][i % 4]].tap(); if chance(0.3) { drag((0.5, 0.5), (0.5, some(0.3...0.75))) } }
+            sleep(1)
+            check("Years, Months, All")
+            shot("library-years")
+            if scale.exists { scale.buttons.element(boundBy: 2).tap() }
+        }
+        for i in 0..<8 { app.pinch(withScale: i % 2 == 0 ? 2.5 : 0.4, velocity: i % 2 == 0 ? 6 : -6) }
+        check("pinching")
+
+        // selecting with a finger drawn across the grid, again and again
+        for _ in 0..<5 {
+            guard tapFirst([app.buttons["library.select"]]) else { XCTFail("Select is missing"); return }
+            at(0.2, 0.35).press(forDuration: 0.1, thenDragTo: at(0.85, 0.36), withVelocity: .slow, thenHoldForDuration: 0)
+            for _ in 0..<6 { at(some(0.1...0.9), some(0.3...0.7)).tap() }
+            XCTAssertTrue(tapFirst([app.buttons["library.cancel"]]))
+        }
+        check("selecting")
+        // the menu of a tile, closed again at once
+        for i in 0..<6 {
+            at(0.5, 0.35 + 0.05 * Double(i)).press(forDuration: 0.8)
+            at(0.95, 0.12).tap()
+        }
+        check("menus of tiles")
+        // tabs, tapped before the last page has come
+        XCTAssertTrue(tab("Collections").waitForExistence(timeout: 10) || tapFirst([app.buttons["library.newest"]]))
+        XCTAssertTrue(tab("Collections").waitForExistence(timeout: 8))
+        let library = spot(tab("Library")), collections = spot(tab("Collections"))
+        for _ in 0..<20 { collections.tap(); library.tap() }
+        check("changing tabs")
+        // out of the app and back
+        for _ in 0..<4 { XCUIDevice.shared.press(.home); usleep(500_000); app.activate() }
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10)); sleep(1)
+        check("leaving and returning")
+        XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 20))
+        shot("library-end")
+    }
+
+    // MARK: Viewer
+
+    func testViewer() throws {
+        launch()
+        XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 60))
+        sleep(3)
+        let edit = app.buttons["viewer.edit"], select = app.buttons["library.select"]
+        /// Whatever state it is in: back to the grid
+        func leave() {
+            for _ in 0..<5 where edit.exists { drag((0.5, 0.45), (0.5, 0.95)); usleep(700_000) }
+            XCTAssertTrue(select.waitForExistence(timeout: 10), "back in the grid")
+        }
+        var first = 0
+        for round in 0..<20 {
+            at([0.17, 0.5, 0.83].randomElement(using: &dice)!, [0.32, 0.45, 0.58].randomElement(using: &dice)!).tap()
+            switch round % 5 {
+            case 0: usleep(100_000); drag((0.5, 0.5), (0.5, 0.95))                    // pulled away while it still flies in
+            case 1: for _ in 0..<4 { drag((0.85, 0.5), (0.1, 0.5)) }                   // turning pages quickly
+            case 2: at(0.5, 0.45).doubleTap(); drag((0.3, 0.4), (0.7, 0.6)); at(0.5, 0.45).doubleTap()
+            case 3: drag((0.5, 0.45), (0.5, 0.65), .slow, hold: 0.2); drag((0.5, 0.7), (0.5, 0.3)); drag((0.5, 0.3), (0.5, 0.8))   // half pulled, info up and down
+            default: drag((0.8, 0.5), (0.45, 0.5), .slow); at(0.5, 0.5).tap(); at(0.5, 0.5).tap()
+            }
+            leave()
+            if round == 5 { first = memory() }
+        }
+        check("20 times into the viewer and back")
+        let last = memory()
+        XCTAssertLessThan(last - first, 250, "memory grows with every photo that was opened: \(first) → \(last) MB")
+        // turned while photos change
+        at(0.5, 0.45).tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 10))
+        for o in [UIDeviceOrientation.landscapeLeft, .portrait, .landscapeRight, .portrait, .landscapeLeft, .portrait] {
+            XCUIDevice.shared.orientation = o
+            drag((0.8, 0.5), (0.2, 0.5))
+        }
+        sleep(2)
+        check("turning the iPhone")
+        shot("viewer-end")
+        for _ in 0..<25 { drag((0.9, 0.5), (0.1, 0.5)) }
+        check("25 pages")
+        leave()
+        gone("VideoState")
+    }
+
+    // MARK: Editor
+
+    func testPhotoEditor() throws {
+        launch()
+        XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 60))
+        sleep(3)
+        at(0.5, 0.32).tap()
+        let edit = app.buttons["viewer.edit"], ready = app.images["editor.ready"], cancel = app.buttons["editor.cancel"], done = app.buttons["editor.done"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 12)); sleep(1)
+        edit.tap(); XCTAssertTrue(ready.waitForExistence(timeout: 30)); sleep(1)
+        let away = spot(cancel)
+        away.tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 10)); sleep(1)
+        let into = spot(edit)
+        // in and out, also before the photo is there and while it still flies back
+        var first = 0
+        for i in 0..<14 {
+            into.tap()
+            if i % 3 == 0 { usleep(UInt32(some(0...900_000))) } else if i % 3 == 1 { _ = ready.waitForExistence(timeout: 20) }
+            let end = Date().addingTimeInterval(15)
+            while cancel.exists, Date() < end { away.tap(); usleep(300_000) }
+            XCTAssertTrue(edit.waitForExistence(timeout: 10), "round \(i): back in the viewer")
+            if i == 4 { first = memory() }
+        }
+        check("14 times into the editor and back")
+        gone("EditSession")
+        let last = memory()
+        XCTAssertLessThan(last - first, 250, "memory grows with every visit of the editor: \(first) → \(last) MB")
+
+        // every tab at random, something done in each
+        sleep(1); if !cancel.exists { into.tap() }
+        XCTAssertTrue(ready.waitForExistence(timeout: 30)); sleep(1)
+        XCTAssertFalse(done.isEnabled, "nothing changed yet")
+        let tabs = ["adjust", "filter", "crop", "tools"].map { ($0, spot(app.buttons["editor.mode.\($0)"])) }
+        for _ in 0..<24 { tabs.randomElement(using: &dice)!.1.tap() }
+        tabs[0].1.tap()
+        XCTAssertTrue(ready.waitForExistence(timeout: 15)); sleep(2)
+        XCTAssertFalse(done.isEnabled, "looking at the tabs changes nothing")
+        check("24 tabs")
+        var rounds: [String: Int] = [:]
+        tabs[2].1.tap()
+        XCTAssertTrue(app.images["editor.crop"].waitForExistence(timeout: 15)); sleep(1)
+        let turn = spot(app.buttons["editor.rotate"]), flip = spot(app.buttons["editor.flip"])
+        for _ in 0..<36 {
+            let (name, tab) = tabs.randomElement(using: &dice)!
+            rounds[name, default: 0] += 1
+            tab.tap()
+            switch name {
+            case "adjust":
+                drag((0.5, 0.79), (some(0.1...0.9), 0.79))                             // another round button
+                drag((0.5, 0.85), (some(0.1...0.9), 0.85), .slow)                       // the ruler
+            case "filter": drag((0.6, 0.79), (some(0.1...0.9), 0.79))
+            case "crop":
+                if chance(0.5) { turn.tap() }
+                if chance(0.4) { flip.tap() }
+                drag((some(0.2...0.8), some(0.25...0.65)), (some(0.2...0.8), some(0.25...0.65)))
+                if chance(0.5) { drag((0.5, 0.85), (some(0.1...0.9), 0.85)) }
+            default: break
+            }
+        }
+        shot("editor-chaos")
+        check("36 random edits \(rounds)")
+        tabs[0].1.tap()
+        XCTAssertTrue(ready.waitForExistence(timeout: 20)); sleep(1)
+        XCTAssertTrue(done.isEnabled, "it was edited")
+        // all of it taken back, then done again
+        let undo = app.buttons["editor.undo"], redo = app.buttons["editor.redo"]
+        let less = spot(undo), more = spot(redo)
+        var n = 0
+        while undo.isEnabled, n < 60 { for _ in 0..<4 { less.tap() }; n += 1 }
+        sleep(2)
+        XCTAssertFalse(undo.isEnabled, "undo comes to an end")
+        XCTAssertFalse(done.isEnabled, "everything taken back is as if nothing had been done")
+        shot("editor-undone")
+        n = 0
+        while redo.isEnabled, n < 60 { for _ in 0..<4 { more.tap() }; n += 1 }
+        sleep(1)
+        XCTAssertTrue(done.isEnabled && !redo.isEnabled, "and everything done again")
+        check("undo and redo")
+
+        // the tools: opened and closed quickly, an AI edit interrupted by the Home button, and one that is stopped
+        tabs[3].1.tap(); sleep(1)
+        for t in ["clean", "extend", "reframe", "extend", "clean", "reframe"] {
+            XCTAssertTrue(tapFirst([app.buttons["editor.tool.\(t)"]], timeout: 8), t)
+            XCTAssertTrue(tapFirst([app.buttons["editor.tool.close"]], timeout: 8), "\(t) can be closed")
+        }
+        check("tool pages")
+        XCTAssertTrue(tapFirst([app.buttons["editor.tool.clean"]], timeout: 8)); sleep(1)
+        let go = app.buttons["editor.clean.go"], keep = app.buttons["editor.tool.done"]
+        for i in 0..<10 { drag((0.35 + 0.03 * Double(i), 0.4), (0.3 + 0.04 * Double(i), 0.5)) }
+        XCTAssertTrue(go.waitForExistence(timeout: 8)); go.tap()
+        XCTAssertTrue(tapFirst([app.buttons["editor.clean.cancel"]], timeout: 8), "an AI edit can be stopped")
+        XCTAssertTrue(go.waitForExistence(timeout: 10), "the marks are still there"); go.tap()
+        XCUIDevice.shared.press(.home); sleep(3); app.activate()
+        XCTAssertTrue(keep.waitForExistence(timeout: 40), "an AI edit goes on after the Home button")
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        keep.tap(); sleep(1)
+        check("interrupted AI edits")
+        XCTAssertTrue(tapFirst([app.buttons["editor.markup"]]))
+        XCTAssertTrue(app.buttons["markup.done"].waitForExistence(timeout: 10)); sleep(1)
+        for _ in 0..<12 { drag((some(0.2...0.8), some(0.3...0.6)), (some(0.2...0.8), some(0.3...0.6))) }
+        shot("editor-markup")
+        app.buttons["markup.done"].tap()
+        XCTAssertTrue(app.buttons["markup.done"].waitForNonExistence(timeout: 6))
+        check("drawing")
+        gone("MarkupModel")
+        // saved, opened, changed and saved again
+        for i in 0..<3 {
+            XCTAssertTrue(done.waitForExistence(timeout: 10) && done.isEnabled, "round \(i): can be saved")
+            done.tap()
+            _ = tapFirst(["Modify", "Allow"].map { springboard.buttons[$0] }, timeout: 6)
+            XCTAssertTrue(edit.waitForExistence(timeout: 90), "round \(i): saved")
+            sleep(2); edit.tap()
+            XCTAssertTrue(ready.waitForExistence(timeout: 40), "round \(i): opens again"); sleep(1)
+            XCTAssertFalse(done.isEnabled, "round \(i): nothing changed yet")
+            tabs[0].1.tap(); drag((0.5, 0.85), (0.35, 0.85), .slow); sleep(1)
+        }
+        shot("editor-saved")
+        check("saved three times")
+    }
+
+    /// Extend and Reframe: the frame and the photo below it dragged in every direction, then made and saved
+    func testTools() throws {
+        launch()
+        XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 60)); sleep(3)
+        at(0.5, 0.32).tap()
+        let edit = app.buttons["viewer.edit"], ready = app.images["editor.ready"], done = app.buttons["editor.done"]
+        let go = app.buttons["editor.clean.go"], close = app.buttons["editor.tool.close"], undo = app.buttons["Undo"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 12)); sleep(1); edit.tap()
+        XCTAssertTrue(ready.waitForExistence(timeout: 30)); sleep(1)
+        XCTAssertTrue(app.buttons["editor.cancel"].isHittable, "nothing lies over Cancel")
+        app.buttons["editor.mode.tools"].tap(); sleep(1)
+        func reframe(_ what: String) {
+            app.buttons["editor.tool.reframe"].tap()
+            let photo = app.images["editor.reframe"]
+            XCTAssertTrue(photo.waitForExistence(timeout: 20), what); sleep(1)
+            func value() -> String { photo.value as? String ?? "?" }
+            func point(_ x: Double, _ y: Double) -> XCUICoordinate { photo.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
+            note("\(what): \(value())")
+            point(0.5, 0.5).press(forDuration: 0.1, thenDragTo: point(0.7, 0.6), withVelocity: .slow, thenHoldForDuration: 0.2)
+            sleep(1); note("\(what), dragged slowly: \(value())"); shot("tools-\(what.prefix(8))")
+            XCTAssertNotEqual(value(), "Vertical 0, horizontal 0", "\(what): the photo follows the finger")
+            XCTAssertTrue(go.exists, "\(what): can be applied")
+            XCTAssertTrue(tapFirst([undo])); sleep(1)
+            XCTAssertEqual(value(), "Vertical 0, horizontal 0", "\(what): taken back")
+            for _ in 0..<12 { point(some(0.2...0.8), some(0.2...0.8)).press(forDuration: 0.03, thenDragTo: point(some(0.1...0.9), some(0.1...0.9)), withVelocity: .fast, thenHoldForDuration: 0) }
+            photo.pinch(withScale: 1.6, velocity: 2); photo.rotate(0.4, withVelocity: 2); photo.pinch(withScale: 0.5, velocity: -2)
+            sleep(1); note("\(what), 15 gestures: \(value())"); shot("tools-\(what.prefix(8))-wild")
+            check(what)
+        }
+        reframe("reframe")
+        XCTAssertTrue(go.waitForExistence(timeout: 5)); go.tap()
+        XCTAssertTrue(app.buttons["editor.tool.extend"].waitForExistence(timeout: 60), "the photo is reframed"); sleep(1)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        app.buttons["editor.tool.extend"].tap()
+        let wide = app.images["editor.extend"]
+        XCTAssertTrue(wide.waitForExistence(timeout: 20)); sleep(1)
+        for _ in 0..<14 {
+            wide.coordinate(withNormalizedOffset: CGVector(dx: some(0.1...0.9), dy: some(0.1...0.9)))
+                .press(forDuration: 0.03, thenDragTo: wide.coordinate(withNormalizedOffset: CGVector(dx: some(0...1), dy: some(0...1))), withVelocity: .fast, thenHoldForDuration: 0)
+        }
+        // each side pulled out once
+        for (x, y) in [(1.0, 0.5), (0, 0.5), (0.5, 1), (0.5, 0)] { wide.coordinate(withNormalizedOffset: CGVector(dx: 0.5 + (x - 0.5) * 0.74, dy: 0.5 + (y - 0.5) * 0.74)).press(forDuration: 0.05, thenDragTo: wide.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)), withVelocity: .default, thenHoldForDuration: 0); sleep(1) }
+        shot("tools-extend")
+        check("dragging the frame of Extend")
+        if go.waitForExistence(timeout: 4) { go.tap() } else { close.tap() }
+        XCTAssertTrue(app.buttons["editor.tool.reframe"].waitForExistence(timeout: 60), "the photo is extended"); sleep(1)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        reframe("again after Extend")
+        XCTAssertTrue(tapFirst([close])); sleep(1)
+        shot("tools-end")
+        XCTAssertTrue(done.isEnabled && done.isHittable, "Done can be tapped")
+        done.tap()
+        _ = tapFirst(["Modify", "Allow"].map { springboard.buttons[$0] }, timeout: 8)
+        XCTAssertTrue(edit.waitForExistence(timeout: 90), "an extended photo is saved")
+        sleep(2); shot("tools-saved")
+        check("tools")
+    }
+
+    // MARK: Video
+
+    func testVideo() throws {
+        launch(["HR_VIEWER_SAMPLE": "video"])
+        let edit = app.buttons["viewer.edit"], play = app.buttons["video.playback"], cancel = app.buttons["editor.cancel"], done = app.buttons["editor.done"]
+        XCTAssertTrue(play.waitForExistence(timeout: 40)); sleep(2)
+        let bar = app.sliders["video.progress"], p = spot(play), mute = spot(app.buttons["video.mute"]), bubble = spot(app.buttons["video.captions"])
+        let progress = bar.frame
+        func onBar(_ x: Double) -> XCUICoordinate { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: progress.minX + progress.width * x, dy: progress.midY)) }
+        for _ in 0..<20 { p.tap() }
+        for _ in 0..<12 { onBar(some(0.05...0.95)).press(forDuration: 0.05, thenDragTo: onBar(some(0.05...0.95)), withVelocity: .fast, thenHoldForDuration: 0) }
+        for _ in 0..<8 { mute.tap() }
+        for _ in 0..<13 { bubble.tap() }
+        XCTAssertTrue(play.waitForExistence(timeout: 6) && play.isEnabled)
+        sleep(7)
+        check("playing, scrubbing, sound and captions")
+        shot("video-viewer")
+        let into = spot(edit)
+        into.tap()
+        let film = app.descendants(matching: .any)["editor.trim"]
+        XCTAssertTrue(film.waitForExistence(timeout: 30)); sleep(1)
+        let away = spot(cancel)
+        for i in 0..<8 {
+            let end = Date().addingTimeInterval(15)
+            while cancel.exists, Date() < end { away.tap(); usleep(300_000) }
+            XCTAssertTrue(edit.waitForExistence(timeout: 10), "round \(i): back in the viewer")
+            usleep(400_000); into.tap()
+            if i % 2 == 0 { XCTAssertTrue(film.waitForExistence(timeout: 30), "round \(i): the editor opens") }
+        }
+        XCTAssertTrue(film.waitForExistence(timeout: 30) && cancel.exists)
+        gone("EditVideo", most: 2)
+        check("8 times into the video editor and back")
+        // trims in every direction while it plays
+        let f = film.frame
+        func onFilm(_ x: Double) -> XCUICoordinate { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.minX + f.width * x, dy: f.midY)) }
+        let start = spot(app.buttons["editor.play"])
+        for i in 0..<16 {
+            if i % 3 == 0 { start.tap() }
+            onFilm([0.015, 0.985, some(0.1...0.9)].randomElement(using: &dice)!).press(forDuration: 0.05, thenDragTo: onFilm(some(0...1)), withVelocity: .fast, thenHoldForDuration: 0)
+        }
+        shot("video-trims")
+        check("trimming")
+        let sound = spot(app.buttons["editor.sound"])
+        for _ in 0..<9 { sound.tap() }
+        XCTAssertTrue(done.isEnabled)
+        for i in 0..<3 {
+            XCTAssertTrue(tapFirst([app.buttons["editor.speed"]])); usleep(700_000)
+            let rates = app.buttons.matching(NSPredicate(format: "label CONTAINS 'fps'"))
+            if rates.count > 0 { rates.element(boundBy: i % rates.count).tap() } else { at(0.5, 0.97).tap() }
+        }
+        let tabs = ["video", "adjust", "filter", "crop"].map { spot(app.buttons["editor.mode.\($0)"]) }
+        for _ in 0..<16 {
+            tabs.randomElement(using: &dice)!.tap()
+            if chance(0.4) { tapFirst([app.buttons["editor.play"]], timeout: 1) }
+            if chance(0.4) { drag((0.5, 0.85), (some(0.2...0.8), 0.85)) }
+        }
+        check("tabs while it plays")
+        shot("video-tabs")
+        XCUIDevice.shared.press(.home); sleep(1); app.activate(); sleep(1)
+        tabs[0].tap(); sleep(2)
+        XCTAssertTrue(film.exists, "still in the editor after the Home button")
+        XCTAssertTrue(done.isEnabled)
+        done.tap()
+        _ = tapFirst(["Modify", "Allow"].map { springboard.buttons[$0] }, timeout: 8)
+        XCTAssertTrue(edit.waitForExistence(timeout: 180), "the video is saved")
+        sleep(2)
+        shot("video-saved")
+        check("video saved")
+    }
+
+    // MARK: Collections
+
+    func testCollections() throws {
+        launch(["HR_TEST_TRASH": "sample", "HR_AGENTS_DEMO": "1"], ["-pinned", "hidden,trash,recentlySaved,favorites"])
+        XCTAssertTrue(tapFirst([tab("Collections")], timeout: 30)); sleep(3)
+        check("Collections open")
+        var opened = Set<String>(), first = 0
+        for round in 0..<2 {
+            for _ in 0..<9 {
+                let ids = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'section.' AND NOT identifier ENDSWITH '.pill' AND NOT identifier ENDSWITH '.fold'"))
+                for i in 0..<ids.count {
+                    let e = ids.element(boundBy: i)
+                    guard e.exists, e.isHittable, e.frame.minY > 110, e.frame.maxY < app.frame.height * 0.86 else { continue }
+                    let id = "\(round) \(e.identifier)"
+                    guard opened.insert(id).inserted else { continue }
+                    e.tap(); usleep(UInt32(some(100_000...900_000)))
+                    if chance(0.6) { drag((0.5, 0.75), (0.5, 0.25)); drag((0.5, 0.3), (0.5, 0.8)) }
+                    if chance(0.5) { drag((0.0, 0.5), (0.3, 0.5), .slow, hold: 0.1); sleep(1) }     // a swipe back that is given up
+                    for _ in 0..<3 where !e.exists || !e.isHittable { tapFirst(back, timeout: 3); usleep(900_000) }
+                    XCTAssertTrue(e.waitForExistence(timeout: 8), "\(id): back in Collections")
+                }
+                drag((0.5, 0.7), (0.5, 0.4), .slow)
+            }
+            check("round \(round + 1) through \(opened.count) pages")
+            for _ in 0..<7 { drag((0.5, 0.3), (0.5, 0.9)) }
+            if round == 0 { first = memory() }
+        }
+        XCTAssertGreaterThan(opened.count, 7, "the sections have pages: \(opened)")
+        let last = memory()
+        XCTAssertLessThan(last - first, 250, "memory grows with every page: \(first) → \(last) MB")
+        // a pinned page opened and closed before it has grown out of its tile
+        for i in 0..<10 {
+            let pin = app.buttons["pin.\(["recentlySaved", "favorites", "trash"][i % 3])"]
+            XCTAssertTrue(tapFirst([pin], timeout: 8), "round \(i)")
+            usleep(UInt32(some(0...700_000)))
+            for _ in 0..<3 where !pin.isHittable { tapFirst(back, timeout: 3); usleep(700_000) }
+        }
+        check("pinned pages")
+        let title = app.staticTexts["collections.title"]
+        XCTAssertTrue(title.exists && title.frame.height > 30, "the large title is still there")
+        for _ in 0..<10 { drag((0.5, 0.8), (0.5, 0.15)) }
+        for _ in 0..<12 { drag((0.5, 0.2), (0.5, 0.9)) }
+        check("flinging through Collections")
+        shot("collections-end")
+        // search: typed and deleted quickly
+        XCTAssertTrue(tapFirst([tab("Search")])); _ = tapFirst([app.buttons["Continue"]], timeout: 2)
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        for s in ["receipt", "a", "zzzzzzzzzzzzzzzzzzzz", "🐶🏖️", "2024 july beach", "%_'\"\\"] {
+            if !app.keyboards.firstMatch.exists { field.tap() }
+            field.typeText(s)
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: s.count))
+        }
+        check("searching")
+        shot("search-end")
+    }
+
+    // MARK: At random
+
+    /// Five minutes of taps, swipes and holds anywhere. The same every time (the seed is fixed), so what fails can be repeated.
+    func testAtRandom() throws {
+        launch(["HR_AGENTS_DEMO": "1"], ["-pinned", "favorites,recentlySaved,trash,videos"])
+        XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 60)); sleep(3)
+        let end = Date().addingTimeInterval(300)
+        var n = 0, returns = 0
+        while Date() < end {
+            for _ in 0..<12 {
+                n += 1
+                let a = (some(0.02...0.98), some(0.05...0.97)), b = (some(0.02...0.98), some(0.05...0.97))
+                switch some(0...1) {
+                case ..<0.62: at(a.0, a.1).tap()
+                case ..<0.82: drag(a, b)
+                case ..<0.88: at(a.0, a.1).press(forDuration: 0.7)
+                case ..<0.93: at(a.0, a.1).doubleTap()
+                case ..<0.97: drag((0, 0.5), (0.8, 0.5))                                 // back
+                default: drag((0.5, 0.3), (0.5, 0.9))                                     // close a sheet or a photo
+                }
+            }
+            // questions of iOS are never answered with yes
+            for t in ["Don’t Allow", "Don't Allow", "Cancel"] where springboard.buttons[t].exists { springboard.buttons[t].tap(); break }
+            if app.state == .notRunning { shot("random-crash"); XCTFail("crashed after \(n) actions"); return }
+            if app.state != .runningForeground { returns += 1; app.activate(); sleep(1) }
+            if n % 120 == 0 { check("\(n) random actions"); shot("random-\(n)") }
+        }
+        // whatever is open now: the app can be left, returned to and used
+        XCUIDevice.shared.press(.home); sleep(1); app.activate(); sleep(2)
+        check("\(n) random actions, \(returns) times back from other apps")
+        shot("random-end")
+    }
+
+    // MARK: Hiding
+
+    /// 300 photos freed long ago, hidden, with a restart and a break in the connection (`HiddenSelfTest.crowd`)
+    func testHidingHundreds() throws {
+        let result = "/tmp/hr-hidden.json"
+        try? FileManager.default.removeItem(atPath: result)
+        func read() -> [String: Any]? { FileManager.default.contents(atPath: result).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } }
+        launch(["HR_TEST_HIDDEN": "1", "HR_TEST_HIDDEN_MANY": "300"])
+        let begin = Date()
+        var last: [String: Any] = [:], questions = 0, step = ""
+        while Date().timeIntervalSince(begin) < 1100 {
+            if let r = read() { last = r }
+            if last["done"] as? Bool == true { break }
+            if let s = last["step"] as? String, s != step { step = s; note("\(Int(Date().timeIntervalSince(begin))) s: \(s)") }
+            let ask = [springboard.alerts.buttons["Delete"], app.alerts.buttons["Delete"], springboard.buttons["Delete"]]
+            if let b = ask.first(where: { $0.exists && $0.isHittable }) { b.tap(); questions += 1; sleep(1) }
+            usleep(400_000)
+        }
+        let passed = last["passed"] as? [String] ?? [], failed = last["failed"] as? [String] ?? []
+        note("hiding hundreds: \(Int(Date().timeIntervalSince(begin))) s, \(questions) questions of iOS")
+        passed.forEach { note("ok \($0)") }; failed.forEach { note("FAILED \($0)") }
+        shot("hiding-end")
+        XCTAssertEqual(last["done"] as? Bool, true, "not finished: \(last["step"] ?? "?")")
+        XCTAssertTrue(failed.isEmpty, failed.joined(separator: "\n"))
+        XCTAssertGreaterThan(passed.count, 6)
+        check("hiding hundreds")
+    }
+}

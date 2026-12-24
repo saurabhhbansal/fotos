@@ -6,7 +6,33 @@ import CoreGraphics
 // Compile alongside ViewerFit.swift, LibraryScrollState.swift and ShareProgress.swift. Runs without a simulator.
 @main
 enum CheckViewer {
+    struct Dice: RandomNumberGenerator {
+        var s: UInt64
+        mutating func next() -> UInt64 { s &+= 0x9E3779B97F4A7C15; var z = s; z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9; z = (z ^ (z >> 27)) &* 0x94D049BB133111EB; return z ^ (z >> 31) }
+    }
+    static func captions() {
+        typealias W = (text: String, start: Double, end: Double)
+        precondition(CaptionLine.split([]).isEmpty && CaptionLine.split([("  ", 0, 1), ("", 1, 2)]).isEmpty)
+        let two = CaptionLine.split([("This is the first sentence of it.", 0, 2), (" Second", 2.1, 2.5), (" one", 5, 5.5)])
+        precondition(two.map(\.text) == ["This is the first sentence of it.", "Second", "one"], "\(two)")
+        precondition(CaptionLine.at(1, in: two) == "This is the first sentence of it." && CaptionLine.at(4.5, in: two) == nil && CaptionLine.at(-1, in: two) == nil)
+        var d = Dice(s: 7)
+        let words = ["a", "the", " house", "!", " नमस्ते।", " 好的。", " \n", "", " supercalifragilisticexpialidocious", " 👨‍👩‍👧"]
+        for _ in 0..<2000 {
+            var t = 0.0, all: [W] = []
+            for _ in 0..<Int.random(in: 0...80, using: &d) {
+                let s = t + Double.random(in: 0...2, using: &d) * (Bool.random(using: &d) ? 0 : 1), e = s + Double.random(in: 0...1, using: &d)
+                all.append((words.randomElement(using: &d)!, s, e)); t = e
+            }
+            let lines = CaptionLine.split(all)
+            func bare(_ s: String) -> String { String(s.unicodeScalars.filter { !$0.properties.isWhitespace }) }
+            precondition(bare(lines.map(\.text).joined()) == bare(all.map(\.text).joined()), "no word is lost or doubled")
+            precondition(lines.allSatisfy { $0.text.count <= 110 && $0.end > $0.start } && zip(lines, lines.dropFirst()).allSatisfy { $0.start <= $1.start }, "in order, short enough")
+        }
+    }
+
     @MainActor static func main() {
+        captions()
         func close(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a-b) < 0.0001 }
         var n = 0
         for size in [CGSize(width: 375, height: 667), CGSize(width: 390, height: 844), CGSize(width: 428, height: 926), CGSize(width: 768, height: 1024)] {

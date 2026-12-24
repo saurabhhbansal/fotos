@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Photos
 import CoreLocation
@@ -669,11 +670,22 @@ enum PrivateHide {
 
     private static var returning: Set<String> = []
 
+    /// "Save to Device": the original of a freed photo, or of one that is in Drime only, into Photos, where it stays.
+    /// nil: not possible now, nothing has changed. false: without its edit for the moment.
+    /// `unknown`: it never was on this iPhone, so its files know better when and where it was taken.
+    static func bring(back r: BackupRecord, unknown: Bool) async -> Bool? {
+        guard returning.insert(r.localID).inserted else { return nil }
+        defer { returning.remove(r.localID) }
+        return await putBack(r, keep: true, unknown: unknown)
+    }
+
     /// The photo back into Photos, made from all its files, with date, place, favorite and albums as before; a burst with
     /// all its frames. An edit that Drime only has the result of is applied on top (revertible in Photos). The record then
     /// points at the new Photos item; it keeps its ID, so analysis, people, caption and albums stay.
     /// nil: not put back. false: put back, but iOS did not take the edit; it is tried again (`retryEdits`).
-    private static func putBack(_ r: BackupRecord) async -> Bool? {
+    /// `keep` (Save to Device): Free Up Space leaves it alone for a while. An edited video or Live Photo comes back also
+    /// where Drime has only the result of the edit; a Live Photo then shows the edited still, and Revert brings the motion back.
+    private static func putBack(_ r: BackupRecord, keep: Bool = false, unknown: Bool = false) async -> Bool? {
         guard let s = r.snapshot else { return nil }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("original-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -686,6 +698,10 @@ enum PrivateHide {
         guard case .file(let main) = await PhotoParts.fetch(r.entryHash, sha: sha(r.entryID), name: name, in: dir) else { return nil }
         var photo = PhotoParts.Made(files: [(s.isVideo ? PhotoFile.Kind.video : PhotoFile.Kind.photo, main, name)],
                                     about: PhotoFrame(date: s.date, latitude: s.latitude, longitude: s.longitude, favorite: s.favorite, albums: s.albums))
+        if unknown {
+            photo.placeInFile = true
+            photo.dateInFile = await hasDate(main, video: s.isVideo) || s.date.timeIntervalSince1970 <= 0
+        }
         if s.live, let hash = r.liveEntryHash {
             let n = (name as NSString).deletingPathExtension + ".MOV"
             guard case .file(let f) = await PhotoParts.fetch(hash, sha: sha(r.liveEntryID), name: n, in: dir) else { return nil }
@@ -709,12 +725,12 @@ enum PrivateHide {
         if let rendition {
             if made[0].files.contains(where: { $0.type == PhotoFile.Kind.edit }) {
                 made[0].files.append((s.isVideo ? PhotoFile.Kind.editedVideo : PhotoFile.Kind.editedPhoto, rendition, rendition.lastPathComponent))
-            } else if s.isVideo || s.live { return nil }
+            } else if (s.isVideo || s.live) && !keep { return nil }
             else { made[0].files.removeAll { PhotoFile.edits.contains($0.type) } }
         }
         if let ids = r.burstIDs { await PhotoParts.renew(made, from: ids) }
         let numbers = made.indices.filter { n in made[n].files.contains { $0.type == PhotoFile.Kind.photo || $0.type == PhotoFile.Kind.video } }
-        guard numbers.first == 0, let (lids, withEdit) = await PhotoParts.make(numbers.map { made[$0] }, edit: rendition != nil && (s.isVideo || s.live))
+        guard numbers.first == 0, let (lids, withEdit) = await PhotoParts.make(numbers.map { made[$0] }, edit: !keep && rendition != nil && (s.isVideo || s.live))
         else { return nil }
 
         // Photos may need a moment before it lists the new item. Without it here no record would know the photo, and the
@@ -722,7 +738,8 @@ enum PrivateHide {
         var frame = 0, lid = lids[0]
         var found = PhotoParts.photo(lid)
         for _ in 0..<10 where found == nil || (lids.count > 1 && !lids.contains { PhotoParts.photo($0)?.representsBurst == true }) {
-            try? await Task.sleep(for: .milliseconds(300)); found = PhotoParts.photo(lid)
+            await Task { try? await Task.sleep(for: .milliseconds(300)) }.value   // also when cancelled: it is made already
+            found = PhotoParts.photo(lid)
         }
         // Photos chose another frame to stand for the burst: that is the photo it shows
         if lids.count > 1, let n = lids.firstIndex(where: { PhotoParts.photo($0)?.representsBurst == true }), n > 0 {
@@ -748,6 +765,7 @@ enum PrivateHide {
         back.freed = false
         back.snapshot = nil
         back.standIn = nil; back.standInSize = nil
+        if keep { back.kept = Date().timeIntervalSince1970 }
         if back.files == nil { back.nameInPhotos = nil }
         back.modified = (found?.modificationDate ?? Date()).timeIntervalSince1970
         if back.editedEntryHash != nil { back.editedModified = back.modified }   // the edit in Photos is the one in Drime
@@ -755,6 +773,14 @@ enum PrivateHide {
         Ledger.shared.save(back)
         OfflineStore.shared.remove(r.assetID)   // Photos has the item again: no second copy of its previews
         return editDone
+    }
+
+    private static func hasDate(_ file: URL, video: Bool) async -> Bool {
+        if video { return (try? await AVURLAsset(url: file).load(.creationDate)) != nil }
+        guard let src = CGImageSourceCreateWithURL(file as CFURL, nil),
+              let p = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] else { return false }
+        return (p[kCGImagePropertyExifDictionary] as? [CFString: Any])?[kCGImagePropertyExifDateTimeOriginal] != nil
+            || (p[kCGImagePropertyTIFFDictionary] as? [CFString: Any])?[kCGImagePropertyTIFFDateTime] != nil
     }
 
     // MARK: Edits iOS did not take
@@ -774,8 +800,8 @@ enum PrivateHide {
         retrying = true
         defer { retrying = false }
         for (lid, hash) in missingEdits {
-            guard let a = photos([lid]).first, a.mediaType == .image,
-                  !PHAssetResource.assetResources(for: a).contains(where: { $0.type == .fullSizePhoto }) else {
+            guard let a = photos([lid]).first,
+                  !PHAssetResource.assetResources(for: a).contains(where: { $0.type == .fullSizePhoto || $0.type == .fullSizeVideo }) else {
                 missingEdits[lid] = nil; continue
             }
             let file = FileManager.default.temporaryDirectory.appendingPathComponent("original-\(UUID().uuidString)")
@@ -803,6 +829,18 @@ enum PrivateHide {
         let out = PHContentEditingOutput(contentEditingInput: input)
         out.adjustmentData = PHAdjustmentData(formatIdentifier: "org.homeroll.drime.edit", formatVersion: "1",
                                               data: Data("Edit restored from Drime".utf8))
+        if a.mediaType == .video {
+            // Photos takes QuickTime only; the edited version is one already, unless another app made it
+            guard let to = try? out.renderedContentURL(for: .quickTimeMovie) else { return false }
+            try? FileManager.default.removeItem(at: to)
+            if rendition.pathExtension.lowercased() == "mov" || rendition.pathExtension.isEmpty {
+                guard (try? FileManager.default.copyItem(at: rendition, to: to)) != nil else { return false }
+            } else {
+                guard let s = AVAssetExportSession(asset: AVURLAsset(url: rendition), presetName: AVAssetExportPresetPassthrough),
+                      (try? await s.export(to: to, as: .mov)) != nil else { return false }
+            }
+            return (try? await PHPhotoLibrary.shared().performChanges({ PHAssetChangeRequest(for: a).contentEditingOutput = out })) != nil
+        }
         // the very file, if Photos takes its format: encoded anew, it would lose a little each time
         let type = CGImageSourceCreateWithURL(rendition as CFURL, nil).flatMap(CGImageSourceGetType).flatMap { UTType($0 as String) }
         if let type, out.supportedRenderedContentTypes.contains(type), let to = try? out.renderedContentURL(for: type),

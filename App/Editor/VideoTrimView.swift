@@ -30,6 +30,7 @@ final class EditVideo {
     /// The playhead has come to rest: the still picture for the other tabs is out of date.
     @ObservationIgnored var still: (() async -> Void)?
 
+    @ObservationIgnored private let alive = Alive("EditVideo")
     @ObservationIgnored private var trim: VideoTrim?
     @ObservationIgnored private var look = EditState()
     @ObservationIgnored private var shown: (slow: SlowMo?, look: EditState)?

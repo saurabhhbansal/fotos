@@ -153,6 +153,10 @@ enum HiddenSelfTest {
         await reinstall()
         do {
             try await list()
+            if let n = ProcessInfo.processInfo.environment["HR_TEST_HIDDEN_MANY"].flatMap(Int.init) {
+                await crowd(n)
+                return write(done: true)
+            }
             await browseOnly()
             await hideAndBack()
             await declined()
@@ -165,6 +169,7 @@ enum HiddenSelfTest {
             await unhideWithEdit()
             await copiesOfHidden()
             await freeUp()
+            try await saveToDevice()
             try await otherForms()
             await outOfSight()
             await missingEdit()
@@ -525,6 +530,133 @@ enum HiddenSelfTest {
         await freedBefore()
     }
 
+    /// Originals of freed photos back in Photos, to work with them there: every kind, nothing twice, nothing lost
+    static func saveToDevice() async throws {
+        begin("Save to Device")
+        guard let album = try? await Albums.create("Saved test", assets: []).collection.localIdentifier else { expect(false, "album"); return }
+        let m = [UUID().uuidString, UUID().uuidString, UUID().uuidString]
+        var kinds: [(name: String, lid: String, edited: Bool)] = []
+        func add(_ name: String, _ lid: String?, edited: Bool = false) {
+            if let lid, inPhotos(lid) { kinds.append((name, lid, edited)) } else { expect(false, "\(name) made") }
+        }
+        do { let d = day(), n = count; add("photo", await make([[(.photo, jpeg(n), "SAVE_\(n).JPG")]], date: d, album: album).first) }
+        do {
+            let d = day(), n = count, lid = await make([[(.photo, jpeg(n), "SAVE_\(n).JPG")]], date: d, album: album).first
+            if let a = lid.flatMap(asset) { let ok = await edit(a, picture(n, "edited")); expect(ok, "photo edited") }
+            add("edited photo", lid, edited: true)
+        }
+        do {
+            let clip = await movie(m[0]) ?? Data(), d = day(), lid = await make([[(.video, clip, "SAVE_\(count).MOV")]], date: d, album: album).first
+            if let a = lid.flatMap(asset) { let ok = await editVideo(a); expect(ok, "video edited") }
+            add("edited video", lid, edited: true)
+        }
+        for changed in [false, true] {
+            let id = m[changed ? 2 : 1], clip = await movie(id) ?? Data(), d = day(), k = count
+            let lid = await make([[(.photo, jpeg(k, maker: ["17": id]), "SAVE_\(k).JPG"), (.pairedVideo, clip, "SAVE_\(k).MOV")]], date: d, album: album).first
+            if changed, let a = lid.flatMap(asset) { let ok = await editLive(a); expect(ok, "Live Photo edited") }
+            add(changed ? "edited Live Photo" : "Live Photo", lid, edited: changed)
+        }
+        await index.linkCopies()
+        let lids = kinds.map(\.lid), ids = lids.map(id)
+        await backUp(lids)
+        expect(SaveToDevice.offer(ids) == nil, "nothing to offer while the originals are here")
+        var before: [Data] = []
+        for l in lids { before.append(await original(l)) }
+        for x in lids.compactMap(asset) { _ = await FreeUp.shared.prepare(x, storePreviews: false) }
+        let n = await FreeUp.shared.remove(lids.compactMap(asset))
+        await active(); await index.linkCopies()
+        let copies = ids.compactMap { ledger.record(asset: $0)?.standIn }
+        expect(n == lids.count && copies.count == n, "freed first: \(n), \(copies.count) copies")
+        expect(SaveToDevice.offer(ids) == .save, "offered")
+        let files = drime.files.count
+        var steps = 0
+        let r = await SaveToDevice.save(ids) { _ in steps += 1 }
+        await active(); await index.linkCopies()
+        expect(r.saved == n && r.failed == 0 && r.copies == 0 && r.unedited == 0 && steps == n, "saved: \(r), \(steps) steps")
+        expect(!copies.contains(where: inPhotos), "the compressed copies left Photos")
+        for (k, i) in ids.enumerated() {
+            let name = kinds[k].name
+            guard let lid = index.item(i)?.localID, let a = asset(lid) else { expect(false, "\(name): in Photos under the same ID"); continue }
+            expect(shown(i), "\(name): shown in the library")
+            let same = await original(lid) == before[k]
+            expect(same && !before[k].isEmpty, "\(name): the very same original")
+            let res = PHAssetResource.assetResources(for: a)
+            expect(res.contains { $0.type == .fullSizePhoto || $0.type == .fullSizeVideo } == kinds[k].edited, "\(name): edit \(kinds[k].edited): \(res.map(\.type.rawValue))")
+            if name.hasSuffix("Live Photo") { expect(res.contains { $0.type == .pairedVideo }, "\(name): with its motion") }
+            var there = false
+            PHAssetCollection.fetchAssetCollectionsContaining(a, with: .album, options: nil).enumerateObjects { c, _, _ in there = there || c.localIdentifier == album }
+            expect(there, "\(name): in its album")
+            expect(BackupEngine.shared.currentVersionBackedUp(a) && ledger.record(local: lid)?.kept != nil, "\(name): backed up, and stays")
+        }
+        try await list()
+        expect(drime.files.count == files, "nothing was uploaded again")
+        let mine = Set(ids.compactMap { index.item($0)?.localID })
+        let plan = await FreeUp.shared.plan(olderThan: 0, keepFavorites: false)
+        expect(plan?.assets.contains { mine.contains($0.localIdentifier) } == false, "Free Up Space leaves them alone for a while")
+        let rest = SaveToDevice.rest
+        SaveToDevice.rest = 0
+        let later = await FreeUp.shared.plan(olderThan: 0, keepFavorites: false)
+        let due = Set((later?.assets ?? []).map(\.localIdentifier))
+        expect(mine.isSubset(of: due), "later it offers them again: \(mine.intersection(due).count) of \(mine.count)")
+        SaveToDevice.rest = rest
+        expect(SaveToDevice.offer(ids) == .remove, "can be removed again")
+
+        begin("Save to Device, edited in Photos, then removed")
+        if let a = index.item(ids[0])?.localID.flatMap(asset) { let ok = await edit(a, picture(count, "in Photos")); expect(ok, "edited in Photos") }
+        await active(); await index.linkCopies()
+        SaveToDevice.rest = 0
+        let early = await FreeUp.shared.plan(olderThan: 0, keepFavorites: false)
+        SaveToDevice.rest = rest
+        let first = index.item(ids[0])?.localID
+        expect(first != nil && early?.assets.contains { $0.localIdentifier == first } == false, "not offered before the edit is in Drime")
+        let out = await SaveToDevice.remove([ids[0]])
+        await active(); await index.linkCopies()
+        let rec = ledger.record(asset: ids[0])
+        expect(out.removed == 1 && out.stayed == 0 && rec?.freed == true && rec?.kept == nil, "removed: \(out)")
+        expect(rec?.editedEntryID.flatMap(drime.file) != nil, "the edit went to Drime first")
+        expect(rec?.standIn.map(inPhotos) == true && shown(ids[0]), "a compressed copy in its place")
+
+        begin("Save to Device, question declined")
+        decline()
+        let d = await SaveToDevice.save([ids[0]])
+        answer = "Delete"; write()
+        await active(); await index.linkCopies()
+        expect(d.saved == 1 && d.copies == 1, "saved, the copy stays: \(d)")
+        expect(index.months.values.flatMap { $0 }.filter { $0 == ids[0] }.count == 1 && index.item(ids[0])?.copies.count == 1, "still one photo in the library")
+
+        begin("Save to Device, Drime out of reach")
+        _ = await SaveToDevice.remove([ids[1]])
+        await active(); await index.linkCopies()
+        let copy = ledger.record(asset: ids[1])?.standIn
+        if let e = ledger.record(asset: ids[1])?.entryID { drime.change(e) { $0.data = Data("something else".utf8) } }
+        let f = await SaveToDevice.save([ids[1]])
+        expect(f.saved == 0 && f.failed == 1 && copy.map(inPhotos) == true && shown(ids[1]), "other bytes are not taken, everything stays: \(f)")
+
+        begin("Save to Device, only in Drime")
+        count += 1
+        let data = jpeg(count), e = drime.add("ELSEWHERE_\(count).JPG", data, mime: "image/jpeg", in: camera()).id, c = PhotoIndex.cloudID(e)
+        try await list()
+        expect(shown(c) && SaveToDevice.offer([c]) == .save, "offered for a photo from another device")
+        let all = drime.files.count
+        let s = await SaveToDevice.save([c])
+        await active(); try await list()
+        guard let lid = index.item(c)?.localID else { expect(false, "in Photos under the same ID: \(s)"); return }
+        let bytes = await original(lid)
+        expect(s.saved == 1 && bytes == data && shown(c), "in Photos: \(s)")
+        expect(drime.files.count == all && index.months.values.flatMap { $0 }.filter { $0 == c }.count == 1, "once, not uploaded again")
+        let h = await hide([c])
+        expect(h.removed == 1 && SaveToDevice.offer([c]) == nil, "not offered for a hidden photo")
+    }
+    /// The untouched original of a photo or video
+    private static func original(_ lid: String) async -> Data {
+        guard let a = asset(lid), let res = PHAssetResource.assetResources(for: a).first(where: { $0.type == (a.mediaType == .video ? .video : .photo) }) else { return Data() }
+        let box = Received()
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            PHAssetResourceManager.default().requestData(for: res, options: nil) { box.data.append($0) } completionHandler: { _ in c.resume() }
+        }
+        return box.data
+    }
+
     /// The owner's case: photos freed long ago, hidden, and the app started again before they had left Photos. More than
     /// ten, because so many failures in a row are treated differently.
     static func freedBefore() async {
@@ -550,6 +682,53 @@ enum HiddenSelfTest {
         ImageCache.shared.forgetShown()
         let store = OfflineStore.shared
         expect(ids.allSatisfy { store.has(.thumbnail, $0) && store.has(.preview, $0) }, "their pictures are on the iPhone, also after the next start")
+    }
+
+    /// Stress: hundreds freed long ago and hidden at once, the app started again in between, and Drime away for a while.
+    static func crowd(_ n: Int) async {
+        begin("Making \(n) photos")
+        PrivateHide.batch = 100
+        var lids: [String] = []
+        for i in 0..<n { lids.append(await photo()); if i % 25 == 24 { begin("Making \(n) photos, \(i + 1)") } }
+        begin("Backing up \(n)")
+        await backUp(lids)
+        begin("Freeing \(n)")
+        let ids = lids.map(id)
+        for x in lids.compactMap(asset) { _ = await FreeUp.shared.prepare(x, storePreviews: false) }
+        let freed = await FreeUp.shared.remove(lids.compactMap(asset))
+        await active(); await index.linkCopies()
+        let copies = ids.compactMap { ledger.record(asset: $0)?.standIn }
+        expect(freed == n && copies.filter(inPhotos).count == n, "freed: \(freed), copies \(copies.count)")
+        begin("Hiding \(n)")
+        ledger.together { for i in ids { ledger.setHidden(i, true) } }
+        index.rebuild(); await index.settled()
+        ImageCache.shared.forgetShown()
+        // Drime stops answering once the first hundred are gone, and comes back later
+        let away = Task {
+            while !Task.isCancelled, copies.filter(inPhotos).count == n { try? await Task.sleep(for: .milliseconds(300)) }
+            drime.refuse = "verify-integrity"
+        }
+        await active()
+        let start = Date()
+        let first = await PrivateHide.finishPending()
+        away.cancel(); await away.value
+        let between = copies.filter(inPhotos).count
+        expect(between < n && first.removed + between >= n, "the first ones left: \(first), \(between) there")
+        drime.refuse = nil
+        ImageCache.shared.forgetShown()      // the app was started again
+        var rounds = 0
+        while rounds < 6, copies.contains(where: inPhotos) {
+            rounds += 1
+            PrivateHide.lastRun = nil
+            await active(); _ = await PrivateHide.finishPending()
+        }
+        let left = copies.filter(inPhotos).count
+        expect(left == 0, "all left Photos after \(rounds) more rounds, \(Int(Date().timeIntervalSince(start))) s: \(left) there – \(HideWatch.shared.reasons(ids))")
+        expect(ids.allSatisfy(hidden) && !ids.contains(where: shown), "all in Hidden, none in the library")
+        let store = OfflineStore.shared
+        expect(ids.allSatisfy { store.has(.thumbnail, $0) && store.has(.preview, $0) }, "every picture is still on the iPhone")
+        expect(ids.allSatisfy { ledger.record(asset: $0).flatMap { drime.file($0.entryID) } != nil }, "every original is still in Drime")
+        expect(PrivateHide.Progress.shared.waiting == 0 && !PrivateHide.Progress.shared.running, "nothing left to do")
     }
 
     static func otherForms() async throws {
