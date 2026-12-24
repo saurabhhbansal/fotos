@@ -383,6 +383,44 @@ enum HiddenSelfTest {
         drime.tooLarge = []
         let y = await finishPending()
         expect(y.removed == 1 && !inPhotos(other), "sent again, then removed: \(y)")
+
+        begin("A large file, compared by the storage's checksum")
+        let c1 = await photo(), c2 = await photo()
+        await backUp([c1, c2])
+        guard let r1 = ledger.record(local: c1), let r2 = ledger.record(local: c2) else { expect(false, "backed up"); return }
+        drime.tooLarge = [r1.entryID, r2.entryID]; drime.tagged = 8 << 20
+        defer { drime.tagged = nil }
+        let bytes2 = drime.file(r2.entryID)?.data ?? Data()
+        drime.change(r2.entryID) { $0.data = Data(bytes2.reversed()) }
+        drime.refuse = "uploads"
+        let z = await hide([id(c1), id(c2)])
+        drime.refuse = nil
+        expect(!inPhotos(c1), "the same checksum: removed: \(z)")
+        expect(inPhotos(c2) && z.waiting == 1, "another one: stays")
+        expect(ledger.record(local: c1)?.proven?.first?.sha == r1.sha256, "the proof is the file's SHA-256")
+        expect(drime.asked("piece of \(r1.entryHash)") == 0 && drime.asked("piece of \(r2.entryHash)") > 0, "only the other one is read back")
+
+        begin("Try Again shows that it works, and how it ended")
+        let p = PrivateHide.Progress.shared
+        var seen = false, fraction = 0.0, back = false
+        let look = Task {
+            while !Task.isCancelled {
+                if p.running || p.asked { seen = true }
+                if p.running { if p.fraction < fraction { back = true }; fraction = p.fraction } else { fraction = 0 }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        drime.refuse = "uploads"
+        let again = await finishPending()
+        expect(again.waiting == 1 && seen && !back, "one item, and it can be seen: \(again)")
+        expect(!p.running && !p.asked && p.result?.report.waiting == 1, "still there: said, too")
+        drime.refuse = nil; drime.tooLarge = []; drime.tagged = nil
+        // an automatic run that leaves out what failed a moment ago must not swallow the tap
+        PrivateHide.lastRun = nil
+        async let auto = PrivateHide.finishPending(auto: true)
+        let tapped = await finishPending(); _ = await auto
+        look.cancel()
+        expect(tapped.removed == 1 && !inPhotos(c2) && p.result?.report.removed == 1, "the tap counts: \(tapped)")
     }
 
     static func missingInDrime() async {
