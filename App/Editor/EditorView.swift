@@ -1103,7 +1103,7 @@ private struct LivePane: View {
             .onEnded { _ in release(key) })
         .onChange(of: touched) { _, on in if !on { release(key) } }        // also when the system took the finger away
         .accessibilityElement(children: .ignore).accessibilityLabel("Key Photo").accessibilityIdentifier("editor.live.frames")
-        .accessibilityValue(session.state.keyFrame == nil ? "Original" : String(format: "%.1f s", key))
+        .accessibilityValue(session.liveFrames.isEmpty ? "Loading" : session.state.keyFrame == nil ? "Original" : String(format: "%.1f s", key))
         .overlay {
             if let p = session.peek, p != key, !scrubbing {
                 Button { Haptics.rigid(); withAnimation(.snappy) { session.setKeyFrame(session.isStill(p) ? nil : p) } } label: {
