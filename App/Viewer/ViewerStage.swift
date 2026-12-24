@@ -37,6 +37,10 @@ struct StageConfig {
     /// A new revision rebuilds the page of an edited photo
     var revisions: [String: Int]
     var geometry: InfoGeometry
+    /// The same for another photo (the neighbours make room for the info beside them, too)
+    var place: (Asset) -> InfoGeometry
+    /// The page behind the viewer turns with it, so the photo finds its tile in every position
+    var turns: Bool
     /// Info can be opened for the photo on screen
     var hasInfo: Bool
     /// The editor is open: no gestures
@@ -197,8 +201,21 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
         scroll.frame = CGRect(x: 0, y: 0, width: pageWidth, height: laidOut.height)
         scroll.contentSize = CGSize(width: pageWidth * CGFloat(config.assets.count), height: laidOut.height)
         scroll.contentOffset = CGPoint(x: pageWidth * CGFloat(index), y: 0)
-        for p in pages.values { p.host.view.frame = frame(of: p.index) }
+        for p in pages.values { place(p.host.view, at: p.index) }
         adjusting = false
+    }
+
+    /// (a page beside its info is scaled: its frame must not be set)
+    private func place(_ v: UIView, at i: Int) {
+        let f = frame(of: i)
+        v.bounds = CGRect(origin: .zero, size: f.size)
+        v.center = CGPoint(x: f.midX, y: f.midY)
+        v.transform = pageTransform(i)
+    }
+    /// Beside the info every page makes room by itself, so one can go on leafing; else all of them move together.
+    private func pageTransform(_ i: Int) -> CGAffineTransform {
+        guard progress != 0, config.geometry.side != nil, config.assets.indices.contains(i) else { return .identity }
+        return affine((i == index ? config.geometry : config.place(config.assets[i])).page(progress))
     }
 
     private func frame(of i: Int) -> CGRect { CGRect(x: pageWidth * CGFloat(i), y: 0, width: laidOut.width, height: laidOut.height) }
@@ -219,14 +236,14 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
         }
         for (k, i) in wanted {
             if pages[k] != nil {
-                if pages[k]?.index != i { pages[k]?.index = i; pages[k]?.host.view.frame = frame(of: i) }
+                if pages[k]?.index != i { pages[k]?.index = i; if let v = pages[k]?.host.view { place(v, at: i) } }
                 continue
             }
             let host = UIHostingController(rootView: config.page(config.assets[i]))
             host.view.backgroundColor = .clear
             host.safeAreaRegions = []
             addChild(host)
-            host.view.frame = frame(of: i)
+            place(host.view, at: i)
             scroll.addSubview(host.view)
             host.didMove(toParent: self)
             pages[k] = HostedPage(host: host, index: i)
@@ -273,7 +290,13 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
         }
         if old.geometry != new.geometry {
             if flight == .opening, !flying.isHidden { retarget() }
-            else if mode == nil, flight == .none { placeInfo(); applyTransforms() }
+            else if mode == nil, flight == .none {
+                placeInfo()
+                applyTransforms()
+                pageLayer.isUserInteractionEnabled = !stage.infoOpen || new.geometry.side != nil
+                // turned to where there is no room for the info
+                if stage.infoOpen, !roomForInfo { setInfo(false) }
+            }
         }
         if old.scrubbing != new.scrubbing { new.scrubbing ? showStill() : hideStill() }
         else if new.scrubbing, old.selection != new.selection { showStill() }
@@ -416,7 +439,7 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
     func close(velocity: CGPoint) {
         guard !stage.closing else { return }
         config.onPull()
-        guard let target = config.tile(), let img = Self.picture(config.selection), laidOut.height > laidOut.width,
+        guard let target = config.tile(), let img = Self.picture(config.selection), config.turns || laidOut.height > laidOut.width,
               !UIAccessibility.isReduceMotionEnabled else { fadeOut(); return }
         stage.closing = true
         let from = flight == .opening ? (flying.layer.presentation()?.frame ?? flying.frame) : pictureFrame()
@@ -462,9 +485,9 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
     // MARK: Info
 
     private func placeInfo() {
-        let g = config.geometry
-        infoLayer.bounds = CGRect(x: 0, y: 0, width: laidOut.width, height: max(0, laidOut.height - g.panel))
-        infoLayer.center = CGPoint(x: laidOut.width / 2, y: g.panel + max(0, laidOut.height - g.panel) / 2)
+        let f = config.geometry.infoFrame
+        infoLayer.bounds = CGRect(origin: .zero, size: f.size)
+        infoLayer.center = CGPoint(x: f.midX, y: f.midY)
         infoHost?.view.frame = infoLayer.bounds
     }
 
@@ -473,8 +496,10 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
     }
 
     private func applyTransforms() {
-        pageLayer.transform = affine(config.geometry.page(progress).then(pull))
-        infoLayer.transform = CGAffineTransform(translationX: 0, y: config.geometry.panelOffset(progress))
+        let g = config.geometry, beside = g.side != nil, o = g.infoOffset(progress)
+        pageLayer.transform = affine(beside ? pull : g.page(progress).then(pull))
+        for p in pages.values { p.host.view.transform = pageTransform(p.index) }
+        infoLayer.transform = CGAffineTransform(translationX: o.width, y: o.height)
     }
 
     /// The info is built while nothing moves, so the first swipe finds it ready.
@@ -515,15 +540,15 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
     }
 
     func setInfo(_ open: Bool, velocity vy: CGFloat = 0) {
-        guard stage.landed, !stage.closing, open == false || config.hasInfo, laidOut.height > laidOut.width || !open else { return }
+        guard stage.landed, !stage.closing, open == false || config.hasInfo, roomForInfo || !open else { return }
         catchInfo()
         beginInfo()
         if !open { view.endEditing(true) }
-        let g = config.geometry, target: CGFloat = open ? 1 : 0
-        let speed = SpringSpeed.unit(vy, over: g.panelOffset(target) - g.panelOffset(progress))
+        let target: CGFloat = open ? 1 : 0
+        let speed = SpringSpeed.unit(vy, over: (progress - target) * config.geometry.travel)
         progress = target
         if stage.infoOpen != open { stage.infoOpen = open }
-        pageLayer.isUserInteractionEnabled = !open
+        pageLayer.isUserInteractionEnabled = !open || config.geometry.side != nil
         infoToken += 1
         let t = infoToken
         // Photos: ≈ 300–350 ms up, ≈ 250 ms down, no overshoot
@@ -541,9 +566,10 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
         infoToken += 1
         // (without a running spring the model is right; the presentation would be a frame behind the finger)
         guard !infoLayer.isHidden, infoLayer.layer.animationKeys()?.isEmpty == false,
-              let y = infoLayer.layer.presentation()?.affineTransform().ty else { return }
-        progress = config.geometry.progress(panelOffset: y)
+              let t = infoLayer.layer.presentation()?.affineTransform() else { return }
+        progress = config.geometry.progress(infoOffset: CGSize(width: t.tx, height: t.ty))
         pageLayer.layer.removeAllAnimations()
+        for p in pages.values { p.host.view.layer.removeAllAnimations() }
         infoLayer.layer.removeAllAnimations()
         applyTransforms()
     }
@@ -560,15 +586,20 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
         return infoHost.flatMap { find($0.view) }
     }
 
-    private var infoTop: CGFloat { config.geometry.panel + config.geometry.panelOffset(progress) }
+    private func inInfo(_ p: CGPoint) -> Bool {
+        let o = config.geometry.infoOffset(progress)
+        return config.geometry.infoFrame.offsetBy(dx: o.width, dy: o.height).contains(p)
+    }
+    /// On an iPhone on its side there is no room for it
+    private var roomForInfo: Bool { config.geometry.side != nil || laidOut.height > laidOut.width }
 
     // MARK: Gestures
 
     func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-        if g === infoTap { return stage.infoOpen && !stage.closing && g.location(in: view).y < infoTop }
+        if g === infoTap { return stage.infoOpen && !stage.closing && config.geometry.side == nil && !inInfo(g.location(in: view)) }
         if g === edgePan {
             return !config.locked && !config.scrubbing && mode == nil && !ViewerZoom.holding && !ViewerZoom.zoomed
-                && !stage.closing && stage.landed && laidOut.height > laidOut.width
+                && !stage.closing && stage.landed && (config.turns || laidOut.height > laidOut.width)
         }
         guard g === pan, !config.locked, !config.scrubbing, mode == nil, !ViewerZoom.holding else { return false }
         let v = pan.velocity(in: view), p = pan.location(in: view)
@@ -576,13 +607,14 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
         if flight != .none { return v.y > 0 || flight == .closing }
         guard !stage.closing, stage.landed else { return false }
         if stage.infoVisible {
-            guard p.y >= infoTop else { return true }
+            guard inInfo(p) else { return true }
+            if config.geometry.side != nil { return false }
             // in the info: pull it down like a sheet once it is scrolled to its top
             guard v.y > 0, let s = infoScroll() else { return false }
             return s.contentOffset.y <= -s.adjustedContentInset.top + 0.5
         }
         if ViewerZoom.zoomed { return false }
-        return v.y > 0 || (config.hasInfo && laidOut.height > laidOut.width)
+        return v.y > 0 || (config.hasInfo && roomForInfo)
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool {

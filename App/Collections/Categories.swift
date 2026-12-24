@@ -401,7 +401,7 @@ struct LargeVideosScreen: View {
                     .font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20).padding(.top, 8)
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
+            FitGrid(columns: 3) {
                 ForEach(Array(list.enumerated()), id: \.element.0.id) { i, e in
                     Button { tiles.open(list.map(\.0), at: i, app: app) } label: {
                         GridCell(asset: e.0).overlay(alignment: .topLeading) {

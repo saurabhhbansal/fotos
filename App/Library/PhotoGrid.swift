@@ -84,6 +84,20 @@ final class GridCollectionView: UICollectionView {
     }
 }
 
+/// A small grid drawn by SwiftUI: `columns` on an iPhone, as many more in a wide window as the big grids show there.
+struct FitGrid<Content: View>: View {
+    let columns: Int
+    var spacing: CGFloat = 2
+    @ViewBuilder let content: () -> Content
+    @State private var width = AppWindow.bounds.width
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: spacing), count: GridLayout.effective(columns, width: width)),
+                  spacing: spacing, content: content)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+}
+
 /// Raster-Layout wie Apples Kachel-Engine: rechnet nur, was sichtbar ist. (UICollectionViewFlowLayout fragt bei
 /// jedem Neuladen die Größe aller 80 000 Kacheln ab – bei jedem nachkommenden Monat und jedem Zoomschritt.)
 final class GridLayout: UICollectionViewLayout {

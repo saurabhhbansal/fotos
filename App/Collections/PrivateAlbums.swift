@@ -310,7 +310,7 @@ struct RecentlyDeletedAlbum: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 10)
             .disabled(busy)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: UIDevice.current.userInterfaceIdiom == .pad ? 6 : 3), spacing: 1) {
+            FitGrid(columns: 3, spacing: 1) {
                 ForEach(items, id: \.id) { entry in
                     TrashTile(entry: entry, checked: selected.contains(entry.id)) { tap(entry) }.equatable()
                 }

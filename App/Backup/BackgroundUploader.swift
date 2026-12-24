@@ -322,7 +322,7 @@ final class HomeRollAppDelegate: NSObject, UIApplicationDelegate {
         return true
     }
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        MainActor.assumeIsolated { Orientation.allowed }
+        MainActor.assumeIsolated { Orientation.free(window?.windowScene) ? .all : Orientation.allowed }
     }
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
                      completionHandler: @escaping () -> Void) {
@@ -331,19 +331,39 @@ final class HomeRollAppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-/// Portrait everywhere, only the single-photo view may rotate (like Photos).
+/// An iPhone stays upright everywhere, only the single-photo view may rotate (like Photos). An iPad and an iPhone Duo are used
+/// in every position: there everything turns.
 @MainActor enum Orientation {
     static var allowed: UIInterfaceOrientationMask = .portrait
+
+    /// Told by the shape of the display, not by the name of the device: a long narrow one is an iPhone's
+    static func free(_ scene: UIWindowScene?) -> Bool {
+        guard let b = (scene ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)?.screen.bounds.size,
+              b.width > 0, b.height > 0 else { return UIDevice.current.userInterfaceIdiom == .pad }
+        return Double(min(b.width, b.height) / max(b.width, b.height)) > 0.62
+    }
 
     static func set(_ mask: UIInterfaceOrientationMask) {
         guard allowed != mask else { return }
         allowed = mask
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            guard !free(scene) else { continue }
             scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
             if mask == .portrait, scene.interfaceOrientation != .portrait {
                 scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
             }
         }
+    }
+}
+
+/// The app's own window. The screen says nothing about it on an iPad or an iPhone Duo.
+@MainActor enum AppWindow {
+    static var bounds: CGRect { scene?.keyWindow?.bounds ?? scene?.windows.first?.bounds ?? CGRect(x: 0, y: 0, width: 393, height: 852) }
+    /// The appearance chosen in iOS, whatever the app's pages show themselves in
+    static var systemStyle: UIUserInterfaceStyle { scene?.screen.traitCollection.userInterfaceStyle ?? .unspecified }
+    private static var scene: UIWindowScene? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
     }
 }
 
