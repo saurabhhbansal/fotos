@@ -44,7 +44,7 @@ final class StressTests: XCTestCase {
         if app != nil { app.terminate() }
         try? FileManager.default.removeItem(atPath: file)
         app = XCUIApplication()
-        app.launchEnvironment = ["HR_STRESS": "1", "HR_TEST_AI": "sample"].merging(more) { $1 }
+        app.launchEnvironment = ["HR_STRESS": "1", "HR_TEST_AI": "sample", "OS_ACTIVITY_DT_MODE": "NO"].merging(more) { $1 }
         app.launchArguments = arguments
         app.launch()
         _ = tapFirst(["Allow Full Access", "Allow Access to All Photos"].map { springboard.buttons[$0] }, timeout: 12)
@@ -67,8 +67,19 @@ final class StressTests: XCTestCase {
         guard let r = report() else { return XCTFail("\(what): no report", line: line) }
         XCTAssertEqual(r["pid"] as? Int, pid, "\(what): the app was started again, so it had crashed", line: line)
         XCTAssertLessThan(Date().timeIntervalSince1970 - (r["at"] as? Double ?? 0), 15, "\(what): the app stands still", line: line)
-        let hangs = r["hangs"] as? [[String: Any]] ?? [], new = hangs.dropFirst(seen).map { ($0["ms"] as? Int ?? 0, "\($0["what"] as? String ?? ""), busy \($0["busy"] ?? "?"), whole Mac stalled \($0["stalled"] ?? "?")") }
+        // "own": the main thread worked or waited. When it only wanted to run and the overloaded Mac gave it no processor, that is not the app's.
+        let hangs = r["hangs"] as? [[String: Any]] ?? []
+        let new: [(own: Int, words: String, all: [String: Any])] = hangs.dropFirst(seen).map { h in
+            func n(_ k: String) -> Int { h[k] as? Int ?? -1 }
+            let words = "of \(n("ms")), \(h["what"] as? String ?? ""), busy \(n("busy")), waited \(n("waited")), whole Mac stalled \(n("stalled"))"
+            return (h["own"] as? Int ?? n("ms"), words, h)
+        }
         seen = hangs.count
+        for (own, words, h) in new where own > 1500 || (h["ms"] as? Int ?? 0) > limit {
+            let stacks = (h["stacks"] as? [[String]] ?? []).map { $0.joined(separator: "\n  ") }.joined(separator: "\n --\n  ")
+            let u = URL(fileURLWithPath: "\(dir)/hangs.txt"), d = Data("=== \(what): \(own) ms \(words)\n  \(stacks)\n".utf8)
+            if let f = try? FileHandle(forWritingTo: u) { f.seekToEndOfFile(); f.write(d); try? f.close() } else { try? d.write(to: u) }
+        }
         let worst = new.max { $0.0 < $1.0 }
         note("\(what): memory \(r["memory"] ?? "?") MB (most \(r["peak"] ?? "?")), \(new.count) hangs\(worst.map { ", longest \($0.0) ms (\($0.1))" } ?? ""), alive \(r["alive"] ?? [:])")
         XCTAssertLessThan(worst?.0 ?? 0, limit, "\(what): the app was frozen", line: line)
