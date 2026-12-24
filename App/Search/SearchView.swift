@@ -804,17 +804,21 @@ struct FlowLayout: Layout {
 final class PlaceCompleter: NSObject, MKLocalSearchCompleterDelegate {
     struct Place: Hashable { let name: String; let lat: Double; let lon: Double; let km: Double }
     private(set) var results: [Place] = []
-    @ObservationIgnored private let completer = MKLocalSearchCompleter()
+    /// Made when something is typed: it waits for another process, seconds on a busy device, and the page exists from the
+    /// start of the app on.
+    @ObservationIgnored private var made: MKLocalSearchCompleter?
+    private var completer: MKLocalSearchCompleter {
+        if let made { return made }
+        let c = MKLocalSearchCompleter()
+        c.delegate = self
+        c.resultTypes = .address
+        made = c
+        return c
+    }
     @ObservationIgnored private var resolving: Task<Void, Never>?
 
-    override init() {
-        super.init()
-        completer.delegate = self
-        completer.resultTypes = .address
-    }
-
     func query(_ q: String) {
-        guard q.count >= 3 else { results = []; completer.cancel(); return }
+        guard q.count >= 3 else { results = []; made?.cancel(); return }
         completer.queryFragment = q
     }
 
