@@ -296,6 +296,44 @@ func peopleEditsChecks() {
     store.reset()
 }
 
+/// Apple's groups (iOS 27) taken over, and what beta 7 left behind: faces without Apple's name, a second group of the same
+/// person, boxes counted from the bottom.
+func appleGroupChecks() {
+    let store = FaceStore.shared
+    store.reset()
+    typealias G = ApplePeople.Grouped
+    func raw(_ x: Double, _ y: Double) -> CGRect { CGRect(x: x, y: y, width: 0.2, height: 0.2) }
+    func face(_ id: String?, _ r: CGRect) -> DetectedFace { DetectedFace(x: Float(r.minX), y: Float(r.minY), w: 0.2, h: 0.2, quality: 1, apple: id) }
+    let seen = FaceStore.Seen(token: "t", edge: 1000)
+    let named = (try? JSONEncoder().encode(face("A1", raw(0.1, 0.7)))).flatMap { try? JSONDecoder().decode(DetectedFace.self, from: $0) }
+    check("Apple's name of a face is kept", named?.apple == "A1")
+
+    // "a" and "b": names lost with a restart; "c" came later and became somebody else
+    for a in ["a", "b", "c"] { store.put([(a, seen, [face(nil, raw(0.1, 0.7))])]) }
+    let first = store.createPerson(), second = store.createPerson("Ann")
+    store.update(store.allFaces().map { f in var f = f; f.person = f.asset == "c" ? second.id : first.id; return f })
+    // the boxes were counted from the bottom, and are turned before the names are looked for
+    store.settleBoxes(upsideDown: true)
+    check("boxes turned once", abs((store.face("a#0")?.face.y ?? 0) - 0.1) < 0.001 && store.face("a#0")?.face.fromTop == true)
+    store.settleBoxes(upsideDown: true)
+    check("and not back again", abs((store.face("a#0")?.face.y ?? 0) - 0.1) < 0.001)
+    let found = ["a", "b", "c"].map { G(id: "A-" + $0, group: "g", asset: $0, box: raw(0.1, 0.7)) }
+    store.take(found)
+    check("the faces get their names again", store.face("a#0")?.face.apple == "A-a" && store.face("c#0")?.face.apple == "A-c")
+    check("one person again, with the name", Set(store.allFaces().compactMap(\.person)) == [second.id] && store.person(first.id) == nil && store.person(second.id)?.name == "Ann")
+
+    // the own look: which photo shows the face, and nothing about whose it is
+    check("everybody's faces are due", store.toLookAt(visible: ["a", "b", "c"]).count == 3)
+    var good = face(nil, raw(0.11, 0.11)); good.captureQuality = 0.8; good.embedding = [1, 0]; good.model = "sface"
+    _ = store.saw("a", [good]); _ = store.saw("b", [])
+    check("seen, or no face there", store.face("a#0")?.face.captureQuality == 0.8 && store.face("b#0")?.face.captureQuality == nil && store.face("a#0")?.face.apple == "A-a")
+    check("the picture shows a face", store.coverFace(second.id)?.asset == "a")
+    check("looked at once", store.toLookAt(visible: ["a", "b", "c"]) == ["c"])
+    store.take(found + [G(id: "A-d", group: "g", asset: "d", box: raw(0.1, 0.7))])
+    check("nobody moves by looking", Set(store.allFaces().compactMap(\.person)) == [second.id])
+    store.reset()
+}
+
 /// What an assistant is told about a group that holds two people (PeopleFit).
 func peopleFitChecks() {
     let store = FaceStore.shared

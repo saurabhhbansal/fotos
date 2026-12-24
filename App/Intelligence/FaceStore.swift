@@ -27,6 +27,8 @@ struct PersonRecord: Codable, Sendable, Equatable {
     var autoContact: String?
     /// Contacts this person is not ("Is this …?" answered with No, or an automatic name undone).
     var notContacts: [String]?
+    /// Other people this one is not ("Not them" while reviewing); not asked again.
+    var notPeople: [String]?
 }
 
 extension PersonRecord {
@@ -135,25 +137,97 @@ final class FaceStore: @unchecked Sendable {
 
     /// Apple's groups (its face → its group) become the people here. Returns new people and faces that changed.
     @discardableResult
-    func take(_ groups: [String: String]) -> (people: Int, faces: Int) {
-        let all = allFaces()
+    func take(_ found: [ApplePeople.Grouped]) -> (people: Int, faces: Int) {
+        nameFaces(found)
+        let all = allFaces(), groups = Dictionary(found.map { ($0.id, $0.group) }, uniquingKeysWith: { a, _ in a })
         var new: [PersonRecord] = []
-        let who = AppleGroups.assign(all.compactMap { f in
+        let list = all.compactMap { f -> AppleGroups.Face? in
             guard let a = f.face.apple, let g = groups[a] else { return nil }
             return .init(id: f.id, group: g, person: f.person, manual: f.manual, rejected: f.rejected)
-        }) {
+        }
+        let plan = AppleGroups.assign(list) {
             let p = PersonRecord(id: "person-" + UUID().uuidString.lowercased())
             new.append(p)
             return p.id
         }
+        let names = Dictionary(allPeople().filter { !$0.name.isEmpty }.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        let (who, rename) = AppleGroups.keepNames(names, list, plan)
         lock.withLock { for p in new { people[p.id] = p } }
         exec("BEGIN"); for p in new { write(person: p) }; exec("COMMIT")
         updateAutomatic(all.compactMap { f in
             guard let p = who[f.id] else { return nil }
             var f = f; f.person = p; return f
         }, original: all)
+        for (old, named) in rename {
+            update(allFaces().filter { $0.person == old && !$0.rejected.contains(named) }.map { f in var f = f; f.person = named; return f })
+            if self === Self.shared { Self.onMerge?([old], named) }
+            if assets(of: old).isEmpty { removePeople([old]) }
+        }
         removeEmptyUnnamedPeople(olderThan: 0)
         return (new.count, who.count)
+    }
+
+    /// Up to beta 7 Apple's name of a face was not written down: after a restart its photo no longer counted for its person,
+    /// and new photos of them became a second one. The face at the same place in the same photo is that face.
+    private func nameFaces(_ found: [ApplePeople.Grouped]) {
+        let lost = allFaces().filter { $0.face.apple == nil }
+        guard !lost.isEmpty else { return }
+        var free = Dictionary(grouping: found, by: \.asset)
+        let known = Set(allFaces().compactMap(\.face.apple))
+        update(lost.compactMap { f in
+            let box = f.face.box
+            let near = (free[f.asset] ?? []).filter { !known.contains($0.id) }
+                .map { ($0, max(FaceBoxes.overlap($0.box, box), f.face.fromTop == true ? FaceBoxes.overlap(FaceBoxes.flipped($0.box), box) : 0)) }
+                .max { $0.1 < $1.1 }
+            guard let near, near.1 > 0.8 else { return nil }
+            free[f.asset]?.removeAll { $0.id == near.0.id }
+            var f = f; f.face.apple = near.0.id; return f
+        })
+    }
+
+    /// Apple's boxes are counted from the top from here on.
+    func settleBoxes(upsideDown: Bool) {
+        update(allFaces().filter { $0.face.fromTop != true }.map { f in
+            var f = f
+            if upsideDown { f.face.y = 1 - f.face.y - f.face.h }
+            f.face.fromTop = true
+            return f
+        })
+    }
+
+    /// Photos in which this app has yet to look at somebody's face: a few faces of everybody, the biggest ones first.
+    /// Everybody's first photo before anybody's second; who is on many photos first.
+    func toLookAt(visible: Set<String>, first: String? = nil, each: Int = 4) -> [String] {
+        var mine: [String: [FaceRecord]] = [:]
+        for f in allFaces() where visible.contains(f.asset) { if let p = f.person { mine[p, default: []].append(f) } }
+        var turns: [(turn: Int, size: Int, asset: String)] = []
+        for (p, list) in mine {
+            let done = list.filter { $0.face.triedWith != nil }, good = done.filter { $0.face.captureQuality != nil }.count
+            guard good < each, done.count < 3 * each else { continue }
+            let next = list.filter { $0.face.triedWith == nil }.sorted { ($0.face.w, $0.id) > ($1.face.w, $1.id) }.prefix(each - good)
+            for (i, f) in next.enumerated() { turns.append((p == first ? -1 : good + i, list.count, f.asset)) }
+        }
+        var had = Set<String>()
+        return turns.sorted { $0.turn != $1.turn ? $0.turn < $1.turn : $0.size != $1.size ? $0.size > $1.size : $0.asset < $1.asset }
+            .map(\.asset).filter { had.insert($0).inserted }
+    }
+
+    /// What this app's own look at a photo says about Apple's faces: how good each one is, and a vector to compare it by.
+    /// Whose they are does not change. Returns the people whose picture may be another one now.
+    func saw(_ asset: String, _ found: [DetectedFace], model: FaceModel = .current) -> Set<String> {
+        var left = found
+        let changed = faces(of: asset).sorted { $0.face.w > $1.face.w }.map { f -> FaceRecord in
+            var f = f
+            f.face.tried = true; f.face.triedWith = model.id
+            let near = left.indices.map { ($0, FaceBoxes.overlap(left[$0].box, f.face.box)) }.max { $0.1 < $1.1 }
+            guard let near, near.1 >= 0.25 else { f.face.captureQuality = nil; return f }
+            let s = left.remove(at: near.0)
+            f.face.quality = s.quality; f.face.captureQuality = s.captureQuality ?? 0.5
+            f.face.embedding = s.embedding; f.face.model = s.model; f.face.strength = s.strength; f.face.pixels = s.pixels
+            return f
+        }
+        update(changed)
+        return Set(changed.compactMap(\.person))
     }
 
     // MARK: Faces
@@ -452,6 +526,14 @@ final class FaceStore: @unchecked Sendable {
             return f
         }
         update(changed)
+    }
+
+    /// This one face is not that person.
+    func refuse(_ faceID: String, person: String) {
+        guard var f = face(faceID), !f.rejected.contains(person) else { return }
+        if f.person == person { f.person = nil; f.manual = false }
+        f.rejected.append(person)
+        update([f])
     }
 
     func assign(_ faceID: String, to person: String) {

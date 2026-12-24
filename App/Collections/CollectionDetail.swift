@@ -309,90 +309,133 @@ extension PersonMenu {
     }
 }
 
-/// „Ist das X?“ wie in Fotos (Weitere Fotos prüfen): ähnliche, noch keiner Person zugeordnete Gesichter einzeln
-/// bestätigen. Ja ordnet das Gesicht in Immich zu, Nein merkt sich die App (wird nicht wieder gefragt).
+/// "Review More Photos": groups and single faces that look like this person. What is tapped joins them, and so do later
+/// photos of the same group.
 struct FaceReviewSheet: View {
     let person: PersonRef
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var app
-    @State private var queue: [ImmichClient.FaceSuggestion]?
-    @State private var index = 0
-    @State private var face: UIImage?
-    @State private var confirmed = 0
+    @State private var matches: [PeopleSuggestions.Match]?
+    @State private var chosen: Set<String> = []
+    @State private var no: Set<String> = []
+    @State private var indexer = VisionIndexer.shared
     @AppStorage("faces.rejected") private var rejectedRaw = ""
 
-    private var name: String { person.name.isEmpty ? String(localized: "diese Person") : person.name }
-    private var current: ImmichClient.FaceSuggestion? { queue.flatMap { index < $0.count ? $0[index] : nil } }
+    private var name: String { person.name.isEmpty ? "this person" : person.name }
+    private var shown: [PeopleSuggestions.Match] { (matches ?? []).filter { !no.contains($0.id) } }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 22) {
-                if let queue, let f = current {
-                    Text(String(localized: "\(index + 1) von \(queue.count)")).font(.subheadline).foregroundStyle(.secondary)
-                    ZStack {
-                        if let face { Image(uiImage: face).resizable().scaledToFill() } else { Color.appFill2; LoadingIndicator() }
+            ScrollView {
+                // as wide as the page also without content: what lies over it would have no room otherwise
+                Color.clear.frame(maxWidth: .infinity).frame(height: 0)
+                if !shown.isEmpty {
+                    VStack(spacing: 10) {
+                        PersonThumb(id: person.id).frame(width: 84, height: 84).clipShape(Circle())
+                        Text("Tap everyone who is \(name)").font(.headline).multilineTextAlignment(.center)
                     }
-                    .frame(width: 220, height: 220).clipShape(Circle())
-                    .overlay(Circle().stroke(Color.primary.opacity(0.2), lineWidth: 1))
-                    AssetThumb(id: f.assetId, size: .thumbnail).frame(width: 88, height: 88)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                    Text(String(localized: "Ist das \(name)?")).font(.title2.bold())
-                    HStack(spacing: 14) {
-                        Button { answer(false) } label: { Text(String(localized: "Nein")).frame(maxWidth: .infinity).frame(height: 50) }
-                            .buttonStyle(.glass).tint(.primary)
-                        Button { answer(true) } label: { Text("Ja").bold().frame(maxWidth: .infinity).frame(height: 50) }
-                            .buttonStyle(.glassProminent)
+                    .padding(.vertical, 12)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 12)], spacing: 14) {
+                        ForEach(shown) { m in tile(m) }
                     }
-                    .padding(.horizontal, 30)
-                } else if queue != nil {
-                    ContentUnavailableView(confirmed > 0 ? (confirmed == 1 ? String(localized: "1 Foto bestätigt") : String(localized: "\(confirmed) Fotos bestätigt")) : String(localized: "Keine weiteren Vorschläge"),
-                                           systemImage: "person.crop.circle.badge.checkmark",
-                                           description: Text(String(localized: "Sobald der Server weitere Gesichter erkannt hat, erscheinen hier neue Vorschläge.")))
-                } else {
-                    LoadingIndicator(label: String(localized: "Ähnliche Gesichter werden gesucht …"))
+                    .padding(.horizontal, 16)
+                    if indexer.looking { ProgressView().padding(24) }
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .navigationTitle(String(localized: "Weitere Fotos prüfen"))
+            .overlay {
+                if shown.isEmpty {
+                    if matches == nil || indexer.looking { LoadingIndicator(label: "Looking for similar faces…") } else {
+                        ContentUnavailableView("Nothing to Review", systemImage: "person.crop.circle.badge.checkmark",
+                                               description: Text("Similar faces in new photos show up here."))
+                    }
+                }
+            }
+            .navigationTitle("Review More Photos")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(String(localized: "Fertig")) { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Add", systemImage: "checkmark") { add() }.disabled(chosen.isEmpty).accessibilityIdentifier("review.add")
+                }
+                if !shown.isEmpty, chosen.isEmpty {
+                    ToolbarItem(placement: .bottomBar) { Button("None of These") { decline(shown) } }
+                }
+            }
         }
         .task {
-            let rejected = Set(rejectedRaw.split(separator: ",").map(String.init))
-            queue = (await ImmichClient.shared.similarFaces(person.id) ?? []).filter { !rejected.contains($0.faceId) }
-            await loadFace()
+            await load()
+            // iOS 27: whoever this app has not looked at yet, this person first; suggestions come in meanwhile
+            guard FaceStore.usesApple else { return }
+            let work = Task { await indexer.lookAtPeople(first: person.id) }
+            repeat { try? await Task.sleep(for: .seconds(2)); await load() } while indexer.looking && !Task.isCancelled
+            work.cancel()
         }
     }
 
-    private func answer(_ yes: Bool) {
-        guard let f = current else { return }
-        if yes {
-            confirmed += 1
-            Task { try? await ImmichClient.shared.assignFace(f.faceId, to: person.id) }
-        } else {
-            rejectedRaw = (rejectedRaw.isEmpty ? "" : rejectedRaw + ",") + f.faceId
-            // remembered for good (and synced): this face is not the person
-            Task { try? await ImmichClient.shared.notThisPerson(asset: f.assetId, person: person.id) }
+    private func tile(_ m: PeopleSuggestions.Match) -> some View {
+        let on = chosen.contains(m.id)
+        return Button { if on { chosen.remove(m.id) } else { chosen.insert(m.id) } } label: {
+            VStack(spacing: 5) {
+                FaceCut(face: m.face).aspectRatio(1, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 24))
+                            .symbolRenderingMode(.palette).foregroundStyle(.white, on ? .blue : .clear).shadow(radius: 2).padding(7)
+                    }
+                if m.photos > 1 { Text("\(m.photos.formatted()) photos").font(.caption).foregroundStyle(.secondary) }
+            }
         }
-        index += 1; face = nil
-        if current == nil, confirmed > 0 { app.toast(confirmed == 1 ? String(localized: "1 Foto zu \(name) hinzugefügt") : String(localized: "\(confirmed) Fotos zu \(name) hinzugefügt")) }
-        Task { await loadFace() }
+        .buttonStyle(.plain)
+        .accessibilityLabel(m.photos > 1 ? "\(m.photos) photos" : "Photo").accessibilityAddTraits(on ? .isSelected : [])
+        .contextMenu { Button("Not \(person.name.isEmpty ? "This Person" : person.name)", systemImage: "person.crop.circle.badge.xmark") { decline([m]) } }
     }
 
-    /// Gesicht aus der Vorschau schneiden (etwas Rand wie in Fotos).
-    private func loadFace() async {
-        guard let f = current, f.box.count == 4, f.size.count == 2, f.size[0] > 0,
-              let img = await ImageCache.shared.load(f.assetId, .preview), let raw = img.cgImage else { return }
-        // face boxes refer to the upright picture
-        let cg = VisionAnalyzer.upright(raw, VisionIndexer.orientation(img.imageOrientation))
-        let sx = CGFloat(cg.width) / CGFloat(f.size[0]), sy = CGFloat(cg.height) / CGFloat(f.size[1])
-        var r = CGRect(x: CGFloat(f.box[0]) * sx, y: CGFloat(f.box[1]) * sy,
-                       width: CGFloat(f.box[2] - f.box[0]) * sx, height: CGFloat(f.box[3] - f.box[1]) * sy)
-        let side = max(r.width, r.height) * 1.6
-        r = CGRect(x: r.midX - side / 2, y: r.midY - side / 2, width: side, height: side)
-            .intersection(CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
-        guard current?.faceId == f.faceId, let crop = cg.cropping(to: r.integral) else { return }
-        face = UIImage(cgImage: crop)
+    private func load() async {
+        let id = person.id, library = LocalServer.shared.visibleIDs, rejected = Set(rejectedRaw.split(separator: ",").map(String.init))
+        var new = await Task.detached(priority: .userInitiated) { PeopleSuggestions.review(id, library: library) }.value.filter { !rejected.contains($0.id) }
+        #if DEBUG
+        // tests: every other face, the few sample pictures hold nobody twice
+        if ProcessInfo.processInfo.environment["HR_TEST_FACES"] == "1" {
+            new = FaceStore.shared.allFaces().filter { $0.person != id && !rejected.contains($0.id) }.map { .init(face: $0, person: nil, photos: 1, score: 0.5) }
+        }
+        #endif
+        guard !Task.isCancelled else { return }
+        // what is on screen keeps its place
+        let known = Set((matches ?? []).map(\.id))
+        matches = (matches ?? []) + new.filter { !known.contains($0.id) }
+    }
+
+    private func decline(_ list: [PeopleSuggestions.Match]) {
+        let id = person.id
+        no.formUnion(list.map(\.id)); chosen.subtract(list.map(\.id))
+        let others = list.compactMap(\.person)
+        if !others.isEmpty { FaceStore.shared.updatePerson(id) { $0.notPeople = Array(Set(($0.notPeople ?? []) + others)).sorted() } }
+        for m in list where m.person == nil {
+            rejectedRaw = (rejectedRaw.isEmpty ? "" : rejectedRaw + ",") + m.face.id
+            FaceStore.shared.refuse(m.face.id, person: id)
+        }
+    }
+
+    private func add() {
+        let picked = shown.filter { chosen.contains($0.id) }, id = person.id, count = picked.map(\.photos).reduce(0, +)
+        Task {
+            let groups = picked.compactMap(\.person)
+            if !groups.isEmpty { try? await ImmichClient.shared.mergePeople(into: id, groups) }
+            for m in picked where m.person == nil { try? await ImmichClient.shared.assignFace(m.face.id, to: id) }
+            NotificationCenter.default.post(name: .peopleChanged, object: nil)
+        }
+        app.toast(count == 1 ? "1 photo added" : "\(count.formatted()) photos added")
+        dismiss()
+    }
+}
+
+/// One face, cut from its photo
+private struct FaceCut: View {
+    let face: FaceRecord
+    @State private var image: UIImage?
+    var body: some View {
+        Color.appFill2.overlay { if let image { Image(uiImage: image).resizable().scaledToFill() } }
+            .task(id: face.id) { image = await PersonThumbs.cut(face) }
     }
 }
 

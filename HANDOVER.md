@@ -625,3 +625,14 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Shorter settings** (asked for by the owner): no page for previews, one row for the AI key, Appearance as one row, no counters nobody can act on. `ai.quality` is chosen in the editor only.
 - **AI key page**: a row that disappears together with its focused text field leaves the keyboard's space empty. The key's row now only changes inside, after the keyboard has gone (`HR_TEST_AI=key` tests it).
 - **Hidden photos and People**: hidden photos are taken out of Apple's face data and counted nowhere, but who is in them stays in `faces-apple.sqlite`. Unhidden, the photo is looked at again and its faces go back to the same people, names and corrections included (`FaceStore.forget(faces: false)`, matched by place in `put`).
+- **Two groups for the same person** (iOS 27): `DetectedFace.apple`, Apple's name of a face, was missing from the `CodingKeys` and so gone after every restart. Photos added later no longer met the
+  older ones in `AppleGroups.assign` and became somebody new. It is stored now; `FaceStore.nameFaces` finds the names of the older faces again by their place, once (`analysis.appleNames`), and what
+  belongs together joins (`AppleGroups.keepNames`: a name is never lost, two different names stay two people). A group merged by hand stays merged however much it grows.
+- **Thumbnails without the face**: Apple documents face boxes from the top left. Whether an iOS version does so is measured on the owner's photos: `settleBoxes` compares some boxes with Vision's
+  (`FaceBoxes`, at least 6 clear votes, 80 %) per iOS version (`analysis.appleBoxes`) and turns them if needed (`fromTop`). Not confirmed on a device yet; the log says "face boxes count from the …".
+- **Own look at a few faces of everybody** (`lookAtPeople`, iOS 27): four per person, 400 photos a day on battery. Gives the thumbnail a face that Vision sees too, and a vector of this app's model
+  to compare groups. It never changes Apple's grouping; it feeds "Review More Photos", "Merge with Person" and the assistants' scores.
+- **Review More Photos** is a grid: groups and single faces that may be this person (`PeopleSuggestions.review`). Tapped ones join; "None of These" is remembered (`PersonRecord.notPeople`).
+- **Albums**: Drime's folders are not listed in Personal (asked for twice by the owner; they are reached by pinning Folders). No line under the last row (`LinedRows`).
+- **Segmented glass**: never `.glassEffect(.regular.interactive())` on a system control, it takes some of its taps.
+- **Two bars at the bottom of the Library**: `RootView.folded` no longer depends on selecting or the tab. Coming back it was false for one update, iOS showed its tab bar and left it there.
