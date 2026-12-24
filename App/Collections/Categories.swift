@@ -276,7 +276,7 @@ struct LockGate<Content: View>: View {
                 visit.here = false
                 visit.question?.invalidate(); visit.question = nil
                 // something that covers the whole screen may count as leaving: the page is back after it
-                func covered() -> Bool { app.viewer != nil || app.memory != nil || app.sheet != nil }
+                @MainActor func covered() -> Bool { app.viewer != nil || app.memory != nil || app.sheet != nil }
                 guard covered() else { app.privateUnlocked = false; return }
                 Task {
                     while covered() { try? await Task.sleep(for: .milliseconds(300)) }

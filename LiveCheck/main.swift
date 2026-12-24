@@ -157,6 +157,30 @@ do {
             forms[p.isEmpty ? "unknown" : p == [0] ? "one piece" : "parts of " + p.map { $0 % (1 << 20) == 0 ? "\($0 >> 20) MiB" : "\($0 / 1_000_000) MB" }.joined(separator: "/"), default: 0] += 1
         }
         print("INFO files of 1 GB and more looked at: \(large), with a checksum \(tagged), size as listed \(whole), of a known form \(known): " + forms.map { "\($0.key) = \($0.value)" }.sorted().joined(separator: "; "))
+        // one real video, all of it: read and compared like the original on an iPhone
+        if let v = files.map(\.0).filter({ (1_000_000_000...2_000_000_000).contains($0.fileSize ?? 0) }).min(by: { ($0.fileSize ?? 0) < ($1.fileSize ?? 0) }),
+           let size = v.fileSize, let t = try await api.storedTag(v.hash) {
+            let sums = StoredSums(StoredSum.parts(t.tag, size: size)), began = Date()
+            var at: Int64 = 0
+            let request = try await api.pieceRequest(v.hash)
+            while at < size {
+                let starts = (0..<8).map { at + Int64($0) * (16 << 20) }.filter { $0 < size }
+                let got = try await withThrowingTaskGroup(of: (Int64, Data).self) { g in
+                    for a in starts {
+                        g.addTask {
+                            var r = request
+                            r.setValue("bytes=\(a)-\(min(size, a + (16 << 20)) - 1)", forHTTPHeaderField: "Range")
+                            return (a, try await URLSession.shared.data(for: r).0)
+                        }
+                    }
+                    var all: [Int64: Data] = [:]
+                    for try await (a, d) in g { all[a] = d }
+                    return all
+                }
+                for a in starts { sums.add(got[a]!); at += Int64(got[a]!.count) }
+            }
+            check("a real video of more than 1 GB has the checksum made here", at == size && sums.tags().contains(t.tag), "\(Int(Date().timeIntervalSince(began))) s")
+        }
         // what a background upload does with "Sign in with Drime": bare file to the storage, entry made afterwards
         let third = Data((0..<200_000).map { _ in UInt8.random(in: 0...255) })
         let tf = tmp.appendingPathComponent("third.jpg"); try third.write(to: tf)
