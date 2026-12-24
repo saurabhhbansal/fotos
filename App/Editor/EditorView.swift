@@ -40,6 +40,8 @@ struct EditorView: View {
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.accessibilityReduceMotion) private var calm
     @Environment(\.colorScheme) private var scheme
+    @State private var glassScheme: ColorScheme?
+    @State private var glass = 0
     @Environment(AppModel.self) private var app
     @AppStorage(EditorLook.key) private var look: EditorLook = .system
 
@@ -157,7 +159,8 @@ struct EditorView: View {
 
     private var stageArea: some View {
         EditorStage(session: session, playing: mode == .video || session.video.map { $0.playing || $0.scrubbing } == true,
-                    focusing: mode == .portrait && portraitActive, marking: false, ratio: fixedRatio, dialing: mode == .crop && scrubbing)
+                    focusing: mode == .portrait && portraitActive, marking: false, ratio: fixedRatio, dialing: mode == .crop && scrubbing,
+                    cropping: mode == .crop)
             .scaleEffect(flight?.scale ?? 1).offset(flight?.move ?? .zero)
             .opacity(open || flight != nil ? 1 : 0)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { stage = $0 }
@@ -341,7 +344,16 @@ struct EditorView: View {
         }
     }
 
-    @ViewBuilder private var rightTools: some View {
+    private var rightTools: some View {
+        rightPill.id(glass)
+            .task(id: scheme) {
+                // Sometimes glass that a menu grew out of keeps the old appearance (seen on iOS 26.4): made anew when the menu is gone
+                guard let old = glassScheme, old != scheme else { glassScheme = scheme; return }
+                try? await Task.sleep(for: .milliseconds(600))
+                if !Task.isCancelled { glassScheme = scheme; glass += 1 }
+            }
+    }
+    private var rightPill: some View {
         pill {
             switch mode {
             case .crop:

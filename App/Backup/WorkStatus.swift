@@ -75,14 +75,18 @@ enum WorkStatus {
 
     private static var shown: BackupGlance?
     private static var last = Date.distantPast
+    private static let writer = DispatchQueue(label: "backup.glance", qos: .utility)
     /// Writes it for the widget. iOS counts reloads: only when something else is to be seen, while working not often.
     static func publish() {
         var g = glance()
         guard g != shown else { return }
         if g.state == .working, shown?.state == .working, Date().timeIntervalSince(last) < 300 { return }
         g.detail = String(g.detail.prefix(120))
-        g.save()
         shown = g; last = Date()
-        WidgetCenter.shared.reloadTimelines(ofKind: "backup")
+        // not on the main thread: the folder belongs to another process, and so do the widgets
+        writer.async { [g] in
+            g.save()
+            WidgetCenter.shared.reloadTimelines(ofKind: "backup")
+        }
     }
 }

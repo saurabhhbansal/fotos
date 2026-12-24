@@ -44,10 +44,14 @@ final class StressTests: XCTestCase {
         if app != nil { app.terminate() }
         try? FileManager.default.removeItem(atPath: file)
         app = XCUIApplication()
-        app.launchEnvironment = ["HR_STRESS": "1", "HR_TEST_AI": "sample"].merging(more) { $1 }
+        app.launchEnvironment = ["HR_STRESS": "1", "HR_TEST_AI": "sample", "OS_ACTIVITY_DT_MODE": "NO",
+                                 "HR_TEST_ALBUM_AUTH": "manual"] // else iOS' passcode screen lies over everything that follows
+                                .merging(more) { $1 }
         app.launchArguments = arguments
         app.launch()
-        _ = tapFirst(["Allow Full Access", "Allow Access to All Photos"].map { springboard.buttons[$0] }, timeout: 12)
+        // The question for the photos can take half a minute to come on a busy Mac; once answered it never comes again.
+        let allow = ["Allow Full Access", "Allow Access to All Photos"].map { springboard.buttons[$0] }
+        for _ in 0..<(more["HR_TEST_HIDDEN"] == nil ? 12 : 4) where !app.images["tile.sharp"].firstMatch.exists { if tapFirst(allow, timeout: 5) { break } }
         _ = tapFirst([app.buttons["Not now"], app.buttons["Not Now"]], timeout: 5)
         let end = Date().addingTimeInterval(20)
         while report() == nil, Date() < end { usleep(300_000) }
@@ -67,11 +71,31 @@ final class StressTests: XCTestCase {
         guard let r = report() else { return XCTFail("\(what): no report", line: line) }
         XCTAssertEqual(r["pid"] as? Int, pid, "\(what): the app was started again, so it had crashed", line: line)
         XCTAssertLessThan(Date().timeIntervalSince1970 - (r["at"] as? Double ?? 0), 15, "\(what): the app stands still", line: line)
-        let hangs = r["hangs"] as? [[String: Any]] ?? [], new = hangs.dropFirst(seen).map { ($0["ms"] as? Int ?? 0, $0["what"] as? String ?? "") }
+        // "own": the main thread worked or waited. When it only wanted to run and the overloaded Mac gave it no processor, that is not the app's;
+        // nor is "disk", the Mac reading in the simulator's own files. Both are in hangs.txt.
+        let hangs = r["hangs"] as? [[String: Any]] ?? []
+        let new: [(own: Int, words: String, all: [String: Any])] = hangs.dropFirst(seen).map { h in
+            func n(_ k: String) -> Int { h[k] as? Int ?? -1 }
+            let words = "of \(n("ms")), \(h["what"] as? String ?? ""), busy \(n("busy")), waited \(n("waited")), disk \(n("disk")), whole Mac stalled \(n("stalled"))"
+            return (h["own"] as? Int ?? n("ms"), words, h)
+        }
         seen = hangs.count
-        let worst = new.max { $0.0 < $1.0 }
+        for (own, words, h) in new where own > 1500 || (h["ms"] as? Int ?? 0) > limit {
+            let stacks = (h["stacks"] as? [[String]] ?? []).map { $0.joined(separator: "\n  ") }.joined(separator: "\n --\n  ")
+            let u = URL(fileURLWithPath: "\(dir)/hangs.txt"), d = Data("=== \(what): \(own) ms \(words)\n  \(stacks)\n".utf8)
+            if let f = try? FileHandle(forWritingTo: u) { f.seekToEndOfFile(); f.write(d); try? f.close() } else { try? d.write(to: u) }
+        }
+        let worst = new.filter { !inKeyboard($0.all) }.max { $0.own < $1.own }
         note("\(what): memory \(r["memory"] ?? "?") MB (most \(r["peak"] ?? "?")), \(new.count) hangs\(worst.map { ", longest \($0.0) ms (\($0.1))" } ?? ""), alive \(r["alive"] ?? [:])")
         XCTAssertLessThan(worst?.0 ?? 0, limit, "\(what): the app was frozen", line: line)
+    }
+    /// Repeated taps in a text field wait for iOS' own keyboard, which no app can shorten: in hangs.txt, but not counted.
+    /// Only when nothing of the app called it.
+    private func inKeyboard(_ hang: [String: Any]) -> Bool {
+        (hang["stacks"] as? [[String]] ?? []).contains { stack in
+            guard let k = stack.firstIndex(where: { $0.contains("-[UIKeyboardTaskQueue ") }) else { return false }
+            return !stack[k...].contains { $0.hasPrefix("HomeRoll.debug.dylib") && !$0.contains("FotosApp") && !$0.contains("__debug_main") }
+        }
     }
     /// Nothing of a closed screen may stay in memory. SwiftUI keeps the last one for a while.
     private func gone(_ kind: String, most: Int = 1, line: UInt = #line) {
@@ -141,6 +165,12 @@ final class StressTests: XCTestCase {
             at(0.5, 0.35 + 0.05 * Double(i)).press(forDuration: 0.8)
             at(0.95, 0.12).tap()
         }
+        // a press on a preview that is still closing opens its photo (as in Apple's app): back to the library then
+        at(0.5, 0.02).tap() // closes a menu that is still open
+        if app.buttons["viewer.edit"].waitForExistence(timeout: 4) {
+            XCTAssertTrue(tapFirst(back), "out of the photo again")
+            XCTAssertTrue(app.buttons["viewer.edit"].waitForNonExistence(timeout: 8), "the photo has closed")
+        }
         check("menus of tiles")
         // tabs, tapped before the last page has come
         XCTAssertTrue(tab("Collections").waitForExistence(timeout: 10) || tapFirst([app.buttons["library.newest"]]))
@@ -201,6 +231,16 @@ final class StressTests: XCTestCase {
     }
 
     // MARK: Editor
+
+    /// A photo open in the editor, nothing changed yet
+    private func openEditor() {
+        launch()
+        XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 60)); sleep(3)
+        at(0.5, 0.32).tap()
+        XCTAssertTrue(app.buttons["viewer.edit"].waitForExistence(timeout: 12)); sleep(1)
+        app.buttons["viewer.edit"].tap()
+        XCTAssertTrue(app.images["editor.ready"].waitForExistence(timeout: 30)); sleep(1)
+    }
 
     func testPhotoEditor() throws {
         launch()
@@ -279,9 +319,12 @@ final class StressTests: XCTestCase {
         sleep(1)
         XCTAssertTrue(done.isEnabled && !redo.isEnabled, "and everything done again")
         check("undo and redo")
+    }
 
-        // the tools: opened and closed quickly, an AI edit interrupted by the Home button, and one that is stopped
-        tabs[3].1.tap(); sleep(1)
+    /// The tools: opened and closed quickly, an AI edit interrupted by the Home button, and one that is stopped; then Markup
+    func testEditorTools() throws {
+        openEditor()
+        app.buttons["editor.mode.tools"].tap(); sleep(1)
         for t in ["clean", "extend", "reframe", "extend", "clean", "reframe"] {
             XCTAssertTrue(tapFirst([app.buttons["editor.tool.\(t)"]], timeout: 8), t)
             XCTAssertTrue(tapFirst([app.buttons["editor.tool.close"]], timeout: 8), "\(t) can be closed")
@@ -294,7 +337,10 @@ final class StressTests: XCTestCase {
         XCTAssertTrue(tapFirst([app.buttons["editor.clean.cancel"]], timeout: 8), "an AI edit can be stopped")
         XCTAssertTrue(go.waitForExistence(timeout: 10), "the marks are still there"); go.tap()
         XCUIDevice.shared.press(.home); sleep(3); app.activate()
-        XCTAssertTrue(keep.waitForExistence(timeout: 40), "an AI edit goes on after the Home button")
+        // (the checkmark is there all the time, grey while it works)
+        let ends = Date().addingTimeInterval(40)
+        while !(keep.exists && keep.isEnabled), Date() < ends { usleep(300_000) }
+        XCTAssertTrue(keep.exists && keep.isEnabled, "an AI edit goes on after the Home button")
         XCTAssertFalse(app.alerts.firstMatch.exists)
         keep.tap(); sleep(1)
         check("interrupted AI edits")
@@ -306,7 +352,13 @@ final class StressTests: XCTestCase {
         XCTAssertTrue(app.buttons["markup.done"].waitForNonExistence(timeout: 6))
         check("drawing")
         gone("MarkupModel")
-        // saved, opened, changed and saved again
+    }
+
+    /// Saved, opened, changed and saved again
+    func testSavingEdits() throws {
+        openEditor()
+        let edit = app.buttons["viewer.edit"], ready = app.images["editor.ready"], done = app.buttons["editor.done"], adjust = app.buttons["editor.mode.adjust"]
+        drag((0.5, 0.85), (0.35, 0.85), .slow); sleep(1)
         for i in 0..<3 {
             XCTAssertTrue(done.waitForExistence(timeout: 10) && done.isEnabled, "round \(i): can be saved")
             done.tap()
@@ -315,7 +367,7 @@ final class StressTests: XCTestCase {
             sleep(2); edit.tap()
             XCTAssertTrue(ready.waitForExistence(timeout: 40), "round \(i): opens again"); sleep(1)
             XCTAssertFalse(done.isEnabled, "round \(i): nothing changed yet")
-            tabs[0].1.tap(); drag((0.5, 0.85), (0.35, 0.85), .slow); sleep(1)
+            adjust.tap(); drag((0.5, 0.85), (i % 2 == 0 ? 0.65 : 0.35, 0.85), .slow); sleep(1)
         }
         shot("editor-saved")
         check("saved three times")
@@ -493,8 +545,13 @@ final class StressTests: XCTestCase {
         for _ in 0..<12 { drag((0.5, 0.2), (0.5, 0.9)) }
         check("flinging through Collections")
         shot("collections-end")
-        // search: typed and deleted quickly
-        XCTAssertTrue(tapFirst([tab("Search")])); _ = tapFirst([app.buttons["Continue"]], timeout: 2)
+    }
+
+    /// Typed and deleted quickly
+    func testSearch() throws {
+        launch()
+        XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 60)); sleep(3)
+        XCTAssertTrue(tapFirst([app.buttons["tabs.search"], tab("Search")])); _ = tapFirst([app.buttons["Continue"]], timeout: 2)
         let field = app.searchFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         for s in ["receipt", "a", "zzzzzzzzzzzzzzzzzzzz", "🐶🏖️", "2024 july beach", "%_'\"\\"] {

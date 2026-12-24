@@ -309,7 +309,9 @@ enum Pixels {
             let white = fill((1, 1, 1), CGRect(origin: .zero, size: size))
             for _ in 0..<12 { CheckEditor.touch(&s, size, &d); if s.isExtended { s.patches = nil; s.resetGeometry() } }
             let o = r.apply(white, s), f = s.cropFrame(size)
-            check(abs(o.extent.width - 2 * f.a) <= 2 && abs(o.extent.height - 2 * f.b) <= 2, "seed \(seed): \(o.extent) for \(f)")
+            // a tilted picture is rounded down and trimmed by a pixel all round (`EditRenderer`): up to 3 smaller, never larger
+            let less = [2 * f.a - o.extent.width, 2 * f.b - o.extent.height]
+            check(less.allSatisfy { $0 > -1 && $0 < 3 }, "seed \(seed): \(o.extent) for \(f)")
             guard o.extent.width > 12, o.extent.height > 12 else { continue }
             let g = r.apply(white, s.geometryOnly)
             for (x, y) in [(0.0, 0.0), (1, 0), (0, 1), (1, 1), (0.5, 0.5)] {

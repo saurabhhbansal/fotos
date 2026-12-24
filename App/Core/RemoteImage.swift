@@ -229,7 +229,8 @@ struct AssetThumb: View {
         Rectangle()
             .fill(Color.appFill)
             .overlay {
-                if let shown { Image(uiImage: shown).resizable().interpolation(.medium).scaledToFill() }
+                // (what is cut off would still take taps, and open this picture instead of its neighbour)
+                if let shown { Image(uiImage: shown).resizable().interpolation(.medium).scaledToFill().allowsHitTesting(false) }
             }
             .clipped()
             .onReceive(NotificationCenter.default.publisher(for: .thumbChanged)) { n in
@@ -304,7 +305,7 @@ struct PersonThumb: View {
     @State private var reload = 0
     var body: some View {
         Rectangle().fill(Color.appFill2)
-            .overlay { if let image = image ?? ImageCache.shared.get("person-\(id)") { Image(uiImage: image).resizable().scaledToFill() } }
+            .overlay { if let image = image ?? ImageCache.shared.get("person-\(id)") { Image(uiImage: image).resizable().scaledToFill().allowsHitTesting(false) } }
             .clipped()
             .onReceive(NotificationCenter.default.publisher(for: .personThumbChanged)) { n in
                 if n.object as? String == id { reload += 1 }
