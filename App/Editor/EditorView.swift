@@ -14,7 +14,9 @@ struct EditorView: View {
     @State private var saveError: String?
     @State private var geo: Geo = .straighten
     @State private var aspect: AspectChoice = .free
-    @State private var aspectTurned = false
+    @State private var aspectWide = false
+    /// Crop shows the aspect ratios instead of the ruler
+    @State private var aspects = false
     @State private var levelNote: String?
     @State private var styleTool: StyleTool = .palette
     @State private var portraitPane: PortraitPane = .aperture
@@ -47,6 +49,7 @@ struct EditorView: View {
                 Text("Edits will be saved as a new photo.").font(.footnote).foregroundStyle(.secondary).padding(.bottom, 8)
                     .opacity(scrubbing ? 0 : 1)
             }
+            if mode == .crop { cropNote }
             layout {
                 EditorStage(session: session, playing: mode == .video, focusing: mode == .portrait && portraitActive, marking: mode == .clean && AIEditor.shared.hasKey,
                             ratio: fixedRatio, dialing: mode == .crop && scrubbing)
@@ -60,7 +63,7 @@ struct EditorView: View {
         }
         .allowsHitTesting(!session.saving)
         .animation(.easeInOut(duration: 0.2), value: scrubbing)
-        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        .background { (mode == .crop ? Self.cropBack : Color(uiColor: .systemBackground)).ignoresSafeArea() }
         .ignoresSafeArea(.container, edges: .bottom)        // Photos' mode bar stands 16 pt above the screen's edge
         .dynamicTypeSize(...DynamicTypeSize.xLarge)     // like the system's own bars
         .preferredColorScheme(look.scheme)
@@ -91,7 +94,7 @@ struct EditorView: View {
         session.wantsCrop = m == .crop
         session.marking = m == .clean
         if m != .video { session.video?.pause() }
-        levelNote = nil
+        levelNote = nil; aspects = false
     }
 
     /// Save or revert, then back to the viewer. A "Don't Allow" in iOS' question leaves everything as it is.
@@ -137,6 +140,32 @@ struct EditorView: View {
         .disabled(!session.changed || !session.ready || session.saving || session.cleaning)
     }
 
+    /// Behind the photo while cropping, as in Photos
+    private static let cropBack = Color(uiColor: CropView.back)
+
+    /// Under the bar in Crop: Reset once something is cut or turned, before that Auto (levels the horizon)
+    private var cropNote: some View {
+        ZStack {
+            if let levelNote {
+                Text(levelNote).foregroundStyle(.secondary)
+            } else if session.state.croppedOrTurned {
+                Button { Haptics.light(); aspect = .free; session.resetCrop() } label: {
+                    Text("RESET").foregroundStyle(.yellow).padding(.horizontal, 12).frame(minHeight: 44).contentShape(.rect)
+                }
+                .buttonStyle(.plain).accessibilityLabel("Reset").accessibilityIdentifier("editor.reset")
+            } else {
+                Button { level() } label: {
+                    Text("AUTO").foregroundStyle(.yellow).padding(.horizontal, 12).frame(minHeight: 44).contentShape(.rect)
+                }
+                .buttonStyle(.plain).accessibilityLabel("Straighten automatically").accessibilityIdentifier("editor.level")
+            }
+        }
+        .font(.system(size: 17)).lineLimit(1).minimumScaleFactor(0.7)
+        .frame(height: 44).frame(maxWidth: .infinity)
+        .opacity(scrubbing ? 0 : 1)
+        .disabled(!session.ready)
+    }
+
     /// Height of the bar's buttons
     private static let bar: CGFloat = 44
 
@@ -160,40 +189,82 @@ struct EditorView: View {
         HStack(spacing: 8) {
             capsuleItem("arrow.left.and.right.righttriangle.left.righttriangle.right") { Haptics.light(); session.flip() }
                 .accessibilityLabel("Flip").accessibilityIdentifier("editor.flip")
-            capsuleItem("rotate.left") { Haptics.light(); session.rotateLeft() }
+            capsuleItem("rotate.left") { 
+                Haptics.light(); session.rotateLeft()
+                if aspect.turns { aspectWide.toggle() }     // the frame turns with the photo
+            }
                 .accessibilityLabel("Rotate").accessibilityIdentifier("editor.rotate")
         }
         .glassEffect(.regular.interactive(), in: .capsule)
         Spacer(minLength: 0)
-        if session.state.croppedOrTurned {
-            Button { Haptics.light(); aspect = .free; aspectTurned = false; session.resetCrop() } label: {
-                Text(String(localized: "Zurücksetzen").uppercased()).font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.yellow).lineLimit(1).minimumScaleFactor(0.7).frame(minHeight: 44).contentShape(.rect)
-            }
-            .buttonStyle(.plain).accessibilityIdentifier("editor.reset")
-            Spacer(minLength: 0)
+        HStack(spacing: 8) {
+            capsuleItem(aspects ? "aspectratio.fill" : "aspectratio") { Haptics.light(); withAnimation(.snappy) { aspects.toggle() } }
+                .accessibilityLabel("Aspect Ratio").accessibilityValue(aspect.title(wide: aspectWide))
+                .accessibilityAddTraits(aspects ? .isSelected : []).accessibilityIdentifier("editor.aspect")
+            Menu { moreMenu } label: { capsuleLabel("ellipsis") }
+                .buttonStyle(.plain)
+                .disabled(!session.ready)
+                .accessibilityLabel("More").accessibilityIdentifier("editor.more")
         }
-        Menu { aspectMenu } label: { capsuleLabel("aspectratio").foregroundStyle(aspect == .free ? Color.primary : .yellow) }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .circle)
-            .accessibilityLabel(String(localized: "Format")).accessibilityIdentifier("editor.aspect")
+        .glassEffect(.regular.interactive(), in: .capsule)
     }
 
-    @ViewBuilder private var aspectMenu: some View {
-        Picker(String(localized: "Format"), selection: Binding(get: { aspect }, set: { choose($0, turned: false) })) {
-            ForEach(AspectChoice.allCases) { Text($0.title).tag($0) }
-        }
-        if aspect.turns {
-            Button("Swap Width and Height", systemImage: "rectangle.portrait.rotate") { choose(aspect, turned: !aspectTurned) }
-        }
-    }
+    /// The photo as it lies now: turned photos count with their new sides
+    private var cropSize: CGSize { EditState.oriented(session.photoSize, session.state.angle) }
     private var fixedRatio: Double? {
-        aspect.ratio(EditState.oriented(session.photoSize, session.state.angle), turned: aspectTurned).map { Double($0) }
+        aspect.ratio(cropSize, wide: aspectWide, screen: UIScreen.main.bounds.size).map { Double($0) }
     }
-    private func choose(_ a: AspectChoice, turned: Bool) {
-        aspect = a; aspectTurned = turned
+    private func choose(_ a: AspectChoice, wide: Bool? = nil) {
+        // a new ratio starts the way the photo lies
+        aspectWide = wide ?? (aspect.turns ? aspectWide : cropSize.width > cropSize.height)
+        aspect = a
         Haptics.selection()
         if let r = fixedRatio { session.crop(ratio: r) }
+    }
+
+    /// Portrait or landscape, below it the ratios (Photos: buttons 31 pt, words 22 pt high)
+    private var aspectPane: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) { orientation(wide: false); orientation(wide: true) }
+                .frame(height: AdjustDial.size)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    HStack(spacing: 10) {
+                        ForEach(AspectChoice.allCases) { a in
+                            Button { withAnimation(.snappy) { choose(a); proxy.scrollTo(a.id, anchor: .center) } } label: {
+                                Text(a.title(wide: a.turns && (aspect.turns ? aspectWide : cropSize.width > cropSize.height)).uppercased())
+                                    .font(.system(size: 15)).kerning(0.1).fixedSize()
+                                    .foregroundStyle(a == aspect ? Color.primary : .secondary)
+                                    .padding(.horizontal, 8).frame(height: 22)
+                                    .background(a == aspect ? Color.primary.opacity(0.22) : .clear, in: .capsule)
+                                    .frame(height: 44).contentShape(.rect)
+                            }
+                            .buttonStyle(.plain).id(a.id)
+                            .accessibilityLabel(a.title(wide: aspectWide)).accessibilityAddTraits(a == aspect ? .isSelected : [])
+                            .accessibilityIdentifier("editor.aspect.\(a.rawValue)")
+                        }
+                    }
+                }
+                .contentMargins(.horizontal, 90, for: .scrollContent)
+                .scrollIndicators(.hidden)
+                .onAppear { proxy.scrollTo(aspect.id, anchor: .center) }
+            }
+            .frame(height: 44).padding(.top, 11)
+        }
+        .padding(.top, 8.3).padding(.bottom, 9.7)
+    }
+    private func orientation(wide: Bool) -> some View {
+        let on = aspect.turns && aspectWide == wide
+        return Button { if !on { withAnimation(.snappy) { choose(aspect, wide: wide) } } } label: {
+            RoundedRectangle(cornerRadius: 3).fill(Color.dialFill)
+                .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(on ? Color.primary : .secondary, lineWidth: 2) }
+                .overlay { if on { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)) } }
+                .frame(width: wide ? 31 : 21, height: wide ? 21 : 31)
+                .frame(width: 44, height: 44).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(!aspect.turns).opacity(aspect.turns ? 1 : 0.5)
+        .accessibilityLabel(wide ? "Horizontal" : "Vertical").accessibilityAddTraits(on ? .isSelected : [])
     }
 
     /// Photos' menu, row by row. Not here: Extensions (iOS lets only Photos open them). Revert stands at the end.
@@ -212,7 +283,7 @@ struct EditorView: View {
             Button("Save as Duplicate", systemImage: "plus.square.on.square") { saveDuplicate() }.disabled(!session.changed)
         }
         Section {
-            Menu("Appearance", systemImage: "appearance.darkmode") {
+            Menu("Appearance", systemImage: "circle.lefthalf.filled") {
                 Picker("Appearance", selection: $look) { ForEach(EditorLook.allCases) { Text($0.title).tag($0) } }.pickerStyle(.inline).labelsHidden()
             }
         }
@@ -487,44 +558,37 @@ struct EditorView: View {
 
     // MARK: Zuschneiden
 
-    /// Begradigen / Perspektive vertikal / horizontal – runde Knöpfe + Lineal wie bei Apple.
-    private var cropControls: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 10) {
-                Text(levelNote ?? L(geo.rawValue).uppercased()).font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
-                // wie Apple: „AUTO“ richtet den Horizont aus
-                if geo == .straighten && !scrubbing {
-                    Button { level() } label: {
-                        Text("AUTO").font(.system(size: 12, weight: .bold)).foregroundStyle(.yellow).padding(.horizontal, 10).frame(height: 26)
-                    }
-                    .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .capsule).accessibilityLabel("Straighten automatically")
-                }
+    /// Straighten and the two perspectives: a dial of round buttons and the ruler, or the aspect ratios.
+    @ViewBuilder private var cropControls: some View {
+        if aspects {
+            aspectPane
+        } else {
+            VStack(spacing: 0) {
+                DialRow(items: Geo.allCases, shown: $geo, scrubbing: scrubbing, label: { geoDial($0) })
+                TickDial(value: geoBinding, scale: geo == .straighten ? DialScale(range: -45...45, step: 1, unit: 0.1) : DialScale(),
+                         label: L(geo.rawValue), onEditing: { scrubbing = $0 }, text: { geoText($0, geo) })
+                    .id(geo).frame(height: 44).padding(.top, -3)
             }
-            .frame(height: 28)
-            HStack(spacing: 18) { ForEach(Geo.allCases, id: \.self) { geoButton($0) } }
-            TickDial(value: geoBinding, scale: geo == .straighten ? DialScale(range: -45...45, step: 1, unit: 0.1) : DialScale(),
-                     label: L(geo.rawValue), onEditing: { scrubbing = $0 }, text: { geoText($0, geo) })
-                .id(geo).frame(height: 44)
+            .padding(.top, 8).padding(.bottom, 18)
+            .onChange(of: geo) { _, _ in levelNote = nil }
         }
-        .padding(.vertical, 12)
     }
-    private func geoButton(_ g: Geo) -> some View {
+    private func geoDial(_ g: Geo) -> some View {
         let v = geoValue(g), full = g == .straighten ? 45.0 : 1
-        return Button { if geo != g { Haptics.selection(); geo = g; levelNote = nil } } label: {
-            ZStack {
-                ValueRing(share: v / full, tint: .yellow)
-                if geo == g && v != 0 {
-                    Text(geoText(v, g)).font(.system(size: 15).monospacedDigit()).foregroundStyle(.yellow).minimumScaleFactor(0.7)
-                } else {
-                    Image(systemName: g == .straighten ? "level" : g == .vertical ? "trapezoid.and.line.vertical" : "trapezoid.and.line.horizontal")
-                        .font(.system(size: 19)).foregroundStyle(geo == g ? Color.primary : .secondary)
-                }
+        return ZStack {
+            ValueRing(share: v / full, tint: .yellow)
+            if geo == g && v != 0 {
+                Text(geoText(v, g).replacingOccurrences(of: "°", with: "")).font(.system(size: 17).monospacedDigit())
+                    .foregroundStyle(.yellow).minimumScaleFactor(0.7)
+            } else {
+                Image(systemName: g == .straighten ? "circle.and.line.horizontal.fill"
+                      : g == .vertical ? "trapezoid.and.line.vertical.fill" : "trapezoid.and.line.horizontal.fill")
+                    .font(.system(size: 18))
             }
-            .frame(width: AdjustDial.size, height: AdjustDial.size).contentShape(.circle)
         }
-        .buttonStyle(.plain)
-        .opacity(scrubbing && geo != g ? 0 : 1)
-        .accessibilityLabel(L(g.rawValue)).accessibilityValue(geoText(v, g)).accessibilityAddTraits(geo == g ? .isSelected : [])
+        .frame(width: AdjustDial.size, height: AdjustDial.size)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L(g.rawValue)).accessibilityValue(geoText(v, g)).accessibilityAddTraits(geo == g ? [.isButton, .isSelected] : .isButton)
     }
     private func geoValue(_ g: Geo) -> Double {
         switch g {
@@ -585,49 +649,27 @@ enum EditorLook: String, CaseIterable, Identifiable {
 private struct AdjustPane: View {
     let session: EditSession
     @Binding var scrubbing: Bool
-    @State private var current: DialItem?
     @State private var shown: DialItem = .auto
-    @State private var width: CGFloat = 390
 
+    /// Heights as in Photos: name 20.3, 29 to the buttons (50.7), the ruler's frame right below, 18 to the mode bar
     var body: some View {
         let s = session.state
-        VStack(spacing: 12) {
-            Text(shown.title.uppercased()).font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
-                .contentTransition(.opacity)
-            ScrollView(.horizontal) {
-                HStack(spacing: AdjustDial.gap) {
-                    ForEach(DialItem.all, id: \.self) { d in
-                        AdjustDial(item: d, state: s, centered: d == shown)
-                            .contentShape(Circle())
-                            .onTapGesture { tap(d) }
-                            .opacity(scrubbing && d != shown ? 0 : 1)
-                    }
-                }
-                .scrollTargetLayout()
-                .padding(.vertical, 3)      // room for the rings, else they are cut off at the top and bottom
+        VStack(spacing: 0) {
+            Text(shown.title.uppercased()).font(.system(size: 17)).foregroundStyle(.secondary).lineLimit(1)
+                .contentTransition(.opacity).frame(height: 20.3)
+                .opacity(shown == .auto && !s.auto ? 0 : 1)
+            DialRow(items: DialItem.all, shown: $shown, scrubbing: scrubbing, press: press) { d in
+                AdjustDial(item: d, state: s, centered: d == shown)
             }
-            .contentMargins(.horizontal, max(0, (width - AdjustDial.size) / 2), for: .scrollContent)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-            .scrollTargetBehavior(.viewAligned)
-            .scrollPosition(id: $current, anchor: .center)
-            .scrollIndicators(.hidden)
-            .scrollDisabled(scrubbing)
-            .frame(height: AdjustDial.size + 6)
+            .padding(.top, 26)
             TickDial(value: binding(shown), scale: DialScale(range: shown.range), enabled: isOn(shown), label: shown.title) { scrubbing = $0 }
-                .id(shown).frame(height: 44)
+                .id(shown).frame(height: 44).padding(.top, -3)
         }
-        .padding(.vertical, 12)
-        .onChange(of: current) { old, new in
-            guard let new, new != shown else { return }
-            shown = new
-            Haptics.selection()
-        }
-        // scrollPosition springt beim ersten Aufbau nicht von selbst zum gewählten Knopf
-        .onAppear { let start = shown; Task { @MainActor in current = start } }
+        .padding(.top, 15.8).padding(.bottom, 18)       // as high as Filters: the photo stays where it is
     }
 
-    private func tap(_ d: DialItem) {
-        guard d == shown else { return withAnimation(.snappy) { current = d } }
+    /// The button in the middle
+    private func press(_ d: DialItem) {
         switch d {
         case .auto: Haptics.light(); session.toggleAuto()
         case .adjust(let a):
@@ -663,45 +705,63 @@ private struct AdjustPane: View {
 
 // MARK: - Filter
 
-/// The tile in the middle is the chosen filter, its name and strength above, the ruler below.
+/// Photos' filter wheel: the framed tile in the middle is the chosen one, the others stand close together and get narrower
+/// towards the edges; the name above, the ruler below (not for Original).
 private struct FilterPane: View {
     let session: EditSession
     @Binding var scrubbing: Bool
     @State private var current: PhotoFilter?
     @State private var placed = false
     @State private var width: CGFloat = 390
-    private let side: CGFloat = 56
+    /// Measured in Photos: tiles 50 × 52, 2 apart, the frame of the chosen one 58
+    private static let tile = CGSize(width: 50, height: 52), frame: CGFloat = 58
+    /// Radius of the wheel the tiles lie on
+    private nonisolated static let radius: CGFloat = 225
+    /// Not `.scrollView`: that one begins behind the content margin
+    private nonisolated static let space = "filter wheel"
 
     var body: some View {
         let chosen = session.state.filter
-        VStack(spacing: 12) {
-            Text(title).font(.system(size: 15, weight: .medium).monospacedDigit()).foregroundStyle(.secondary)
+        VStack(spacing: 0) {
+            Text(chosen.title.uppercased()).font(.system(size: 17)).foregroundStyle(.secondary).lineLimit(1).frame(height: 20.3)
+            Circle().fill(.primary).frame(width: 5, height: 5).opacity(chosen == .original || session.state.filterAmount != 1 ? 1 : 0)
+                .padding(.top, 24.5).padding(.bottom, 4)
             ScrollView(.horizontal) {
-                HStack(spacing: 8) {
-                    ForEach(PhotoFilter.allCases) { f in
-                        Button { withAnimation(.snappy) { current = f } } label: { PhotoTile(image: session.filterThumbs[f], side: side, selected: f == chosen) }
+                HStack(spacing: 2) {
+                    ForEach(PhotoFilter.allCases, id: \.self) { f in       // the id has to be of `current`'s type, else a swipe chooses nothing
+                        Button { withAnimation(.snappy) { current = f } } label: { tile(f, on: f == chosen) }
                             .buttonStyle(.plain)
                             .accessibilityLabel(f.title).accessibilityAddTraits(f == chosen ? .isSelected : [])
                             .opacity(scrubbing && f != chosen ? 0 : 1)
+                            .visualEffect { [width] c, p in
+                                let d = p.frame(in: .named(Self.space)).midX - width / 2
+                                let angle = max(-CGFloat.pi / 2, min(.pi / 2, d / Self.radius))
+                                return c.scaleEffect(x: max(0.05, cos(angle))).offset(x: Self.radius * sin(angle) - d)
+                            }
+                            .zIndex(f == chosen ? 1 : 0)
                     }
                 }
                 .scrollTargetLayout()
-                .padding(.vertical, 2)
+                .frame(height: Self.frame)
             }
-            .contentMargins(.horizontal, max(0, (width - side) / 2), for: .scrollContent)
+            .contentMargins(.horizontal, max(0, (width - Self.tile.width) / 2), for: .scrollContent)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .scrollTargetBehavior(.viewAligned)
             .scrollPosition(id: $current, anchor: .center)
             .scrollIndicators(.hidden)
             .scrollDisabled(scrubbing)
+            .coordinateSpace(.named(Self.space))
             .onScrollPhaseChange { _, p in if placed { session.interacting = p != .idle } }     // one undo step per swipe
-            .frame(height: side + 6)
+            .frame(height: Self.frame)
+            .mask(LinearGradient(stops: [.init(color: .clear, location: 0.04), .init(color: .black, location: 0.1),
+                                         .init(color: .black, location: 0.9), .init(color: .clear, location: 0.96)], startPoint: .leading, endPoint: .trailing))
             // always there, so the photo above does not change its size with the first filter
             TickDial(value: Binding(get: { session.state.filterAmount }, set: { session.state.filterAmount = $0 }), scale: DialScale(range: 0...1), home: 1,
                      enabled: chosen != .original, label: chosen.title) { scrubbing = $0 }
-                .id(chosen).frame(height: 44).allowsHitTesting(chosen != .original)
+                .id(chosen).frame(height: 44).padding(.top, -4)
+                .opacity(chosen == .original ? 0 : 1).allowsHitTesting(chosen != .original).accessibilityHidden(chosen == .original)
         }
-        .padding(.vertical, 12)
+        .padding(.top, 8).padding(.bottom, 18)
         .onChange(of: current) { _, f in
             guard placed, let f, f != session.state.filter else { return }
             Haptics.selection()
@@ -713,9 +773,14 @@ private struct FilterPane: View {
         .onAppear { let start = chosen; Task { @MainActor in current = start; try? await Task.sleep(for: .milliseconds(150)); placed = true } }
         .task { await session.renderFilterThumbs() }
     }
-    private var title: String {
-        let s = session.state
-        return s.filter == .original ? s.filter.title.uppercased() : "\(s.filter.title.uppercased())  \(Int((s.filterAmount * 100).rounded()))"
+    private func tile(_ f: PhotoFilter, on: Bool) -> some View {
+        Color.appFill2
+            .overlay { if let image = session.filterThumbs[f] { Image(uiImage: image).resizable().scaledToFill() } }
+            .frame(width: on ? Self.frame : Self.tile.width, height: on ? Self.frame : Self.tile.height)
+            .clipShape(.rect(cornerRadius: on ? 7 : 0))
+            .overlay { if on { RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary, lineWidth: 3) } }
+            .frame(width: Self.tile.width, height: Self.frame)
+            .contentShape(.rect)
     }
 }
 

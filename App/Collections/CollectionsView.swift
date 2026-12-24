@@ -158,7 +158,7 @@ struct CollectionsView: View {
             .background(Color.appBackground)
             // the system's large title and toolbar buttons (Liquid Glass, scroll edge effect) – no hand-made header
             .navigationTitle(String(localized: "Sammlungen"))
-            .toolbarTitleDisplayMode(.inlineLarge)      // like Photos: the large title stays in the bar while scrolling
+            .toolbarTitleDisplayMode(.inline)           // the bar shows `bigTitle` instead
             .toolbar { headerItems }
             .navigationDestination(for: CollectionRoute.self) { r in destination(r) }
             // from a tile: the page grows out of it
@@ -225,7 +225,7 @@ struct CollectionsView: View {
             VStack(alignment: .leading, spacing: 30) {
                 ForEach(order, id: \.self) { sec in sectionView(sec) }
                 // like Photos: a blue "Reorder" at the end of the page
-                Button(String(localized: "Neu anordnen")) { startReorder() }
+                Button("Reorder") { startReorder() }
                     .font(.system(size: 17)).foregroundStyle(.blue)
                     .buttonStyle(.plain)
                     .padding(.horizontal, 16).padding(.top, -8)
@@ -296,6 +296,14 @@ struct CollectionsView: View {
     // MARK: Kopf
 
     @ToolbarContentBuilder private var headerItems: some ToolbarContent {
+        // Photos keeps the large title in the bar while scrolling; every system title mode shrinks it (seen in the simulator)
+        ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
+            .sharedBackgroundVisibility(.hidden)
+        ToolbarItem(placement: .topBarLeading) {
+            Text("Collections").font(.system(size: 34, weight: .bold)).lineLimit(1).fixedSize()
+                .accessibilityAddTraits(.isHeader).accessibilityIdentifier("collections.title")
+        }
+        .sharedBackgroundVisibility(.hidden)
         if reordering {
             // "…" and the avatar give way to one ✓ that ends reordering, like Photos
             ToolbarItem(placement: .topBarTrailing) {
@@ -315,12 +323,12 @@ struct CollectionsView: View {
                             .pickerStyle(.palette)
                             .menuActionDismissBehavior(.disabled)
                         }
-                        Button(String(localized: "Alle einblenden")) { withAnimation(.snappy) { collapsedRaw = "" } }
-                        Button(String(localized: "Alle reduzieren")) {
+                        Button("Show All") { withAnimation(.snappy) { collapsedRaw = "" } }
+                        Button("Collapse All") {
                             withAnimation(.snappy) { collapsedRaw = Sec.allCases.map(\.title).joined(separator: "|") }
                         }
                         Divider()
-                        Button(String(localized: "Neu anordnen")) { startReorder() }
+                        Button("Reorder") { startReorder() }
                 } label: {
                     Label(String(localized: "More"), systemImage: "ellipsis")
                 }

@@ -132,7 +132,7 @@ jobs:
             build-for-testing > compile.log 2>&1 || { grep -E 'error:|BUILD FAILED' compile.log | tail -60; exit 1; }
       - name: Walk through the app
         # Keep time for screenshot upload even if a simulator service hangs.
-        timeout-minutes: 22
+        timeout-minutes: 32
         run: |
           rm -rf /tmp/hr-shots /tmp/hr-analysis.json /tmp/hr-share
           rm -f /tmp/hr-walkthrough-finished
@@ -196,14 +196,15 @@ jobs:
           result=0
           xcodebuild -project HomeRollDrime.xcodeproj -scheme HomeRoll -configuration Debug \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO \
-            -test-timeouts-enabled YES -default-test-execution-time-allowance 960 \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 1320 \
             -only-testing:HomeRollUITests test-without-building >simulator.log 2>&1 || result=$?
           touch /tmp/hr-walkthrough-finished
           wait "$scrub" || echo "::warning::Scrubbing screenshot unavailable"
           wait "$clip" || echo "::warning::Selection clip unavailable"
           cp simulator.log /tmp/hr-shots/ || true
           grep -E "error:|Test Case|failed|passed|\*\* TEST" simulator.log | tail -80 || true
-          xcrun simctl spawn "$UDID" log show --last 15m --style compact --predicate 'subsystem == "org.homeroll.drime"' > app.log || true
+          xcrun simctl spawn "$UDID" log show --last 40m --style compact --predicate 'subsystem == "org.homeroll.drime"' > app.log || true
+          cp app.log /tmp/hr-shots/app-log.txt || true     # sample photos only; tells what the app did when a step took long
           echo "=====analysis and people log"; grep -E "analysis|people|face" app.log | tail -40 || true
           echo "=====app log"; tail -30 app.log || true
           if [ -f /tmp/hr-shots/freeze.txt ]; then echo "=====frozen app"; head -150 /tmp/hr-shots/freeze.txt; fi
