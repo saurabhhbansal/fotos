@@ -1,4 +1,5 @@
-"""Stress test (macOS): samples the app in the simulator while its main thread is blocked, and notes what else the Mac is doing.
+"""Stress test (macOS): notes what else the Mac is doing while the main thread of the app in the simulator is blocked. (Where the app
+stands, it says itself: StressReport. Samples from outside took a minute each on the busy Mac and made it busier.)
 Usage: watch-hangs.py <report of the app> <folder>"""
 import json, os, subprocess, sys, time
 
@@ -28,9 +29,7 @@ while n < 40:
     quiet = False
     if r.get("blocked", 0) < 800: continue
     n += 1
-    out = os.path.join(folder, f"hang-{n:02}-{time.strftime('%H%M%S', time.gmtime())}.txt")
-    code, said = run("sudo", "-n", "sample", str(r["pid"]), "1", "-mayDie", "-file", out)
-    note(f"blocked for {r['blocked']} ms, load {os.getloadavg()}, sample {code}", said[-200:] if code else "")
+    note(f"blocked for {r['blocked']} ms, load {os.getloadavg()}")
     note(run("ps", "-Aro", "%cpu,comm")[1].split("\n")[1:7])
     time.sleep(0.75)
 note("done")

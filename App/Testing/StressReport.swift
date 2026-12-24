@@ -21,14 +21,37 @@ enum StressReport {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var gap = 0.0
     nonisolated(unsafe) private static var hangs: [[String: Any]] = []
+    /// Of the hang going on: seconds the main thread waited for something (a lock, a file, another process), and where it stood
+    nonisolated(unsafe) private static var waited = 0.0
+    nonisolated(unsafe) private static var stacks: [[String]] = []
 
     static func begin() {
         guard ProcessInfo.processInfo.environment["HR_STRESS"] == "1" else { return }
         PerfLog.onHang = { ms, busy, what in
             lock.withLock {
-                // this file's own thread stood still as well: the whole Mac was short of time, not the app
-                hangs.append(["ms": Int(ms), "busy": Int(busy), "stalled": Int(gap * 1000), "what": what, "at": Date().timeIntervalSince1970])
-                gap = 0
+                // own: it worked or waited. The rest of the time it wanted to run and the Mac gave it no processor.
+                hangs.append(["ms": Int(ms), "own": Int(min(ms, busy + waited * 1000)), "busy": Int(busy), "waited": Int(waited * 1000),
+                              "stalled": Int(gap * 1000), "what": what, "at": Date().timeIntervalSince1970, "stacks": ms > 1500 ? stacks : []])
+                gap = 0; waited = 0; stacks = []
+            }
+        }
+        Thread.detachNewThread {
+            let frames = UnsafeMutablePointer<UInt>.allocate(capacity: 64)
+            var last = Date(), hang: Date?
+            while true {
+                Thread.sleep(forTimeInterval: 0.03)
+                let now = Date(), passed = now.timeIntervalSince(last)
+                last = now
+                guard let since = PerfLog.blocked else { hang = nil; continue }
+                if hang != since { hang = since; lock.withLock { waited = 0; stacks = [] } }
+                let waits = isWaiting()
+                lock.withLock { if waits { waited += passed } }
+                // after 1, 3, 5 … seconds
+                let n = lock.withLock { stacks.count }
+                if now.timeIntervalSince(since) > Double(2 * n + 1), n < 8 {
+                    let s = [waits ? "waiting" : "running"] + names(frames, stack(into: frames))
+                    lock.withLock { stacks.append(s) }
+                }
             }
         }
         Thread.detachNewThread {
@@ -43,6 +66,47 @@ enum StressReport {
                 if let d = try? JSONSerialization.data(withJSONObject: j) { try? d.write(to: URL(fileURLWithPath: file), options: .atomic) }
                 Thread.sleep(forTimeInterval: 0.5)
             }
+        }
+    }
+    private static func isWaiting() -> Bool {
+        var info = thread_basic_info(), n = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<integer_t>.size)
+        let ok = withUnsafeMutablePointer(to: &info) { p in
+            p.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { thread_info(PerfLog.mainThread, thread_flavor_t(THREAD_BASIC_INFO), $0, &n) }
+        }
+        return ok == KERN_SUCCESS && info.run_state != TH_STATE_RUNNING
+    }
+    /// The main thread's return addresses. It is stopped for a moment and may hold any lock: nothing here may ask for memory.
+    private static func stack(into frames: UnsafeMutablePointer<UInt>) -> Int {
+        #if arch(arm64)
+        let t = PerfLog.mainThread
+        var state = arm_thread_state64_t(), n = mach_msg_type_number_t(MemoryLayout<arm_thread_state64_t>.size / MemoryLayout<natural_t>.size)
+        var pair: (UInt, UInt) = (0, 0), got: vm_size_t = 0, count = 0
+        guard thread_suspend(t) == KERN_SUCCESS else { return 0 }
+        let ok = withUnsafeMutablePointer(to: &state) { p in
+            p.withMemoryRebound(to: natural_t.self, capacity: Int(n)) { thread_get_state(t, thread_state_flavor_t(ARM_THREAD_STATE64), $0, &n) }
+        }
+        if ok == KERN_SUCCESS {
+            frames[0] = UInt(state.__pc); count = 1
+            var fp = UInt(state.__fp)
+            while count < 64, fp != 0, fp % 8 == 0 {
+                let read = withUnsafeMutablePointer(to: &pair) { vm_read_overwrite(mach_task_self_, vm_address_t(fp), 16, vm_address_t(UInt(bitPattern: $0)), &got) }
+                guard read == KERN_SUCCESS, pair.0 > fp || pair.0 == 0 else { break }
+                frames[count] = pair.1 & 0x7FFF_FFFF_FFFF; count += 1
+                fp = pair.0
+            }
+        }
+        thread_resume(t)
+        return count
+        #else
+        return 0
+        #endif
+    }
+    private static func names(_ frames: UnsafeMutablePointer<UInt>, _ n: Int) -> [String] {
+        (0..<n).map { i in
+            var info = Dl_info()
+            guard dladdr(UnsafeRawPointer(bitPattern: frames[i]), &info) != 0 else { return "?" }
+            let image = info.dli_fname.map { (String(cString: $0) as NSString).lastPathComponent } ?? "?"
+            return "\(image) \(info.dli_sname.map { String(cString: $0) } ?? "?")"
         }
     }
     /// What iOS counts against the app, in MB

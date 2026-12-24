@@ -307,12 +307,17 @@ final class EditSession {
     private func setNeedsRender() {
         guard ready else { return }
         if rendering { renderAgain = true; return }
-        Task { await render() }
+        rendering = true
+        Task { await renderAll() }
     }
 
     private func render() async {
         guard !rendering else { renderAgain = true; return }
         rendering = true
+        await renderAll()
+    }
+    /// `rendering` is set by the caller, at once: whoever waits for the picture must not come before the first line here.
+    private func renderAll() async {
         repeat {
             renderAgain = false
             await showKeyFrame()
@@ -551,8 +556,13 @@ final class EditSession {
         let patch = try await EditWork.run { Result { try AIPicture.patch(picture, job, context: r.context) } }.get()
         made.insert(patch.id)
         try Task.checkCancellation()
-        marks = []
         state.patches = (state.patches ?? []) + [patch]
+        await drawn()       // the marks go when the new picture is there, not before
+        marks = []
+    }
+    /// The settings as they are now have become the picture on screen.
+    private func drawn() async {
+        while rendering { try? await Task.sleep(for: .milliseconds(20)); if Task.isCancelled { return } }
     }
     /// Extend and Reframe: `draft` carries the frame, which may reach over the photo's edge, and the perspective. What is on the
     /// photo is simply cropped; what is not comes from the AI service, and the photo then lies on a canvas of that size.

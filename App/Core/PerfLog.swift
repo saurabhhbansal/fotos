@@ -52,7 +52,7 @@ enum PerfLog {
         }
     }
 
-    nonisolated(unsafe) private static var mainThread: thread_act_t = 0
+    nonisolated(unsafe) private(set) static var mainThread: thread_act_t = 0
     /// Seconds the main thread has worked so far
     private static func cpu() -> Double {
         var info = thread_basic_info(), n = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<integer_t>.size)
