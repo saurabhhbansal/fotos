@@ -30,7 +30,7 @@ struct EditorStage: View {
                            onEditing: { session.interacting = $0 }, onCrop: { session.crop(to: $0) })
                     .transition(.opacity)
             } else if let img = session.preview {
-                EditPhotoView(image: comparing ? session.original ?? img : img, ready: session.ready, focusing: focusing,
+                EditPhotoView(image: comparing ? session.original ?? img : img, ready: session.ready, focusing: focusing, focus: focusing ? session.shownFocus : nil,
                               marking: marking && session.ready && !session.cleaning, marks: session.shownMarks, offers: marking ? session.shownSuggestions : [], working: session.cleaning,
                               onPress: { compare($0) }, onTap: { session.setFocus($0) },
                               onMark: { session.brush($0, width: $1, closed: $2, seen: $3) }, onThing: { session.mark(thingAt: $0, width: $1, seen: $2) })
@@ -68,6 +68,7 @@ private struct EditPhotoView: UIViewRepresentable {
     let image: UIImage
     let ready: Bool
     let focusing: Bool
+    let focus: CGPoint?
     let marking: Bool
     let marks: [CleanStroke]
     let offers: [CleanStroke]
@@ -82,6 +83,7 @@ private struct EditPhotoView: UIViewRepresentable {
         v.onPress = onPress; v.onTap = onTap; v.focusing = focusing
         v.onMark = onMark; v.onThing = onThing; v.marking = marking
         v.show(image)
+        v.focus = focus
         v.show(marks: marks, offers: offers, working: working)
         v.picture.accessibilityIdentifier = ready ? "editor.ready" : "editor.loading"
     }
@@ -92,6 +94,14 @@ final class EditZoomView: UIScrollView, UIScrollViewDelegate {
     var onPress: (Bool) -> Void = { _ in }
     var onTap: (CGPoint) -> Void = { _ in }
     var focusing = false
+    /// Portrait: the yellow frame stays where it is sharp (0…1 of the picture)
+    var focus: CGPoint? { didSet { if focus != oldValue { placeFocus() } } }
+    private func placeFocus() {
+        guard let f = focus, laid != .zero else { mark.alpha = 0; return }
+        let b = picture.bounds
+        mark.center = convert(CGPoint(x: f.x * b.width, y: f.y * b.height), from: picture)
+        mark.alpha = 1
+    }
     /// Points and width as parts of the picture; true = drawn around something; the part that is on screen
     var onMark: ([CGPoint], Double, Bool, CGRect) -> Void = { _, _, _, _ in }
     var onThing: (CGPoint, Double, CGRect) -> Void = { _, _, _ in }
@@ -124,7 +134,12 @@ final class EditZoomView: UIScrollView, UIScrollViewDelegate {
         picture.isAccessibilityElement = true; picture.accessibilityTraits = .image; picture.accessibilityLabel = "Photo"
         picture.layer.minificationFilter = .trilinear
         addSubview(picture)
-        mark.layer.borderColor = UIColor.systemYellow.cgColor; mark.layer.borderWidth = 1.5; mark.layer.cornerRadius = 4
+        mark.layer.borderColor = UIColor.systemYellow.cgColor; mark.layer.borderWidth = 1
+        mark.bounds = CGRect(x: 0, y: 0, width: 80, height: 80)
+        // four short strokes inwards, like the Camera's
+        for r in [CGRect(x: 39.5, y: 0, width: 1, height: 6), CGRect(x: 39.5, y: 74, width: 1, height: 6), CGRect(x: 0, y: 39.5, width: 6, height: 1), CGRect(x: 74, y: 39.5, width: 6, height: 1)] {
+            let l = CALayer(); l.frame = r; l.backgroundColor = UIColor.systemYellow.cgColor; mark.layer.addSublayer(l)
+        }
         mark.alpha = 0; mark.isUserInteractionEnabled = false
         addSubview(mark)
         hold.addTarget(self, action: #selector(held)); hold.minimumPressDuration = 0.18
@@ -157,6 +172,7 @@ final class EditZoomView: UIScrollView, UIScrollViewDelegate {
         contentSize = picture.frame.size
         drawMarks()
         center(); contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top)
+        placeFocus()
     }
     private func center() {
         let x = max(0, (bounds.width - contentSize.width) / 2), y = max(0, (bounds.height - contentSize.height) / 2)
@@ -164,7 +180,7 @@ final class EditZoomView: UIScrollView, UIScrollViewDelegate {
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { picture }
-    func scrollViewDidZoom(_ scrollView: UIScrollView) { center(); glow.show(zoom: zoomScale) }
+    func scrollViewDidZoom(_ scrollView: UIScrollView) { center(); glow.show(zoom: zoomScale); if focus != nil { placeFocus() } }
     /// 0…1 of the picture
     private var seen: CGRect {
         let b = picture.bounds, r = convert(bounds, to: picture).intersection(b)
@@ -252,10 +268,9 @@ final class EditZoomView: UIScrollView, UIScrollViewDelegate {
         if marking { Haptics.selection(); return onThing(CGPoint(x: p.x / b.width, y: p.y / b.height), Double(brushWidth / b.width), seen) }
         onTap(CGPoint(x: p.x / b.width, y: p.y / b.height))
         Haptics.selection()
-        mark.bounds = CGRect(x: 0, y: 0, width: 75, height: 75); mark.center = g.location(in: self)
-        mark.alpha = 1; mark.transform = CGAffineTransform(scaleX: 1.3, y: 1.3)
+        guard !UIAccessibility.isReduceMotionEnabled else { return }
+        mark.transform = CGAffineTransform(scaleX: 1.35, y: 1.35)
         UIView.animate(withDuration: 0.25) { self.mark.transform = .identity }
-        UIView.animate(withDuration: 0.3, delay: 1.2, options: .beginFromCurrentState) { self.mark.alpha = 0 }
     }
 }
 

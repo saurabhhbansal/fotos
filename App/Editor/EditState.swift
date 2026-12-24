@@ -186,6 +186,9 @@ struct EditState: Equatable, Codable {
     var markupCanvas: CGSize?
     /// Live Photo: Schlüsselbild (Sekunde im Live-Video), nil = Originalfoto
     var keyFrame: Double?
+    /// Live Photo switched off (saved as a still photo), and its sound (nil = as it was)
+    var liveOff: Bool?
+    var liveMuted: Bool?
     /// Bereinigen: gewischte Striche (Punkte 0…1 im unbearbeiteten Bild, Breite relativ zur Bildbreite)
     var cleanup: [CleanStroke] = []
     /// Profi-Werkzeuge der Mac-App (Apple macOS: Kurven, Tonwerte, Selektive Farbe); das iPhone rechnet sie mit.
@@ -210,7 +213,7 @@ struct EditState: Equatable, Codable {
     enum CodingKeys: String, CodingKey {
         case values, auto, autoValues, autoStrength, disabled, filter, angle, mirrored, crop, straighten, perspV, perspH
         case filterAmount, style, styleTone, styleColor, stylePalette, styleTexture, styleGrain, aperture, portraitOff, focus, light, lightStrength, markup, markupCanvas, keyFrame, cleanup
-        case curves, levels, selective, video, markupFrame, geometryVersion, colorVersion, redEye, patches
+        case curves, levels, selective, video, markupFrame, geometryVersion, colorVersion, redEye, patches, liveOff, liveMuted
     }
     init() {}
     init(from d: Decoder) throws {
@@ -252,6 +255,8 @@ struct EditState: Equatable, Codable {
         colorVersion = try c.decodeIfPresent(Int.self, forKey: .colorVersion)
         redEye = try c.decodeIfPresent(Bool.self, forKey: .redEye)
         patches = try c.decodeIfPresent([AIPatch].self, forKey: .patches)
+        liveOff = try c.decodeIfPresent(Bool.self, forKey: .liveOff)
+        liveMuted = try c.decodeIfPresent(Bool.self, forKey: .liveMuted)
         if colorVersion == nil { upgradeColor() }
         if geometryVersion == nil, straighten == 0, perspV == 0, perspH == 0 { geometryVersion = 2 }   // same thing in both
     }
@@ -292,7 +297,7 @@ struct EditState: Equatable, Codable {
     var lookOnly: EditState {
         var s = self
         s.crop = Self.unit; s.angle = 0; s.mirrored = false; s.straighten = 0; s.perspV = 0; s.perspH = 0; s.geometryVersion = 2
-        s.markup = nil; s.markupCanvas = nil; s.markupFrame = nil; s.video = nil
+        s.markup = nil; s.markupCanvas = nil; s.markupFrame = nil; s.video = nil; s.liveOff = nil; s.liveMuted = nil
         return s
     }
 
@@ -317,7 +322,7 @@ struct EditState: Equatable, Codable {
     /// Something Crop's “Reset” would undo
     var croppedOrTurned: Bool { hasGeometry || straighten != 0 || perspV != 0 || perspH != 0 }
     var hasGeometry: Bool { angle % 360 != 0 || mirrored || !crop.isApprox(Self.unit) }
-    var isIdentity: Bool { !hasColor && !hasGeometry && video == nil && !hasPatches }
+    var isIdentity: Bool { !hasColor && !hasGeometry && video == nil && !hasPatches && liveOff != true && liveMuted != true }
     var hasPatches: Bool { patches?.isEmpty == false }
     /// The photo lies on a canvas made by Extend or Reframe: the depth map and the first photo's own places no longer fit it
     var isExtended: Bool { patches?.contains { $0.canvas != nil } == true }
@@ -343,6 +348,8 @@ struct EditState: Equatable, Codable {
         if a.markup != b.markup { return "Markup" }
         if a.redEye != b.redEye { return "Red-Eye" }
         if a.keyFrame != b.keyFrame { return "Key Photo" }
+        if (a.liveOff ?? false) != (b.liveOff ?? false) { return "Live" }
+        if (a.liveMuted ?? false) != (b.liveMuted ?? false) { return "Sound" }
         if a.video?.isMuted != b.video?.isMuted, a.video?.isMuted == true || b.video?.isMuted == true { return "Sound" }
         if a.video?.speed != b.video?.speed { return "Speed" }
         return a.video == b.video ? nil : "Trim"

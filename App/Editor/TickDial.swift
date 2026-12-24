@@ -8,6 +8,8 @@ struct TickDial: UIViewRepresentable {
     var scale = DialScale()
     var home: Double = 0
     var enabled = true
+    /// Yellow at the start value, too: the light is on
+    var lit = false
     var label = ""
     /// Before `text`: a trailing closure goes to the first closure parameter
     var onEditing: (Bool) -> Void = { _ in }
@@ -36,6 +38,7 @@ struct TickDial: UIViewRepresentable {
         v.accessibilityValue = text(value)
         v.alpha = enabled || c.driving ? 1 : 0.45
         if !c.driving { v.show(value, home: home) }
+        v.lit = lit
         v.paint(value, home: home)
     }
     static func dismantleUIView(_ v: TickDialView, coordinator: Coordinator) {
@@ -99,6 +102,7 @@ final class TickDialView: UIView {
     var scale: DialScale { didSet { ruler.scale = scale; laid = .zero; setNeedsLayout() } }
     let scroll = UIScrollView()
     var step: (Double) -> Void = { _ in }
+    var lit = false
     private let ruler: Ruler
     private let needle = UIView(), dot = UIView(), fade = CAGradientLayer()
     private var laid = CGSize.zero
@@ -153,7 +157,7 @@ final class TickDialView: UIView {
     /// White line at the start value, yellow once something is set
     func paint(_ v: Double, home h: Double) {
         value = v
-        needle.backgroundColor = v == h ? .label : .systemYellow
+        needle.backgroundColor = v == h && !lit ? .label : .systemYellow
         dot.isHidden = v == h
     }
 

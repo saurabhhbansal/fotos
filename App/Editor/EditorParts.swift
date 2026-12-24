@@ -304,63 +304,150 @@ struct StylePad: View {
 
 enum PortraitPane { case light, aperture }
 
-/// Blendenregler wie in Fotos: Drittelstufen ƒ1.4 … ƒ16, ganze Blenden als lange Striche, ganz rechts „AUS“ (= nil).
+/// Portrait's ruler as in Photos: thirds of a stop from ƒ1.4 to ƒ16, full stops darker, a dot over the aperture the photo
+/// was taken with. Measured in Apple's pictures of the editor.
 struct ApertureDial: View {
-    @Binding var value: Double?
+    @Binding var value: Double
+    var home: Double
+    var enabled = true
     var onEditing: (Bool) -> Void = { _ in }
     static let stops: [Double] = [1.4, 1.6, 1.8, 2.0, 2.2, 2.5, 2.8, 3.2, 3.5, 4.0, 4.5, 5.0, 5.6, 6.3, 7.1, 8, 9, 10, 11, 13, 14, 16]
     static let full: Set<Double> = [1.4, 2.0, 2.8, 4.0, 5.6, 8, 11, 16]
-    private let spacing: CGFloat = 16
+    static func stop(_ f: Double) -> Int { stops.indices.min { abs(stops[$0] - f) < abs(stops[$1] - f) } ?? 0 }
+    private let spacing: CGFloat = 15
     @State private var start: (x: CGFloat, index: Int)?
 
-    /// Index der aktuellen Stufe; stops.count = „AUS“
-    private var index: Int {
-        guard let v = value else { return Self.stops.count }
-        return Self.stops.enumerated().min { abs($0.element - v) < abs($1.element - v) }?.offset ?? 10
-    }
-
     var body: some View {
+        let index = Self.stop(value), original = Self.stop(home)
         Canvas { ctx, size in
-            let mid = size.width / 2
-            for i in 0...Self.stops.count {
+            let mid = size.width / 2, base = size.height - 14
+            for i in Self.stops.indices {
                 let x = mid + CGFloat(i - index) * spacing
                 guard x > -10 && x < size.width + 10 else { continue }
-                if i == Self.stops.count {
-                    ctx.draw(Text(String(localized: "AUS")).font(.system(size: 11, weight: .bold)).foregroundColor(.primary.opacity(0.8)),
-                             at: CGPoint(x: x, y: size.height - 14))
-                    continue
-                }
-                let f = Self.stops[i], major = Self.full.contains(f)
-                let h: CGFloat = major ? 20 : 12
-                ctx.fill(Path(CGRect(x: x - 0.9, y: size.height - 24 - h, width: 1.8, height: h)), with: .color(.primary.opacity(major ? 0.8 : 0.45)))
-                if major {
-                    ctx.draw(Text(FNumber.text(f)).font(.system(size: 10)).foregroundColor(.primary.opacity(0.6)), at: CGPoint(x: x, y: size.height - 8))
-                }
+                if i == original { ctx.fill(Path(ellipseIn: CGRect(x: x - 3, y: base - 26, width: 6, height: 6)), with: .color(Color(white: 0.6))) }
+                guard i != index else { continue }
+                ctx.fill(Path(CGRect(x: x - 0.75, y: base - 13, width: 1.5, height: 13)), with: .color(.primary.opacity(Self.full.contains(Self.stops[i]) ? 0.85 : 0.4)))
             }
-            ctx.fill(Path(CGRect(x: mid - 1.25, y: 0, width: 2.5, height: size.height - 22)), with: .color(value == nil ? .primary : .yellow))
+            ctx.fill(Path(CGRect(x: mid - 1, y: base - 26, width: 2, height: 26)), with: .color(enabled ? .yellow : .primary))
         }
         .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12),
                                      .init(color: .black, location: 0.88), .init(color: .clear, location: 1)],
                              startPoint: .leading, endPoint: .trailing))
+        .opacity(enabled ? 1 : 0.45)
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 0)
             .onChanged { g in
                 if start == nil { start = (g.startLocation.x, index); onEditing(true) }
                 guard let s = start else { return }
-                let i = max(0, min(Self.stops.count, s.index - Int(((g.location.x - s.x) / spacing).rounded())))
-                if i != index {
-                    value = i == Self.stops.count ? nil : Self.stops[i]
-                    Haptics.selection()
-                }
+                let i = max(0, min(Self.stops.count - 1, s.index - Int(((g.location.x - s.x) / spacing).rounded())))
+                if i != Self.stop(value) { value = Self.stops[i]; Haptics.selection() }
             }
             .onEnded { _ in start = nil; onEditing(false) })
         .accessibilityElement()
         .accessibilityLabel(String(localized: "Blendenöffnung"))
-        .accessibilityValue(value.map { "ƒ " + FNumber.text($0) } ?? String(localized: "AUS"))
-        .accessibilityAdjustableAction { d in
-            let i = d == .increment ? min(Self.stops.count, index + 1) : max(0, index - 1)
-            value = i == Self.stops.count ? nil : Self.stops[i]
+        .accessibilityValue("ƒ " + FNumber.text(value))
+        .accessibilityIdentifier("editor.aperture.dial")
+        .accessibilityAdjustableAction { d in value = Self.stops[max(0, min(Self.stops.count - 1, index + (d == .increment ? 1 : -1)))] }
+    }
+}
+
+/// Portrait's lights as in Photos: small lamps on a wheel over the lower edge of the photo, the chosen one in a yellow cube.
+/// Measured in Apple's pictures of the editor: radius 190, 15.5° apart, 226 for the disc behind them.
+struct LightWheel: View {
+    @Binding var light: PortraitLight
+    let active: Bool
+    var onEditing: (Bool) -> Void = { _ in }
+    /// Which one is at the top; between two of them while a finger turns the wheel
+    @State private var turn: Double?
+    @State private var from: Double?
+    static let height: CGFloat = 150, top: CGFloat = 80
+    private static let radius: CGFloat = 190, step = 15.5
+    private var chosen: Int { PortraitLight.allCases.firstIndex(of: light) ?? 0 }
+
+    var body: some View {
+        let now = turn ?? Double(chosen)
+        GeometryReader { g in
+            let mid = g.size.width / 2
+            Circle().fill(.white.opacity(0.3)).overlay { Circle().strokeBorder(.white.opacity(0.35), lineWidth: 0.5) }
+                .frame(width: 452, height: 452).position(x: mid, y: Self.top - 36 + 226)
+                .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.7), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+            ForEach(Array(PortraitLight.allCases.enumerated()), id: \.element) { i, l in
+                let away: Double = Double(i) - now, near: Double = max(0, 1 - abs(away))
+                let place = Self.place(away)
+                LampBall(light: l, ring: 1 - near).scaleEffect(1 + 0.2 * near)
+                    .opacity(max(0, min(1, 4.2 - abs(away))))
+                    .position(x: mid + place.x, y: Self.top + place.y)
+            }
+            Cube().stroke(active ? Color.yellow : .white, style: StrokeStyle(lineWidth: 1.5, lineJoin: .round)).frame(width: 43, height: 47).position(x: mid, y: Self.top)
+            Text(light.title).font(.system(size: 15)).kerning(0.3).foregroundStyle(active ? Color.black.opacity(0.8) : .secondary)
+                .padding(.horizontal, 8).frame(height: 24)
+                .background(active ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(.regularMaterial), in: .rect(cornerRadius: 4))
+                .position(x: mid, y: Self.top - 59)
         }
+        .frame(height: Self.height)
+        .contentShape(Rectangle().inset(by: 4))
+        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
+            .onChanged { g in
+                guard abs(g.translation.width) > 6 || from != nil else { return }
+                if from == nil { from = now; onEditing(true) }
+                let wanted: Double = (from ?? 0) - Double(g.translation.width) / 53
+                let t: Double = max(-0.3, min(Double(PortraitLight.allCases.count) - 0.7, wanted))
+                turn = t; choose(Int(t.rounded()))
+            }
+            .onEnded { g in
+                if from == nil {        // a tap on a lamp
+                    let x: Double = max(-0.95, min(0.95, Double((g.location.x - half) / Self.radius)))
+                    let further: Double = asin(x) * 180 / Double.pi / Self.step
+                    let i = Int((Double(chosen) + further).rounded())
+                    withAnimation(.snappy) { turn = nil; choose(i) }
+                } else { from = nil; withAnimation(.snappy) { turn = nil }; onEditing(false) }
+            })
+        .onGeometryChange(for: CGFloat.self) { $0.size.width / 2 } action: { half = $0 }
+        .accessibilityElement()
+        .accessibilityLabel("Portrait Lighting").accessibilityValue(light.title).accessibilityIdentifier("editor.light")
+        .accessibilityAdjustableAction { choose(chosen + ($0 == .increment ? 1 : -1)) }
+    }
+    @State private var half: CGFloat = 200
+    /// Where a lamp lies, so many steps away from the top
+    private static func place(_ steps: Double) -> CGPoint {
+        let a: Double = steps * step * Double.pi / 180, r = Double(radius)
+        return CGPoint(x: r * sin(a), y: r * (1 - cos(a)))
+    }
+    private func choose(_ i: Int) {
+        let l = PortraitLight.allCases[max(0, min(PortraitLight.allCases.count - 1, i))]
+        if l != light || !active { Haptics.selection(); light = l }
+    }
+
+    /// A cube seen from above one corner
+    private struct Cube: Shape {
+        func path(in r: CGRect) -> Path {
+            let c = CGPoint(x: r.midX, y: r.midY), q = r.height / 4
+            let p = [CGPoint(x: r.midX, y: r.minY), CGPoint(x: r.maxX, y: r.minY + q), CGPoint(x: r.maxX, y: r.maxY - q),
+                     CGPoint(x: r.midX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY - q), CGPoint(x: r.minX, y: r.minY + q)]
+            var path = Path(); path.addLines(p); path.closeSubpath()
+            for i in [1, 3, 5] { path.move(to: c); path.addLine(to: p[i]) }
+            return path
+        }
+    }
+}
+/// A small ball in the light it stands for
+private struct LampBall: View {
+    let light: PortraitLight
+    let ring: Double
+    private var look: (bright: Double, dark: Double, from: UnitPoint) {
+        switch light {
+        case .natural: (1, 0.8, .init(x: 0.5, y: 0.35)); case .studio: (0.95, 0.5, .init(x: 0.5, y: 0.25)); case .contour: (0.8, 0.12, .init(x: 0.3, y: 0.3))
+        case .stage: (0.6, 0.05, .init(x: 0.45, y: 0.2)); case .stageMono: (0.5, 0.1, .init(x: 0.55, y: 0.2)); case .highKeyMono: (1, 0.72, .init(x: 0.5, y: 0.4))
+        }
+    }
+    var body: some View {
+        Circle().fill(RadialGradient(colors: [Color(white: look.bright), Color(white: look.dark)], center: look.from, startRadius: 0, endRadius: 11))
+            .frame(width: 14, height: 14)
+            .overlay {
+                Circle().strokeBorder(style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: light == .natural ? [0.1, 3.6] : [])).foregroundStyle(Color(white: 0.5).opacity(0.6 * ring))
+                    .frame(width: 24, height: 24)
+            }
+            .shadow(color: .black.opacity(0.2), radius: 1.5, y: 0.5)
     }
 }
 
