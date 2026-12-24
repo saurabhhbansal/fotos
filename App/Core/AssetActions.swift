@@ -7,6 +7,11 @@ import ImageIO
 /// Bögen, die von überall aus (Einzelansicht, Auswahl, Kontextmenü) geöffnet werden.
 enum ActionSheet: Identifiable {
     case addToAlbum([String])
+    case newAlbum([String])
+    case addToShared([String])
+    case newShared([String])
+    /// "Show Selected"
+    case selected([Asset])
     case dateTime([Asset])
     case location([Asset])
     case slideshow([Asset])
@@ -23,6 +28,10 @@ enum ActionSheet: Identifiable {
     var id: String {
         switch self {
         case .addToAlbum(let i): "album\(i)"
+        case .newAlbum(let i): "newalbum\(i)"
+        case .addToShared(let i): "toshared\(i)"
+        case .newShared(let i): "newshared\(i)"
+        case .selected: "selected"
         case .dateTime(let a): "date\(a.map(\.id))"
         case .location(let a): "loc\(a.map(\.id))"
         case .slideshow(let a): "show\(a.map(\.id))"
@@ -317,6 +326,10 @@ enum AssetActions {
 /// the library or its backup); "Save to Library" makes a copy the owner's own.
 @MainActor
 enum SharedItems {
+    /// an album shared through Drime takes photos from this account
+    @MainActor static var canAdd: Bool {
+        (SharedAlbums.shared.mine + SharedAlbums.shared.withMe).contains { SharedAlbums.shared.canAdd($0.id) }
+    }
     static func isShared(_ assets: [Asset]) -> Bool { !assets.isEmpty && assets.allSatisfy { PhotoIndex.shared.isShared($0.id) } }
 
     static func save(_ ids: [String], app: AppModel) async {
@@ -617,25 +630,15 @@ struct AssetMenu: View {
     @ViewBuilder private var normalMenu: some View {
         switch style {
         case .context:
-            ControlGroup {
-                Button("Share", systemImage: "square.and.arrow.up") { Task { await ShareService.share(ids, app: app) } }
-                favButton
-                deleteButton
-            }
-            .controlGroupStyle(.menu)
-            Section { copyButton; duplicateButton; hideButton }
-            Section { albumButton; showInLibraryButton }
+            // Photos' menu of a tile (iOS 26), row by row
+            topRow
+            Section { shareButton; favButton }
+            Section { addToMenu; adjustMenu; showInLibraryButton }
+            Section { deleteButton }
         case .selection:
-            // Photos' menu for a selection (iOS 26), row by row; what only this app has is under More
-            ControlGroup {
-                slideshowButton
-                favButton
-                deleteButton
-            }
-            .controlGroupStyle(.menu)
-            Section { copyButton; duplicateButton; hideButton }
-            Section { albumButton; showInLibraryButton }
-            Section { dateButton; locationButton }
+            topRow
+            Section { slideshowButton; favButton }
+            Section { addToMenu; adjustMenu; showInLibraryButton }
             Section {
                 pasteEditsButton
                 Menu("More", systemImage: "ellipsis.circle") {
@@ -646,32 +649,23 @@ struct AssetMenu: View {
                     stackButton
                 }
             }
+            Section { deleteButton }
         case .viewer:
             viewerMenu
         }
     }
 
-    /// Photos' menu in the viewer (iOS 26), row by row: Copy, Duplicate, Hide, Slideshow | Add to Album | Adjust Date & Time,
-    /// Adjust Location | Delete. Edits and "Show in Library" appear only when there is something to do, the rest is under More.
+    /// Photos' menu in the viewer (iOS 26): Copy, Duplicate, Hide | Start Slideshow | Add To, Adjust Info | Don't Feature
+    /// This Person. (Delete is in the bar below.) What only this app has is under More.
     @ViewBuilder private var viewerMenu: some View {
         let picture = assets.contains(where: \.isImage)
+        topRow
+        Section { slideshowButton }
+        Section { addToMenu; adjustMenu; showInLibraryButton }
         Section {
-            copyButton
-            duplicateButton
-            hideButton
-            slideshowButton
-        }
-        Section {
-            albumButton
-            showInLibraryButton
-        }
-        Section { dateButton; locationButton }
-        Section {
-            if picture {
-                copyEditsButton
-                pasteEditsButton
-            }
+            pasteEditsButton
             Menu("More", systemImage: "ellipsis.circle") {
+                if picture { copyEditsButton }
                 copyPasteInfo
                 shareOptionsButton
                 printButton
@@ -679,19 +673,49 @@ struct AssetMenu: View {
                 extra
             }
         }
-        Section { deleteButton }
+        Section { dontFeature }
+    }
+
+    private var topRow: some View {
+        ControlGroup { copyButton; duplicateButton; hideButton }.controlGroupStyle(.menu)
+    }
+    private var shareButton: some View {
+        Button("Share", systemImage: "square.and.arrow.up") { Task { await ShareService.share(ids, app: app) } }
+    }
+    private var addToMenu: some View {
+        Menu("Add To", systemImage: "rectangle.stack.badge.plus") {
+            Section {
+                Button("Album", systemImage: "rectangle.stack") { present(.addToAlbum(ids)) }
+                if SharedItems.canAdd { Button("Shared Album", systemImage: "person.2.crop.square.stack") { present(.addToShared(ids)) } }
+            }
+            Section {
+                Button("New Album", systemImage: "plus.rectangle.on.rectangle") { present(.newAlbum(ids)) }
+                if DrimeAPI.shared.isConnected { Button("New Shared Album", systemImage: "person.2.badge.plus") { present(.newShared(ids)) } }
+            }
+        }
+    }
+    private var adjustMenu: some View {
+        Menu("Adjust Info", systemImage: "info.circle") {
+            Button("Adjust Date & Time", systemImage: "calendar.badge.clock") { present(.dateTime(assets)) }
+            Button("Adjust Location", systemImage: "mappin.circle") { present(.location(assets)) }
+        }
+    }
+    @ViewBuilder private var dontFeature: some View {
+        if let a = assets.first, assets.count == 1 {
+            ForEach(FaceStore.shared.people(in: a.id).filter { !$0.hidden && !NotFeatured.contains($0.id) }.prefix(3), id: \.id) { p in
+                Button(p.name.isEmpty ? "Don’t Feature This Person" : "Don’t Feature \(p.name)", systemImage: "xmark.circle", role: .destructive) {
+                    NotFeatured.set(p.id, true)
+                    app.toast(String(localized: "Kommt nicht mehr in Rückblicke und Empfehlungen"))
+                    NotificationCenter.default.post(name: .notFeaturedChanged, object: nil)
+                }
+            }
+        }
     }
 
     @ViewBuilder private var showInLibraryButton: some View {
         if assets.count == 1, let a = assets.first, app.outsideLibrary, !a.isHidden {
             Button("Show in Library", systemImage: "photo.on.rectangle") { app.showInLibrary(a.id) }
         }
-    }
-    private var dateButton: some View {
-        Button("Adjust Date & Time", systemImage: "calendar.badge.clock") { present(.dateTime(assets)) }
-    }
-    private var locationButton: some View {
-        Button("Adjust Location", systemImage: "mappin.circle") { present(.location(assets)) }
     }
     private var shareOptionsButton: some View {
         Button("Share Options…", systemImage: "slider.horizontal.3") { present(.shareOptions(ids)) }
@@ -726,7 +750,7 @@ struct AssetMenu: View {
         }
     }
     private var slideshowButton: some View {
-        Button("Slideshow", systemImage: "play.rectangle") { present(.slideshow(assets)) }
+        Button("Start Slideshow", systemImage: "play.rectangle") { present(.slideshow(assets)) }
     }
     private var deleteButton: some View {
         Button("Delete", systemImage: "trash", role: .destructive) { AssetActions.delete(ids, app: app, timeline: timeline, done: onDelete) }
@@ -762,13 +786,9 @@ struct AssetMenu: View {
     }
 
     private var favButton: some View {
-        Button(allFav ? String(localized: "Kein Favorit") : String(localized: "Favorit"), systemImage: allFav ? "heart.slash" : "heart") {
+        Button(allFav ? "Unfavourite" : "Favourite", systemImage: allFav ? "heart.slash" : "heart") {
             AssetActions.setFavorite(assets, !allFav, timeline: timeline)
         }
-    }
-
-    private var albumButton: some View {
-        Button(String(localized: "Zum Album hinzufügen"), systemImage: "rectangle.stack.badge.plus") { present(.addToAlbum(ids)) }
     }
 
     /// Datum und Ort kopieren/einsetzen
@@ -800,15 +820,6 @@ enum AssetMenuUIKit {
         let ids = [a.id]
         func img(_ n: String) -> UIImage? { UIImage(systemName: n) }
         let top = UIMenu(options: .displayInline, preferredElementSize: .medium, children: [
-            UIAction(title: String(localized: "Teilen"), image: img("square.and.arrow.up")) { _ in Task { await ShareService.share(ids, app: app) } },
-            UIAction(title: a.isFavorite ? String(localized: "Kein Favorit") : String(localized: "Favorit"), image: img(a.isFavorite ? "heart.slash" : "heart")) { _ in
-                AssetActions.setFavorite([a], !a.isFavorite, timeline: timeline)
-            },
-            UIAction(title: String(localized: "Löschen"), image: img("trash"), attributes: .destructive) { _ in
-                AssetActions.delete(ids, app: app, timeline: timeline) { onRemove?() }
-            },
-        ])
-        let change = UIMenu(options: .displayInline, children: [
             UIAction(title: "Copy", image: img("doc.on.doc")) { _ in Task { await AssetActions.copy([a], app: app) } },
             UIAction(title: "Duplicate", image: img("plus.square.on.square")) { _ in
                 Task { await AssetActions.duplicate([a], app: app, timeline: timeline) }
@@ -819,13 +830,136 @@ enum AssetMenuUIKit {
                 }
                 : UIAction(title: "Hide", image: img("eye.slash")) { _ in app.sheet = .confirmHide([a], done: { onRemove?() }) },
         ])
+        let share = UIMenu(options: .displayInline, children: [
+            UIAction(title: "Share", image: img("square.and.arrow.up")) { _ in Task { await ShareService.share(ids, app: app) } },
+            UIAction(title: a.isFavorite ? "Unfavourite" : "Favourite", image: img(a.isFavorite ? "heart.slash" : "heart")) { _ in
+                AssetActions.setFavorite([a], !a.isFavorite, timeline: timeline)
+            },
+        ])
+        var add: [UIMenuElement] = [UIAction(title: "Album", image: img("rectangle.stack")) { _ in app.sheet = .addToAlbum(ids) }]
+        if SharedItems.canAdd {
+            add.append(UIAction(title: "Shared Album", image: img("person.2.crop.square.stack")) { _ in app.sheet = .addToShared(ids) })
+        }
+        var new: [UIMenuElement] = [UIAction(title: "New Album", image: img("plus.rectangle.on.rectangle")) { _ in app.sheet = .newAlbum(ids) }]
+        if DrimeAPI.shared.isConnected {
+            new.append(UIAction(title: "New Shared Album", image: img("person.2.badge.plus")) { _ in app.sheet = .newShared(ids) })
+        }
         var place: [UIMenuElement] = [
-            UIAction(title: "Add to Album", image: img("rectangle.stack.badge.plus")) { _ in app.sheet = .addToAlbum(ids) },
+            UIMenu(title: "Add To", image: img("rectangle.stack.badge.plus"),
+                   children: [UIMenu(options: .displayInline, children: add), UIMenu(options: .displayInline, children: new)]),
+            UIMenu(title: "Adjust Info", image: img("info.circle"), children: [
+                UIAction(title: "Adjust Date & Time", image: img("calendar.badge.clock")) { _ in app.sheet = .dateTime([a]) },
+                UIAction(title: "Adjust Location", image: img("mappin.circle")) { _ in app.sheet = .location([a]) },
+            ]),
         ]
         if app.outsideLibrary, !a.isHidden {
             place.append(UIAction(title: "Show in Library", image: img("photo.on.rectangle")) { _ in app.showInLibrary(a.id) })
         }
-        return UIMenu(children: [top, change, UIMenu(options: .displayInline, children: place)])
+        let delete = UIMenu(options: .displayInline, children: [
+            UIAction(title: "Delete", image: img("trash"), attributes: .destructive) { _ in
+                AssetActions.delete(ids, app: app, timeline: timeline) { onRemove?() }
+            },
+        ])
+        return UIMenu(children: [top, share, UIMenu(options: .displayInline, children: place), delete])
+    }
+}
+
+/// "Add To › Shared Album": the albums shared through Drime this account may add to.
+struct AddToSharedSheet: View {
+    let ids: [String]
+    @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var app
+    var body: some View {
+        let list = (SharedAlbums.shared.mine + SharedAlbums.shared.withMe).filter { SharedAlbums.shared.canAdd($0.id) }
+        NavigationStack {
+            List(list, id: \.id) { a in
+                Button {
+                    let app = self.app, ids = self.ids
+                    dismiss()
+                    Task { await SharedAlbumActions.add(ids, to: a.id, app: app) }
+                } label: {
+                    HStack(spacing: 12) {
+                        AlbumPicture(id: a.rows.last.map { SharedAlbums.itemID($0.file.id) }).frame(width: 56, height: 56)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        VStack(alignment: .leading) {
+                            Text(a.name).foregroundStyle(.primary)
+                            Text(a.rows.count.formatted()).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(.rect)
+                }
+                .tint(.primary)
+            }
+            .listStyle(.plain)
+            .overlay { if list.isEmpty { ContentUnavailableView("No Shared Albums", systemImage: "person.2.crop.square.stack") } }
+            .navigationTitle("Add to Shared Album")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Cancel", role: .cancel) { dismiss() } } }
+        }
+    }
+}
+
+/// "Show Selected" as in Photos: only the chosen photos, a tap takes one out (or back in); the blue check goes back to
+/// the page with what is left.
+struct SelectedSheet: View {
+    let assets: [Asset]
+    @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var app
+    @State private var large = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: large ? 1 : 3), spacing: 2) {
+                    ForEach(assets) { a in tile(a) }
+                }
+                .padding(.bottom, 70)
+            }
+            .overlay(alignment: .bottom) {
+                Button(app.selected.isEmpty ? "Select All" : "Deselect All") {
+                    Haptics.selection()
+                    app.selected = app.selected.isEmpty ? Set(assets.map(\.id)) : []
+                }
+                .font(.system(size: 17, weight: .medium)).buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.large)
+                .padding(.bottom, 8)
+                .accessibilityIdentifier("selected.none")
+            }
+            .navigationTitle(SelectionText.make(assets.filter { app.selected.contains($0.id) }, count: app.selected.count))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { withAnimation(.smooth(duration: 0.3)) { large.toggle() } } label: {
+                        Image(systemName: large ? "square.grid.3x3" : "rectangle.grid.1x2")
+                    }
+                    .accessibilityLabel(large ? "Small Pictures" : "Large Pictures")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { dismiss() } label: { Image(systemName: "checkmark") }
+                        .buttonStyle(.glassProminent).tint(.blue)
+                        .accessibilityLabel("Done").accessibilityIdentifier("selected.done")
+                }
+            }
+        }
+        .presentationDetents([.large])
+    }
+
+    private func tile(_ a: Asset) -> some View {
+        let on = app.selected.contains(a.id)
+        return Button { Haptics.selection(); app.toggle(a.id) } label: {
+            Color.appFill.aspectRatio(large ? a.ratio : 1, contentMode: .fit)
+                .overlay { AssetThumb(id: a.id, size: large ? .preview : .thumbnail) }
+                .overlay { if !on { Color.black.opacity(0.35) } }
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 22))
+                        .symbolRenderingMode(.palette).foregroundStyle(.white, on ? Color.blue : .white)
+                        .shadow(color: .black.opacity(0.3), radius: 2).padding(6)
+                }
+                .clipped().contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(a.isVideo ? "Video" : "Photo")
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -837,6 +971,10 @@ extension View {
                                  set: { item.wrappedValue = $0 })) { s in
                 switch s {
                 case .addToAlbum(let ids): AddToAlbumSheet(ids: ids)
+                case .newAlbum(let ids): NewAlbumSheet(initial: ids)
+                case .addToShared(let ids): AddToSharedSheet(ids: ids)
+                case .newShared(let ids): NewSharedAlbumSheet(initial: ids)
+                case .selected(let a): SelectedSheet(assets: a)
                 case .dateTime(let a): DateTimeSheet(assets: a).presentationDetents([.large])
                 case .location(let a): LocationSheet(assets: a)
                 case .shareLink(let ids): ShareLinkSheet(ids: ids).presentationDetents([.large])

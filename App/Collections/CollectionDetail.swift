@@ -21,13 +21,17 @@ struct CollectionDetail: View {
         case .category(.duplicates): DuplicatesScreen()
         case .category(.largeVideos): LargeVideosScreen()
         case .category(.hidden): LockGate(title: Category.hidden.title) { HiddenAlbum() }
-        case .category(.trash): LockGate(title: Category.trash.title, mode: .large) { RecentlyDeletedAlbum() }.task { TrashStore.shared.prefetch() }
+        case .category(.trash): LockGate(title: Category.trash.title) { RecentlyDeletedAlbum() }.task { TrashStore.shared.prefetch() }
         case .allMemories: MemoriesScreen()
         case .allMediaTypes: CategoryListScreen(title: String(localized: "Medienarten"), items: Category.mediaTypes)
         case .allOthers: CategoryListScreen(title: String(localized: "Sonstige"), items: Category.others)
-        case .allAlbums: AlbumsListScreen(model: model)
-        case .allSharedAlbums: SharedAlbumsListScreen(model: model)
-        case .albumFolder(let id): AlbumsListScreen(model: model, folderID: id)
+        case .allAlbums: AlbumsPage(model: model, tab: .personal)
+        case .allSharedAlbums: AlbumsPage(model: model, tab: .shared)
+        case .sharedActivity: AlbumsPage(model: model, tab: .activity)
+        case .albumFolder(let id): AlbumFolderPage(model: model, folderID: id)
+        case .allDays: DaysScreen(model: model)
+        case .allTrips: TripsScreen(model: model)
+        case .allGroups: PeopleGroupsScreen(people: model.people)
         case .album(let a): AlbumScreen(ref: a)
         case .folder(let p): FolderScreen(path: p)
         case .allPeople:
@@ -38,7 +42,7 @@ struct CollectionDetail: View {
 
     private var grid: some View {
         AssetGridScreen(title: renamed ?? title, subtitle: subtitle, assets: loaded ?? known ?? [], loading: loaded == nil && known == nil,
-                        total: total, menu: extraMenu,
+                        total: total, symbol: symbol, menu: extraMenu,
                         onRemove: { id in withAnimation(.snappy) { loaded?.removeAll { $0.id == id } } })
             .task {
                 guard loaded == nil else { return }
@@ -76,7 +80,18 @@ struct CollectionDetail: View {
         }
     }
 
+    private var symbol: String {
+        switch route {
+        case .category(let c): c.icon
+        case .person: "person.crop.square"
+        case .group: "person.2.crop.square.stack"
+        case .smart: "gearshape"
+        default: "photo.on.rectangle.angled"
+        }
+    }
+
     private var subtitle: String {
+        if case .trip(let t) = route { return CollectionText.range(t.start, t.end) }
         if case .day(let d) = route { return Fmt.weekdayDay.string(from: d.day) }
         return ""
     }
@@ -91,8 +106,7 @@ struct CollectionDetail: View {
         case .assets(let t, _): t
         case .folderPhotos(let p): FolderStore.name(p)
         case .smart(let id): SmartAlbums.shared.album(id)?.name ?? ""
-        case .allTrips: String(localized: "Reisen")
-        case .allMemories: String(localized: "Rückblicke")
+        case .group(let g): g.title(model.people)
         default: ""
         }
     }
@@ -118,7 +132,8 @@ struct CollectionDetail: View {
         let all = timeline.allLoaded
         switch route {
         case .category(let cat): return await CategoryLoader.load(cat, timeline: timeline)
-        case .allTrips, .allMemories: return all
+        case .group(let g):
+            return ((try? await c.search(filter: ["personIds": ["all": g.people]], size: 200_000, order: "asc")) ?? []).map(\.asset)
         case .album(let a):
             return ((try? await c.search(filter: ["albumIds": ["any": [a.id]]], size: 200_000, order: "asc")) ?? []).map(\.asset)
         case .person(let p):
@@ -132,65 +147,6 @@ struct CollectionDetail: View {
             guard let a = SmartAlbums.shared.album(id) else { return [] }
             return ((try? await c.search(filter: a.filter, size: 2000)) ?? []).map(\.asset)
         default: return []
-        }
-    }
-}
-
-struct PeopleScreen: View {
-    let people: [PersonDTO]
-    @State private var all: [PersonDTO]?
-    @State private var showHidden = false
-
-    /// wie Apple: Favoriten zuerst, dann benannte, dann unbenannte
-    private var list: [PersonDTO] {
-        let src = (all ?? people).filter { showHidden || $0.isHidden != true }
-        return src.filter { $0.isFavorite == true } + src.filter { $0.isFavorite != true && !$0.name.isEmpty }
-            + src.filter { $0.isFavorite != true && $0.name.isEmpty }
-    }
-
-    var body: some View {
-        ScrollView {
-            PersonQuestionCard().padding(.horizontal, 20).padding(.top, 12)
-            // the tiles of the row in Collections. (Not round: the zoom from the tile takes a corner radius only, and one
-            // larger than half the tile leaves the picture empty.)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                ForEach(list) { p in
-                    CollectionTile(route: .person(PersonRef(id: p.id, name: p.name)), place: "list") {
-                        PersonThumb(id: p.id).aspectRatio(1, contentMode: .fit)
-                            .overlay { LinearGradient(colors: [.clear, .black.opacity(0.35)], startPoint: .center, endPoint: .bottom) }
-                            .overlay(alignment: .bottomLeading) {
-                                Text(p.name.isEmpty ? String(localized: "Unbenannt") : p.name).font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading).shadow(radius: 4).padding(10)
-                            }
-                            .overlay(alignment: .topTrailing) {
-                                if p.isFavorite == true {
-                                    Image(systemName: "heart.fill").font(.system(size: 14)).foregroundStyle(.white).shadow(radius: 3).padding(9)
-                                }
-                            }
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .opacity(p.isHidden == true ? 0.45 : 1)
-                            .tilePicture()
-                    }
-                    .accessibilityIdentifier("people.tile")
-                }
-            }
-            .padding(.horizontal, 16).padding(.vertical, 12)
-        }
-        .background(Color.appBackground)
-        .navigationTitle(String(localized: "Personen"))
-        .navigationBarTitleDisplayMode(.large)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Toggle(isOn: $showHidden) { Label(String(localized: "Ausgeblendete anzeigen"), systemImage: "eye") }
-                    ContactNamesToggle()
-                } label: { Image(systemName: "ellipsis") }
-            }
-        }
-        .task { all = try? await ImmichClient.shared.allPeople(withHidden: true) }
-        // new people grouped while the screen is open (faces recognised again, the night's analysis)
-        .onReceive(NotificationCenter.default.publisher(for: .peopleChanged)) { _ in
-            Task { if let p = try? await ImmichClient.shared.allPeople(withHidden: true) { all = p } }
         }
     }
 }

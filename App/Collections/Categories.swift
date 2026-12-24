@@ -222,7 +222,7 @@ struct CategoryListScreen: View {
             .accessibilityIdentifier("collection.\(c.rawValue)")
         }
         .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
         .scrollContentBackground(.hidden)
         .background(Color.appBackground)
     }
@@ -232,14 +232,22 @@ struct CategoryListScreen: View {
 /// goes while an action runs.
 struct PrivateAlbumHeader: ViewModifier {
     let title: String
-    var mode: NavigationBarItem.TitleDisplayMode = .inline
     var busy = false
 
     func body(content: Content) -> some View {
+        // Photos' title stands large at the left under the bar; it is part of the page, so that the bar stays the same
+        // from the locked page to the open one
         content
+            .safeAreaInset(edge: .top, spacing: 0) {
+                Text(title).font(.system(size: 34, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7)
+                    .accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16).padding(.top, 5)
+            }
             .navigationTitle(title)
-            .navigationBarTitleDisplayMode(mode)
+            .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(busy)
+            .toolbar { ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) } }
     }
 }
 
@@ -248,7 +256,6 @@ struct PrivateAlbumHeader: ViewModifier {
 /// Einmal entsperrt bleiben beide Alben offen, bis die App in den Hintergrund geht.
 struct LockGate<Content: View>: View {
     let title: String
-    var mode: NavigationBarItem.TitleDisplayMode = .inline
     @ViewBuilder let content: () -> Content
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var phase
@@ -283,7 +290,7 @@ struct LockGate<Content: View>: View {
             .padding(.horizontal, 44)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.appBackground)
-            .modifier(PrivateAlbumHeader(title: title, mode: mode))
+            .modifier(PrivateAlbumHeader(title: title))
             .task {
                 #if DEBUG && targetEnvironment(simulator)
                 // The UI test taps View Album to simulate a successful authentication.
@@ -391,7 +398,7 @@ struct LargeVideosScreen: View {
             else if list.isEmpty { ContentUnavailableView(String(localized: "Keine Videos"), systemImage: "video") }
         }
         .navigationTitle(String(localized: "Große Videos"))
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
         .background(Color.appBackground)
         .task {
             // Immich sortiert nicht nach Größe → alle Videos mit Dateigröße holen (in Seiten), hier sortieren
@@ -458,7 +465,7 @@ struct DuplicatesScreen: View {
         .photoTilePage(tiles)
         .background(Color.appBackground)
         .navigationTitle(String(localized: "Duplikate"))
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
         .overlay { if groups == nil { LoadingIndicator() } }
         .overlay { if groups?.isEmpty == true { ContentUnavailableView(String(localized: "Keine Duplikate"), systemImage: "square.on.square") } }
         .task { if groups == nil { groups = (try? await ImmichClient.shared.duplicates()) ?? [] } }

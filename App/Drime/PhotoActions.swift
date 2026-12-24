@@ -42,6 +42,20 @@ enum Albums {
         return out
     }
 
+    /// Where each album stands in Photos: its own order, folders included ("Sort by Custom Order").
+    static func positions() -> [String: Int] {
+        guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else { return [:] }
+        var out: [String: Int] = [:]
+        func walk(_ found: PHFetchResult<PHCollection>, _ depth: Int) {
+            found.enumerateObjects { c, _, _ in
+                if let a = c as? PHAssetCollection { out[id(a)] = out.count }
+                else if let l = c as? PHCollectionList, depth < 5 { walk(PHCollection.fetchCollections(in: l, options: nil), depth + 1) }
+            }
+        }
+        walk(PHCollectionList.fetchTopLevelUserCollections(with: nil), 0)
+        return out
+    }
+
     static func list(containing assetID: String? = nil) -> [PhotoAlbum] {
         let freed = freedMembers()
         if let assetID {
