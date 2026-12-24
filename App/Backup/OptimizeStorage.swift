@@ -229,7 +229,7 @@ struct OptimizeReview: View {
     }
 }
 
-/// What will be removed, then iOS' prompt. In Backup & Offline it is pushed like any other page.
+/// What will be removed, then iOS' prompt. Under Storage it is pushed like any other page.
 struct OptimizeReviewPage: View {
     @State private var store = OptimizeStorage.shared
     /// Taken once when the page opens: the background check goes on replacing `ready`, and a lazy grid must not

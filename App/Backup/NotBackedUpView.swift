@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The items that are not in Drime yet, each with its reason: failed ones first (with Retry), then those that simply
-/// wait for the next run. Pushed from Backup & Offline.
+/// wait for the next run. Pushed from Backup.
 struct NotBackedUpPage: View {
     @State private var engine = BackupEngine.shared
     @State private var issues = BackupIssues.shared
