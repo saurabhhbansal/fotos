@@ -38,6 +38,8 @@ struct EditToolPage: View {
     @State private var settings = false
     @State private var discard = false
     @State private var failure: AIFailure?
+    /// A picture from Image Playground was saved
+    @State private var playground = false
     @State private var work: Task<Void, Never>?
     @FocusState private var typing: Bool
 
@@ -72,6 +74,7 @@ struct EditToolPage: View {
             if failure?.kind == .key || failure?.kind == .refused { Button("Open Settings") { settings = true } }
             Button("OK", role: .cancel) {}
         } message: { Text(verbatim: failure?.text ?? "") }
+        .alert("Saved as a New Photo", isPresented: $playground) { Button("OK", role: .cancel) {} } message: { Text("This photo stays as it is.") }
     }
 
     // MARK: Header
@@ -179,6 +182,12 @@ struct EditToolPage: View {
                 hint(tool == .extend ? "Add more to the edges of your photos." : "Remove things from your photos, or describe a change.")
                 Button("Set Up AI Editing") { settings = true }.buttonStyle(.glass).controlSize(.large).accessibilityIdentifier("editor.clean.setup")
                 small("Works with your own key from Google or OpenAI.")
+                if tool == .clean {
+                    PlaygroundButton(photo: session.preview) { error in
+                        if let error { Haptics.error(); failure = AIFailure(kind: .other, text: error.localizedDescription) }
+                        else { Haptics.success(); playground = true }
+                    }
+                }
             }
             .padding(.top, 18)
         } else {

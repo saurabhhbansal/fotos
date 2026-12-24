@@ -130,6 +130,8 @@ struct ItemExtra: Codable, Sendable, Hashable {
     var metadata: [String: String] = [:]
     /// Drime-only video: it is the clip of a Live Photo, says Apple's marker in the file (`ClipCheck`); nil: not looked at
     var motion: Bool? = nil
+    /// The caption Photos had when it was last compared with ours (iOS 27, `PhotosCaptions`)
+    var captionInPhotos: String? = nil
 }
 
 /// Backup memory on the iPhone (SQLite, excluded from iCloud backup). Everything is loaded into memory at launch

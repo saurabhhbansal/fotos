@@ -77,8 +77,50 @@ enum AIClient {
     #endif
 }
 
-/// The thing under the finger, as an outline. Only on `VisionWork`'s queue.
+/// The thing under the finger, as an outline. `at` only on `VisionWork`'s queue.
 enum ThingOutline {
+    /// iOS 27 cuts out exactly what is tapped, also something small in the background. Its model may have to be loaded from
+    /// Apple first; until then, and before iOS 27, only things that stand out are found.
+    static func best(_ p: CGPoint, in image: CGImage) async -> CleanStroke? {
+        #if canImport(MediaIntelligence)
+        if #available(iOS 27, *), let o = await tapped(p, in: image) { return o }
+        #endif
+        return await VisionWork.run(.userInitiated) { at(p, in: image) }
+    }
+
+    #if canImport(MediaIntelligence)
+    @available(iOS 27, *)
+    private static func tapped(_ p: CGPoint, in image: CGImage) async -> CleanStroke? {
+        // y runs up in Vision
+        let cut = GenerateIterativeSegmentationRequest(seedPoint: NormalizedPoint(x: p.x, y: 1 - p.y), nil)
+        guard case .ready = await cut.assetStatus else {
+            Task.detached(priority: .utility) {
+                do { try await cut.downloadAssets() } catch { Log.note("tap to select: \(error.localizedDescription)") }
+            }
+            return nil
+        }
+        cut.qualityLevel = .accurate
+        guard let found = try? await cut.perform(on: image, orientation: nil), let mask = try? found.cgImage else { return nil }
+        return await VisionWork.run(.userInitiated) { outline(VNImageRequestHandler(cgImage: mask), around: p) }
+    }
+    #endif
+
+    /// The white area around p in a mask
+    private static func outline(_ mask: VNImageRequestHandler, around p: CGPoint) -> CleanStroke? {
+        let find = VNDetectContoursRequest()
+        find.detectsDarkOnLight = false; find.contrastAdjustment = 1; find.maximumImageDimension = 512
+        guard (try? mask.perform([find])) != nil, let all = find.results?.first else { return nil }
+        let q = CGPoint(x: p.x, y: 1 - p.y)
+        let around = all.topLevelContours.filter { $0.normalizedPath.contains(q) }.max { $0.pointCount < $1.pointCount }
+        guard let c = around, let line = try? c.polygonApproximation(epsilon: 0.002), line.pointCount > 2 else { return nil }
+        let points = line.normalizedPoints.map { CGPoint(x: CGFloat($0.x), y: 1 - CGFloat($0.y)) }
+        guard area(points) < 0.6 else { return nil }
+        return CleanStroke(points: points, width: 0.012, filled: true)
+    }
+    private static func area(_ p: [CGPoint]) -> CGFloat {
+        abs(zip(p, p.dropFirst() + p.prefix(1)).reduce(0) { $0 + $1.0.x * $1.1.y - $1.1.x * $1.0.y }) / 2
+    }
+
     /// p: 0…1, y runs down. nil = nothing stands out there, or it is most of the photo.
     static func at(_ p: CGPoint, in image: CGImage) -> CleanStroke? {
         let h = VNImageRequestHandler(cgImage: image), cut = VNGenerateForegroundInstanceMaskRequest()
@@ -88,14 +130,7 @@ enum ThingOutline {
             let x = min(plane.w - 1, max(0, Int(p.x * CGFloat(plane.w)))), y = min(plane.h - 1, max(0, Int(p.y * CGFloat(plane.h))))
             guard plane.v[y * plane.w + x] > 0.5 else { continue }
             guard Double(plane.v.count(where: { $0 > 0.5 })) < 0.6 * Double(plane.v.count) else { return nil }
-            let find = VNDetectContoursRequest()
-            find.detectsDarkOnLight = false; find.contrastAdjustment = 1; find.maximumImageDimension = 512
-            guard (try? VNImageRequestHandler(cvPixelBuffer: mask).perform([find])) != nil, let all = find.results?.first else { return nil }
-            // y runs up in Vision
-            let q = CGPoint(x: p.x, y: 1 - p.y)
-            let around = all.topLevelContours.filter { $0.normalizedPath.contains(q) }.max { $0.pointCount < $1.pointCount }
-            guard let c = around, let line = try? c.polygonApproximation(epsilon: 0.002), line.pointCount > 2 else { return nil }
-            return CleanStroke(points: line.normalizedPoints.map { CGPoint(x: CGFloat($0.x), y: 1 - CGFloat($0.y)) }, width: 0.012, filled: true)
+            return outline(VNImageRequestHandler(cvPixelBuffer: mask), around: p)
         }
         return nil
     }
