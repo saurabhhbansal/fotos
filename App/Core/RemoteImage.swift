@@ -56,6 +56,10 @@ final class ImageCache: @unchecked Sendable {
             DispatchQueue.main.async { NotificationCenter.default.post(name: .thumbChanged, object: id) }
         }
     }
+    #if DEBUG
+    /// Test: nothing was shown yet, as after a start of the app
+    func forgetShown() { cache.removeAllObjects(); lock.withLock { hashes = [:]; missing = []; videos = []; noFrame = [] } }
+    #endif
     func hash(_ id: String) -> String? { lock.lock(); defer { lock.unlock() }; return hashes[id] }
     func isMissing(_ id: String) -> Bool { lock.lock(); defer { lock.unlock() }; return missing.contains(id) }
     /// Lohnt sich das Laden? Ja, wenn der Server eine Vorschau hat – oder bei Videos (dann notfalls Standbild aus dem Video).

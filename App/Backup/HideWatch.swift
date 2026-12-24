@@ -2,7 +2,7 @@ import Foundation
 
 /// Why a hidden photo is still in iPhone Photos
 enum HideTrouble: String {
-    case record, photos, drime, preview, missing, upload, files, burst, held, wifi, compare
+    case record, photos, drime, preview, save, missing, upload, files, burst, held, wifi, compare
 
     var text: String {
         switch self {
@@ -10,6 +10,7 @@ enum HideTrouble: String {
         case .photos: String(localized: "Photos didn’t hand over the original in time. It may be in iCloud only.")
         case .drime: String(localized: "Drime didn’t confirm the file in time")
         case .preview: String(localized: "Photos didn’t deliver a picture for the preview")
+        case .save: String(localized: "The preview couldn’t be saved on this iPhone")
         case .missing: String(localized: "Drime has no identical copy of the original")
         case .upload: String(localized: "The upload to Drime didn’t get on")
         case .files: String(localized: "An extra file (RAW, edit or burst) isn’t in Drime yet")
@@ -62,6 +63,9 @@ final class HideWatch: @unchecked Sendable {
     /// Not tried, or known by another ID
     func note(_ id: String, _ t: HideTrouble) { lock.withLock { why[id] = t.rawValue } }
     func copy(_ id: String, to others: [String]) { lock.withLock { for o in others where o != id { why[o] = why[id] } } }
+
+    /// Whose last try failed for this reason
+    func ids(_ t: HideTrouble) -> [String] { lock.withLock { why.filter { $0.value == t.rawValue }.map(\.key) } }
 
     func reason(_ ids: [String]) -> String {
         let s = lock.withLock { ids.compactMap { why[$0] }.first } ?? HideTrouble.held.rawValue

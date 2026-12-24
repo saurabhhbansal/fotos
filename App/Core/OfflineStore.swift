@@ -47,7 +47,8 @@ final class OfflineStore: @unchecked Sendable {
     }
 
     private func name(_ id: String) -> String? {
-        guard let h = ImageCache.shared.hash(id) else { return nil }
+        // from the catalog: `ImageCache` knows only what the library has shown since the start – never a hidden photo
+        guard let h = MediaSource.shared.item(id)?.token ?? ImageCache.shared.hash(id) else { return nil }
         let safe = String(h.prefix(12)).replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "+", with: "-")
         return "\(id)_\(safe)"
     }

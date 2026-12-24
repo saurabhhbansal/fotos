@@ -206,6 +206,8 @@ enum HiddenSelfTest {
         expect(hidden(i) && !shown(i), "in Hidden, not in the library")
         guard let rec = ledger.record(asset: i) else { expect(false, "still known"); return }
         expect(rec.freed && rec.standIn == nil, "noted, no compressed copy")
+        ImageCache.shared.forgetShown()
+        expect(OfflineStore.shared.has(.thumbnail, i) && OfflineStore.shared.has(.preview, i), "its pictures are on the iPhone, also after the next start")
         expect(!original.isEmpty && drime.file(rec.entryID)?.data == original, "Drime holds the same bytes")
         await HiddenSync.sync()
         expect(manifest()?.entries.contains(rec.entryID) == true, "in Drime's list")
@@ -520,6 +522,34 @@ enum HiddenSelfTest {
         expect(shown(i) && inPhotos(copy), "shown once, with its copy")
         let r = await hide([i])
         expect(r.removed == 1 && !inPhotos(copy) && hidden(i), "hidden later: its copy leaves Photos, too: \(r)")
+        await freedBefore()
+    }
+
+    /// The owner's case: photos freed long ago, hidden, and the app started again before they had left Photos. More than
+    /// ten, because so many failures in a row are treated differently.
+    static func freedBefore() async {
+        begin("Freed before, hidden after a restart")
+        var lids: [String] = []
+        for _ in 0..<12 { lids.append(await photo()) }
+        await backUp(lids)
+        for x in lids.compactMap(asset) { _ = await FreeUp.shared.prepare(x, storePreviews: false) }
+        let ids = lids.map(id)
+        let n = await FreeUp.shared.remove(lids.compactMap(asset))
+        await active(); await index.linkCopies()
+        let copies = ids.compactMap { ledger.record(asset: $0)?.standIn }
+        expect(n == 12 && copies.count == 12 && copies.allSatisfy(inPhotos), "freed, with compressed copies in Photos: \(n), \(copies.count)")
+        ledger.together { for i in ids { ledger.setHidden(i, true) } }
+        index.rebuild(); await index.settled()
+        ImageCache.shared.forgetShown()
+        expect(ids.allSatisfy { ImageCache.shared.hash($0) == nil }, "no picture was shown since the start")
+        await active()
+        let r = await PrivateHide.finishPending()
+        let left = copies.filter(inPhotos).count
+        expect(r.removed >= 12 && left == 0, "all copies left Photos: \(r), \(left) there – \(HideWatch.shared.reasons(ids))")
+        expect(ids.allSatisfy(hidden), "all in Hidden")
+        ImageCache.shared.forgetShown()
+        let store = OfflineStore.shared
+        expect(ids.allSatisfy { store.has(.thumbnail, $0) && store.has(.preview, $0) }, "their pictures are on the iPhone, also after the next start")
     }
 
     static func otherForms() async throws {
