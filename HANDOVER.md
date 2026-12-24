@@ -62,6 +62,9 @@ Without the models the app still builds; People / sentence search stay off.
 - **Build IPA** (`build.yml`): every push; artifact; attaches to `v*` releases.
 - **Simulator smoke test** (`smoke.yml`, `UITests/SmokeTests.swift`): seeds photos (incl. a receipt and face
   photos), walks the app, prints screenshots as base64 between `=====BEGIN name` / `=====END` and a `=====summary`.
+- **Stress test** (`stress.yml`, `UITests/StressTests.swift`): the app used fast, interrupted and at random, on two Macs of its own. The app
+  writes memory, hangs and living objects to `/tmp/hr-stress.json` (`App/Testing/StressReport.swift`, debug + simulator only; `Alive` counts a
+  class). `HR_TEST_HIDDEN_MANY=300` hides hundreds of freed photos. The random numbers are fixed, so a failure can be repeated.
 - **On-device analysis check** (`vision-check.yml`, `VisionCheck/`): analyzer, clustering, face model on OpenCV
   sample portraits, CLIP tokenizer vs OpenAI IDs, MobileCLIP zero-shot on sample pictures (5/5).
 - **Drime live check** (`drime-live.yml`, `LiveCheck/`, `SyncCheck/`): against the owner's real account with the
