@@ -242,7 +242,8 @@ private struct SearchAnalysisPage: View {
     @State private var rate = RateMeter()
     /// People at a glance (to tell whether faces are found and recognised on this iPhone); counted now and then,
     /// not with every redraw
-    @State private var faces = (found: 0, usable: 0)
+    @State private var faces = (found: 0, usable: 0, once: 0)
+    @State private var confirmStartOver = false
     @State private var confirmRegroup = false
     @State private var confirmRescan = false
     @State private var indexer = VisionIndexer.shared
@@ -257,9 +258,56 @@ private struct SearchAnalysisPage: View {
                     rate.add(indexer.analyzed + (indexer.faceProgress?.done ?? 0))
                     let visible = LocalServer.shared.visibleIDs
                     let all = FaceStore.shared.allFaces().filter { visible.contains($0.asset) }
-                    faces = (all.count, all.filter { $0.face.usable }.count)
+                    let once = FaceStore.usesApple ? FaceStore.shared.photoCounts(visible: visible).values.filter { $0 == 1 }.count : 0
+                    faces = (all.count, all.filter { $0.face.usable }.count, once)
                     try? await Task.sleep(for: .seconds(3))
                 }
+            }
+    }
+
+    /// iOS 27: Apple's face grouping, as it comes
+    @ViewBuilder private var applePeople: some View {
+        LabeledContent("Faces") { Text("\(faces.found.formatted()) found").monospacedDigit() }
+        LabeledContent("People") {
+            Text("\(indexer.peopleShown.formatted()), \(faces.once.formatted()) of them in one photo").monospacedDigit()
+        }
+        if indexer.grouping { LabeledContent("Grouping Faces") { ProgressView() } }
+        if let problem = indexer.peopleProblem { Text(problem).font(.footnote).foregroundStyle(.secondary) }
+        if indexer.facesDue > 0 {
+            Button("Group Faces Now") { indexer.findPeopleNow() }.disabled(indexer.running || indexer.regrouping)
+        }
+        Button("Start People Over…") { confirmStartOver = true }
+            .disabled(indexer.running || indexer.regrouping)
+            .confirmationDialog("Start people over?", isPresented: $confirmStartOver, titleVisibility: .visible) {
+                Button("Start Over", role: .destructive) { Task { await indexer.startPeopleOver() } }
+            } message: {
+                Text("All faces are found and grouped again by iOS. Names, merged people and corrections are removed. Your photos stay as they are.")
+            }
+    }
+
+    @ViewBuilder private var ownPeople: some View {
+        LabeledContent(String(localized: "Faces")) {
+            Text(String(localized: "\(faces.found.formatted()) found · \(faces.usable.formatted()) recognisable · \(indexer.peopleShown.formatted()) people"))
+                .monospacedDigit()
+        }
+        if indexer.rescanning {
+            Button("Stop Rescan") { indexer.stopRescan() }
+        } else {
+            Button("Rescan Faces and Regroup…") { confirmRescan = true }
+                .disabled(indexer.running || indexer.regrouping)
+                .confirmationDialog("Rescan faces with Apple Vision?", isPresented: $confirmRescan, titleVisibility: .visible) {
+                    Button("Rescan and Regroup") { indexer.rescanPeople() }
+                } message: {
+                    Text("Keep the app open. This uses photos on your iPhone and downloaded large previews to refresh existing detections. Unnamed groups can change. Names and manual choices are kept. Results sync to Drime like other analysis.")
+                }
+        }
+        if let note = indexer.rescanNote { Text(note).font(.footnote).foregroundStyle(.secondary) }
+        Button(indexer.regrouping && !indexer.rescanning ? "Regrouping…" : "Regroup Unnamed People") { confirmRegroup = true }
+            .disabled(indexer.running || indexer.regrouping)
+            .confirmationDialog("Regroup unnamed people?", isPresented: $confirmRegroup, titleVisibility: .visible) {
+                Button("Regroup") { Task { await indexer.regroupPeople() } }
+            } message: {
+                Text("Automatic groups may split or combine. Names, favorites, hidden people, key photos and manual choices are kept. This uses existing face data on your iPhone.")
             }
     }
 
@@ -284,29 +332,7 @@ private struct SearchAnalysisPage: View {
                 LabeledContent(String(localized: "On This iPhone")) {
                     Text(String(localized: "\(indexer.localAnalyzed.formatted()) of \(indexer.localTotal.formatted())")).monospacedDigit()
                 }
-                LabeledContent(String(localized: "Faces")) {
-                    Text(String(localized: "\(faces.found.formatted()) found · \(faces.usable.formatted()) recognisable · \(indexer.peopleShown.formatted()) people"))
-                        .monospacedDigit()
-                }
-                if indexer.rescanning {
-                    Button("Stop Rescan") { indexer.stopRescan() }
-                } else {
-                    Button("Rescan Faces and Regroup…") { confirmRescan = true }
-                        .disabled(indexer.running || indexer.regrouping)
-                        .confirmationDialog("Rescan faces with Apple Vision?", isPresented: $confirmRescan, titleVisibility: .visible) {
-                            Button("Rescan and Regroup") { indexer.rescanPeople() }
-                        } message: {
-                            Text("Keep the app open. This uses photos on your iPhone and downloaded large previews to refresh existing detections. Unnamed groups can change. Names and manual choices are kept. Results sync to Drime like other analysis.")
-                        }
-                }
-                if let note = indexer.rescanNote { Text(note).font(.footnote).foregroundStyle(.secondary) }
-                Button(indexer.regrouping && !indexer.rescanning ? "Regrouping…" : "Regroup Unnamed People") { confirmRegroup = true }
-                    .disabled(indexer.running || indexer.regrouping)
-                    .confirmationDialog("Regroup unnamed people?", isPresented: $confirmRegroup, titleVisibility: .visible) {
-                        Button("Regroup") { Task { await indexer.regroupPeople() } }
-                    } message: {
-                        Text("Automatic groups may split or combine. Names, favorites, hidden people, key photos and manual choices are kept. This uses existing face data on your iPhone.")
-                    }
+                if FaceStore.usesApple { applePeople } else { ownPeople }
                 if indexer.retryCount > 0 && !indexer.running {
                     Button("Retry Analysis (\(indexer.retryCount))") { indexer.retryFailed() }
                 }
