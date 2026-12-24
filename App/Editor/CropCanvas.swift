@@ -19,6 +19,8 @@ struct CropCanvas: UIViewRepresentable {
     let ratio: Double?
     /// The tilt or perspective dial is moving: show a fine grid
     let dialing: Bool
+    /// Without the frame's lines and without touch: the picture stands in until the finished one is there
+    var idle = false
     let onEditing: (Bool) -> Void
     let onCrop: (CropFrame) -> Void
     /// Reframe: perspective, turn and frame together
@@ -27,6 +29,7 @@ struct CropCanvas: UIViewRepresentable {
     func makeUIView(context: Context) -> CropView { CropView(style: style) }
     func updateUIView(_ v: CropView, context: Context) {
         v.free = free; v.onDraft = onDraft; v.onEditing = onEditing; v.onCrop = onCrop; v.ratio = ratio; v.dialing = dialing
+        v.idle = idle
         v.show(image, state, size)
     }
     static func dismantleUIView(_ v: CropView, coordinator: ()) { v.stop() }
@@ -40,6 +43,13 @@ final class CropView: UIView, UIGestureRecognizerDelegate {
     let style: CropCanvas.Style
     private let alive = Alive("CropView")
     var ratio: Double?
+    var idle = false {
+        didSet {
+            guard idle != oldValue else { return }
+            isUserInteractionEnabled = !idle
+            for l in [border, corners] { l.opacity = idle ? 0 : 1 }
+        }
+    }
     var dialing = false { didSet { if dialing != oldValue { decorate() } } }
 
     /// Everything that decides what is on screen; animations go from one to another.

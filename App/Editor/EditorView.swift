@@ -157,7 +157,8 @@ struct EditorView: View {
 
     private var stageArea: some View {
         EditorStage(session: session, playing: mode == .video || session.video.map { $0.playing || $0.scrubbing } == true,
-                    focusing: mode == .portrait && portraitActive, marking: false, ratio: fixedRatio, dialing: mode == .crop && scrubbing)
+                    focusing: mode == .portrait && portraitActive, marking: false, ratio: fixedRatio, dialing: mode == .crop && scrubbing,
+                    cropping: mode == .crop)
             .scaleEffect(flight?.scale ?? 1).offset(flight?.move ?? .zero)
             .opacity(open || flight != nil ? 1 : 0)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { stage = $0 }

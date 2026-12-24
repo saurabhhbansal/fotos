@@ -308,6 +308,7 @@ final class SmokeTests: XCTestCase {
                 XCTAssertTrue(go.waitForExistence(timeout: 5), "A larger frame can be filled")
                 go.tap()
                 XCTAssertTrue(app.buttons["editor.tool.extend"].waitForExistence(timeout: 40), "The photo is larger now")
+                XCTAssertTrue(photo.waitForExistence(timeout: 20), "The finished picture takes the place of the frame")
                 sleep(1)
                 shot("5e-extended")
                 XCTAssertFalse(app.alerts.firstMatch.exists, "Extend must not fail")
