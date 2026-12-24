@@ -48,7 +48,7 @@ enum ShareService {
     /// The folder in use, however old it gets
     nonisolated(unsafe) private static var kept: String?
 
-    private static var freeSpace: Int64 {
+    static var freeSpace: Int64 {
         (try? FileManager.default.temporaryDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
             .volumeAvailableCapacityForImportantUsage ?? .max
     }
@@ -310,7 +310,7 @@ enum ShareService {
     private static var progressAppearing = false
 
     /// Centred progress dialog with Cancel (stays responsive: the work runs off the main thread).
-    private static func showProgress(_ p: ShareProgress) {
+    static func showProgress(_ p: ShareProgress) {
         guard progressSheet == nil, let top = topController() else { return }
         let host = UIHostingController(rootView: ShareProgressView(progress: p))
         host.isModalInPresentation = true
@@ -322,7 +322,8 @@ enum ShareService {
         top.present(host, animated: true) { Self.progressAppearing = false }
     }
 
-    private static func hideProgress() async {
+    static func close() { Task { await hideProgress() } }
+    static func hideProgress() async {
         // dismissing while it is still sliding in would fail
         var waited = 0
         while progressAppearing, waited < 40 { try? await Task.sleep(for: .milliseconds(50)); waited += 1 }
@@ -341,7 +342,7 @@ private struct ShareProgressView: View {
         ZStack {
             Color.black.opacity(0.45).ignoresSafeArea()
             VStack(alignment: .leading, spacing: 0) {
-                Text(progress.cancelling ? String(localized: "Cancelling…") : String(localized: "Preparing…"))
+                Text(progress.cancelling ? String(localized: "Cancelling…") : progress.title)
                     .font(.headline)
                     .padding(.horizontal, 14).padding(.top, 28)
                 LoadingIndicator(value: progress.value, total: Double(progress.total))

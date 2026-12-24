@@ -388,15 +388,12 @@ struct ViewerView: View {
     }
 
     private func shareButton(_ a: Asset) -> some View {
-        Button { Task { await ShareService.share([a.id], app: app) } } label: {
+        ShareButton(ids: [a.id], options: { sheet = .shareOptions([a.id]) }) {
             Image(systemName: "square.and.arrow.up").frame(width: 36, height: 36).contentShape(.rect)
         }
         .buttonStyle(.glass).buttonBorderShape(.circle)
         .accessibilityLabel(String(localized: "Teilen"))
         .accessibilityIdentifier("viewer.share")
-        .contextMenu {
-            Button(String(localized: "Teilen-Optionen …"), systemImage: "slider.horizontal.3") { sheet = .shareOptions([a.id]) }
-        }
     }
 
     /// iCloud Shared Album: view only – share, info and "Save to Library" (no favorite, edit or delete:

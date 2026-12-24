@@ -644,6 +644,7 @@ final class BackupEngine {
         r.editedModified = edited != nil ? r.modified : nil
         r.verified = photo.verified
         r.sent = [photo, live, edited].compactMap { $0 }.map { FileProof(entry: $0.entry.id, sha: $0.sha256) }
+        r.keep = (Ledger.shared.record(local: lid) ?? before)?.keep
         PhotoParts.take(over: before, &r)
         Ledger.shared.save(r)
         if photo.isNew { uploadedOriginals += 1 } else if live?.isNew == true || edited?.isNew == true { uploadedCompanions += 1 }
