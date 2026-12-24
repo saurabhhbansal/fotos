@@ -404,7 +404,7 @@ final class FreeUp {
     /// Size of the files on the iPhone (photo, motion, edit)
     nonisolated static func size(of a: PHAsset) -> Int64 { size(of: PHAssetResource.assetResources(for: a)) }
     nonisolated static func size(of res: [PHAssetResource]) -> Int64 {
-        res.reduce(Int64(0)) { $0 + ((($1.value(forKey: "fileSize") as? NSNumber)?.int64Value) ?? 0) }
+        res.reduce(Int64(0)) { $0 + ($1.bytes ?? 0) }
     }
 }
 

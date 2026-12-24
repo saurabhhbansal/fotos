@@ -58,6 +58,7 @@ enum VisionAnalyzer {
         let animals = VNRecognizeAnimalsRequest()
 
         let handler = VNImageRequestHandler(cgImage: image, orientation: .up, options: [:])
+        Processors.prepare([classify, text, codes, animals])
         try handler.perform([classify, text, codes, animals])
 
         var a = ContentAnalysis()
@@ -94,6 +95,7 @@ enum VisionAnalyzer {
         let detect = VNDetectFaceRectanglesRequest()
         let bodies = VNDetectHumanRectanglesRequest()
         let large = max(image.width, image.height) >= 1600
+        Processors.prepare([detect, bodies])
         try handler.perform([detect])
         var boxes = (detect.results ?? []).filter { $0.confidence >= 0.5 }.map(box)
         if large {
@@ -118,6 +120,7 @@ enum VisionAnalyzer {
         }
         let marks = VNDetectFaceLandmarksRequest()
         marks.inputFaceObservations = observations
+        Processors.prepare([marks])
         try? handler.perform([marks])
         let withMarks = marks.results ?? []
         let candidates = zip(boxes, observations).map { b, plain -> FaceEmbedder.Candidate in
@@ -130,6 +133,7 @@ enum VisionAnalyzer {
         // discard landmarks, a face, or the rest of a photo's analysis.
         let quality = VNDetectFaceCaptureQualityRequest()
         quality.inputFaceObservations = candidates.map(\.face)
+        Processors.prepare([quality])
         try? handler.perform([quality])
         let scores = quality.results ?? []
         for i in found.indices {
@@ -151,6 +155,7 @@ enum VisionAnalyzer {
                 let part = CGRect(x: left * W, y: top * H, width: share * W, height: share * H).integral
                 guard let crop = image.cropping(to: part) else { continue }
                 let detect = VNDetectFaceRectanglesRequest()
+                Processors.prepare([detect])
                 try? VNImageRequestHandler(cgImage: crop, orientation: .up, options: [:]).perform([detect])
                 let w = CGFloat(crop.width), h = CGFloat(crop.height)
                 for o in detect.results ?? [] where o.confidence >= 0.6 {

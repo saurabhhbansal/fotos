@@ -146,7 +146,7 @@ final class AgentLibraryAdapter: AgentLibrary {
         let visible = Set(PhotoIndex.shared.items.values.lazy.filter { !$0.asset.isHidden }.map(\.asset.id))
         return await edit([person] + (from.map { [$0] } ?? [])) {
             let store = FaceStore.shared
-            let listed = Set(store.shown(withHidden: true, visible: visible, from: Self.personFrom).map(\.id))
+            let listed = Set(store.shown(withHidden: true, visible: visible, from: AgentCatalogReader.personFrom).map(\.id))
             return PeopleEdits.add(items, to: person, from: from, new: new, listed: listed)
         }
     }
@@ -277,7 +277,7 @@ enum AgentCatalogReader {
     }
 
     /// Assistants get people from this many photos on; faces seen less often are "unknown" to them, to be put with someone.
-    nonisolated private static let personFrom = 3
+    nonisolated static let personFrom = 3
 
     /// The people, and how many faces in each photo belong to none of them.
     nonisolated private static func people(_ visible: Set<String>) -> ([AgentCatalog.Person], [String: Int]) {

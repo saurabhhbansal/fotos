@@ -34,6 +34,8 @@ final class FaceEmbedder: @unchecked Sendable {
     /// Models in the app, best first. One that fails to load is dropped and the next one used.
     private var choices: [(model: FaceModel, url: URL)]
     private var loaded: MLModel?
+    /// Loaded for the processor only (`Processors`)
+    private var onCPU = false
     private var loadFailed = false
     private let lock = NSLock()
     /// Own lock: asking whether the model works must not wait for a face being embedded (or the model loading).
@@ -49,10 +51,8 @@ final class FaceEmbedder: @unchecked Sendable {
 
     private init(lazy found: [(model: FaceModel, url: URL)]) { choices = found }
 
-    private static func load(_ url: URL) throws -> MLModel {
-        let c = MLModelConfiguration()
-        c.computeUnits = .all
-        return try MLModel(contentsOf: url, configuration: c)
+    private static func load(_ url: URL, cpu: Bool = false) throws -> MLModel {
+        try MLModel(contentsOf: url, configuration: Processors.models(cpu: cpu))
     }
 
     /// False once no model could be loaded: faces are then not analyzed again for it.
@@ -62,9 +62,11 @@ final class FaceEmbedder: @unchecked Sendable {
 
     /// Caller holds `lock`.
     private func ready() -> MLModel? {
+        let cpu = Processors.onlyCPU
+        if onCPU != cpu { loaded = nil; onCPU = cpu }
         while loaded == nil, works {
             let (m, url) = flagLock.withLock { choices[0] }
-            do { loaded = try Self.load(url) } catch {
+            do { loaded = try Self.load(url, cpu: cpu) } catch {
                 Self.log.error("face model \(m.id, privacy: .public) failed to load: \(error.localizedDescription, privacy: .public)")
                 flagLock.withLock { if choices.count > 1 { choices.removeFirst() } else { loadFailed = true } }
             }

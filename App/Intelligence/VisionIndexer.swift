@@ -54,7 +54,9 @@ final class VisionIndexer {
         Task {
             await PhotoIndex.shared.settled()
             await VisionSync.importIfDue()
+            Processors.background = true
             await run(background: true)
+            Processors.background = false
             t.setTaskCompleted(success: true)
             schedule()
         }
@@ -460,7 +462,7 @@ final class VisionIndexer {
                 guard let it = rest.next() else { return }
                 g.addTask {
                     guard let (image, orientation) = await picture(it),
-                          let url = await VisionWork.run({ ApplePeople.write(VisionAnalyzer.upright(image, orientation)) }) else { return nil }
+                          let url = await VisionWork.run(.utility, { ApplePeople.write(VisionAnalyzer.upright(image, orientation)) }) else { return nil }
                     // a photo of this iPhone is as big as it gets
                     return (it.asset.id, url, it.isLocal ? bigEnough : max(image.width, image.height))
                 }

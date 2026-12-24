@@ -368,7 +368,7 @@ final class LocalServer {
             let res = PHAssetResource.assetResources(for: a)
             if let r = res.first(where: { $0.type == .photo || $0.type == .video }) {
                 d["originalFileName"] = r.originalFilename
-                if let s = r.value(forKey: "fileSize") as? Int64 { exif["fileSizeInByte"] = s }
+                if let s = r.bytes { exif["fileSizeInByte"] = s }
                 d["originalMimeType"] = UTType(r.uniformTypeIdentifier)?.preferredMIMEType
             }
             if a.mediaType == .image { exif.merge(await Self.cameraInfo(a)) { _, new in new } }
