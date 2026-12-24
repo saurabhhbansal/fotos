@@ -124,7 +124,7 @@ do {
         let listed = try await api.children(of: folder)
         check("listing shows size", listed.first { $0.id == e.id }?.fileSize == Int64(small.count))
 
-        let big = Data((0..<(6 * 1024 * 1024 + 123)).map { _ in UInt8.random(in: 0...255) })
+        let big = Data((0..<(18 * 1024 * 1024 + 123)).map { _ in UInt8.random(in: 0...255) })
         let bf = tmp.appendingPathComponent("big.mov"); try big.write(to: bf)
         let bu = DrimeAPI.Upload(file: bf, name: "IMG_0002.MOV", size: Int64(big.count), mime: "video/quicktime",
                                  parentID: folder.id, sha256: sha(big), lastModified: taken)
@@ -136,6 +136,24 @@ do {
         let readBack = ReadBack(me2.hash, size: Int64(big.count))
         let readSHA = try await api.readBack(readBack) { _ in }
         check("multipart read back in pieces", readSHA == sha(big) && readBack.done == Int64(big.count), "\(readBack.done / 1_000_000) MB")
+        // the storage's own checksum, made here from the same bytes
+        let stored = try await api.storedTag(me2.hash)
+        check("the storage has a checksum of the parts", stored.map { $0.tag.contains("-") && $0.size == Int64(big.count) } ?? false)
+        var parts = PartsSum(part: PartsSum.ownPart(Int64(big.count)))
+        for a in stride(from: 0, to: big.count, by: 3_000_001) { parts.add(big[a..<min(big.count, a + 3_000_001)]) }
+        check("it is the one made here", parts.tag() == stored?.tag)
+        let single = try await api.storedTag(e.hash)
+        print("INFO a small file: checksum present \(single != nil), of parts \(single?.tag.contains("-") ?? false), plain MD5 \(single?.tag == Insecure.MD5.hash(data: small).map { String(format: "%02x", $0) }.joined())")
+        var large = 0, tagged = 0, own = 0, known = 0, whole = 0
+        for v in files.map(\.0).filter({ ($0.fileSize ?? 0) >= 1_000_000_000 }).sorted(by: { ($0.fileSize ?? 0) > ($1.fileSize ?? 0) }).prefix(12) {
+            large += 1
+            guard let t = try? await api.storedTag(v.hash), let size = v.fileSize else { continue }
+            tagged += 1; whole += t.size == size ? 1 : 0
+            let p = PartsSum.parts(t.tag, size: size)
+            if p.first == PartsSum.ownPart(size) { own += 1 }
+            if !p.isEmpty { known += 1 }
+        }
+        print("INFO files of 1 GB and more looked at: \(large), with a checksum \(tagged), size as listed \(whole), parts known \(known), in this app's parts \(own)")
         // what a background upload does with "Sign in with Drime": bare file to the storage, entry made afterwards
         let third = Data((0..<200_000).map { _ in UInt8.random(in: 0...255) })
         let tf = tmp.appendingPathComponent("third.jpg"); try third.write(to: tf)
