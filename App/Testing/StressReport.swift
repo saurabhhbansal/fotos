@@ -15,7 +15,7 @@ final class Alive {
 }
 
 #if DEBUG && targetEnvironment(simulator)
-/// For `StressTests`: once a second a file says how much memory the app uses, how long the main thread was blocked, and what is alive.
+/// For `StressTests`: twice a second a file says how much memory the app uses, how long the main thread was blocked, and what is alive.
 enum StressReport {
     static let file = "/tmp/hr-stress.json"
     private static let lock = NSLock()
@@ -28,9 +28,10 @@ enum StressReport {
             var peak = 0
             while true {
                 let mb = memory(); peak = max(peak, mb)
-                let j: [String: Any] = ["at": Date().timeIntervalSince1970, "pid": Int(getpid()), "memory": mb, "peak": peak, "alive": Alive.now, "hangs": lock.withLock { hangs }]
+                let j: [String: Any] = ["at": Date().timeIntervalSince1970, "pid": Int(getpid()), "memory": mb, "peak": peak, "alive": Alive.now,
+                                        "blocked": PerfLog.blocked.map { Int(Date().timeIntervalSince($0) * 1000) } ?? 0, "hangs": lock.withLock { hangs }]
                 if let d = try? JSONSerialization.data(withJSONObject: j) { try? d.write(to: URL(fileURLWithPath: file), options: .atomic) }
-                Thread.sleep(forTimeInterval: 1)
+                Thread.sleep(forTimeInterval: 0.5)
             }
         }
     }

@@ -15,6 +15,8 @@ enum PerfLog {
     nonisolated(unsafe) private static var activity = ""
     /// Stress tests listen here
     nonisolated(unsafe) static var onHang: ((Double, String) -> Void)?
+    /// The main thread has not answered since then
+    nonisolated(unsafe) private(set) static var blocked: Date?
 
     @MainActor static func start() {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -32,7 +34,9 @@ enum PerfLog {
                 let start = Date()
                 DispatchQueue.main.async { sem.signal() }
                 if sem.wait(timeout: .now() + 0.25) == .timedOut {
+                    blocked = start
                     sem.wait()
+                    blocked = nil
                     let ms = Date().timeIntervalSince(start) * 1000
                     // nicht im Hintergrund zählen (iOS friert die App dort ein)
                     if ms < 30_000 { line(String(format: "HANG %.0f ms", ms)); onHang?(ms, activity.isEmpty ? screen : "\(screen), \(activity)") }

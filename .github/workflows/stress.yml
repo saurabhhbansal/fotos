@@ -86,11 +86,14 @@ jobs:
         run: |
           rm -rf /tmp/hr-stress-shots; mkdir -p /tmp/hr-stress-shots
           only=""; for t in ${{ matrix.tests }}; do only="$only -only-testing:HomeRollUITests/StressTests/$t"; done
+          # what the app is doing while its main thread stands still for more than a second
+          python3 scripts/watch-hangs.py /tmp/hr-stress.json /tmp/hr-stress-shots & watcher=$!
           result=0
           xcodebuild -project HomeRollDrime.xcodeproj -scheme HomeRoll -configuration Debug \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 1320 \
             $only test-without-building >stress.log 2>&1 || result=$?
+          kill $watcher || true
           grep -E "error:|Test Case|\*\* TEST" stress.log | tail -60 || true
           echo "=====summary"; cat /tmp/hr-stress-shots/summary.txt || true
           xcrun simctl spawn "$UDID" log show --last 42m --style compact --predicate 'subsystem == "org.homeroll.drime"' > /tmp/hr-stress-shots/app-log.txt || true
