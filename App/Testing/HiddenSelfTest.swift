@@ -153,6 +153,10 @@ enum HiddenSelfTest {
         await reinstall()
         do {
             try await list()
+            if let n = ProcessInfo.processInfo.environment["HR_TEST_HIDDEN_MANY"].flatMap(Int.init) {
+                await crowd(n)
+                return write(done: true)
+            }
             await browseOnly()
             await hideAndBack()
             await declined()
@@ -550,6 +554,53 @@ enum HiddenSelfTest {
         ImageCache.shared.forgetShown()
         let store = OfflineStore.shared
         expect(ids.allSatisfy { store.has(.thumbnail, $0) && store.has(.preview, $0) }, "their pictures are on the iPhone, also after the next start")
+    }
+
+    /// Stress: hundreds freed long ago and hidden at once, the app started again in between, and Drime away for a while.
+    static func crowd(_ n: Int) async {
+        begin("Making \(n) photos")
+        PrivateHide.batch = 100
+        var lids: [String] = []
+        for i in 0..<n { lids.append(await photo()); if i % 25 == 24 { begin("Making \(n) photos, \(i + 1)") } }
+        begin("Backing up \(n)")
+        await backUp(lids)
+        begin("Freeing \(n)")
+        let ids = lids.map(id)
+        for x in lids.compactMap(asset) { _ = await FreeUp.shared.prepare(x, storePreviews: false) }
+        let freed = await FreeUp.shared.remove(lids.compactMap(asset))
+        await active(); await index.linkCopies()
+        let copies = ids.compactMap { ledger.record(asset: $0)?.standIn }
+        expect(freed == n && copies.filter(inPhotos).count == n, "freed: \(freed), copies \(copies.count)")
+        begin("Hiding \(n)")
+        ledger.together { for i in ids { ledger.setHidden(i, true) } }
+        index.rebuild(); await index.settled()
+        ImageCache.shared.forgetShown()
+        // Drime stops answering once the first hundred are gone, and comes back later
+        let away = Task {
+            while !Task.isCancelled, copies.filter(inPhotos).count == n { try? await Task.sleep(for: .milliseconds(300)) }
+            drime.refuse = "verify-integrity"
+        }
+        await active()
+        let start = Date()
+        let first = await PrivateHide.finishPending()
+        away.cancel(); await away.value
+        let between = copies.filter(inPhotos).count
+        expect(between < n && first.removed + between >= n, "the first ones left: \(first), \(between) there")
+        drime.refuse = nil
+        ImageCache.shared.forgetShown()      // the app was started again
+        var rounds = 0
+        while rounds < 6, copies.contains(where: inPhotos) {
+            rounds += 1
+            PrivateHide.lastRun = nil
+            await active(); _ = await PrivateHide.finishPending()
+        }
+        let left = copies.filter(inPhotos).count
+        expect(left == 0, "all left Photos after \(rounds) more rounds, \(Int(Date().timeIntervalSince(start))) s: \(left) there – \(HideWatch.shared.reasons(ids))")
+        expect(ids.allSatisfy(hidden) && !ids.contains(where: shown), "all in Hidden, none in the library")
+        let store = OfflineStore.shared
+        expect(ids.allSatisfy { store.has(.thumbnail, $0) && store.has(.preview, $0) }, "every picture is still on the iPhone")
+        expect(ids.allSatisfy { ledger.record(asset: $0).flatMap { drime.file($0.entryID) } != nil }, "every original is still in Drime")
+        expect(PrivateHide.Progress.shared.waiting == 0 && !PrivateHide.Progress.shared.running, "nothing left to do")
     }
 
     static func otherForms() async throws {

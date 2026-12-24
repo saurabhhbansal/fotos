@@ -77,6 +77,7 @@ struct MarkupEditor: View {
 final class MarkupModel {
     let canvas = PKCanvasView()
     let picker = PKToolPicker()
+    private let alive = Alive("MarkupModel")
     private(set) var size: CGSize = .zero
     private var start = PKDrawing()
     var changed: Bool { canvas.drawing != start }

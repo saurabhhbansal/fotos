@@ -38,6 +38,7 @@ final class CropView: UIView, UIGestureRecognizerDelegate {
     var onDraft: (EditState) -> Void = { _ in }
     var free = false
     let style: CropCanvas.Style
+    private let alive = Alive("CropView")
     var ratio: Double?
     var dialing = false { didSet { if dialing != oldValue { decorate() } } }
 

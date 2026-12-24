@@ -13,6 +13,8 @@ enum PerfLog {
     /// Was gerade zu sehen ist / passiert (vom Hauptthread gesetzt, vom Wächter gelesen)
     nonisolated(unsafe) private static var screen = "Start"
     nonisolated(unsafe) private static var activity = ""
+    /// Stress tests listen here
+    nonisolated(unsafe) static var onHang: ((Double, String) -> Void)?
 
     @MainActor static func start() {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -33,7 +35,7 @@ enum PerfLog {
                     sem.wait()
                     let ms = Date().timeIntervalSince(start) * 1000
                     // nicht im Hintergrund zählen (iOS friert die App dort ein)
-                    if ms < 30_000 { line(String(format: "HANG %.0f ms", ms)) }
+                    if ms < 30_000 { line(String(format: "HANG %.0f ms", ms)); onHang?(ms, activity.isEmpty ? screen : "\(screen), \(activity)") }
                 }
                 Thread.sleep(forTimeInterval: 0.05)
             }
