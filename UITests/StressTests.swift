@@ -67,7 +67,7 @@ final class StressTests: XCTestCase {
         guard let r = report() else { return XCTFail("\(what): no report", line: line) }
         XCTAssertEqual(r["pid"] as? Int, pid, "\(what): the app was started again, so it had crashed", line: line)
         XCTAssertLessThan(Date().timeIntervalSince1970 - (r["at"] as? Double ?? 0), 15, "\(what): the app stands still", line: line)
-        let hangs = r["hangs"] as? [[String: Any]] ?? [], new = hangs.dropFirst(seen).map { ($0["ms"] as? Int ?? 0, $0["what"] as? String ?? "") }
+        let hangs = r["hangs"] as? [[String: Any]] ?? [], new = hangs.dropFirst(seen).map { ($0["ms"] as? Int ?? 0, "\($0["what"] as? String ?? ""), busy \($0["busy"] ?? "?"), whole Mac stalled \($0["stalled"] ?? "?")") }
         seen = hangs.count
         let worst = new.max { $0.0 < $1.0 }
         note("\(what): memory \(r["memory"] ?? "?") MB (most \(r["peak"] ?? "?")), \(new.count) hangs\(worst.map { ", longest \($0.0) ms (\($0.1))" } ?? ""), alive \(r["alive"] ?? [:])")

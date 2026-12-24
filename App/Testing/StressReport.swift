@@ -19,14 +19,24 @@ final class Alive {
 enum StressReport {
     static let file = "/tmp/hr-stress.json"
     private static let lock = NSLock()
+    nonisolated(unsafe) private static var gap = 0.0
     nonisolated(unsafe) private static var hangs: [[String: Any]] = []
 
     static func begin() {
         guard ProcessInfo.processInfo.environment["HR_STRESS"] == "1" else { return }
-        PerfLog.onHang = { ms, what in lock.withLock { hangs.append(["ms": Int(ms), "what": what, "at": Date().timeIntervalSince1970]) } }
+        PerfLog.onHang = { ms, busy, what in
+            lock.withLock {
+                // this file's own thread stood still as well: the whole Mac was short of time, not the app
+                hangs.append(["ms": Int(ms), "busy": Int(busy), "stalled": Int(gap * 1000), "what": what, "at": Date().timeIntervalSince1970])
+                gap = 0
+            }
+        }
         Thread.detachNewThread {
-            var peak = 0
+            var peak = 0, last = Date()
             while true {
+                let late = Date().timeIntervalSince(last) - 0.5
+                last = Date()
+                lock.withLock { gap = max(gap, late) }
                 let mb = memory(); peak = max(peak, mb)
                 let j: [String: Any] = ["at": Date().timeIntervalSince1970, "pid": Int(getpid()), "memory": mb, "peak": peak, "alive": Alive.now,
                                         "blocked": PerfLog.blocked.map { Int(Date().timeIntervalSince($0) * 1000) } ?? 0, "hangs": lock.withLock { hangs }]
