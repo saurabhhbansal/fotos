@@ -17,9 +17,11 @@ jobs:
       matrix:
         include:
           - part: library
-            tests: testLibrary testCollections testHidingHundreds
+            tests: testLibrary
+          - part: collections
+            tests: testCollections testSearch testHidingHundreds testAtRandom
           - part: editor
-            tests: testViewer testPhotoEditor testTools testVideo testAtRandom
+            tests: testViewer testPhotoEditor testEditorTools testSavingEdits testTools testVideo
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
     steps:
