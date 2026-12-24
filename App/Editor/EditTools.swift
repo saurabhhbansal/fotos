@@ -186,7 +186,7 @@ struct EditToolPage: View {
                     Text(tool == .extend ? "Extending…" : tool == .reframe ? "Reframing…" : wish.isEmpty ? "Cleaning Up…" : "Editing…")
                 }
                 .font(.system(size: 15)).foregroundStyle(.secondary)
-                Button("Cancel") { work?.cancel() }.buttonStyle(.glass).controlSize(.large).accessibilityIdentifier("editor.clean.cancel")
+                Button("Cancel") { work?.cancel(); session.stopCleaning() }.buttonStyle(.glass).controlSize(.large).accessibilityIdentifier("editor.clean.cancel")
                 if tool != .clean || !ai.here { small("This can take a minute.") }
             }
             .padding(.top, 18)

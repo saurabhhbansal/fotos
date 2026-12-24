@@ -1044,6 +1044,11 @@ private struct LivePane: View {
             .task { await session.loadLive() }
     }
 
+    private func release(_ key: Double) {
+        guard scrubbing else { return }
+        session.interacting = false; scrubbing = false
+        if session.peek == key { session.peek = nil }
+    }
     private func viewer(_ width: CGFloat) -> some View {
         let w = max(1, width - 2 * Self.side), d = max(session.liveDuration, 0.01), n = CGFloat(max(1, session.liveFrames.count))
         let size = session.photoSize, frame = max(30, min(66, 45 * size.width / max(1, size.height)))
@@ -1089,12 +1094,9 @@ private struct LivePane: View {
                 t = min(t, max(0, d - 0.04))
                 if abs(x(t) - x(session.liveStill)) < 5 { t = session.liveStill }
                 if t != session.peek { Haptics.selection(); session.peek = t }
-            })
-        .onChange(of: touched) { _, on in
-            guard !on, scrubbing else { return }        // also when the system took the finger away
-            session.interacting = false; scrubbing = false
-            if session.peek == key { session.peek = nil }
-        }
+            }
+            .onEnded { _ in release(key) })
+        .onChange(of: touched) { _, on in if !on { release(key) } }        // also when the system took the finger away
         .accessibilityElement(children: .ignore).accessibilityLabel("Key Photo").accessibilityIdentifier("editor.live.frames")
         .accessibilityValue(session.state.keyFrame == nil ? "Original" : String(format: "%.1f s", key))
         .overlay {
