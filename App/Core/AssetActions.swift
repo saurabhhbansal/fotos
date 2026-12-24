@@ -618,23 +618,34 @@ struct AssetMenu: View {
         switch style {
         case .context:
             ControlGroup {
-                Button(String(localized: "Teilen"), systemImage: "square.and.arrow.up") { Task { await ShareService.share(ids, app: app) } }
+                Button("Share", systemImage: "square.and.arrow.up") { Task { await ShareService.share(ids, app: app) } }
                 favButton
-                Button(String(localized: "Löschen"), systemImage: "trash", role: .destructive) { AssetActions.delete(ids, app: app, timeline: timeline, done: onDelete) }
+                deleteButton
             }
             .controlGroupStyle(.menu)
-            common
-            albumButton
+            Section { copyButton; duplicateButton; hideButton }
+            Section { albumButton; showInLibraryButton }
         case .selection:
+            // Photos' menu for a selection (iOS 26), row by row; what only this app has is under More
             ControlGroup {
-                Button(String(localized: "Diashow"), systemImage: "play.rectangle") { present(.slideshow(assets)) }
+                slideshowButton
                 favButton
-                Button(String(localized: "Löschen"), systemImage: "trash", role: .destructive) { AssetActions.delete(ids, app: app, timeline: timeline, done: onDelete) }
+                deleteButton
             }
             .controlGroupStyle(.menu)
-            common
-            Section { albumButton; memoryButton }
-            Section { dateButtons }
+            Section { copyButton; duplicateButton; hideButton }
+            Section { albumButton; showInLibraryButton }
+            Section { dateButton; locationButton }
+            Section {
+                pasteEditsButton
+                Menu("More", systemImage: "ellipsis.circle") {
+                    copyPasteInfo
+                    shareOptionsButton
+                    printButton
+                    memoryButton
+                    stackButton
+                }
+            }
         case .viewer:
             viewerMenu
         }
@@ -652,14 +663,9 @@ struct AssetMenu: View {
         }
         Section {
             albumButton
-            if assets.count == 1, let a = assets.first, app.outsideLibrary, !a.isHidden {
-                Button("Show in Library", systemImage: "photo.on.rectangle") { app.showInLibrary(a.id) }
-            }
+            showInLibraryButton
         }
-        Section {
-            Button("Adjust Date & Time", systemImage: "calendar.badge.clock") { present(.dateTime(assets)) }
-            Button("Adjust Location", systemImage: "mappin.circle") { present(.location(assets)) }
-        }
+        Section { dateButton; locationButton }
         Section {
             if picture {
                 copyEditsButton
@@ -667,17 +673,45 @@ struct AssetMenu: View {
             }
             Menu("More", systemImage: "ellipsis.circle") {
                 copyPasteInfo
-                Button("Share Options…", systemImage: "slider.horizontal.3") { present(.shareOptions(ids)) }
-                if picture { Button("Print", systemImage: "printer") { Task { await AssetActions.print(assets, app: app) } } }
-                if let a = assets.first {
-                    Button("Unstack", systemImage: "square.stack.3d.up.slash") { Task { await AssetActions.unstack(a, app: app, timeline: timeline) } }
-                }
+                shareOptionsButton
+                printButton
+                stackButton
                 extra
             }
         }
         Section { deleteButton }
     }
 
+    @ViewBuilder private var showInLibraryButton: some View {
+        if assets.count == 1, let a = assets.first, app.outsideLibrary, !a.isHidden {
+            Button("Show in Library", systemImage: "photo.on.rectangle") { app.showInLibrary(a.id) }
+        }
+    }
+    private var dateButton: some View {
+        Button("Adjust Date & Time", systemImage: "calendar.badge.clock") { present(.dateTime(assets)) }
+    }
+    private var locationButton: some View {
+        Button("Adjust Location", systemImage: "mappin.circle") { present(.location(assets)) }
+    }
+    private var shareOptionsButton: some View {
+        Button("Share Options…", systemImage: "slider.horizontal.3") { present(.shareOptions(ids)) }
+    }
+    @ViewBuilder private var printButton: some View {
+        if assets.contains(where: \.isImage) {
+            Button("Print", systemImage: "printer") { Task { await AssetActions.print(assets, app: app) } }
+        }
+    }
+    @ViewBuilder private var stackButton: some View {
+        if assets.count > 1 {
+            Button("Stack", systemImage: "square.stack.3d.down.right") {
+                let chosen = assets
+                onDelete()   // ends the selection: the other photos of the stack leave the grid anyway
+                Task { await AssetActions.stack(chosen, app: app, timeline: timeline) }
+            }
+        } else if let a = assets.first, style == .viewer {
+            Button("Unstack", systemImage: "square.stack.3d.up.slash") { Task { await AssetActions.unstack(a, app: app, timeline: timeline) } }
+        }
+    }
     private var copyButton: some View {
         Button("Copy", systemImage: "doc.on.doc") { Task { await AssetActions.copy(assets, app: app) } }
     }
@@ -733,53 +767,8 @@ struct AssetMenu: View {
         }
     }
 
-    @ViewBuilder private var common: some View {
-        if assets.count == 1, let a = assets.first, app.outsideLibrary, !a.isHidden {
-            Button("In Mediathek zeigen", systemImage: "photo.on.rectangle") { app.showInLibrary(a.id) }
-        }
-        Button(String(localized: "Kopieren"), systemImage: "doc.on.doc") { Task { await AssetActions.copy(assets, app: app) } }
-        if style != .context {
-            Button(String(localized: "Teilen-Optionen …"), systemImage: "slider.horizontal.3") { present(.shareOptions(ids)) }
-        }
-        Button(String(localized: "Duplizieren"), systemImage: "plus.square.on.square") { Task { await AssetActions.duplicate(assets, app: app, timeline: timeline) } }
-        if style != .context, assets.contains(where: \.isImage) {
-            Button("Drucken", systemImage: "printer") { Task { await AssetActions.print(assets, app: app) } }
-        }
-        // wie Fotos: Bearbeitungen eines Fotos auf andere übertragen
-        if assets.count == 1, let a = assets.first, a.isImage, style != .selection {
-            Button("Bearbeitungen kopieren", systemImage: "slider.horizontal.below.square.and.square.filled") {
-                Task { await EditClipboard.copy(from: a, app: app) }
-            }
-        }
-        if EditClipboard.hasEdits, assets.contains(where: \.isImage) {
-            Button("Bearbeitungen einsetzen", systemImage: "doc.on.clipboard") {
-                Task { await EditClipboard.paste(on: assets, app: app, timeline: timeline) }
-            }
-        }
-        if allHidden {
-            Button(String(localized: "Einblenden"), systemImage: "eye") { AssetActions.setHidden(false, ids: ids, app: app, timeline: timeline, done: onDelete) }
-        } else {
-            Button(String(localized: "Ausblenden"), systemImage: "eye.slash") { present(.confirmHide(assets, done: onDelete)) }
-        }
-    }
-
     private var albumButton: some View {
         Button(String(localized: "Zum Album hinzufügen"), systemImage: "rectangle.stack.badge.plus") { present(.addToAlbum(ids)) }
-    }
-
-    @ViewBuilder private var dateButtons: some View {
-        Button(String(localized: "Datum/Uhrzeit"), systemImage: "calendar.badge.clock") { present(.dateTime(assets)) }
-        Button(String(localized: "Ort anpassen"), systemImage: "mappin.circle") { present(.location(assets)) }
-        copyPasteInfo
-        if assets.count > 1 {
-            Button(String(localized: "Stapeln"), systemImage: "square.stack.3d.down.right") {
-                let chosen = assets
-                onDelete()   // Auswahl beenden – die Nebenbilder verschwinden ohnehin aus dem Raster
-                Task { await AssetActions.stack(chosen, app: app, timeline: timeline) }
-            }
-        } else if style == .viewer, let a = assets.first {
-            Button(String(localized: "Stapel auflösen"), systemImage: "square.stack.3d.up.slash") { Task { await AssetActions.unstack(a, app: app, timeline: timeline) } }
-        }
     }
 
     /// Datum und Ort kopieren/einsetzen
@@ -819,23 +808,24 @@ enum AssetMenuUIKit {
                 AssetActions.delete(ids, app: app, timeline: timeline) { onRemove?() }
             },
         ])
-        var common: [UIMenuElement] = []
-        if app.outsideLibrary, !a.isHidden {
-            common.append(UIAction(title: String(localized: "In Mediathek zeigen"), image: img("photo.on.rectangle")) { _ in app.showInLibrary(a.id) })
-        }
-        common += [
-            UIAction(title: String(localized: "Kopieren"), image: img("doc.on.doc")) { _ in Task { await AssetActions.copy([a], app: app) } },
-            UIAction(title: String(localized: "Duplizieren"), image: img("plus.square.on.square")) { _ in
+        let change = UIMenu(options: .displayInline, children: [
+            UIAction(title: "Copy", image: img("doc.on.doc")) { _ in Task { await AssetActions.copy([a], app: app) } },
+            UIAction(title: "Duplicate", image: img("plus.square.on.square")) { _ in
                 Task { await AssetActions.duplicate([a], app: app, timeline: timeline) }
             },
             a.isHidden
-                ? UIAction(title: String(localized: "Einblenden"), image: img("eye")) { _ in
+                ? UIAction(title: "Unhide", image: img("eye")) { _ in
                     AssetActions.setHidden(false, ids: ids, app: app, timeline: timeline) { onRemove?() }
                 }
-                : UIAction(title: String(localized: "Ausblenden"), image: img("eye.slash")) { _ in app.sheet = .confirmHide([a], done: { onRemove?() }) },
-            UIAction(title: String(localized: "Zum Album hinzufügen"), image: img("rectangle.stack.badge.plus")) { _ in app.sheet = .addToAlbum(ids) },
+                : UIAction(title: "Hide", image: img("eye.slash")) { _ in app.sheet = .confirmHide([a], done: { onRemove?() }) },
+        ])
+        var place: [UIMenuElement] = [
+            UIAction(title: "Add to Album", image: img("rectangle.stack.badge.plus")) { _ in app.sheet = .addToAlbum(ids) },
         ]
-        return UIMenu(children: [top] + common)
+        if app.outsideLibrary, !a.isHidden {
+            place.append(UIAction(title: "Show in Library", image: img("photo.on.rectangle")) { _ in app.showInLibrary(a.id) })
+        }
+        return UIMenu(children: [top, change, UIMenu(options: .displayInline, children: place)])
     }
 }
 

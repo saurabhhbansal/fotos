@@ -94,7 +94,6 @@ struct AlbumScreen: View {
     private var sorted: [Asset] { CollectionOrder.sorted(assets ?? [], newestFirst: !ascending) }
     /// The tile this page zooms out of shows the same photo, so it is there from the first frame.
     private var cover: String? { info?.albumThumbnailAssetId ?? AlbumNames.covers[ref.id] }
-    private var countText: String { CollectionText.count((loadingRest ? info?.assetCount : nil) ?? assets?.count ?? 0) }
 
     private var actions: AlbumGridActions {
         var a = AlbumGridActions(newestFirst: newestFirst, setCover: { setCover($0) })
@@ -185,42 +184,44 @@ struct AlbumScreen: View {
     // MARK: Menüs
 
     @ViewBuilder private var albumMenu: some View {
-        Section(name + " · " + countText) {
-            if !readOnly { Button(String(localized: "Titel bearbeiten"), systemImage: "pencil") { newName = name; renaming = true } }
+        // Photos' menu of an album: Share, Show Map, Slideshow | what changes the album | Delete
+        Section {
+            Button("Share", systemImage: "square.and.arrow.up") {
+                app.sheet = .shareAlbum(AlbumRef(id: ref.id, name: name), sorted.map(\.id))
+            }
+            .disabled(sorted.isEmpty || loadingRest)
+            .accessibilityIdentifier("album.share")
+            Button("Show Map", systemImage: "map") {
+                Task {
+                    markers = (try? await ImmichClient.shared.albumMarkers(ref.id)) ?? []
+                    if markers.isEmpty { app.toast(String(localized: "Keine Fotos mit Ort in diesem Album")) } else { showMap = true }
+                }
+            }
+            Button("Slideshow", systemImage: "play.rectangle") { app.sheet = .slideshow(sorted) }.disabled(sorted.isEmpty)
+            Button("Play as Memory", systemImage: "play.rectangle.on.rectangle") {
+                let picked = MemoryEngine.curate(sorted, max: 60)
+                if let key = info?.albumThumbnailAssetId.flatMap({ id in picked.first { $0.id == id } }) ?? MemoryEngine.keyPhoto(picked) {
+                    app.memory = Memory(id: "album-\(ref.id)", title: name, subtitle: MemoryEngine.range(picked), assets: picked,
+                                        key: key, date: picked.last?.date ?? Date())
+                } else { app.toast(String(localized: "Zu wenige Fotos für einen Rückblick")) }
+            }
+            .disabled(sorted.filter(\.isImage).count < 3)
+        }
+        Section {
+            if readOnly {
+                Button("Save All to Library", systemImage: "square.and.arrow.down") {
+                    let ids = sorted.map(\.id)
+                    Task { await SharedItems.save(ids, app: app) }
+                }
+                .disabled(sorted.isEmpty)
+            } else {
+                Button("Add Photos", systemImage: "plus") { picker = true }
+                Button("Rename Album", systemImage: "pencil") { newName = name; renaming = true }
+            }
         }
         SharedAlbumMenu(id: ref.id, step: $sharing)
-        Button(String(localized: "Teilen"), systemImage: "square.and.arrow.up") {
-            app.sheet = .shareAlbum(AlbumRef(id: ref.id, name: name), sorted.map(\.id))
-        }
-        .disabled(sorted.isEmpty || loadingRest)
-        .accessibilityIdentifier("album.share")
-        if readOnly {
-            Button(String(localized: "Save All to Library"), systemImage: "square.and.arrow.down") {
-                let ids = sorted.map(\.id)
-                Task { await SharedItems.save(ids, app: app) }
-            }
-            .disabled(sorted.isEmpty)
-        } else {
-            Button(String(localized: "Fotos hinzufügen"), systemImage: "plus") { picker = true }
-        }
-        // wie Fotos (REA: PXPhotoKitAssetCollectionPlayMovieActionPerformer): Album im Rückblick-Player
-        Button("Als Rückblick abspielen", systemImage: "play.rectangle.on.rectangle") {
-            let picked = MemoryEngine.curate(sorted, max: 60)
-            if let key = info?.albumThumbnailAssetId.flatMap({ id in picked.first { $0.id == id } }) ?? MemoryEngine.keyPhoto(picked) {
-                app.memory = Memory(id: "album-\(ref.id)", title: name, subtitle: MemoryEngine.range(picked), assets: picked,
-                                    key: key, date: picked.last?.date ?? Date())
-            } else { app.toast(String(localized: "Zu wenige Fotos für einen Rückblick")) }
-        }
-        .disabled(sorted.filter(\.isImage).count < 3)
-        Button(String(localized: "Karte einblenden"), systemImage: "map") {
-            Task {
-                markers = (try? await ImmichClient.shared.albumMarkers(ref.id)) ?? []
-                if markers.isEmpty { app.toast(String(localized: "Keine Fotos mit Ort in diesem Album")) } else { showMap = true }
-            }
-        }
         if !readOnly {
-            Divider()
-            Button(String(localized: "Album löschen"), systemImage: "trash", role: .destructive) { confirmDelete = true }
+            Section { Button("Delete Album", systemImage: "trash", role: .destructive) { confirmDelete = true } }
         }
     }
 }
@@ -394,6 +395,7 @@ struct SharedAlbumsListScreen: View {
         }
         .background(Color.appBackground)
         .navigationTitle(String(localized: "Shared Albums"))
+        .navigationBarTitleDisplayMode(.large)
         .overlay {
             if list.isEmpty {
                 ContentUnavailableView(String(localized: "No Shared Albums"), systemImage: "person.2.crop.square.stack",
@@ -472,6 +474,7 @@ struct AlbumsListScreen: View {
         }
         .background(Color.appBackground)
         .navigationTitle(folder?.name ?? String(localized: "Alben"))
+        .navigationBarTitleDisplayMode(.large)
         .onAppear { folders.use(app.userID); smart.use(app.userID) }
         .sheet(item: $editingSmart) { s in SmartAlbumEditor(album: s) { smart.save($0) } }
         .overlay {

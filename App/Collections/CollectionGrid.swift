@@ -29,6 +29,8 @@ struct AssetGridScreen: View {
     @State private var filter: LibraryFilter = .all
     @State private var grid = GridController()
     @State private var titleShown = false
+    @State private var showMap = false
+    @State private var places: [MapMarkerDTO] = []
     /// the open viewer was opened from this page (pages below it in the stack must not answer for its tiles)
     @State private var openedHere = false
 
@@ -59,6 +61,7 @@ struct AssetGridScreen: View {
         .navigationBarBackButtonHidden(app.selecting)
         .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
         .toolbar { bar(list) }
+        .navigationDestination(isPresented: $showMap) { MapScreen(markers: places) }
         .onDisappear { app.endSelection() }
         // paged on in the viewer: bring that photo's tile on screen, the photo flies back there
         .onChange(of: app.zoomID) { _, id in
@@ -164,6 +167,8 @@ struct AssetGridScreen: View {
             }
             if let menu {
                 ToolbarItem(placement: .topBarTrailing) { menu }
+            } else if hero, !assets.isEmpty || loading {
+                ToolbarItem(placement: .topBarTrailing) { pageMenu(list) }
             }
             if !assets.isEmpty || loading && hero {
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
@@ -176,22 +181,41 @@ struct AssetGridScreen: View {
         }
     }
 
-    /// Order, filter and tile size, like the filter button of an album in Photos.
+    /// Photos' "…" of a collection: Share, Show Map, Slideshow.
+    private func pageMenu(_ list: [Asset]) -> some View {
+        Menu {
+            Button("Share", systemImage: "square.and.arrow.up") { Task { await ShareService.share(list.map(\.id), app: app) } }
+                .disabled(list.isEmpty || list.count > 500)
+            Button("Show Map", systemImage: "map") {
+                let ids = Set(list.map(\.id))
+                Task {
+                    places = ((try? await ImmichClient.shared.mapMarkers()) ?? []).filter { ids.contains($0.id) }
+                    if places.isEmpty { app.toast("No photos with a location here") } else { showMap = true }
+                }
+            }
+            .disabled(list.isEmpty)
+            Button("Slideshow", systemImage: "play.rectangle") { app.sheet = .slideshow(list) }.disabled(list.isEmpty)
+        } label: { Image(systemName: "ellipsis") }
+            .accessibilityLabel("More")
+            .accessibilityIdentifier("collection.more")
+    }
+
+    /// Order, filter and tile size, built like the Library's menu.
     private var viewMenu: some View {
         Menu {
-            Picker(String(localized: "Sortieren"), selection: order) {
-                Label(String(localized: "Neueste zuerst"), systemImage: "arrow.down").tag(true)
-                Label(String(localized: "Älteste zuerst"), systemImage: "arrow.up").tag(false)
+            Picker("Sort", selection: order) {
+                Text("Sort by Newest First").tag(true)
+                Text("Sort by Oldest First").tag(false)
             }
-            Picker(String(localized: "Filter"), selection: $filter) {
-                ForEach(Self.filters) { f in Label(f.title, systemImage: f.icon).tag(f) }
-            }
-            .pickerStyle(.menu)
+            .pickerStyle(.inline).labelsHidden()
             Section {
-                Button(String(localized: "Vergrößern"), systemImage: "plus.magnifyingglass") { columns = GridZoom.steps.last { $0 < columns } ?? columns }
-                    .disabled(columns == GridZoom.steps.first)
-                Button(String(localized: "Verkleinern"), systemImage: "minus.magnifyingglass") { columns = GridZoom.steps.first { $0 > columns } ?? columns }
-                    .disabled(columns == GridZoom.steps.last)
+                Menu("Filter") { FilterRows(selection: $filter, only: Self.filters) }
+                Menu("View Options") {
+                    Button("Zoom In", systemImage: "plus.magnifyingglass") { columns = GridZoom.steps.last { $0 < columns } ?? columns }
+                        .disabled(columns == GridZoom.steps.first)
+                    Button("Zoom Out", systemImage: "minus.magnifyingglass") { columns = GridZoom.steps.first { $0 > columns } ?? columns }
+                        .disabled(columns == GridZoom.steps.last)
+                }
             }
         } label: {
             Image(systemName: "line.3.horizontal.decrease")

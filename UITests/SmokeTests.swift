@@ -186,6 +186,11 @@ final class SmokeTests: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32)).tap()
         XCTAssertTrue(app.buttons["library.selectionCount"].waitForExistence(timeout: 5))
         shot("2a-selected")
+        if tapFirst([app.buttons["More"]], timeout: 3) {
+            sleep(1); shot("2a-selected-menu")
+            XCTAssertTrue(app.buttons["Adjust Date & Time"].exists, "The menu of a selection")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap(); sleep(1)
+        }
         XCTAssertTrue(tapFirst([cancel]))
         XCTAssertTrue(select.waitForExistence(timeout: 5))
         shot("2b-cancel")
@@ -225,12 +230,29 @@ final class SmokeTests: XCTestCase {
                 applyAuto()
                 shot("5a-auto")
                 XCTAssertTrue(app.buttons["editor.undo"].isEnabled, "One finished change is one undo step")
+                // the row of round buttons is a dial: a tap brings one to the middle
+                XCTAssertTrue(tapFirst([app.buttons["Exposure"]])); sleep(1)
+                shot("5a-exposure")
                 app.buttons["editor.mode.filter"].tap()
                 sleep(1)
+                shot("5b-filters-original")
+                XCTAssertTrue(tapFirst([app.buttons["Vivid"]])); sleep(1)
+                XCTAssertTrue(app.buttons["Vivid"].isSelected, "The filter in the middle is the chosen one")
+                XCTAssertEqual(app.buttons["Vivid"].frame.midX, app.frame.midX, accuracy: 8, "The chosen filter comes to the middle")
+                let wheel = app.buttons["Vivid"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                wheel.press(forDuration: 0.05, thenDragTo: wheel.withOffset(CGVector(dx: -110, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.1)
+                sleep(1)
+                XCTAssertFalse(app.buttons["Vivid"].isSelected, "A swipe chooses another filter")
                 shot("5b-filters")
                 try checkPicture("5b-filters")
                 app.buttons["editor.mode.crop"].tap()
                 XCTAssertTrue(app.images["editor.crop"].waitForExistence(timeout: 5), "Crop must show the whole photo in its frame")
+                shot("5b-crop-start")
+                XCTAssertTrue(tapFirst([app.buttons["editor.aspect"]])); sleep(1)
+                XCTAssertTrue(tapFirst([app.buttons["editor.aspect.square"]])); sleep(1)
+                shot("5b-crop-aspect")
+                XCTAssertTrue(app.buttons["editor.aspect.square"].isSelected)
+                app.buttons["editor.aspect"].tap(); sleep(1)
                 app.buttons["editor.rotate"].tap()
                 XCTAssertTrue(app.buttons["editor.reset"].waitForExistence(timeout: 3), "A turned photo can be reset")
                 sleep(1)
@@ -369,7 +391,7 @@ final class SmokeTests: XCTestCase {
 
         // Pin both protected albums so these checks do not depend on scroll position.
         app.terminate()
-        app.launchArguments = ["-pinned", "hidden,trash,favorites"]
+        app.launchArguments = ["-pinned", "hidden,trash,recentlySaved,favorites"]
         app.launchEnvironment["HR_TEST_AI"] = nil
         app.launchEnvironment["HR_TEST_ALBUM_AUTH"] = "manual"
         app.launchEnvironment["HR_TEST_TRASH"] = "sample"
@@ -411,6 +433,10 @@ final class SmokeTests: XCTestCase {
         if tapFirst([saved], timeout: 3) {
             XCTAssertTrue(app.staticTexts["collection.count"].waitForExistence(timeout: 8), "A collection shows its count")
             shot("10b-collection")
+            if tapFirst([app.buttons["collection.more"]], timeout: 3) {
+                sleep(1); shot("10b-collection-menu")
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).tap(); sleep(1)
+            } else { XCTFail("A collection must have its menu") }
             XCTAssertTrue(tapFirst([collectionTab]))
             XCTAssertTrue(saved.waitForExistence(timeout: 5) && saved.isHittable, "The tab tapped again must return to Collections")
         }
@@ -537,12 +563,16 @@ final class SmokeTests: XCTestCase {
             }
         }
         shot("10b-people")
+        let title = app.staticTexts["collections.title"]
+        XCTAssertTrue(title.exists && title.frame.height > 30 && title.frame.minX < 40, "The large title stays while scrolling: \(title.exists ? title.frame : .zero)")
         if tile != nil, tapFirst([app.buttons["section.people"]]) {
             // all People: every tile carries its picture
             let first = app.buttons["people.tile"].firstMatch
             XCTAssertTrue(first.waitForExistence(timeout: 8), "The page of all people shows them")
             sleep(3)
             shot("11-people-all")
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == 'People'")).allElementsBoundByIndex.contains { $0.frame.height > 30 },
+                          "The page has a large title")
             XCTAssertGreaterThan(spread(first.screenshot().image), 20, "A person's tile shows their picture")
             XCTAssertTrue(tapFirst(back))
             sleep(1)
