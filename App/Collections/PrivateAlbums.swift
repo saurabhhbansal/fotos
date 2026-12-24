@@ -13,7 +13,7 @@ struct HiddenAlbum: View {
         Group {
             if assets?.isEmpty != true {
                 // the same page while it loads: another one in between swapped title and buttons in the bar
-                AssetGridScreen(title: Category.hidden.title, assets: assets ?? [], loading: assets == nil, hero: false)
+                AssetGridScreen(title: Category.hidden.title, assets: assets ?? [], loading: assets == nil, hero: false, symbol: "eye.slash")
             } else {
                 ZStack {
                     Color.appBackground.ignoresSafeArea()
@@ -139,7 +139,7 @@ struct RecentlyDeletedAlbum: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.appBackground)
-        .modifier(PrivateAlbumHeader(title: Category.trash.title, mode: .large, busy: busy || selecting))
+        .modifier(PrivateAlbumHeader(title: Category.trash.title, busy: busy || selecting))
         .toolbar { actions }
         .safeAreaInset(edge: .bottom) {
             if selecting {
@@ -269,11 +269,11 @@ struct RecentlyDeletedAlbum: View {
                     }
                 if store.loading { LoadingIndicator(diameter: 16) }   // more pages on their way
             }
-            .font(.subheadline.weight(.medium))
+            .font(.system(size: 13, weight: .medium))
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 16).padding(.bottom, 10)
+            .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 10)
             .disabled(busy)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: 5), spacing: 1) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: UIDevice.current.userInterfaceIdiom == .pad ? 6 : 3), spacing: 1) {
                 ForEach(items, id: \.id) { entry in
                     TrashTile(entry: entry, checked: selected.contains(entry.id)) { tap(entry) }.equatable()
                 }

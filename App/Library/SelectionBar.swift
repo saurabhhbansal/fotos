@@ -81,7 +81,7 @@ struct SelectionBar: View {
                         let selected = app.selected.compactMap { PhotoIndex.shared.anyItem($0)?.asset }
                             .filter { !$0.isHidden || app.privateUnlocked }
                             .sorted { $0.date < $1.date }
-                        app.open(selected, at: 0)
+                        app.sheet = .selected(selected)
                     }
                     .buttonBorderShape(.capsule)
                 }

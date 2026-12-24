@@ -10,6 +10,8 @@ enum AlbumNames {
     nonisolated(unsafe) static var byID: [String: String] = [:]
     /// key photos, so that an album's page opens with its picture
     nonisolated(unsafe) static var covers: [String: String] = [:]
+    /// the albums' order in Photos
+    nonisolated(unsafe) static var position: [String: Int] = [:]
     static func update(_ albums: [AlbumDTO]) {
         byID = Dictionary(albums.map { ($0.id, $0.albumName) }, uniquingKeysWith: { x, _ in x })
         remember(albums)
@@ -19,22 +21,28 @@ enum AlbumNames {
     }
 }
 
-/// Sortierung der Albenliste („…“ in „Alben“), wie in Fotos.
-enum AlbumSort: String, CaseIterable, Identifiable {
-    case modified, name, newest, oldest
+/// Order of the album list ("…" in Albums), as in Photos. `newest` and `oldest` are only read (chosen in older versions).
+enum AlbumSort: String, Identifiable {
+    case created, modified, name, custom, newest, oldest
+    static let offered: [AlbumSort] = [.created, .modified, .name, .custom]
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .modified: String(localized: "Zuletzt geändert"); case .name: String(localized: "Name")
-        case .newest: String(localized: "Neueste zuerst"); case .oldest: String(localized: "Älteste zuerst")
+        case .created: "Sort by Date Created"; case .modified: "Sort by Date Modified"
+        case .name: "Sort by Name"; case .custom: "Sort by Custom Order"
+        case .newest: "Newest First"; case .oldest: "Oldest First"
         }
     }
     func apply(_ l: [AlbumDTO]) -> [AlbumDTO] {
         switch self {
-        case .modified: l.sorted { ($0.updatedAt ?? "") > ($1.updatedAt ?? "") }
-        case .name: l.sorted { $0.albumName.localizedStandardCompare($1.albumName) == .orderedAscending }
-        case .newest: l.sorted { ($0.endDate ?? "") > ($1.endDate ?? "") }
-        case .oldest: l.sorted { ($0.endDate ?? "") < ($1.endDate ?? "") }
+        case .created: return l.sorted { ($0.createdAt ?? "") > ($1.createdAt ?? "") }
+        case .modified: return l.sorted { ($0.updatedAt ?? "") > ($1.updatedAt ?? "") }
+        case .name: return l.sorted { $0.albumName.localizedStandardCompare($1.albumName) == .orderedAscending }
+        case .custom:
+            let p = AlbumNames.position
+            return l.enumerated().sorted { (p[$0.element.id] ?? .max, $0.offset) < (p[$1.element.id] ?? .max, $1.offset) }.map(\.element)
+        case .newest: return l.sorted { ($0.endDate ?? "") > ($1.endDate ?? "") }
+        case .oldest: return l.sorted { ($0.endDate ?? "") < ($1.endDate ?? "") }
         }
     }
 }
@@ -197,7 +205,7 @@ struct AlbumScreen: View {
                     if markers.isEmpty { app.toast(String(localized: "Keine Fotos mit Ort in diesem Album")) } else { showMap = true }
                 }
             }
-            Button("Slideshow", systemImage: "play.rectangle") { app.sheet = .slideshow(sorted) }.disabled(sorted.isEmpty)
+            Button("Start Slideshow", systemImage: "play.rectangle") { app.sheet = .slideshow(sorted) }.disabled(sorted.isEmpty)
             Button("Play as Memory", systemImage: "play.rectangle.on.rectangle") {
                 let picked = MemoryEngine.curate(sorted, max: 60)
                 if let key = info?.albumThumbnailAssetId.flatMap({ id in picked.first { $0.id == id } }) ?? MemoryEngine.keyPhoto(picked) {
@@ -363,205 +371,6 @@ final class AlbumFolders {
         for i in folders.indices { folders[i].albums.removeAll { $0 == album } }
         if let folder, let i = folders.firstIndex(where: { $0.id == folder }) { folders[i].albums.append(album) }
         save()
-    }
-}
-
-/// All shared albums (Collections → Shared Albums): the view-only ones from iCloud and those shared through Drime.
-struct SharedAlbumsListScreen: View {
-    let model: CollectionsModel
-    @State private var newShared = false
-    @AppStorage("albumSort") private var sortRaw = AlbumSort.modified.rawValue
-
-    var body: some View {
-        let list = (AlbumSort(rawValue: sortRaw) ?? .modified).apply(model.sharedAlbums)
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], spacing: 18) {
-                ForEach(list) { a in
-                    CollectionTile(route: .album(AlbumRef(id: a.id, name: a.albumName)), place: "list") {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Group { if let t = a.albumThumbnailAssetId { AssetThumb(id: t, size: .preview) } else { Color.appFill } }
-                                .aspectRatio(1, contentMode: .fit)
-                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                                .tilePicture(radius: 18)
-                            Text(a.albumName).font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
-                            Text("\(a.assetCount)").font(.system(size: 14)).foregroundStyle(.secondary)
-                        }
-                    }
-                    .sharedAlbumContextMenu(a.id)
-                }
-            }
-            .padding(20)
-            .padding(.bottom, 90)
-        }
-        .background(Color.appBackground)
-        .navigationTitle(String(localized: "Shared Albums"))
-        .navigationBarTitleDisplayMode(.large)
-        .overlay {
-            if list.isEmpty {
-                ContentUnavailableView(String(localized: "No Shared Albums"), systemImage: "person.2.crop.square.stack",
-                                       description: Text(String(localized: "Albums shared with you through Drime or iCloud appear here.")))
-            }
-        }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    if DrimeAPI.shared.isConnected {
-                        Button(String(localized: "New Shared Album"), systemImage: "person.2.badge.plus") { newShared = true }
-                    }
-                    Picker(String(localized: "Sortieren"), selection: $sortRaw) {
-                        ForEach(AlbumSort.allCases) { Text($0.title).tag($0.rawValue) }
-                    }
-                    .pickerStyle(.menu)
-                } label: { Image(systemName: "ellipsis") }
-            }
-        }
-        .task { await model.reloadAlbums(); await SharedAlbums.shared.refresh() }
-        .refreshable { await SharedAlbums.shared.refresh(force: true); await model.reloadAlbums() }
-        .onReceive(NotificationCenter.default.publisher(for: .albumsChanged)) { _ in Task { await model.reloadAlbums() } }
-        .sheet(isPresented: $newShared) { NewSharedAlbumSheet() }
-    }
-}
-
-struct AlbumsListScreen: View {
-    let model: CollectionsModel
-    /// nil = oberste Ebene (Ordner + Alben ohne Ordner), sonst Inhalt dieses Ordners
-    var folderID: String? = nil
-    @Environment(AppModel.self) private var app
-    @AppStorage("albumSort") private var sortRaw = AlbumSort.modified.rawValue
-    @State private var newAlbum = false
-    @State private var naming: (id: String?, name: String)?
-    @State private var folders = AlbumFolders.shared
-    @State private var smart = SmartAlbums.shared
-    @State private var editingSmart: SmartAlbum?
-
-    private var folder: AlbumFolders.Folder? { folderID.flatMap { id in folders.folders.first { $0.id == id } } }
-    private func visible(_ sort: AlbumSort) -> [AlbumDTO] {
-        let all = sort.apply(model.albums)
-        if let folder { return all.filter { folder.albums.contains($0.id) } }
-        let filed = Set(folders.folders.flatMap(\.albums))
-        return all.filter { !filed.contains($0.id) }
-    }
-
-    var body: some View {
-        let sort = AlbumSort(rawValue: sortRaw) ?? .modified
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], spacing: 18) {
-                if folderID == nil {
-                    ForEach(folders.folders) { f in folderTile(f) }
-                    ForEach(smart.albums) { s in smartTile(s) }
-                    // the folders of the Drime drive, as one tile
-                    if !FolderStore.shared.paths.isEmpty {
-                        let root = FolderStore.shared.root
-                        CollectionTile(route: .folder(root), place: "list") { FolderTile(path: root) }
-                    }
-                }
-                ForEach(visible(sort)) { a in
-                    CollectionTile(route: .album(AlbumRef(id: a.id, name: a.albumName)), place: "list") {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Group { if let t = a.albumThumbnailAssetId { AssetThumb(id: t, size: .preview) } else { Color.appFill } }
-                                .aspectRatio(1, contentMode: .fit)
-                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                                .tilePicture(radius: 18)
-                            Text(a.albumName).font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
-                            Text("\(a.assetCount)").font(.system(size: 14)).foregroundStyle(.secondary)
-                        }
-                    }
-                    .albumContextMenu(a)
-                }
-            }
-            .padding(20)
-            .padding(.bottom, 90)
-        }
-        .background(Color.appBackground)
-        .navigationTitle(folder?.name ?? String(localized: "Alben"))
-        .navigationBarTitleDisplayMode(.large)
-        .onAppear { folders.use(app.userID); smart.use(app.userID) }
-        .sheet(item: $editingSmart) { s in SmartAlbumEditor(album: s) { smart.save($0) } }
-        .overlay {
-            if folderID != nil, visible(sort).isEmpty {
-                ContentUnavailableView("Ordner ist leer", systemImage: "folder",
-                                       description: Text("Alben lange drücken → „In Ordner bewegen“."))
-            }
-        }
-        .alert(naming?.id == nil ? "Neuer Ordner" : "Ordner umbenennen",
-               isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
-            TextField("Name", text: Binding(get: { naming?.name ?? "" }, set: { naming?.name = $0 }))
-            Button("Abbrechen", role: .cancel) {}
-            Button("Sichern") {
-                guard let n = naming else { return }
-                let name = n.name.trimmingCharacters(in: .whitespaces)
-                guard !name.isEmpty else { return }
-                if let id = n.id { folders.rename(id, name) } else { _ = folders.create(name) }
-            }
-        }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button(String(localized: "Neues Album"), systemImage: "plus") { newAlbum = true }
-                    if folderID == nil {
-                        Button("Neuer Ordner", systemImage: "folder.badge.plus") { naming = (nil, "") }
-                        Button(String(localized: "Neues intelligentes Album"), systemImage: "gearshape") { editingSmart = SmartAlbum() }
-                    }
-                    Picker(String(localized: "Sortieren"), selection: $sortRaw) {
-                        ForEach(AlbumSort.allCases) { Text($0.title).tag($0.rawValue) }
-                    }
-                    .pickerStyle(.menu)
-                } label: { Image(systemName: "ellipsis") }
-            }
-        }
-        .sheet(isPresented: $newAlbum) {
-            NewAlbumSheet { created in if let folderID { folders.move(created.id, to: folderID) } }
-        }
-    }
-
-    /// Kachel eines intelligenten Albums (Zahnrad wie in Fotos)
-    private func smartTile(_ s: SmartAlbum) -> some View {
-        CollectionTile(route: .smart(s.id), place: "list") {
-            VStack(alignment: .leading, spacing: 4) {
-                RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.appFill)
-                    .aspectRatio(1, contentMode: .fit)
-                    .overlay { Image(systemName: "gearshape").font(.system(size: 44)).foregroundStyle(.secondary) }
-                    .tilePicture(radius: 18)
-                Text(s.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
-                Text(String(localized: "Intelligentes Album")).font(.system(size: 14)).foregroundStyle(.secondary)
-            }
-        }
-        .contextMenu {
-            Button(String(localized: "Regeln bearbeiten"), systemImage: "slider.horizontal.3") { editingSmart = s }
-            Button(String(localized: "Intelligentes Album löschen"), systemImage: "trash", role: .destructive) { smart.delete(s.id) }
-        }
-    }
-
-    /// Ordner-Kachel: bis zu vier Schlüsselfotos der Alben darin
-    private func folderTile(_ f: AlbumFolders.Folder) -> some View {
-        let covers = model.albums.filter { f.albums.contains($0.id) }.compactMap(\.albumThumbnailAssetId).prefix(4)
-        return CollectionTile(route: .albumFolder(f.id), place: "list") {
-            VStack(alignment: .leading, spacing: 4) {
-                RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.appFill)
-                    .aspectRatio(1, contentMode: .fit)
-                    .overlay {
-                        if covers.isEmpty {
-                            Image(systemName: "folder").font(.system(size: 44)).foregroundStyle(.secondary)
-                        } else {
-                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 4), GridItem(.flexible(), spacing: 4)], spacing: 4) {
-                                ForEach(Array(covers), id: \.self) { AssetThumb(id: $0).aspectRatio(1, contentMode: .fill)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous)) }
-                            }
-                            .padding(8)
-                        }
-                    }
-                    .tilePicture(radius: 18)
-                Label(f.name, systemImage: "folder").font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
-                Text(f.albums.count == 1 ? "1 Album" : "\(f.albums.count) Alben").font(.system(size: 14)).foregroundStyle(.secondary)
-            }
-        }
-        .contextMenu {
-            Button("Umbenennen", systemImage: "pencil") { naming = (f.id, f.name) }
-            Button("Ordner löschen", systemImage: "trash", role: .destructive) {
-                folders.delete(f.id)
-                app.toast(String(localized: "Ordner gelöscht – die Alben bleiben erhalten"))
-            }
-        }
     }
 }
 

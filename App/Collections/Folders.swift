@@ -313,7 +313,7 @@ struct FolderScreen: View {
             }
             .background(Color.appBackground)
             .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.large)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
