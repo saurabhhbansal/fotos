@@ -34,32 +34,6 @@ final class SpatialState {
 
 // MARK: Button
 
-/// Apple's sign for spatial scenes (no public SF Symbol): a hexagon standing on its tip with a landscape cut out
-struct SpatialGlyph: Shape {
-    func path(in r: CGRect) -> Path {
-        let c = CGPoint(x: r.midX, y: r.midY), s = min(r.height / 2, r.width / 1.732)
-        func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: c.x + x * s, y: c.y + y * s) }
-        let corners = (0..<6).map { i -> CGPoint in
-            let a = (Double(i) * 60 - 90) * .pi / 180
-            return at(CGFloat(cos(a)), CGFloat(sin(a)))
-        }
-        var p = Path()
-        p.move(to: CGPoint(x: (corners[5].x + corners[0].x) / 2, y: (corners[5].y + corners[0].y) / 2))
-        for i in 0..<6 { p.addArc(tangent1End: corners[i], tangent2End: corners[(i + 1) % 6], radius: s * 0.24) }
-        p.closeSubpath()
-        // two mountains and the sun
-        p.move(to: at(-0.62, 0.42))
-        p.addLine(to: at(-0.20, -0.16))
-        p.addLine(to: at(0.10, 0.20))
-        p.addLine(to: at(0.28, 0.00))
-        p.addLine(to: at(0.62, 0.42))
-        p.closeSubpath()
-        let sun = at(0.26, -0.36)
-        p.addEllipse(in: CGRect(x: sun.x - s * 0.15, y: sun.y - s * 0.15, width: s * 0.3, height: s * 0.3))
-        return p
-    }
-}
-
 /// Top right under the bar: a small dark pill, blue with its name while the scene is on
 struct SpatialPill: View {
     let state: SpatialState
@@ -68,7 +42,7 @@ struct SpatialPill: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 4) {
-                SpatialGlyph().fill(style: FillStyle(eoFill: true)).frame(width: 14, height: 15)
+                Image(systemName: "spatial.capture.fill").resizable().scaledToFit().frame(width: 15, height: 15)
                 if state.on { Text("SPATIAL SCENE").font(.system(size: 11, weight: .semibold)) }
                 else { Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)) }
             }

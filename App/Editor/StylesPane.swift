@@ -277,7 +277,7 @@ private struct PaletteDial: View {
     }
 }
 
-/// The tab's symbol: a field of dots like the one for Tone and Color
+/// The tab's symbol: a field of dots like the one for Tone and Color. Photos' own; it isn't among Apple's public symbols.
 struct StylesGlyph: View {
     let on: Bool
     var body: some View {
