@@ -85,14 +85,16 @@ final class StressTests: XCTestCase {
             let u = URL(fileURLWithPath: "\(dir)/hangs.txt"), d = Data("=== \(what): \(own) ms \(words)\n  \(stacks)\n".utf8)
             if let f = try? FileHandle(forWritingTo: u) { f.seekToEndOfFile(); f.write(d); try? f.close() } else { try? d.write(to: u) }
         }
-        let worst = new.filter { !inKeyboard($0.all) }.max { $0.own < $1.own }
+        let worst = new.filter { !waitsForIOS($0.all) }.max { $0.own < $1.own }
         note("\(what): memory \(r["memory"] ?? "?") MB (most \(r["peak"] ?? "?")), \(new.count) hangs\(worst.map { ", longest \($0.0) ms (\($0.1))" } ?? ""), alive \(r["alive"] ?? [:])")
         XCTAssertLessThan(worst?.0 ?? 0, limit, "\(what): the app was frozen", line: line)
     }
     /// Repeated taps in a text field wait for iOS' own keyboard, which no app can shorten: in hangs.txt, but not counted.
-    /// Only when nothing of the app called it.
-    private func inKeyboard(_ hang: [String: Any]) -> Bool {
+    /// Only when nothing of the app called it. The share sheet asks iCloud Drive about the files when it opens, which the
+    /// simulator answers after seconds the first time: not counted either.
+    private func waitsForIOS(_ hang: [String: Any]) -> Bool {
         (hang["stacks"] as? [[String]] ?? []).contains { stack in
+            if stack.contains(where: { $0.contains("_UIActivityHelperActivityItemsIncludeICloudDriveURL") }) { return true }
             guard let k = stack.firstIndex(where: { $0.contains("-[UIKeyboardTaskQueue ") }) else { return false }
             return !stack[k...].contains { $0.hasPrefix("HomeRoll.debug.dylib") && !$0.contains("FotosApp") && !$0.contains("__debug_main") }
         }
@@ -195,8 +197,19 @@ final class StressTests: XCTestCase {
         let edit = app.buttons["viewer.edit"], select = app.buttons["library.select"]
         /// Whatever state it is in: back to the grid
         func leave() {
-            for _ in 0..<5 where edit.exists { drag((0.5, 0.45), (0.5, 0.95)); usleep(700_000) }
-            XCTAssertTrue(select.waitForExistence(timeout: 10), "back in the grid")
+            // The grid's buttons exist behind an open photo as well, but cannot be tapped there. Without its buttons a photo
+            // is still open: a tap brings them back, a double tap makes a zoomed one small.
+            func grid() -> Bool { select.exists && select.isHittable }
+            let ends = Date().addingTimeInterval(40)
+            var tries = 0
+            while Date() < ends {
+                usleep(700_000)
+                if grid() { usleep(500_000); if grid() { return } }
+                if edit.exists { drag((0.5, 0.45), (0.5, 0.95)) }
+                else if !grid() { tries += 1; if tries % 3 == 0 { at(0.5, 0.45).doubleTap() } else { at(0.5, 0.45).tap() } }
+            }
+            shot("viewer-stuck")
+            XCTFail("not back in the grid")
         }
         var first = 0
         for round in 0..<20 {
