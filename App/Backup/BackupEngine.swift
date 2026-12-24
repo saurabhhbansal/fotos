@@ -438,8 +438,14 @@ final class BackupEngine {
         func fetch(_ lid: String) -> PHAsset? {
             PHAsset.fetchAssets(withLocalIdentifiers: [lid], options: PhotoIndex.fetchOptions(hidden: true)).firstObject
         }
+        /// Those whose current version is in Drime
+        func done() async -> Set<String> {
+            Set(await PhotoIndex.assets(lids).filter { currentVersionBackedUp($0) }.map(\.localIdentifier))
+        }
+        let before = await done()
+        if before.count == Set(lids).count { return before }
         if connected, !needsConsent {
-            for lid in lids {
+            for lid in lids where !before.contains(lid) {
                 guard !Task.isCancelled, let a = fetch(lid), !currentVersionBackedUp(a) else { continue }
                 var waited = 0
                 while uploading[lid] != nil, waited < 1200, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(500)); waited += 1 }
@@ -457,7 +463,7 @@ final class BackupEngine {
                 }
             }
         }
-        return Set(lids.filter { lid in fetch(lid).map { self.currentVersionBackedUp($0) } ?? false })
+        return await done()
     }
 
     /// The record says "backed up", but Drime could not prove its file: sent again unless Drime still has these bytes.

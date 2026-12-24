@@ -289,7 +289,10 @@ final class SmokeTests: XCTestCase {
                 go.tap(); usleep(700_000)
                 shot("5d-cleaning")
                 let keep = app.buttons["editor.tool.done"]
-                XCTAssertTrue(keep.waitForExistence(timeout: 30), "The answer arrives")
+                // the checkmark is there all the time, grey while it works
+                let ends = Date().addingTimeInterval(40)
+                while !(keep.exists && keep.isEnabled), Date() < ends { usleep(300_000) }
+                XCTAssertTrue(keep.exists && keep.isEnabled, "The answer arrives")
                 sleep(1)
                 shot("5d-cleaned")
                 XCTAssertFalse(app.alerts.firstMatch.exists, "Clean Up must not fail")
