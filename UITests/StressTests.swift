@@ -321,6 +321,64 @@ final class StressTests: XCTestCase {
         check("saved three times")
     }
 
+    /// Extend and Reframe: the frame and the photo below it dragged in every direction, then made and saved
+    func testTools() throws {
+        launch()
+        XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 60)); sleep(3)
+        at(0.5, 0.32).tap()
+        let edit = app.buttons["viewer.edit"], ready = app.images["editor.ready"], done = app.buttons["editor.done"]
+        let go = app.buttons["editor.clean.go"], close = app.buttons["editor.tool.close"], undo = app.buttons["Undo"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 12)); sleep(1); edit.tap()
+        XCTAssertTrue(ready.waitForExistence(timeout: 30)); sleep(1)
+        XCTAssertTrue(app.buttons["editor.cancel"].isHittable, "nothing lies over Cancel")
+        app.buttons["editor.mode.tools"].tap(); sleep(1)
+        func reframe(_ what: String) {
+            app.buttons["editor.tool.reframe"].tap()
+            let photo = app.images["editor.reframe"]
+            XCTAssertTrue(photo.waitForExistence(timeout: 20), what); sleep(1)
+            func value() -> String { photo.value as? String ?? "?" }
+            func point(_ x: Double, _ y: Double) -> XCUICoordinate { photo.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
+            note("\(what): \(value())")
+            point(0.5, 0.5).press(forDuration: 0.1, thenDragTo: point(0.7, 0.6), withVelocity: .slow, thenHoldForDuration: 0.2)
+            sleep(1); note("\(what), dragged slowly: \(value())"); shot("tools-\(what.prefix(8))")
+            XCTAssertNotEqual(value(), "Vertical 0, horizontal 0", "\(what): the photo follows the finger")
+            XCTAssertTrue(go.exists, "\(what): can be applied")
+            XCTAssertTrue(tapFirst([undo])); sleep(1)
+            XCTAssertEqual(value(), "Vertical 0, horizontal 0", "\(what): taken back")
+            for _ in 0..<12 { point(some(0.2...0.8), some(0.2...0.8)).press(forDuration: 0.03, thenDragTo: point(some(0.1...0.9), some(0.1...0.9)), withVelocity: .fast, thenHoldForDuration: 0) }
+            photo.pinch(withScale: 1.6, velocity: 2); photo.rotate(0.4, withVelocity: 2); photo.pinch(withScale: 0.5, velocity: -2)
+            sleep(1); note("\(what), 15 gestures: \(value())"); shot("tools-\(what.prefix(8))-wild")
+            check(what)
+        }
+        reframe("reframe")
+        XCTAssertTrue(go.waitForExistence(timeout: 5)); go.tap()
+        XCTAssertTrue(app.buttons["editor.tool.extend"].waitForExistence(timeout: 60), "the photo is reframed"); sleep(1)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        app.buttons["editor.tool.extend"].tap()
+        let wide = app.images["editor.extend"]
+        XCTAssertTrue(wide.waitForExistence(timeout: 20)); sleep(1)
+        for _ in 0..<14 {
+            wide.coordinate(withNormalizedOffset: CGVector(dx: some(0.1...0.9), dy: some(0.1...0.9)))
+                .press(forDuration: 0.03, thenDragTo: wide.coordinate(withNormalizedOffset: CGVector(dx: some(0...1), dy: some(0...1))), withVelocity: .fast, thenHoldForDuration: 0)
+        }
+        // each side pulled out once
+        for (x, y) in [(1.0, 0.5), (0, 0.5), (0.5, 1), (0.5, 0)] { wide.coordinate(withNormalizedOffset: CGVector(dx: 0.5 + (x - 0.5) * 0.74, dy: 0.5 + (y - 0.5) * 0.74)).press(forDuration: 0.05, thenDragTo: wide.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)), withVelocity: .default, thenHoldForDuration: 0); sleep(1) }
+        shot("tools-extend")
+        check("dragging the frame of Extend")
+        if go.waitForExistence(timeout: 4) { go.tap() } else { close.tap() }
+        XCTAssertTrue(app.buttons["editor.tool.reframe"].waitForExistence(timeout: 60), "the photo is extended"); sleep(1)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        reframe("again after Extend")
+        XCTAssertTrue(tapFirst([close])); sleep(1)
+        shot("tools-end")
+        XCTAssertTrue(done.isEnabled && done.isHittable, "Done can be tapped")
+        done.tap()
+        _ = tapFirst(["Modify", "Allow"].map { springboard.buttons[$0] }, timeout: 8)
+        XCTAssertTrue(edit.waitForExistence(timeout: 90), "an extended photo is saved")
+        sleep(2); shot("tools-saved")
+        check("tools")
+    }
+
     // MARK: Video
 
     func testVideo() throws {

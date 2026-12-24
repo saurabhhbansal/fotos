@@ -77,7 +77,7 @@ struct ViewerView: View {
                 .ignoresSafeArea()  // the same full canvas as the pages, including the safe areas
         }
         .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safe = $0 }
-        .statusBarHidden(!chrome || video.scrubbing)
+        .statusBarHidden(!chrome || video.scrubbing || editing != nil && !editorLeaves)     // only the outermost one counts, not the editor's own
         .onChange(of: selection) { _, id in
             if stripScrubbing { video.stop(); return }
             // a page turn reports when it has come to rest
