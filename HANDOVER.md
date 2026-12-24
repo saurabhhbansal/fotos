@@ -17,7 +17,7 @@ Requirements that were stated explicitly:
 - Home-screen name **Photos**; the project is called **Fotos** (before: HomeRoll Drime). Internal names keep "homeroll": bundle IDs, app group,
   URL scheme, Keychain, Drime folder `HomeRoll Drime`, file formats, the Worker's name. Data and connections depend on them.
 - On-device intelligence (in this order): text/object search (Vision) ✅, People ✅, natural-language search
-  (MobileCLIP) ✅. Clean Up: **not needed** (owner said so).
+  (MobileCLIP) ✅. Clean Up: see below.
 - Free Up Space with a deferred, in-app/notification confirmation, then iOS' own delete prompt ✅.
 - UI matched to Photos on iOS 26 from the owner's screen recording ✅ (first pass).
 - Generic UI improvements should later go upstream to HomeRoll as a PR (not done – see Open items).
@@ -338,7 +338,7 @@ Albums shared between people who use this app, with Drime's own accounts and per
   with a mask of the free part (`AIPicture.job(_:canvas:…)`). The patch then has a `canvas` (`AICanvas`): `AIPicture.laid` makes a new
   base of that size, with the photo's own pixels on top, and the geometry starts again from nothing (`EditState.canvasSize`).
   Portrait is applied before such patches, its tab is hidden then. The answer is laid under the photo, so faces never change.
-- **Clean Up**: tap (Vision finds the thing under the finger, `ThingOutline`), brush or circle, then *Clean Up*; or type what should
+- **Clean Up**: tap (`ThingFinder`), brush or circle, then *Clean Up*; or type what should
   change, for the marks or without marks for the whole photo. Nothing is sent before the button: every edit costs the owner money.
 - `AIEdit.swift` (Foundation only: services, models, which part is sent, requests, answers, error texts; `scripts/check-ai.swift`),
   `AIPatches.swift` (masks, putting the answer into the photo; same check with `-D RENDER` on a Mac), `AIEditor.swift` (key in the
@@ -347,8 +347,8 @@ Albums shared between people who use this app, with Drime's own accounts and per
   photo before everything else (`EditRenderer.patched`), only inside the marks. Such edits are written with format version "2"
   (`PhotoEdits.patchedVersion`). If a file is missing (new iPhone) the settings do not count as ours: the finished photo is edited
   on, *Revert to Original* still works. Never delete files of saved edits: a duplicate made in Photos may use the same one.
-- Google takes no mask of its own: it gets a second, black and white picture. OpenAI gets a PNG with a hole.
-- Model names are in `AIService.model`; they get old. `HR_TEST_AI=sample` (DEBUG): the app answers itself, nothing is sent.
+- Google's newest models take a real mask (`imageMetadata`, v1beta), the older ones a second, black and white picture. OpenAI gets a PNG with a hole.
+- Model names are in `AIService.models` (newest first, an older one behind it); they get old. `HR_TEST_AI=sample` (DEBUG): the app answers itself, nothing is sent.
 - **Not tested with a real key yet** (none was available): requests and answers follow the documentation of December 2026.
 
 ## Captions (24 Dec 2026)
@@ -638,3 +638,9 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Two bars at the bottom of the Library**: `RootView.folded` no longer depends on selecting or the tab. Coming back it was false for one update, iOS showed its tab bar and left it there.
 - **Storage in Drime** (`DrimeSpaceBar`): one bar like iPhone Storage, photos in colour, everything else in Drime grey, out of the plan. Drime's `available` (`user/space-usage`) is the size
   of the plan, not what is free (checked in `LiveCheck`): added to `used` it showed a plan that was too large, and told assistants and album sharing too much free space. Sizes here count 1 TB as 1024 GB, as Drime does.
+- **Clean Up on the iPhone** (`CleanModel`, `scripts/inpaint-model.py`): LaMa (big-lama, Apache-2.0) as a Core ML model of 52 MB, 512 × 512, Fourier steps as matrix products so that the GPU runs them.
+  Used without a key, and chosen in the menu next to Fast and High Quality (`ai.here`). Marks that lie apart are filled one after the other (`CleanStroke.groups`), each with its surroundings at up to 512 pixels:
+  sharp for small things, softer for very large ones. It removes; it cannot make what is described. First and last layers stay in 16 bits, else the colours shift. The build step compares it with the original network.
+- **Overloaded services** (503, asked for by the owner): `AIEdit.step` asks again after a moment, then the next model of `AIService.models`; a wrong key or a refusal ends at once. The marks stay, and "Use On Device" is offered.
+- **Suggestions** (`MagicBrush.distractions`): people far behind the main one or cut off at the side, small things that stand out. Drawn by `GlowLayer`; a tap marks one. A guess, nothing is removed by itself.
+- **Brush**: what a rough stroke mostly covers is taken as a whole (`MagicBrush.fit`); only the part of the photo on screen is looked at, so zooming in finds small things. A short stroke on something large stays a stroke.

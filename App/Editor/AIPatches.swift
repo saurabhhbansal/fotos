@@ -81,9 +81,10 @@ enum AIMask {
     }
 }
 
-/// One edit on its way: the request, and what is needed to put the answer into the photo.
+/// One edit on its way: the request for each model that may make it, and what is needed to put the answer into the photo.
 struct AIJob: @unchecked Sendable {
-    let call: AICall
+    var models: [String] = []
+    var call: @Sendable (String) throws -> AICall = { _ in throw EditError.render }
     let region: AIRegion
     let photo: CGSize
     let strokes: [CleanStroke]
@@ -123,9 +124,26 @@ enum AIPicture {
             mask = m.flatMap(png)
             guard mask != nil else { throw EditError.render }
         }
-        let call = try AIEdit.call(service, quality: quality, key: key, photo: picture, mask: mask,
-                                   prompt: AIEdit.prompt(text, marked: marked != nil, for: service), region: region)
-        return AIJob(call: call, region: region, photo: size, strokes: strokes, sent: pixels(part, context))
+        let isMarked = marked != nil, sentMask = mask
+        return AIJob(models: service.models(quality), call: { model in
+            try AIEdit.call(service, model: model, quality: quality, key: key, photo: picture, mask: sentMask,
+                            prompt: AIEdit.prompt(text, marked: isMarked, for: service, model: model), region: region)
+        }, region: region, photo: size, strokes: strokes, sent: pixels(part, context))
+    }
+
+    /// For the model on this iPhone: `strokes` is filled now. What else is marked nearby must not be continued into it.
+    static func here(_ photo: CIImage, strokes: [CleanStroke], all: [CleanStroke], context: CIContext) throws -> (job: AIJob, image: CGImage, mask: CGImage) {
+        let size = photo.extent.size
+        guard let b = CleanStroke.box(strokes, in: size) else { throw EditError.render }
+        let region = AIRegion.here(photo: size, marked: b), r = region.rect, all512 = CGRect(x: 0, y: 0, width: region.width, height: region.height)
+        let part = photo.clampedToExtent()
+            .transformed(by: CGAffineTransform(translationX: -r.minX, y: -(size.height - r.maxY)))
+            .transformed(by: CGAffineTransform(scaleX: all512.width / r.width, y: all512.height / r.height), highQualityDownsample: true)
+            .cropped(to: all512)
+        // wider than what `laid` puts into the photo, with its soft edge: no rest of the thing may shine through
+        guard let image = context.createCGImage(part, from: all512, format: .RGBA8, colorSpace: sRGB),
+              let mask = AIMask.gray(all, photo: size, rect: r, width: region.width, height: region.height, grow: 9) else { throw EditError.render }
+        return (AIJob(region: region, photo: size, strokes: strokes, sent: pixels(part, context)), image, mask)
     }
 
     /// The photo in its place on a larger canvas, lower left corner at 0/0, and a mask: white where the photo is, soft
@@ -180,15 +198,20 @@ enum AIPicture {
             : context.pngRepresentation(of: picture, format: .RGBA8, colorSpace: sRGB)
         let maskImage = service == .google ? covered.applyingFilter("CIColorInvert") : covered.applyingFilter("CIMaskToAlpha")
         guard let photoData, let maskData = context.pngRepresentation(of: maskImage, format: .RGBA8, colorSpace: sRGB) else { throw EditError.render }
-        let call = try AIEdit.call(service, quality: quality, key: key, photo: photoData, mask: maskData, prompt: AIEdit.surroundings(for: service), region: region)
-        return AIJob(call: call, region: region, photo: size, strokes: [], sent: pixels(picture, context), canvas: c, cover: pixels(covered, context))
+        return AIJob(models: service.models(quality), call: { model in
+            try AIEdit.call(service, model: model, quality: quality, key: key, photo: photoData, mask: maskData,
+                            prompt: AIEdit.surroundings(for: service, model: model), region: region)
+        }, region: region, photo: size, strokes: [], sent: pixels(picture, context), canvas: c, cover: pixels(covered, context))
     }
 
     /// The answer becomes a file and an entry for the settings.
     static func patch(_ answer: Data, _ job: AIJob, context: CIContext) throws -> AIPatch {
         guard let src = CGImageSourceCreateWithData(answer as CFData, nil), let cg = CGImageSourceCreateImageAtIndex(src, 0, nil),
               cg.width >= 64, cg.height >= 64 else { throw AIFailure(kind: .other, text: "The picture that came back can’t be read. Try again.") }
-        var img = CIImage(cgImage: cg)
+        return try patch(CIImage(cgImage: cg), job, context: context)
+    }
+    static func patch(_ picture: CIImage, _ job: AIJob, context: CIContext) throws -> AIPatch {
+        var img = picture
         if !job.strokes.isEmpty || job.canvas != nil, let g = gain(job, pixels(img, context)) {
             img = img.applyingFilter("CIColorMatrix", parameters: [
                 "inputRVector": CIVector(x: g[0], y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: g[1], z: 0, w: 0),

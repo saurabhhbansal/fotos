@@ -500,10 +500,13 @@ final class EditSession {
     var marking = false {
         didSet {
             guard marking != oldValue else { return }
-            if marking { state.upgradeGeometry(photoSize, force: true) } else { marks = [] }
+            looking?.cancel()
+            if marking { state.upgradeGeometry(photoSize, force: true); looking = Task { await suggest() } }
+            else { marks = []; suggestions = []; CleanModel.shared?.unload() }
             setNeedsRender()
         }
     }
+    @ObservationIgnored private var looking: Task<Void, Never>?
     /// Marked, not sent yet. In the unedited photo, like everything in the settings.
     private(set) var marks: [CleanStroke] = []
     /// An AI service is at work
@@ -526,37 +529,107 @@ final class EditSession {
         marks.append(CleanStroke(points: points.map(m.toPhoto).map { CGPoint(x: short($0.x), y: short($0.y)) }, width: width * m.scale, filled: closed ? true : nil))
     }
     /// A tap means the thing under the finger; until it is found, or if nothing stands out there, a dot.
-    func mark(thingAt p: CGPoint, width: Double) {
+    /// `seen`: the part of the shown picture on screen. Zoomed in, only that is looked at, and more closely.
+    func mark(thingAt p: CGPoint, width: Double, seen: CGRect) {
+        if let s = suggested(at: p) { marks.append(s); return }
         mark([p], width: width, closed: false)
-        guard !cleaning, let dot = marks.last, let base else { return }
-        let at = state.shown(photoSize).toPhoto(p), img = renderer.patched(base, state)
+        let at = state.shown(photoSize).toPhoto(p)
+        whole(seen) { await ThingFinder.tapped(CGPoint(x: (at.x - $1.minX) / $1.width, y: (at.y - $1.minY) / $1.height), in: $0) }
+    }
+    /// Brushed roughly over a thing or drawn around it: all of it is meant. If there is none, the stroke stays as it is.
+    func brush(_ points: [CGPoint], width: Double, closed: Bool, seen: CGRect) {
+        mark(points, width: width, closed: closed)
+        guard let s = marks.last else { return }
+        whole(seen) { await ThingFinder.brushed(s.into($1), in: $0) }
+    }
+    /// The last mark becomes the outline of what is found there.
+    private func whole(_ seen: CGRect, _ find: @escaping (CGImage, CGRect) async -> CleanStroke?) {
+        guard !cleaning, let rough = marks.last, base != nil else { return }
+        let m = state.shown(photoSize)
+        let corners = [CGPoint(x: seen.minX, y: seen.minY), .init(x: seen.maxX, y: seen.minY), .init(x: seen.minX, y: seen.maxY), .init(x: seen.maxX, y: seen.maxY)].map(m.toPhoto)
+        let xs = corners.map(\.x), ys = corners.map(\.y), all = CGRect(x: 0, y: 0, width: 1, height: 1)
+        var part = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
+        // a little more than is on screen: a thing cut off there is still one
+        part = part.insetBy(dx: -0.15 * part.width, dy: -0.15 * part.height).intersection(all)
+        if part.isNull || part.width * part.height > 0.7 || part.width < 0.02 || part.height < 0.02 { part = all }
         Task {
-            guard let cg = await small(img, 1024), let outline = await ThingOutline.best(at, in: cg),
-                  let i = marks.lastIndex(of: dot) else { return }
-            marks[i] = outline
+            guard let cg = await look(at: part), let found = await find(cg, part), !cleaning, let i = marks.lastIndex(of: rough) else { return }
+            marks[i] = found.out(of: part)
         }
     }
+    /// A part of the unedited photo (with earlier AI edits), for Vision
+    private func look(at part: CGRect) async -> CGImage? {
+        guard let base else { return nil }
+        let img = renderer.patched(base, state), e = img.extent
+        let r = CGRect(x: e.minX + part.minX * e.width, y: e.minY + (1 - part.maxY) * e.height, width: part.width * e.width, height: part.height * e.height).integral.intersection(e)
+        return await small(img.cropped(to: r).transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY)), 1024)
+    }
 
-    /// Sends what is marked (or the whole photo) and lays the answer over the photo.
-    func clean(_ wish: String) async throws {
+    // What is probably in the way
+    private var suggestions: [CleanStroke] = []
+    /// On the shown picture, without what is marked already
+    var shownSuggestions: [CleanStroke] {
+        guard marking, !suggestions.isEmpty else { return [] }
+        let m = state.shown(photoSize)
+        return suggestions.filter { !marks.contains($0) }.map { CleanStroke(points: $0.points.map(m.fromPhoto), width: $0.width / m.scale, filled: $0.filled) }
+    }
+    private func suggested(at p: CGPoint) -> CleanStroke? {
+        let q = state.shown(photoSize).toPhoto(p)
+        return suggestions.first { s in
+            guard !cleaning, !marks.contains(s), let f = s.points.first else { return false }
+            let path = CGMutablePath(); path.move(to: f); for q in s.points.dropFirst() { path.addLine(to: q) }; path.closeSubpath()
+            // a fingertip is wider than somebody far away
+            return path.contains(q) || path.boundingBox.insetBy(dx: -0.015, dy: -0.015).contains(q)
+        }
+    }
+    private func suggest() async {
+        #if DEBUG
+        if AIEditor.sample {
+            suggestions = [CleanStroke(points: (0..<40).map { let a = Double($0) / 20 * .pi; return CGPoint(x: 0.82 + 0.05 * cos(a), y: 0.3 + 0.09 * sin(a)) }, width: 0.012, filled: true)]
+            return
+        }
+        #endif
+        guard let cg = await look(at: CGRect(x: 0, y: 0, width: 1, height: 1)) else { return }
+        let found = await ThingFinder.distractions(in: cg)
+        if marking, !Task.isCancelled { suggestions = found }
+    }
+
+    /// Removes what is marked, on this iPhone or with the AI service; with a wish the service changes it, or the whole photo.
+    func clean(_ wish: String, here: Bool) async throws {
         let ai = AIEditor.shared, service = ai.service, quality = ai.quality
-        guard let key = ai.key else { throw AIFailure(kind: .key, text: "Add your key first.") }
-        guard !cleaning, !(marks.isEmpty && wish.isEmpty) else { return }
+        guard !cleaning, !(marks.isEmpty && (wish.isEmpty || here)) else { return }
         cleaning = true
         defer { cleaning = false }
         let time = BackgroundTime.begin("ai edit")
         defer { time.end() }
         let s = state, strokes = marks, r = renderer
-        let full = try await fullPicture(s).image
-        let job = try await EditWork.run { Result { try AIPicture.job(r.patched(full, s), strokes: strokes, text: wish, service: service, quality: quality, key: key, context: r.context) } }.get()
-        try Task.checkCancellation()
-        let answer = try await AIClient.send(job.call)
-        let picture = try AIEdit.picture(service, status: answer.status, answer.data)
-        try Task.checkCancellation()
-        let patch = try await EditWork.run { Result { try AIPicture.patch(picture, job, context: r.context) } }.get()
-        made.insert(patch.id)
-        try Task.checkCancellation()
-        state.patches = (state.patches ?? []) + [patch]
+        var new: [AIPatch] = []
+        if here {
+            guard let model = CleanModel.shared else { throw EditError.render }
+            var photo = r.patched(try await fullPicture(s).image, s)
+            // one after the other: what is filled already belongs to the surroundings of the next
+            for group in CleanStroke.groups(strokes, in: photo.extent.size) {
+                let now = photo
+                let (job, image, mask) = try await EditWork.run { Result { try AIPicture.here(now, strokes: group, all: strokes, context: r.context) } }.get()
+                try Task.checkCancellation()
+                let filled = try await VisionWork.run(.userInitiated) { Result { try model.fill(image, mask: mask) } }.get()
+                let patch = try await EditWork.run { Result { try AIPicture.patch(filled, job, context: r.context) } }.get()
+                made.insert(patch.id); new.append(patch)
+                try Task.checkCancellation()
+                photo = AIPicture.laid([patch], on: now)
+            }
+        } else {
+            guard let key = ai.key else { throw AIFailure(kind: .key, text: "Add your key first.") }
+            let full = try await fullPicture(s).image
+            let job = try await EditWork.run { Result { try AIPicture.job(r.patched(full, s), strokes: strokes, text: wish, service: service, quality: quality, key: key, context: r.context) } }.get()
+            let picture = try await AIClient.picture(service, job)
+            try Task.checkCancellation()
+            let patch = try await EditWork.run { Result { try AIPicture.patch(picture, job, context: r.context) } }.get()
+            made.insert(patch.id); new = [patch]
+            try Task.checkCancellation()
+        }
+        state.patches = (state.patches ?? []) + new
+        suggestions.removeAll { strokes.contains($0) }
         await drawn()       // the marks go when the new picture is there, not before
         marks = []
     }
@@ -580,8 +653,7 @@ final class EditSession {
         let full = try await fullPicture(s).image
         let job = try await EditWork.run { Result { try AIPicture.job(r.patched(full, s), canvas: canvas, service: service, quality: quality, key: key, context: r.context) } }.get()
         try Task.checkCancellation()
-        let answer = try await AIClient.send(job.call)
-        let picture = try AIEdit.picture(service, status: answer.status, answer.data)
+        let picture = try await AIClient.picture(service, job)
         try Task.checkCancellation()
         let patch = try await EditWork.run { Result { try AIPicture.patch(picture, job, context: r.context) } }.get()
         made.insert(patch.id)

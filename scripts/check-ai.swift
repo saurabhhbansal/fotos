@@ -5,7 +5,7 @@ import CoreImage
 #endif
 
 // Editing with an AI service: what is sent, what comes back.
-//   swiftc App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/AIEdit.swift scripts/check-ai.swift
+//   swiftc App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/AIEdit.swift App/Editor/MagicBrush.swift scripts/check-ai.swift
 // On a Mac add App/Editor/AIPatches.swift and -D RENDER: then the pictures that are sent and put together are checked too.
 
 #if !canImport(Darwin)
@@ -21,7 +21,7 @@ enum CheckAI {
     }
 
     static func main() throws {
-        regions(); try calls(); answers(); try marks()
+        regions(); try calls(); answers(); try marks(); steps(); brush()
         #if RENDER
         try Pictures.run()
         #endif
@@ -66,7 +66,7 @@ enum CheckAI {
     static func calls() throws {
         let key = "not-a-real-key-0123456789", jpeg = Data([0xFF, 0xD8, 1, 2]), png = Data([0x89, 0x50, 3, 4])
         let region = AIRegion.plan(photo: CGSize(width: 4032, height: 3024), marked: CGRect(x: 10, y: 10, width: 50, height: 50), for: .google)
-        let g = try AIEdit.call(.google, quality: .fast, key: key, photo: jpeg, mask: png, prompt: "a \"b\"", region: region)
+        let g = try AIEdit.call(.google, model: "gemini-nano-banana-2.1", quality: .fast, key: key, photo: jpeg, mask: png, prompt: "a \"b\"", region: region)
         check(g.url.absoluteString == "https://generativelanguage.googleapis.com/v1/models/gemini-nano-banana-2.1:generateContent", "Google's address")
         check(g.headers["x-goog-api-key"] == key && g.headers["Authorization"] == nil && !g.url.absoluteString.contains(key), "the key is in the header only")
         let o = try JSONSerialization.jsonObject(with: g.body!) as! [String: Any]
@@ -78,13 +78,27 @@ enum CheckAI {
         check((config["imageConfig"] as! [String: String]) == ["aspectRatio": region.ratio, "imageSize": "1K"], "shape and size")
         check(!String(decoding: g.body!, as: UTF8.self).contains(key), "no key in the body")
 
-        let a = try AIEdit.call(.openAI, quality: .best, key: key, photo: png, mask: png, prompt: "x", region: region, boundary: "B")
+        // the newest: a real mask, how long to think, its own address
+        let n = try AIEdit.call(.google, model: AIService.google.models(.best)[0], quality: .best, key: key, photo: jpeg, mask: png, prompt: "p", region: region)
+        check(n.url.absoluteString == "https://generativelanguage.googleapis.com/v1beta/models/gemini-nano-banana-3:generateContent", "the newest model's address")
+        let no = try JSONSerialization.jsonObject(with: n.body!) as! [String: Any], np = (no["contents"] as! [[String: Any]])[0]["parts"] as! [[String: Any]]
+        check(np.count == 3 && (np[0]["imageMetadata"] as! [String: String])["referenceType"] == "BASE_IMAGE" && (np[1]["imageMetadata"] as! [String: String])["referenceType"] == "MASK" && np[2]["text"] as? String == "p", "photo, mask, text")
+        check((np[0]["inlineData"] as! [String: String])["mimeType"] == "image/jpeg" && (np[1]["inlineData"] as! [String: String])["mimeType"] == "image/png", "kinds of pictures")
+        let nc = no["generationConfig"] as! [String: Any]
+        check((nc["thinkingConfig"] as! [String: String]) == ["thinkingLevel": "HIGH"] && (nc["imageConfig"] as! [String: String]) == ["imageSize": "1K"], "with a mask no shape is asked for")
+        let nw = try AIEdit.call(.google, model: "gemini-nano-banana-3", quality: .fast, key: key, photo: jpeg, mask: nil, prompt: "p", region: region)
+        let wc = (try JSONSerialization.jsonObject(with: nw.body!) as! [String: Any])["generationConfig"] as! [String: Any]
+        check((wc["thinkingConfig"] as! [String: String]) == ["thinkingLevel": "MINIMAL"] && (wc["imageConfig"] as! [String: String])["aspectRatio"] == region.ratio, "the whole photo keeps its shape")
+        check(AIEdit.prompt(nil, marked: true, for: .google, model: "gemini-nano-banana-3").contains("the masked area") && AIEdit.surroundings(for: .google, model: "gemini-nano-banana-3").contains("the masked area"), "its words for the mask")
+        for s in AIService.allCases { for q in AIQuality.allCases { check(!s.models(q).isEmpty && Set(s.models(q)).count == s.models(q).count, "models") } }
+
+        let a = try AIEdit.call(.openAI, model: AIService.openAI.models(.best)[0], quality: .best, key: key, photo: png, mask: png, prompt: "x", region: region, boundary: "B")
         let text = String(decoding: a.body!, as: UTF8.self)
         check(a.url.absoluteString == "https://api.openai.com/v1/images/edits" && a.headers["Authorization"] == "Bearer " + key, "OpenAI's address")
         check(a.headers["Content-Type"] == "multipart/form-data; boundary=B" && text.hasPrefix("--B\r\n") && text.hasSuffix("\r\n--B--\r\n"), "form")
         check(text.contains("name=\"model\"\r\n\r\ngpt-image-2.6-sunburst\r\n") && text.contains("name=\"size\"\r\n\r\n1024x1024\r\n"), "fields")
         check(text.contains("name=\"image[]\"; filename=\"photo.png\"") && text.contains("name=\"mask\"; filename=\"mask.png\"") && !text.contains(key), "files")
-        let none = try AIEdit.call(.openAI, quality: .fast, key: key, photo: png, mask: nil, prompt: "x", region: region)
+        let none = try AIEdit.call(.openAI, model: AIService.openAI.models(.fast)[0], quality: .fast, key: key, photo: png, mask: nil, prompt: "x", region: region)
         check(!String(decoding: none.body!, as: UTF8.self).contains("mask"), "no mask")
         for s in AIService.allCases { for q in AIQuality.allCases {
             let t = AIEdit.test(s, quality: q, key: key)
@@ -120,6 +134,54 @@ enum CheckAI {
         check(org.0 == .refused && org.2.contains("must be verified") && org.2.contains("https://platform") && !org.2.contains("secret"), "not allowed \(org.2)")
         check(kind(.openAI, 503, "").0 == .busy, "busy")
         check(!AIEdit.harmless("x " + String(repeating: "a", count: 60)).contains("aaa") && AIEdit.harmless(String(repeating: "word ", count: 100)).count <= 201, "short and harmless")
+    }
+
+    static func steps() {
+        typealias E = AIEdit
+        func again(_ s: E.Step) -> Bool { if case .again(let t) = s { t > 0 && t < 10 } else { false } }
+        check(again(E.step(status: 503, kind: .busy, tried: 1, more: true)) && E.step(status: 503, kind: .busy, tried: 2, more: true) == .other, "overloaded: once more, then the next model")
+        check(again(E.step(status: 503, kind: .busy, tried: 2, more: false)) && E.step(status: 503, kind: .busy, tried: 3, more: false) == .stop, "the last model gets three")
+        check(E.step(status: 404, kind: .other, tried: 1, more: true) == .other && E.step(status: 404, kind: .other, tried: 1, more: false) == .stop, "a model that is gone")
+        check(E.step(status: 429, kind: .limit, tried: 1, more: true) == .other, "used up for this model")
+        check(E.step(status: 400, kind: .key, tried: 1, more: true) == .stop && E.step(status: 401, kind: .key, tried: 1, more: true) == .stop && E.step(status: 200, kind: .declined, tried: 1, more: true) == .stop, "nobody else is asked with a wrong key or after a no")
+    }
+
+    static func brush() {
+        typealias B = MagicBrush
+        let w = 100
+        func plane(_ r: CGRect) -> [UInt8] { (0..<w * w).map { r.contains(CGPoint(x: $0 % w, y: $0 / w)) ? 255 : 0 } }
+        let man = plane(CGRect(x: 40, y: 20, width: 15, height: 60))
+        check(B.fit(stroke: plane(CGRect(x: 43, y: 30, width: 8, height: 30)), thing: man, circled: false) != nil, "brushed inside")
+        check(B.fit(stroke: plane(CGRect(x: 36, y: 40, width: 20, height: 8)), thing: man, circled: false) != nil, "roughly across, over the edge")
+        check(B.fit(stroke: plane(CGRect(x: 53, y: 20, width: 20, height: 60)), thing: man, circled: false) == nil, "mostly beside")
+        check(B.fit(stroke: plane(CGRect(x: 45, y: 40, width: 4, height: 4)), thing: man, circled: false) == nil, "a spot on something large stays a spot")
+        check(B.fit(stroke: plane(CGRect(x: 35, y: 15, width: 25, height: 70)), thing: man, circled: true) != nil, "circled")
+        check(B.fit(stroke: plane(CGRect(x: 35, y: 15, width: 25, height: 20)), thing: man, circled: true) == nil, "only the head circled")
+        check(B.fit(stroke: man, thing: plane(CGRect(x: 0, y: 0, width: 100, height: 90)), circled: false) == nil, "never the whole photo")
+        check(B.fit(stroke: [], thing: [], circled: false) == nil && B.fit(stroke: plane(.zero), thing: man, circled: false) == nil, "nothing brushed")
+        check(B.along((0..<50).map { CGPoint(x: $0, y: 0) }, count: 6).count == 6 && B.along([CGPoint(x: 1, y: 1)], count: 6).count == 1 && B.along([], count: 6).isEmpty, "points on the line")
+
+        // who is in the way
+        let star = CGRect(x: 0.35, y: 0.2, width: 0.3, height: 0.75)
+        let far = CGRect(x: 0.1, y: 0.3, width: 0.05, height: 0.2), friend = CGRect(x: 0.7, y: 0.25, width: 0.25, height: 0.7), child = CGRect(x: 0.7, y: 0.55, width: 0.15, height: 0.4)
+        check(B.distractions(people: [star, far, friend, child], things: []).people == [1], "only who is far behind")
+        check(B.distractions(people: [star], things: []).people.isEmpty && B.distractions(people: [], things: []).people.isEmpty, "alone")
+        check(B.distractions(people: [far, CGRect(x: 0.3, y: 0.3, width: 0.05, height: 0.2)], things: [(CGRect(x: 0.4, y: 0.2, width: 0.4, height: 0.6), 0.2)]).people.count == 2, "people around a building")
+        let can = CGRect(x: 0.05, y: 0.9, width: 0.04, height: 0.05), bag = CGRect(x: 0.4, y: 0.5, width: 0.06, height: 0.06)
+        check(B.distractions(people: [star], things: [(star, 0.15), (can, 0.0015), (bag, 0.003)]).things == [1], "a can on the ground, not the bag in the hand")
+
+        let photo = CGSize(width: 4000, height: 3000)
+        func dot(_ x: Double, _ y: Double) -> CleanStroke { CleanStroke(points: [CGPoint(x: x, y: y)], width: 0.02) }
+        check(CleanStroke.groups([dot(0.1, 0.1), dot(0.9, 0.9), dot(0.105, 0.11)], in: photo).map(\.count) == [1, 2], "each place on its own")
+        check(CleanStroke.groups([dot(0.1, 0.1), dot(0.14, 0.1), dot(0.12, 0.1)], in: photo).count == 1, "one joins two")
+        let part = CGRect(x: 0.25, y: 0.5, width: 0.5, height: 0.25), s = dot(0.3, 0.6)
+        let back = s.into(part).out(of: part)
+        check(abs(back.points[0].x - 0.3) < 1e-9 && abs(back.points[0].y - 0.6) < 1e-9 && abs(back.width - 0.02) < 1e-9 && s.into(part).width == 0.04, "into a part and back")
+        for m in [CGRect(x: 0, y: 0, width: 50, height: 50), CGRect(x: 3900, y: 2900, width: 100, height: 100), CGRect(x: 1000, y: 100, width: 900, height: 2800), CGRect(x: 0, y: 0, width: 4000, height: 3000)] {
+            let r = AIRegion.here(photo: photo, marked: m)
+            check(inside(m, r.rect) && inside(r.rect, CGRect(origin: .zero, size: photo)) && r.width == 512, "region for the iPhone's model \(r)")
+        }
+        check(AIRegion.here(photo: photo, marked: CGRect(x: 2000, y: 1000, width: 100, height: 60)).rect.size == CGSize(width: 512, height: 512), "small marks keep every pixel")
     }
 
     static func marks() throws {
@@ -185,7 +247,7 @@ enum Pictures {
         let mark = CleanStroke(points: [CGPoint(x: 0.27, y: 0.25), CGPoint(x: 0.33, y: 0.25)], width: 0.08)
         for service in AIService.allCases {
             let job = try AIPicture.job(photo, strokes: [mark], text: nil, service: service, quality: .fast, key: "not-a-real-key-0123456789", context: c)
-            let files = sent(job.call, service)
+            let files = sent(try job.call(job.models.last!), service)
             check(files.count == 2, "photo and mask")
             let p = CIImage(data: files[0])!, m = CIImage(data: files[1])!
             check(p.extent.size == CGSize(width: job.region.width, height: job.region.height) && m.extent == p.extent, "same size \(p.extent) \(m.extent)")
@@ -218,13 +280,22 @@ enum Pictures {
 
             // the whole photo
             let all = try AIPicture.job(photo, strokes: [], text: "warmer", service: service, quality: .fast, key: "not-a-real-key-0123456789", context: c)
-            check(sent(all.call, service).count == 1, "no mask")
+            check(sent(try all.call(all.models.last!), service).count == 1, "no mask")
             let whole = try AIPicture.patch(c.pngRepresentation(of: fill(0.9, 0.6, 0.2, CGRect(x: 0, y: 0, width: 1200, height: 896)), format: .RGBA8, colorSpace: sRGB)!, all, context: c)
             let new = AIPicture.laid([patch, whole], on: photo)
             check(new.extent == e && like(at(new, 0.01, 0.01), 0.9, 0.6, 0.2) && like(at(new, 0.99, 0.99), 0.9, 0.6, 0.2) && at(new, 0.999, 0.5).a > 0.99, "all of it")
             AIPatchStore.delete([patch.id, whole.id])
             check(!AIPatchStore.has([patch]) && AIPatchStore.has(nil) && AIPatchStore.has([]), "thrown away")
         }
+        // on the iPhone: exactly the picture and the mask the model wants, and the photo's own light
+        let (job, image, mask) = try AIPicture.here(photo, strokes: [mark], all: [mark], context: c)
+        check(image.width == 512 && image.height == 512 && mask.width == 512 && mask.height == 512, "512 for the model")
+        let hm = CIImage(cgImage: mask)
+        check(at(hm, 0.5, 0.5).r > 0.95 && at(hm, 0.02, 0.02).r < 0.05, "marked in the middle")
+        let filled = try AIPicture.patch(fill(0.5, 0.5, 0.5, CGRect(x: 0, y: 0, width: 512, height: 512)), job, context: c)
+        let gone = AIPicture.laid([filled], on: photo)
+        check(gone.extent == e && like(at(gone, 0.3, 0.25), 0.5, 0.5, 0.5, 0.02) && like(at(gone, 0.8, 0.5), 0.2, 0.3, 0.7, 0.01), "removed, the rest untouched")
+        AIPatchStore.delete([filled.id])
         // Extend: half as wide again; Reframe: tilted
         for service in AIService.allCases {
             var wide = EditState(); wide.crop = CGRect(x: -0.25, y: 0, width: 1.5, height: 1)
@@ -232,7 +303,7 @@ enum Pictures {
             for (s, name) in [(wide, "extend"), (tilted, "reframe")] {
                 let canvas = AICanvas(s), size = canvas.size(e.size)
                 let job = try AIPicture.job(photo, canvas: canvas, service: service, quality: .fast, key: "not-a-real-key-0123456789", context: c)
-                let files = sent(job.call, service)
+                let files = sent(try job.call(job.models.last!), service)
                 check(files.count == 2, "photo and mask")
                 let p = CIImage(data: files[0])!, m = CIImage(data: files[1])!
                 check(p.extent == m.extent && p.extent.size == CGSize(width: job.region.width, height: job.region.height), "same size")

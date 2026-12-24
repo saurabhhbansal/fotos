@@ -49,6 +49,13 @@ jobs:
             App/Models/CLIPImage.mlpackage
             App/Models/CLIPText.mlpackage
           key: clip-model-${{ hashFiles('scripts/clip-model.py', 'scripts/clip-model.sh') }}
+      - name: Clean Up model cache
+        uses: actions/cache@v4
+        with:
+          path: App/Models/CleanUp.mlpackage
+          key: inpaint-model-${{ hashFiles('scripts/inpaint-model.py', 'scripts/inpaint-model.sh') }}
+      - name: LaMa (Clean Up on the iPhone)
+        run: scripts/inpaint-model.sh || echo "::warning::Clean Up model not built – Clean Up needs a key in this build"
       - name: Depth model cache
         uses: actions/cache@v4
         with:
@@ -74,14 +81,14 @@ jobs:
           swiftc App/Drime/CatalogRules.swift scripts/check-catalog.swift -o /tmp/check-catalog && /tmp/check-catalog
           swiftc App/Drime/OAuthCore.swift App/Login/OAuthLoopback.swift Shared/ShareInbox.swift scripts/check-oauth.swift -o /tmp/check-oauth && /tmp/check-oauth
           swiftc App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/DialScale.swift scripts/check-editor.swift -o /tmp/check-editor && /tmp/check-editor
-          swiftc App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/AIEdit.swift scripts/check-ai.swift -o /tmp/check-ai && /tmp/check-ai
+          swiftc App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/AIEdit.swift App/Editor/MagicBrush.swift scripts/check-ai.swift -o /tmp/check-ai && /tmp/check-ai
       - name: Check editor pictures
         run: |
           # PencilKit now and then saves settings under the program's identifier and stops where there is none: hence the Info.plist
           swiftc -D RENDER App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/DialScale.swift App/Editor/AIEdit.swift App/Editor/AIPatches.swift App/Editor/EditRenderer.swift scripts/check-editor.swift -o /tmp/check-editor-pictures \
             -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker scripts/check-editor.plist
           /tmp/check-editor-pictures
-          swiftc -D RENDER App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/AIEdit.swift App/Editor/AIPatches.swift scripts/check-ai.swift -o /tmp/check-ai-pictures
+          swiftc -D RENDER App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/AIEdit.swift App/Editor/MagicBrush.swift App/Editor/AIPatches.swift scripts/check-ai.swift -o /tmp/check-ai-pictures
           /tmp/check-ai-pictures
           swiftc -parse-as-library App/Viewer/HDRPhoto.swift scripts/check-hdr.swift -o /tmp/check-hdr && /tmp/check-hdr
           swiftc -O App/Viewer/SpatialFill.swift scripts/check-spatial.swift -o /tmp/check-spatial

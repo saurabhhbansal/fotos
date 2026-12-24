@@ -273,6 +273,7 @@ final class SmokeTests: XCTestCase {
                 let shape = photo.frame.width / max(1, photo.frame.height)
                 app.buttons["editor.tool.clean"].tap(); sleep(1)
                 shot("5d-clean")
+                XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Tap what is highlighted'")).firstMatch.exists, "something in the way is suggested")
                 let go = app.buttons["editor.clean.go"]
                 XCTAssertFalse(go.exists, "Nothing to remove yet")
                 func at(_ x: Double, _ y: Double) -> XCUICoordinate { photo.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
@@ -297,6 +298,22 @@ final class SmokeTests: XCTestCase {
                 shot("5d-cleaned")
                 XCTAssertFalse(app.alerts.firstMatch.exists, "Clean Up must not fail")
                 XCTAssertFalse(go.exists, "The marks are used up")
+                // the same on the iPhone itself, without a key: the menu, then a tap on the suggestion
+                XCTAssertTrue(tapFirst([app.buttons["editor.clean.way"]]))
+                XCTAssertTrue(app.buttons["On Device"].waitForExistence(timeout: 4) && app.buttons["High Quality"].exists, "three ways to choose from")
+                sleep(1); shot("5d-ways")
+                app.buttons["On Device"].tap(); sleep(1)
+                XCTAssertFalse(app.buttons["editor.clean.describe"].exists, "the model on the iPhone only removes")
+                at(0.82, 0.3).tap(); sleep(1)
+                XCTAssertEqual(photo.value as? String, "1 marked", "A tap takes the suggestion")
+                shot("5d-suggestion")
+                go.tap(); usleep(300_000)
+                shot("5d-cleaning-here")
+                let over = Date().addingTimeInterval(90)
+                while !(keep.exists && keep.isEnabled), Date() < over { usleep(300_000) }
+                sleep(1); shot("5d-cleaned-here")
+                XCTAssertFalse(app.alerts.firstMatch.exists, "Clean Up on the iPhone must not fail")
+                XCTAssertTrue(keep.exists && keep.isEnabled && !go.exists, "removed on the iPhone")
                 keep.tap(); sleep(1)
                 // Extend: the right edge is pulled outwards, the new part is filled
                 app.buttons["editor.tool.extend"].tap()
