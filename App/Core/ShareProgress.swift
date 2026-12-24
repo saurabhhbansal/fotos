@@ -4,6 +4,7 @@ import Observation
 @MainActor @Observable
 final class ShareProgress {
     let total: Int
+    @ObservationIgnored var title = "Preparing…"
     private(set) var done = 0
     private var partial: [Int: Double] = [:]
     @ObservationIgnored private var completed = Set<Int>()

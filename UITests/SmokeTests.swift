@@ -814,6 +814,12 @@ final class SmokeTests: XCTestCase {
         app.launchEnvironment["HR_SLOW_SHARE"] = "1"
         launchViewer("cloud")
         XCTAssertTrue(tapFirst([app.buttons["viewer.share"]], timeout: 12))
+        // The original is in Drime only: the button opens a menu with "Save to Device"
+        XCTAssertTrue(app.buttons["Save to Device"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Share Options…"].exists)
+        sleep(1)
+        shot("14c-share-menu")
+        XCTAssertTrue(tapFirst([app.buttons["Share…"]]))
         let stop = app.buttons["share.cancel"]
         XCTAssertTrue(stop.waitForExistence(timeout: 8))
         sleep(1)
@@ -824,6 +830,7 @@ final class SmokeTests: XCTestCase {
         app.launchEnvironment["HR_SLOW_SHARE"] = nil
         launchViewer("cloud")
         XCTAssertTrue(tapFirst([app.buttons["viewer.share"]], timeout: 10))
+        XCTAssertTrue(tapFirst([app.buttons["Share…"]]))
         // A cold simulator may take several seconds to start the system activity service.
         let action = app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", ["Copy", "Copy Photo", "Save Image", "Save to Files", "Kopieren"])).firstMatch
         let appeared = action.waitForExistence(timeout: 35)

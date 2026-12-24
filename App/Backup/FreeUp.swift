@@ -36,6 +36,7 @@ final class FreeUp {
                 if a.isHidden || hidden.contains(r.localID) { return }
                 // Drime holds another form of it only (edited/converted by Drime's app): the original can't be proven
                 if r.alternateOnly == true { return }
+                if r.keep == true { return }   // "Save to Device"
                 if (a.modificationDate?.timeIntervalSince1970 ?? 0) > r.modified + 1 { return }   // current version not in Drime
                 let res = PHAssetResource.assetResources(for: a)
                 guard Self.complete(a, res) else { return }   // a burst or RAW + JPEG: not everything is in Drime
@@ -198,6 +199,7 @@ final class FreeUp {
             // Once Photos no longer owns this item, its hidden flag must survive in our catalog.
             if a.isHidden || Ledger.shared.isHidden(r) { Ledger.shared.setHidden(r.assetID, true) }
             r.freed = true
+            r.keep = nil
             r.snapshot = snapshots[a.localIdentifier]
             Ledger.shared.save(r)
             bytes += r.size

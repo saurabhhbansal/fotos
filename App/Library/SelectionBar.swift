@@ -64,12 +64,10 @@ struct SelectionBar: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Menu {
-                Button(String(localized: "Datei senden"), systemImage: "doc") { Task { await ShareService.share(ids, app: app) } }
-                Button(String(localized: "Teilen-Optionen …"), systemImage: "slider.horizontal.3") { app.sheet = .shareOptions(ids) }
-            } label: {
+            ShareButton(ids: ids, options: { app.sheet = .shareOptions(ids) }) {
                 Image(systemName: "square.and.arrow.up").frame(width: 32, height: 32).contentShape(.rect)
-            } primaryAction: { Task { await ShareService.share(ids, app: app) } }
+            }
+            .accessibilityLabel("Share").accessibilityIdentifier("select.share")
             .disabled(ids.isEmpty)
             Group {
                 if app.selected.isEmpty {
