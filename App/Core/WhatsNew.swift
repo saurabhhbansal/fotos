@@ -2,14 +2,19 @@ import SwiftUI
 
 /// The short list of what is new, in words for everyone: Resources/whats-new.json, the newest version first. Every version
 /// that is released gets an entry (scripts/check-whats-new.py looks after it); the full list is in the release's notes.
+/// There are two lists in it: entries with `"beta": true` are for betas only. Who has a finished version sees finished versions,
+/// each with everything that came since the one before.
 struct WhatsNew: Decodable, Identifiable {
     struct Item: Decodable, Hashable { let icon, title, text: String }
     let build: Int
     let name: String
     let items: [Item]
+    /// Only in a beta
+    let beta: Bool?
     var id: Int { build }
 
-    static let all: [WhatsNew] = {
+    static let all: [WhatsNew] = list.filter { AppInfo.beta != nil || $0.beta != true }
+    private static let list: [WhatsNew] = {
         guard let url = Bundle.main.url(forResource: "whats-new", withExtension: "json"), let data = try? Data(contentsOf: url) else { return [] }
         return (try? JSONDecoder().decode([WhatsNew].self, from: data)) ?? []
     }()
@@ -17,13 +22,14 @@ struct WhatsNew: Decodable, Identifiable {
     private static let key = "whatsnew.seen"
     private static var build: Int { Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0 }
 
-    /// What to show after an update: once per version, and not to someone who has just installed the app.
+    /// What to show after an update, once per version. Someone who has just installed the app sees what it can do: the long list
+    /// of version 1.0.
     static func afterUpdate(newHere: Bool) -> WhatsNew? {
         let seen = UserDefaults.standard.integer(forKey: key)
-        guard !newHere else { markSeen(); return nil }
         #if DEBUG && targetEnvironment(simulator)
         guard ProcessInfo.processInfo.environment["HR_WHATS_NEW"] != nil else { return nil }       // not in the way of the other tests
         #endif
+        if newHere { return seen == 0 ? all.last : nil }
         guard let newest = all.first, newest.build > seen, newest.build <= build else { return nil }
         return newest
     }
@@ -34,13 +40,14 @@ struct WhatsNew: Decodable, Identifiable {
 /// the sheet, texts from 96, 16 between them, the button 52 high and 38 above the bottom.
 struct WhatsNewSheet: View {
     let news: WhatsNew
+    var welcome = false
     @Environment(\.dismiss) private var dismiss
     @ScaledMetric(relativeTo: .title2) private var above = 78.7
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
-                Text("What’s New in Fotos").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text(welcome ? "Welcome to Fotos" : "What’s New in Fotos").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("whatsnew.title")
                 WhatsNewItems(items: news.items)
             }
@@ -63,6 +70,9 @@ struct WhatsNewItems: View {
     let items: [WhatsNew.Item]
     @ScaledMetric(relativeTo: .headline) private var symbol = 27.0
     @ScaledMetric(relativeTo: .headline) private var column = 48.0
+    private func here(_ s: String) -> String {
+        UIDevice.current.userInterfaceIdiom == .pad ? s.replacingOccurrences(of: "your iPhone", with: "your iPad") : s
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -72,7 +82,7 @@ struct WhatsNewItems: View {
                         .frame(width: column).padding(.top, 3).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(verbatim: item.title).font(.headline)
-                        Text(verbatim: item.text).font(.body).foregroundStyle(.secondary)
+                        Text(verbatim: here(item.text)).font(.body).foregroundStyle(.secondary)
                     }
                 }
                 .accessibilityElement(children: .combine)

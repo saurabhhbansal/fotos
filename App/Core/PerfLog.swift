@@ -4,7 +4,8 @@ import QuartzCore
 
 /// Leistungsprotokoll – läuft auch in der installierten App, damit Ruckeln auf dem echten iPhone messbar ist:
 /// Hänger des Hauptthreads ab 250 ms und Ruckler beim Scrollen/Zoomen (zu spät gezeichnete Bilder, „Hitches“).
-/// Datei in Application Support/leistung.log, teilbar unter den Einstellungen.
+/// What the app notes about its own work (`Log.note`, without anything personal), how the last run ended, memory and heat too.
+/// Datei in Application Support/leistung.log; `ProblemReport` makes the file from it that can be sent (menu → About Fotos).
 enum PerfLog {
     static let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("leistung.log")
@@ -22,12 +23,18 @@ enum PerfLog {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         _ = t0
         mainThread = mach_thread_self()
-        trim()
+        queue.async { trim() }
         let info = Bundle.main.infoDictionary
         let version = "\(info?["CFBundleShortVersionString"] ?? "?") (\(info?["CFBundleVersion"] ?? "?"))"
         var sys = utsname(); uname(&sys)
         let model = withUnsafeBytes(of: &sys.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
         write("=== Start \(Date().formatted(.dateTime.day().month().hour().minute().locale(Locale(identifier: "en_GB")))) · \(model) · iOS \(UIDevice.current.systemVersion) · App \(version) ===")
+        // still in front when it ended: nobody closes an app like that. Crashed, or ended by iOS (too much memory, not answering)
+        let d = UserDefaults.standard
+        if d.bool(forKey: "log.front") { write("!!! The last run ended while the app was in front: \(d.string(forKey: "log.screen") ?? "?")") }
+        d.set(false, forKey: "log.front")
+        Log.also = { mark(LogText.clean($0)) }
+        watch()
         Thread.detachNewThread {
             Thread.current.name = "Hang watcher"
             while true {
@@ -63,26 +70,67 @@ enum PerfLog {
         return Double(info.user_time.seconds + info.system_time.seconds) + Double(info.user_time.microseconds + info.system_time.microseconds) / 1e6
     }
 
-    static func setScreen(_ s: String) { screen = s }
+    static func setScreen(_ s: String) { screen = s; UserDefaults.standard.set(s, forKey: "log.screen") }
     static func mark(_ s: String) { line(s) }
 
-    private static func line(_ s: String) {
-        let ctx = activity.isEmpty ? screen : "\(screen), \(activity)"
-        write(String(format: "%7.2fs %@ · %@", Date().timeIntervalSince(t0), s, ctx))
+    /// Memory of the app in MB, as iOS counts it
+    static var memory: Int {
+        var info = task_vm_info_data_t(), n = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let ok = withUnsafeMutablePointer(to: &info) { p in
+            p.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &n) }
+        }
+        return ok == KERN_SUCCESS ? Int(info.phys_footprint / 1_048_576) : 0
     }
 
-    private static func write(_ s: String) {
-        queue.async {
-            let d = Data((s + "\n").utf8)
-            if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(d); try? h.close() }
-            else { try? d.write(to: url) }
+    /// Front and background, too little memory, heat, and the last words of a crash that has any
+    @MainActor private static func watch() {
+        let c = NotificationCenter.default, d = UserDefaults.standard
+        func on(_ name: Notification.Name, _ work: @escaping () -> Void) { c.addObserver(forName: name, object: nil, queue: .main) { _ in work() } }
+        on(UIApplication.didBecomeActiveNotification) { d.set(true, forKey: "log.front"); mark("in front · \(memory) MB") }
+        on(UIApplication.didEnterBackgroundNotification) { d.set(false, forKey: "log.front"); mark("in the background · \(memory) MB") }
+        on(UIApplication.willTerminateNotification) { d.set(false, forKey: "log.front") }
+        on(UIApplication.didReceiveMemoryWarningNotification) { mark("MEMORY LOW · \(memory) MB") }
+        on(ProcessInfo.thermalStateDidChangeNotification) {
+            let s = ProcessInfo.processInfo.thermalState
+            mark("heat: \(s == .nominal ? "none" : s == .fair ? "a little" : s == .serious ? "HOT" : "VERY HOT")")
+        }
+        NSSetUncaughtExceptionHandler { e in
+            let stack = e.callStackSymbols.prefix(24).map { "    " + $0.split(separator: " ", omittingEmptySubsequences: true).dropFirst().joined(separator: " ") }
+            PerfLog.now((["!!! EXCEPTION \(e.name.rawValue): \(LogText.clean(e.reason ?? ""))"] + stack).joined(separator: "\n"))
         }
     }
 
-    /// Datei klein halten: über 400 KB nur die letzten 200 KB behalten.
+    private static func line(_ s: String) {
+        let ctx = activity.isEmpty ? screen : "\(screen), \(activity)"
+        let now = Date()
+        write("\(clock.string(from: now)) \(String(format: "%7.2fs", now.timeIntervalSince(t0))) \(s) · \(ctx)")
+    }
+    /// The time of day: someone who reports a problem knows when it was
+    private static let clock: DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "d MMM HH:mm:ss"; return f
+    }()
+
+    nonisolated(unsafe) private static var written = 0
+    private static func write(_ s: String) {
+        queue.async {
+            now(s)
+            written += s.utf8.count
+            if written > 300_000 { written = 0; trim() }
+        }
+    }
+    /// At once, on the thread that is ending
+    private static func now(_ s: String) {
+        let d = Data((s + "\n").utf8)
+        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(d); try? h.close() }
+        else { try? d.write(to: url) }
+    }
+    /// Everything noted so far is in the file
+    static func flush() async { await withCheckedContinuation { c in queue.async { c.resume() } } }
+
+    /// Datei klein halten: über 800 KB nur die letzten 500 KB behalten.
     private static func trim() {
-        guard let d = try? Data(contentsOf: url), d.count > 400_000 else { return }
-        var tail = d.suffix(200_000)
+        guard let d = try? Data(contentsOf: url), d.count > 800_000 else { return }
+        var tail = d.suffix(500_000)
         if let nl = tail.firstIndex(of: 10) { tail = tail[(nl + 1)...] }
         try? Data(tail).write(to: url)
     }

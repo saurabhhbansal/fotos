@@ -37,7 +37,7 @@ enum InfoTopic: String, CaseIterable, Identifiable {
         case .photoEditing: "AI Photo Editing"
         case .autoplay: "Autoplay Videos & Live Photos"
         case .original: "Always Show Original (HDR)"
-        case .log: "Performance Log"
+        case .log: "Log"
         }
     }
 
@@ -127,9 +127,9 @@ enum InfoTopic: String, CaseIterable, Identifiable {
             Point("sun.max", "Shows photos on this iPhone in full quality and HDR brightness as soon as you open them."),
             Point("plus.magnifyingglass", "When it is off, that happens only when you zoom in.")]
         case .log: [
-            Point("waveform.path.ecg", "The app notes when it hangs or stutters."),
-            Point("eye.slash", "Without photos or names."),
-            Point("paperplane", "Send it to the developer when something is slow.")]
+            Point("waveform.path.ecg", "The app notes on this iPhone what it does and what goes wrong."),
+            Point("eye.slash", "No photos, names, places or passwords are in it."),
+            Point("paperplane", "Something doesn’t work? Share it to hello@saurabhbansal.dev with a line about what happened.")]
         }
     }
 }

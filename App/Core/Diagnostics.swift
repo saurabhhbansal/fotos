@@ -3,7 +3,7 @@ import MetricKit
 
 /// Hänger- und Absturzberichte von iOS (MetricKit) – mit Codestellen, nur auf dem Gerät, ohne Cloud.
 /// iOS liefert sie beim nächsten Start der App; sie landen als JSON in Application Support/diagnose/ und als
-/// Kurzzeile in `leistung.log`. So lässt sich sehen, was z. B. einen 5-Sekunden-Hänger verursacht hat.
+/// Kurzzeile in `leistung.log`; `ProblemReport` liest sie von dort (`LogText.report`). So lässt sich sehen, was z. B. einen 5-Sekunden-Hänger verursacht hat.
 final class Diagnostics: NSObject, MXMetricManagerSubscriber, @unchecked Sendable {   // ohne veränderlichen Zustand
     static let shared = Diagnostics()
 

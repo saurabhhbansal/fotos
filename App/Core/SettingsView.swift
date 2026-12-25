@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Einstellungen der App (Mediathek-Menü → „Einstellungen“). Dieselben Abschnitte stehen auch im Konto-Bogen der
+/// Einstellungen der App (aus „Ausgeblendet“). Dieselben Abschnitte stehen auch im Konto-Bogen der
 /// Sammlungen (AccountSheet). Bisher: Erscheinungsbild – Automatisch (wie das iPhone), Hell oder Dunkel – und
 /// Darstellungsoptionen; gilt sofort für die ganze App.
 /// Like the account sheet in Photos: no title, a floating glass ✕, large detent only.
@@ -12,7 +12,6 @@ struct SettingsView: View {
         NavigationStack {
             List {
                 ViewOptionsSection()
-                SupportSection()
             }
             .listStyle(.insetGrouped)
             .toolbar {

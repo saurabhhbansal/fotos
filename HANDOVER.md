@@ -32,7 +32,18 @@ Requirements that were stated explicitly:
 - **What's New in Fotos** (`WhatsNew.swift`): the page Apple's Photos shows after an update, once per version, and all of them behind the profile picture. Its texts are the short,
   simple list of changes in `Resources/whats-new.json`: **every version gets an entry before its release** (up to four things, only what people notice, no fixes; `check-whats-new.py` fails
   without it). The full list goes into the release's notes.
-- Releases: tag `v*` on `main`, pre-release. *Build IPA* attaches `Fotos.ipa` to it (up to 2.0.11 the file was called `HomeRollDrime.ipa`).
+- **Versions** (from 1.0): `MARKETING_VERSION` and, for a beta, its number in `FOTOS_BETA` (project.yml; empty = finished version). The build number
+  only ever goes up (1.0 is build 9; before it the names went up to 2.1.0 beta 8). Tags: `v1.0`, `v1.1-beta.2`. Finished versions are normal
+  releases, betas pre-releases. What's New has both: entries of betas carry `"beta": true` and are only shown in betas; the finished version
+  sums them up in an entry of its own.
+- **Update notice** (`UpdateCheck`, rules in `AppVersion.swift`, `scripts/check-version.swift`): asks GitHub's list of releases at the start and after
+  6 hours. Finished versions hear of finished ones only, betas of both; a release counts once its `.ipa` is attached and if it is newer than
+  25 Dec 2026, 12:00 UTC. Shown as a mark on the profile picture, a row in the menu and in red on About Fotos.
+- **Log** (`PerfLog`, `ProblemReport`): everything that goes through `Log.note` is also kept on the iPhone, cleaned of names, files, addresses and keys
+  (`LogText.clean`, `scripts/check-log.swift`), with the time of day, hangs, memory, heat, refused Drime requests, "The last run ended while the app
+  was in front", and iOS' crash reports with their stack. Share Log makes one text file with the app's state on top. The addresses in a stack
+  are read with the symbols of that release (`Fotos-symbols.zip`): `atos -arch arm64 -o … -l 0x0 <offset>`.
+- Releases: tag on `main`. *Build IPA* attaches `Fotos.ipa` to it (up to 2.0.11 the file was called `HomeRollDrime.ipa`).
   Then run the *Website* workflow, which points the Download links at it.
 - **2.1.0 is in beta** (`v2.1.0-beta.3`, next is beta 4). The Cloudflare client is public since 23 Dec 2026 (`AgentConfig.cloudflareForEveryone`,
   `CLOUDFLARE` in `site/site.js`). Before the final 2.1.0: rename the repository to `fotos`, the donation address.
@@ -243,15 +254,16 @@ Albums shared between people who use this app, with Drime's own accounts and per
   CI invites anybody. **Not yet tried with two real accounts**: invitation mail, a member adding (copy or upload),
   the `users`/`permissions` fields of a listed folder (undocumented; the app says so when they are missing).
 
-## The menu under the profile picture (from beta 8)
+## The menu under the profile picture (1.0)
 
-One row per subject, every setting in exactly one place: **Backup** (`BackupPage`: switch, when, background, notifications,
+Under the name the Drime address with a small button that refreshes the library. If there is a newer version, a notice (`UpdateBanner`). Then
+one row per subject, every setting in exactly one place: **Backup** (`BackupPage`: switch, when, background, notifications,
 what holds it back, Recent Activity) · **Storage** (`StoragePage`: Drime bar, clips, Optimize, Free Up, previews) ·
-**Search & People** (`SearchAnalysisPage`) · **Shared Albums** · **AI** (`AgentPage`: assistants, what they may do, photo
-editing) · view options · **Drime Account** (`DrimePage`: e-mail, refresh, disconnect – the former Sign Out is
-"Disconnect and Erase Previews") · Share Performance Log. The status line of the Library opens `BackupView`, the same
-`BackupPage` in a sheet. What needs explaining has an ⓘ: texts in `InfoTopic.points` (short points, never paragraphs), rows
-with `InfoToggle` / `InfoLabel`. A new setting gets its place in one of these pages and, if its name is not enough, an ⓘ.
+**Search & People** (`SearchAnalysisPage`) · **AI** (`AgentPage`: assistants, what they may do, photo editing) · view options ·
+**About Fotos** (`AboutPage`: version, author, Support, Star on GitHub, What's New, Share Log) · **Disconnect Drime…**, always last
+("Disconnect and Erase Previews" is the former Sign Out). Shared albums are managed in Albums only. The status line of the Library opens
+`BackupView`, the same `BackupPage` in a sheet. What needs explaining has an ⓘ: texts in `InfoTopic.points` (short points, never
+paragraphs), rows with `InfoToggle` / `InfoLabel`. A new setting gets its place in one of these pages and, if its name is not enough, an ⓘ.
 Sections below that say "Backup & Offline" mean these pages.
 
 ## Backup & Offline (items 13, 15, 16, 26, 29)
@@ -264,7 +276,7 @@ Sections below that say "Backup & Offline" mean these pages.
   tries everything. Four network/server/storage failures in a row end the run. `BackupEngine.export` gives up when PhotoKit
   delivers nothing for 5 minutes. With the app open, `BackgroundUploader.takeBack` reclaims uploads iOS has not begun.
 - **Page**: `BackupView` = header, backup (switch, one choice for Wi-Fi/charger), storage (Optimize, Free Up Space, previews with their state), details; the rest is one level down
-  (`FreeUpPage`, `SearchAnalysisPage`, `BackgroundPage`, `DrimePage`). **Rule: what the app can decide itself gets no row**, explanations go behind the ⓘ (`HelpTopic`), a footer only for what must be read first.
+  (`FreeUpPage`, `SearchAnalysisPage`, `BackgroundPage`). **Rule: what the app can decide itself gets no row**, explanations go behind the ⓘ (`HelpTopic`), a footer only for what must be read first.
 - **Large previews**: `PreviewPolicy` decides, `OfflineStore.tidy` removes, `OfflineSync.tidy` triggers (at most every 6 h).
   Optimize no longer makes previews for waiting items, only right before they are removed.
 - **Temp files**: `TempFiles.sweep`, by age, so files still in use stay.

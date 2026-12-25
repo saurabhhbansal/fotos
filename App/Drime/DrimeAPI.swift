@@ -371,7 +371,7 @@ final class DrimeAPI: @unchecked Sendable {
                 if (200..<300).contains(h.statusCode) { return (d, h) }
                 if renew, !renewedOnce, let again = try await renewed(r, h.statusCode) { renewedOnce = true; r = again; continue }
                 let retryable = h.statusCode == 429 || h.statusCode == 408 || (500..<600).contains(h.statusCode)
-                guard retryable, attempt < retries else { throw Self.failure(h.statusCode, d) }
+                guard retryable, attempt < retries else { Self.noteFailure(r, h.statusCode, attempt); throw Self.failure(h.statusCode, d) }
                 wait = h.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init)
             } catch let e as URLError where attempt < retries &&
                 [.timedOut, .networkConnectionLost, .cannotConnectToHost, .notConnectedToInternet, .dnsLookupFailed].contains(e.code) {
@@ -380,6 +380,12 @@ final class DrimeAPI: @unchecked Sendable {
             attempt += 1
             try await Task.sleep(for: .seconds(delay))
         }
+    }
+
+    /// Which kind of question Drime refused, without its numbers
+    private static func noteFailure(_ r: URLRequest, _ status: Int, _ attempt: Int) {
+        let path = (r.url?.path ?? "").split(separator: "/").map { $0.contains(where: \.isNumber) && $0 != "v1" ? "#" : String($0) }.joined(separator: "/")
+        Log.note("drime: \(r.httpMethod ?? "GET") \(path) answered \(status)\(attempt > 0 ? " after \(attempt + 1) tries" : "")")
     }
 
     static func failure(_ status: Int, _ d: Data) -> DrimeError {
@@ -847,7 +853,9 @@ import os
 /// Diagnostics in the system log (Console.app, subsystem org.homeroll.drime) – no personal data.
 enum Log {
     static let logger = Logger(subsystem: "org.homeroll.drime", category: "library")
-    static func note(_ s: String) { logger.notice("\(s, privacy: .public)") }
+    /// The log on the iPhone keeps it as well (`PerfLog`)
+    nonisolated(unsafe) static var also: ((String) -> Void)?
+    static func note(_ s: String) { logger.notice("\(s, privacy: .public)"); also?(s) }
 }
 
 #if canImport(Darwin)

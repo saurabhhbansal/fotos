@@ -232,6 +232,27 @@ final class StressTests: XCTestCase {
         shot("library-end")
     }
 
+    /// Among older photos the Library shows Library · Years/Months/All · Search. Ending a selection there must not bring iOS's
+    /// tab bar back behind it, also after Collections was open (it then has a bar of its own to say something about).
+    func testOneBarAfterSelecting() throws {
+        launch()
+        XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 60)); sleep(3)
+        XCTAssertTrue(tapFirst([tab("Collections")], timeout: 20)); sleep(3)
+        XCTAssertTrue(tapFirst([tab("Library")], timeout: 20)); sleep(2)
+        let scale = app.tabBars["library.scale"], system = tab("Collections")
+        for round in 0..<4 {
+            for _ in 0..<3 where !scale.exists { drag((0.5, 0.35), (0.5, 0.8)); sleep(1) }
+            XCTAssertTrue(scale.waitForExistence(timeout: 6), "among older photos the time scale is there")
+            XCTAssertFalse(system.exists, "round \(round): only the time scale before selecting")
+            XCTAssertTrue(tapFirst([app.buttons["library.select"]]), "Select"); sleep(1)
+            if round % 2 == 1 { at(0.5, 0.4).tap(); sleep(1) }
+            XCTAssertTrue(tapFirst([app.buttons["library.cancel"]]), "Cancel"); sleep(2)
+            shot("one-bar-\(round)")
+            XCTAssertTrue(scale.exists, "round \(round): the time scale is back")
+            XCTAssertFalse(system.exists, "round \(round): the tab bar is not behind it")
+        }
+    }
+
     // MARK: Viewer
 
     func testViewer() throws {

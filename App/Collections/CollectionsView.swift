@@ -162,6 +162,7 @@ struct CollectionsView: View {
     @State private var reordering = false
     @State private var newAlbum = false
     @State private var showAccount = false
+    @State private var update = UpdateCheck.shared
     @State private var createMemory = false
     @State private var albumName = ""
 
@@ -345,10 +346,11 @@ struct CollectionsView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showAccount = true } label: {
                     AccountAvatar(name: model.userName, size: 44).contentShape(.circle)
+                        .overlay(alignment: .topTrailing) { UpdateMark() }
                 }
                 .buttonStyle(.plain)
                 .offset(x: 4)
-                .accessibilityLabel(String(localized: "Account"))
+                .accessibilityLabel(update.newer == nil ? "Account" : "Account, update available").accessibilityIdentifier("collections.account")
             }
             .sharedBackgroundVisibility(.hidden)
         }
