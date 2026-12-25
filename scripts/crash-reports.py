@@ -4,7 +4,7 @@
 iOS also writes a report (ExcUserFault_…) when one of its own services misbehaves inside the app, which goes on. Such a
 report does not count when both are certain: nothing of the app is on the thread it is about, and the same process was
 still there later: the app until the test ended it by itself, the widget (which no test ends) because it wrote to the system's
-log at least a second after the report. Everything else is a crash.
+log at least a second after the report, or began and finished a whole piece of work after it. Everything else is a crash.
 """
 import datetime, json, os, re, sys
 
@@ -14,11 +14,20 @@ crashed = False
 
 
 def wrote_later(d):
-    """a line of the same widget process, a second or more after the report"""
+    """The same widget process wrote a line a second or more after the report, or began and finished a whole piece of work
+    after it (iOS asks for a batch of pictures; "Batch end … success" with the number of a batch begun after the report)."""
     zone = r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3})"
-    end = datetime.datetime.strptime(d["captureTime"], "%Y-%m-%d %H:%M:%S.%f %z").astimezone().replace(tzinfo=None) + datetime.timedelta(seconds=1)
-    lines = re.findall(rf"^{zone}\d* .*?\bFotosWidget\[{d['pid']}:", widget, re.M)
-    return any(datetime.datetime.strptime(l, "%Y-%m-%d %H:%M:%S.%f") >= end for l in lines)
+    report = datetime.datetime.strptime(d["captureTime"], "%Y-%m-%d %H:%M:%S.%f %z").astimezone().replace(tzinfo=None)
+    lines = [(datetime.datetime.strptime(t, "%Y-%m-%d %H:%M:%S.%f"), text)
+             for t, text in re.findall(rf"^{zone}\d* .*?\bFotosWidget\[{d['pid']}:(.*)$", widget, re.M)]
+    if any(t >= report + datetime.timedelta(seconds=1) for t, _ in lines):
+        return True
+    begun = set()
+    for t, text in lines:
+        if t <= report: continue
+        if m := re.search(r"Batch begin \(([\w-]+)\)", text): begun.add(m[1])
+        elif (m := re.search(r"Batch end \(([\w-]+)\) - success", text)) and m[1] in begun: return True
+    return False
 
 
 for path in sys.argv[3:]:
