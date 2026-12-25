@@ -65,7 +65,8 @@ final class StressTests: XCTestCase {
     private func memory() -> Int { sleep(2); return report()?["memory"] as? Int ?? 0 }
 
     /// Still the same process, in front, and never blocked for long since the last look
-    private func check(_ what: String, line: UInt = #line) {
+    private func check(_ what: String, most limit: Int? = nil, line: UInt = #line) {
+        let limit = limit ?? self.limit
         if app.state != .runningForeground { shot("gone-\(what.prefix(20))") }
         XCTAssertEqual(app.state, .runningForeground, "\(what): the app is gone", line: line)
         guard let r = report() else { return XCTFail("\(what): no report", line: line) }
@@ -127,6 +128,29 @@ final class StressTests: XCTestCase {
         return app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY))
     }
     private var back: [XCUIElement] { [app.navigationBars.buttons["BackButton"], app.navigationBars.buttons.element(boundBy: 0)] }
+
+    // MARK: First start
+
+    /// Runs before the others in every group (the names are sorted). On a Mac fresh from the box iOS builds its shaders and reads its
+    /// libraries from the disk at the first use of everything, up to 25 s of it on the main thread, none of it the app's code: that hit
+    /// whichever test came first. So everything is opened once here. A crash or a freeze beyond 30 s still fails, and the time is noted.
+    func testAFirstStart() throws {
+        openEditor()
+        for mode in ["filter", "crop", "tools", "adjust"] { tapFirst([app.buttons["editor.mode.\(mode)"]], timeout: 8); sleep(2) }
+        if tapFirst([app.buttons["editor.mode.tools"]], timeout: 8) {
+            for t in ["clean", "extend", "reframe"] where tapFirst([app.buttons["editor.tool.\(t)"]], timeout: 8) {
+                sleep(2); tapFirst([app.buttons["editor.tool.close"]], timeout: 8); sleep(1)
+            }
+        }
+        check("first start: editor", most: 30_000)
+        launch()
+        XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 60)); sleep(2)
+        if tapFirst([tab("Collections")], timeout: 20) { sleep(3); drag((0.5, 0.7), (0.5, 0.3)); sleep(2) }
+        tapFirst([app.buttons["tabs.search"], tab("Search")]); tapFirst([app.buttons["Continue"]], timeout: 2)
+        let field = app.searchFields.firstMatch
+        if field.waitForExistence(timeout: 8) { field.tap(); field.typeText("a"); sleep(2) }
+        check("first start: library, collections, search", most: 30_000)
+    }
 
     // MARK: Library
 
