@@ -1,4 +1,4 @@
-import Foundation
+import UIKit
 
 /// Counts how many of a kind exist: after leaving the editor or the viewer nothing of it may stay behind.
 final class Alive {
@@ -26,11 +26,17 @@ enum StressReport {
     /// Seconds it stood still for the Mac's disk (the simulator's own files being read in)
     nonisolated(unsafe) private static var disk = 0.0
     nonisolated(unsafe) private static var stacks: [[String]] = []
+    /// The app was in the background until then (distantFuture: it still is). iOS puts it to sleep there, that is not a hang.
+    nonisolated(unsafe) private static var away = Date.distantPast
 
     static func begin() {
         guard ProcessInfo.processInfo.environment["HR_STRESS"] == "1" else { return }
+        for (name, there) in [(UIApplication.didEnterBackgroundNotification, true), (UIApplication.willEnterForegroundNotification, false)] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in lock.withLock { away = there ? .distantFuture : Date() } }
+        }
         PerfLog.onHang = { ms, busy, what in
             lock.withLock {
+                if away > Date(timeIntervalSinceNow: -ms / 1000) { gap = 0; waited = 0; disk = 0; stacks = []; return }
                 // own: it worked or waited. The rest of the time it wanted to run and the Mac gave it no processor.
                 hangs.append(["ms": Int(ms), "own": Int(min(ms, busy + waited * 1000)), "busy": Int(busy), "waited": Int(waited * 1000), "disk": Int(disk * 1000),
                               "stalled": Int(gap * 1000), "what": what, "at": Date().timeIntervalSince1970, "stacks": ms > 1500 ? stacks : []])
@@ -49,10 +55,14 @@ enum StressReport {
                 let state = runState(), waits = state != TH_STATE_RUNNING
                 lock.withLock { if state == TH_STATE_UNINTERRUPTIBLE { disk += passed } else if waits { waited += passed } }
                 // after 1, 3, 5 … seconds
-                let n = lock.withLock { stacks.count }
+                let n = lock.withLock { stacks.filter { $0.first != "another thread" }.count }
                 if now.timeIntervalSince(since) > Double(2 * n + 1), n < 8 {
-                    let s = [state == TH_STATE_UNINTERRUPTIBLE ? "disk" : waits ? "waiting" : "running"] + names(frames, stack(into: frames))
+                    let s = [state == TH_STATE_UNINTERRUPTIBLE ? "disk" : waits ? "waiting" : "running"] + names(frames, stack(of: PerfLog.mainThread, into: frames))
                     lock.withLock { stacks.append(s) }
+                    // a long wait: who holds what it waits for?
+                    if n == 1, waits {
+                        for o in others(frames) { lock.withLock { stacks.append(["another thread"] + o) } }
+                    }
                 }
             }
         }
@@ -77,10 +87,26 @@ enum StressReport {
         }
         return ok == KERN_SUCCESS ? info.run_state : TH_STATE_RUNNING
     }
-    /// The main thread's return addresses. It is stopped for a moment and may hold any lock: nothing here may ask for memory.
-    private static func stack(into frames: UnsafeMutablePointer<UInt>) -> Int {
+    /// Where the other threads of the app are, without those that have nothing to do
+    private static func others(_ frames: UnsafeMutablePointer<UInt>) -> [[String]] {
+        var list: thread_act_array_t?, n = mach_msg_type_number_t(0), all: [[String]] = []
+        guard task_threads(mach_task_self_, &list, &n) == KERN_SUCCESS, let list else { return [] }
+        let me = mach_thread_self()
+        for i in 0..<Int(n) {
+            let t = list[i]
+            if t != me, t != PerfLog.mainThread {
+                let s = names(frames, stack(of: t, into: frames))
+                if s.count > 3, !s[0].contains("workq_kernreturn") { all.append(Array(s.prefix(30))) }
+            }
+            mach_port_deallocate(mach_task_self_, t)
+        }
+        mach_port_deallocate(mach_task_self_, me)
+        vm_deallocate(mach_task_self_, vm_address_t(UInt(bitPattern: list)), vm_size_t(Int(n) * MemoryLayout<thread_t>.stride))
+        return Array(all.prefix(40))
+    }
+    /// A thread's return addresses. It is stopped for a moment and may hold any lock: nothing here may ask for memory.
+    private static func stack(of t: thread_t, into frames: UnsafeMutablePointer<UInt>) -> Int {
         #if arch(arm64)
-        let t = PerfLog.mainThread
         var state = arm_thread_state64_t(), n = mach_msg_type_number_t(MemoryLayout<arm_thread_state64_t>.size / MemoryLayout<natural_t>.size)
         var pair: (UInt, UInt) = (0, 0), got: vm_size_t = 0, count = 0
         guard thread_suspend(t) == KERN_SUCCESS else { return 0 }

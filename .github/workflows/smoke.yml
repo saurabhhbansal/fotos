@@ -155,8 +155,9 @@ jobs:
           rm -rf /tmp/hr-shots /tmp/hr-analysis.json /tmp/hr-share
           rm -f /tmp/hr-walkthrough-finished
           # Record only the transition on the seeded library. The clip is optional evidence.
+          # From 2-library on: before it the test waits for the models of the analysis, longer than the clip may last.
           (
-            until [ -f /tmp/hr-shots/1-setup.png ]; do
+            until [ -f /tmp/hr-shots/2-library.png ]; do
               [ ! -f /tmp/hr-walkthrough-finished ] || exit 0
               sleep 1
             done
