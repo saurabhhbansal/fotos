@@ -65,7 +65,7 @@ struct LibraryView: View {
             // Photos shows no header over Months and Years; leaving "All" it is gone in ≈ 50 ms
             if current == .all {
                 Group {
-                    if app.freeScale { Color.clear.frame(height: 30).background(alignment: .top) { TopBlur() } }
+                    if app.freeScale { Color.clear.frame(height: 30).background(alignment: .top) { TopBlur().environment(\.colorScheme, .dark) } }
                     else { LibraryHeader(caption: caption) }
                 }
                     .transition(AnyTransition.asymmetric(insertion: AnyTransition.opacity.animation(.easeOut(duration: 0.2)),
@@ -229,9 +229,9 @@ struct LibraryHeader: View {
                 HStack(spacing: 0) {
                     Menu { LibraryMenu() } label: {
                         Image(systemName: "line.3.horizontal.decrease")
-                            .font(.system(size: 17, weight: .semibold))
+                            .font(BarSize.topSymbol)
                             .foregroundStyle(app.libraryCustomized ? Color.blue : Color.primary)
-                            .frame(width: 46, height: 46).contentShape(.rect)
+                            .frame(width: BarSize.top, height: BarSize.top).contentShape(.rect)
                     }
                     .accessibilityLabel("Sort and Filter")
                     if app.selecting { SelectionMenuButton().transition(.blurReplace) }
@@ -239,6 +239,7 @@ struct LibraryHeader: View {
                 .glassEffect(.regular.interactive(), in: .capsule)
                 SelectionToggle()
             }
+            .padding(.top, -2)
             .layoutPriority(1)
         }
         .padding(.horizontal, 16)
@@ -251,7 +252,7 @@ struct LibraryHeader: View {
 private struct LibraryTitle: View {
     let caption: GridCaption
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 0) {
             Text(String(localized: "Mediathek"))
                 .font(.system(size: 34, weight: .bold))
             LibrarySubtitle(caption: caption)
@@ -270,7 +271,8 @@ private struct LibraryBar: ToolbarContent {
 
     var body: some ToolbarContent {
         if shown {
-            ToolbarItem(placement: .topBarLeading) { LibraryTitle(caption: caption).fixedSize() }
+            // white on the dark fade over the photos, also in light mode – as in Photos
+            ToolbarItem(placement: .topBarLeading) { LibraryTitle(caption: caption).fixedSize().environment(\.colorScheme, .dark) }
                 .sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .topBarTrailing) {
                 Menu { LibraryMenu() } label: { Label("Sort and Filter", systemImage: "line.3.horizontal.decrease") }
@@ -446,7 +448,8 @@ struct AllGrid: View {
         let items = cells
         let app = self.app, timeline = self.timeline, query = self.query, caption = self.caption
         PhotoGrid(items: items, columns: app.columns,
-                  topInset: app.freeScale ? insets.top + 8 : 120, bottomInset: app.freeScale ? insets.bottom + 76 : 95, controller: grid,
+                  // (with the system's bar the first row starts behind the title, as in Photos)
+                  topInset: app.freeScale ? 0 : 120, bottomInset: app.freeScale ? insets.bottom + 76 : 95, topFade: !app.freeScale, controller: grid,
                   fit: app.aspectGrid, selection: app.selecting ? app.selected : nil, highlight: highlight,
                   hiddenID: app.viewer != nil ? app.zoomID : nil, me: app.userID,
                   onTop: { i in

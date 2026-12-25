@@ -458,7 +458,7 @@ struct MemoryPlayer: View {
                     }
                     Divider()
                     MemoryMenuItems(memory: memory) { close() }
-                } label: { Image(systemName: "ellipsis").frame(width: 46, height: 46) }
+                } label: { Image(systemName: "ellipsis").frame(width: BarSize.top, height: BarSize.top) }
                     .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: .circle)
             }
             .padding(.horizontal, 16).padding(.top, 58)
@@ -521,7 +521,7 @@ struct MemoryPlayer: View {
         .frame(height: 3)
     }
 
-    private func circle(_ icon: String, size: CGFloat = 46, _ action: @escaping () -> Void) -> some View {
+    private func circle(_ icon: String, size: CGFloat = BarSize.top, _ action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: icon).frame(width: size, height: size) }
             .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: .circle)
     }

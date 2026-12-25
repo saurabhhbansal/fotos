@@ -152,7 +152,7 @@ struct RootView: View {
             if !app.showSearch && !app.hideTabBar {
                 if app.selecting {
                     SelectionBar().frame(maxWidth: 600)
-                        .padding(.horizontal, 22).padding(.bottom, 4)
+                        .padding(.horizontal, BarSize.side - BarSize.slack).padding(.bottom, BarSize.below)
                         .transition(.blurReplace)
                 } else if app.tab == .library && optimize.showsCard && !showScale {
                     OptimizeCard().frame(maxWidth: 600)
@@ -609,11 +609,14 @@ private struct ScaleFrame: PreferenceKey {
 struct ScalePill: View {
     @Binding var scale: LibraryScale
     let size: CGSize
+    var font: CGFloat = 17
+    /// "All Photos" where there is room
+    var long = false
     @Environment(AppModel.self) private var app
 
     var body: some View {
         let k = size.height / ScaleTabBar.glass
-        ScaleTabBar(scale: scale, fontSize: 17 / k) { s in
+        ScaleTabBar(scale: scale, fontSize: font / k, long: long) { s in
             if s == scale { app.reselect(s) } else { scale = s }
         }
         .frame(width: size.width / k + 2 * ScaleTabBar.side, height: ScaleTabBar.height)
@@ -627,8 +630,13 @@ struct FreeScale: View {
     @Environment(AppModel.self) private var app
     var body: some View {
         @Bindable var app = app
-        ScalePill(scale: $app.scale, size: CGSize(width: 270, height: 48))
-            .padding(.bottom, 16)
+        // Photos on iPad: 400 × 44, 20 pt above the edge of the screen
+        if app.sidebar {
+            ScalePill(scale: $app.scale, size: CGSize(width: 400, height: 44), font: 15, long: true)
+                .padding(.bottom, max(0, 20 - AppWindow.safeBottom))
+        } else {
+            ScalePill(scale: $app.scale, size: CGSize(width: 270, height: 48)).padding(.bottom, 16)
+        }
     }
 }
 
@@ -636,6 +644,7 @@ private struct ScaleTabBar: UIViewRepresentable {
     static let glass: CGFloat = 62, side: CGFloat = 21, height: CGFloat = 83
     let scale: LibraryScale
     let fontSize: CGFloat
+    let long: Bool
     let choose: (LibraryScale) -> Void
 
     /// Takes touches only where its glass is: the rest of its frame lies over photos and the neighbouring buttons.
@@ -667,7 +676,7 @@ private struct ScaleTabBar: UIViewRepresentable {
         bar.accessibilityIdentifier = "library.scale"
         let font = UIFont.systemFont(ofSize: fontSize, weight: .medium)
         bar.items = LibraryScale.allCases.enumerated().map { n, s in
-            let word = L(s.rawValue)
+            let word = long && s == .all ? "All Photos" : L(s.rawValue)
             let item = UITabBarItem(title: nil, image: Self.picture(word, font), tag: n)
             item.accessibilityLabel = word
             item.accessibilityIdentifier = "scale.\(s)"

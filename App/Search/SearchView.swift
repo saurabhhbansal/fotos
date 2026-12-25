@@ -511,27 +511,29 @@ struct SearchView: View {
     private var selectionBar: some View {
         HStack(spacing: 12) {
             ShareButton(ids: Array(selected), options: { sheet = .shareOptions(Array(selected)) }) {
-                Image(systemName: "square.and.arrow.up").frame(width: 30, height: 30).contentShape(.rect)
+                Image(systemName: "square.and.arrow.up").frame(width: BarSize.inBottom, height: BarSize.inBottom).contentShape(.rect)
             }
             .accessibilityLabel("Share")
-            .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
+            .buttonStyle(.glass).buttonBorderShape(.circle)
             .disabled(selected.isEmpty)
             Menu {
                 AssetMenu(assets: chosen, style: .selection, present: { sheet = $0 }) { endSelection() }
             } label: {
                 Text(SelectionText.make(chosen, count: selected.count))
-                    .font(.system(size: 17, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity).frame(minHeight: 54)
+                    .font(.system(size: 15, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 14).frame(minHeight: BarSize.bottom)
             }
             .glassEffect(.regular.interactive(), in: .capsule)
+            .frame(maxWidth: .infinity)
             .disabled(selected.isEmpty)
-            Button { confirmDelete = true } label: { Image(systemName: "trash").frame(width: 30, height: 30) }
-                .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
+            Button { confirmDelete = true } label: { Image(systemName: "trash").frame(width: BarSize.inBottom, height: BarSize.inBottom) }
+                .buttonStyle(.glass).buttonBorderShape(.circle)
                 .disabled(selected.isEmpty)
         }
-        .font(.system(size: 20, weight: .medium))
+        .font(BarSize.symbol)
         .foregroundStyle(.primary)
         .buttonStyle(.plain)
-        .padding(.horizontal, 20).padding(.bottom, 6)
+        .frame(maxWidth: 600)
+        .padding(.horizontal, BarSize.side - BarSize.slack).padding(.bottom, BarSize.below)
         .confirmationDialog("", isPresented: $confirmDelete) {
             Button(String(localized: "\(AssetActions.noun(chosen)) löschen"), role: .destructive) {
                 AssetActions.delete(Array(selected), app: app, timeline: timeline, done: endSelection)

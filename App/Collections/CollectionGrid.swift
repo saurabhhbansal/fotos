@@ -55,7 +55,7 @@ struct AssetGridScreen: View {
         .overlay(alignment: .bottom) {
             // RootView's bar for the selection lives in the Library and Collections only
             if app.selecting && app.showSearch {
-                SelectionBar().frame(maxWidth: 600).padding(.horizontal, 22).padding(.bottom, 8)
+                SelectionBar().frame(maxWidth: 600).padding(.horizontal, BarSize.side - BarSize.slack).padding(.bottom, BarSize.below)
             }
         }
         .navigationTitle(title)

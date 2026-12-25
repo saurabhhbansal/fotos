@@ -41,7 +41,7 @@ final class ScrubberView: UIView, UIScrollViewDelegate {
     private let height: CGFloat = 30
     private let slit: CGFloat = 20
     private let gap: CGFloat = 3
-    private let pad: CGFloat = 5
+    private let pad: CGFloat = 9.7           // 12.7 pt to its neighbours
     private var pitch: CGFloat { slit + gap }
 
     override init(frame: CGRect) {

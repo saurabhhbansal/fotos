@@ -292,7 +292,7 @@ struct SoundButton: View {
         let off = session.state.video?.isMuted == true
         Button { Haptics.light(); session.trim { $0.muted = !$0.isMuted } } label: {
             Image(systemName: off || !video.hasAudio ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                .font(.system(size: 17, weight: .medium)).foregroundStyle(off ? Color.yellow : .primary).frame(width: 32, height: 32)
+                .font(.system(size: 18, weight: .medium)).foregroundStyle(off ? Color.yellow : .primary).frame(width: BarSize.inTop, height: BarSize.inTop)
         }
         .buttonStyle(.glass).buttonBorderShape(.circle)
         .disabled(!video.hasAudio)

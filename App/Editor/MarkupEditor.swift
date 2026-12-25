@@ -15,28 +15,28 @@ struct MarkupEditor: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 button("xmark", String(localized: "Abbrechen")) { if model.changed { confirmDiscard = true } else { done(nil) } }
                     .confirmationDialog(String(localized: "Möchtest du deine Änderungen wirklich verwerfen?"), isPresented: $confirmDiscard, titleVisibility: .visible) {
                         Button(String(localized: "Änderungen verwerfen"), role: .destructive) { done(nil) }
                     }
-                HStack(spacing: 8) {
+                HStack(spacing: 12) {
                     step("arrow.uturn.backward", String(localized: "Widerrufen")) { model.canvas.undoManager?.undo() }
                     step("arrow.uturn.forward", "Redo") { model.canvas.undoManager?.redo() }
                 }
                 .glassEffect(.regular.interactive(), in: .capsule)
-                Text("Markup").font(.system(size: 17, weight: .semibold)).lineLimit(1).fixedSize().padding(.leading, 4)
+                Text("Markup").font(.system(size: 17, weight: .semibold)).lineLimit(1).fixedSize()
                 Spacer(minLength: 0)
                 Button {
                     let d = model.canvas.drawing
                     done((d.strokes.isEmpty ? nil : d.dataRepresentation(), model.size))
                 } label: {
-                    Image(systemName: "checkmark").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white).frame(width: 32, height: 32)
+                    Image(systemName: "checkmark").font(BarSize.topSymbol).foregroundStyle(.white).frame(width: BarSize.inTop, height: BarSize.inTop)
                 }
                 .buttonStyle(.glassProminent).buttonBorderShape(.circle).tint(.blue)
                 .accessibilityLabel(String(localized: "Fertig")).accessibilityIdentifier("markup.done")
             }
-            .frame(height: 44).padding(.horizontal, 16).padding(.bottom, 9)
+            .frame(height: 44).padding(.horizontal, 16 - BarSize.slack).padding(.bottom, 9)
             GeometryReader { g in
                 let fit = fitted(image.size, in: g.size)
                 ZStack {
@@ -56,12 +56,12 @@ struct MarkupEditor: View {
     }
 
     private func button(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: icon).font(.system(size: 18, weight: .medium)).frame(width: 32, height: 32) }
+        Button(action: action) { Image(systemName: icon).font(BarSize.topSymbol).frame(width: BarSize.inTop, height: BarSize.inTop) }
             .foregroundStyle(.white).buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel(label)
     }
 
     private func step(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: icon).font(.system(size: 19, weight: .medium)).frame(width: 44, height: 44).contentShape(.rect) }
+        Button(action: action) { Image(systemName: icon).font(BarSize.topSymbol).frame(width: 48, height: BarSize.top).contentShape(.rect) }
             .buttonStyle(.plain).accessibilityLabel(label)
     }
 

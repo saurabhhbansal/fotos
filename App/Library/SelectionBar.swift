@@ -24,8 +24,8 @@ struct SelectionToggle: View {
             if selecting {
                 Button(role: .close, action: toggle) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 17, weight: .semibold))
-                        .frame(width: 46, height: 46)
+                        .font(BarSize.topSymbol)
+                        .frame(width: BarSize.top, height: BarSize.top)
                         .contentShape(.circle)
                 }
                 .accessibilityLabel(String(localized: "Abbrechen"))
@@ -36,10 +36,10 @@ struct SelectionToggle: View {
             } else {
                 Button(action: toggle) {
                     Text(String(localized: "Auswählen"))
-                        .font(.body.weight(.semibold))
+                        .font(.system(size: 17, weight: .medium))
                         .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 16)
-                        .frame(height: 46)
+                        .frame(height: BarSize.top)
                         .contentShape(.capsule)
                 }
                 .accessibilityIdentifier("library.select")
@@ -65,31 +65,33 @@ struct SelectionBar: View {
     var body: some View {
         HStack(spacing: 12) {
             ShareButton(ids: ids, options: { app.sheet = .shareOptions(ids) }) {
-                Image(systemName: "square.and.arrow.up").frame(width: 32, height: 32).contentShape(.rect)
+                Image(systemName: "square.and.arrow.up").frame(width: BarSize.inBottom, height: BarSize.inBottom).contentShape(.rect)
             }
             .accessibilityLabel("Share").accessibilityIdentifier("select.share")
             .disabled(ids.isEmpty)
             Group {
                 if app.selected.isEmpty {
                     Text(SelectionText.make(app.selected, timeline))
-                        .padding(.horizontal, 14).frame(minHeight: 46)
+                        .padding(.horizontal, 14).frame(minHeight: BarSize.bottom)
                         .glassEffect(.regular, in: .capsule)
                 } else {
-                    Button(String(localized: "Show Selected (\(app.selected.count))")) {
+                    Button {
                         let selected = app.selected.compactMap { PhotoIndex.shared.anyItem($0)?.asset }
                             .filter { !$0.isHidden || app.privateUnlocked }
                             .sorted { $0.date < $1.date }
                         app.sheet = .selected(selected)
+                    } label: {
+                        Text(String(localized: "Show Selected (\(app.selected.count))")).frame(minHeight: BarSize.inBottom)
                     }
                     .buttonBorderShape(.capsule)
                 }
             }
-            .font(.system(size: 17, weight: .semibold))
+            .font(.system(size: 15, weight: .semibold))
             .lineLimit(1).minimumScaleFactor(0.7)
             .frame(maxWidth: .infinity)
             .accessibilityIdentifier("library.selectionCount")
             Button { confirmDelete = true } label: {
-                Image(systemName: "trash").frame(width: 32, height: 32).contentShape(.rect)
+                Image(systemName: "trash").frame(width: BarSize.inBottom, height: BarSize.inBottom).contentShape(.rect)
             }
             .disabled(ids.isEmpty)
             .confirmationDialog("", isPresented: $confirmDelete) {
@@ -99,11 +101,10 @@ struct SelectionBar: View {
                 }
             } message: { Text(SelectionText.deleteMessage(ids)) }
         }
-        .font(.system(size: 21, weight: .medium))
+        .font(BarSize.symbol)
         .foregroundStyle(.primary)
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
-        .controlSize(.large)
     }
 }
 
@@ -150,8 +151,8 @@ struct SelectionMenuButton: View {
                 withAnimation(.snappy) { app.endSelection() }
             }
         } label: {
-            Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(.primary).frame(width: 46, height: 46).contentShape(.rect)
+            Image(systemName: "ellipsis").font(BarSize.topSymbol)
+                .foregroundStyle(.primary).frame(width: BarSize.top, height: BarSize.top).contentShape(.rect)
         }
         .tint(.primary)
         .disabled(assets.isEmpty)
