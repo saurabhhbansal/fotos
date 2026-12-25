@@ -55,7 +55,7 @@ struct WhatsNewSheet: View {
             .padding(.horizontal, 38).padding(.top, above).padding(.bottom, 24)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .safeAreaInset(edge: .bottom) {
+        .safeAreaBar(edge: .bottom) {      // a long list fades away behind the button
             Button { dismiss() } label: { Text("Continue").font(.headline).frame(maxWidth: .infinity, minHeight: 38) }
                 .buttonStyle(.glassProminent).buttonBorderShape(.capsule)
                 .padding(.horizontal, 38).padding(.bottom, 4)
