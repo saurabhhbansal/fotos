@@ -316,7 +316,7 @@ final class BackgroundTime {
 }
 
 /// Receives iOS' wake-up for the background session and decides which orientations are allowed.
-final class HomeRollAppDelegate: NSObject, UIApplicationDelegate {
+final class FotosAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = NotificationRouter.shared
         return true

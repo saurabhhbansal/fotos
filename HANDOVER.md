@@ -14,8 +14,12 @@ Requirements that were stated explicitly:
 - Battery-friendly background backup that is still fast.
 - Uploads organised like the existing Drime library; **never re-upload** what Drime's own app already uploaded
   (match by SHA-256 / name+size) – must also work for other people switching over.
-- Home-screen name **Photos**; the project is called **Fotos** (before: HomeRoll Drime). Internal names keep "homeroll": bundle IDs, app group,
-  URL scheme, Keychain, Drime folder `HomeRoll Drime`, file formats, the Worker's name. Data and connections depend on them.
+- Home-screen name **Photos**; the project is called **Fotos** (before: HomeRoll Drime). Since beta 9 project, scheme, targets, links
+  (`fotos://`) and new Workers (`fotos-agents`) say Fotos. **These keep "homeroll" because data and connections depend on them:** bundle IDs and
+  what is derived from them (background tasks, the upload session, the log), app group, Keychain, the marks of saved edits, the assistants' file
+  formats, header and `service`. The old URL scheme and old Workers are still accepted. The Drime folder is `Fotos` for new accounts; an existing
+  `HomeRoll Drime` stays in use (`AppFolder`) and may be renamed only once every version in use is beta 9 or later, because an older one would
+  make a second folder.
 - On-device intelligence (in this order): text/object search (Vision) ✅, People ✅, natural-language search
   (MobileCLIP) ✅. Clean Up: see below.
 - Free Up Space with a deferred, in-app/notification confirmation, then iOS' own delete prompt ✅.

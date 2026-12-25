@@ -8,7 +8,7 @@ import Foundation
 /// Never call Vision from `Task`/`Task.detached`; use `VisionWork.run`.
 enum VisionWork {
     /// The queue's own priority is the lowest one it runs at; each job brings its own.
-    private static let queue = DispatchQueue(label: "org.homeroll.drime.vision", qos: .background)
+    private static let queue = DispatchQueue(label: "fotos.vision", qos: .background)
 
     /// `qos`: `.background` for the analysis on battery with the app open, `.userInitiated` when someone waits for it.
     static func run<T: Sendable>(_ qos: DispatchQoS = .utility, _ work: @escaping @Sendable () -> T) async -> T {

@@ -1,10 +1,9 @@
 import Foundation
 import CryptoKit
 
-/// The copy of the analysis kept in Drime ("HomeRoll Drime/analysis-v1.lzfse"): JSON, LZFSE-compressed, keyed by
+/// The copy of the analysis kept in Drime (analysis-v1.lzfse in the app's folder, `AppFolder`): JSON, LZFSE-compressed, keyed by
 /// the photos' SHA-256. Platform-neutral so the live check runs exactly this code against Drime.
 enum AnalysisFile {
-    static let folderName = "HomeRoll Drime"
     static let fileName = "analysis-v1.lzfse"
     /// Face alignment version: 3 = face-box framing, refined by landmarks only where they agree with the box
     /// (1 fed the model rotated one-eye crops; 2 still mixed framings). A higher version re-analyses face photos.

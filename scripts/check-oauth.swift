@@ -163,7 +163,7 @@ final class Clock: @unchecked Sendable { var now = Date(timeIntervalSince1970: 1
         }
         let (page, result) = ask("/oauth/callback?code=abc%2Bd%7C1&state=right")
         expect(result == .code("abc+d|1"), "code")
-        expect(page.hasPrefix("HTTP/1.1 302") && page.contains("Location: homeroll://drime-connected\r\n"), "closes the page")
+        expect(page.hasPrefix("HTTP/1.1 302") && page.contains("Location: fotos://drime-connected\r\n"), "closes the page")
         expect(!page.contains("abc") && !page.contains("right"), "repeats neither code nor state")
         let (again, second) = ask("/oauth/callback?code=other&state=right")
         expect(second == nil && again.hasPrefix("HTTP/1.1 200"), "a second callback is not accepted")

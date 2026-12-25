@@ -10,7 +10,7 @@ import UIKit
 /// Rendering and decoding for the editor: a queue of its own. Core Image blocks the thread until the picture is there,
 /// and Swift's shared pool has only one thread per core.
 enum EditWork {
-    private static let queue = DispatchQueue(label: "org.homeroll.drime.editor", qos: .userInitiated)
+    private static let queue = DispatchQueue(label: "fotos.editor", qos: .userInitiated)
     static func run<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
         await withCheckedContinuation { c in
             queue.async { autoreleasepool { c.resume(returning: work()) } }
