@@ -686,7 +686,13 @@ final class StressTests: XCTestCase {
         continueAfterFailure = true
         for (deaf, rounds) in [(false, 12), (true, 6)] {
             launch(["HR_TEST_TRASH": "sample", "HR_DEAF_SWIPE": deaf ? "1" : "0"], ["-pinned", "hidden,trash,recentlySaved,favorites"])
-            XCTAssertTrue(tapFirst([tab("Collections")], timeout: 30)); sleep(3)
+            // The Library may open with its tabs folded into the time scale; its button unfolds them, as for a person.
+            if !tapFirst([tab("Collections")], timeout: 8) {
+                shot("tabs-folded-\(deaf)"); note("the tabs are folded after the start")
+                tapFirst([app.buttons["library.newest"]]); tapFirst([tab("Collections")], timeout: 10)
+            }
+            guard app.buttons["pin.hidden"].waitForExistence(timeout: 15) else { XCTFail("Collections did not open"); return }
+            sleep(3)
             for i in 0..<rounds {
                 let hidden = i % 2 == 0, pin = app.buttons["pin.\(hidden ? "hidden" : "recentlySaved")"]
                 XCTAssertTrue(tapFirst([pin], timeout: 8), "round \(i): the tile")
