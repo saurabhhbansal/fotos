@@ -19,7 +19,7 @@ jobs:
           - part: library
             tests: testAFirstStart testLibrary testOneBarAfterSelecting testPortraitLive testSwipesBack
           - part: collections
-            tests: testAFirstStart testCollections testSearch testHidingHundreds testAtRandom
+            tests: testAFirstStart testCollections testSearch testOpensAtNewest testHidingHundreds testAtRandom
           - part: editor
             tests: testAFirstStart testViewer testPhotoEditor testCustomizeAndBack testEditorTools testSavingEdits testTools testVideo
     env:
