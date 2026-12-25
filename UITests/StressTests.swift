@@ -371,6 +371,25 @@ final class StressTests: XCTestCase {
                 wheel.coordinate(withNormalizedOffset: CGVector(dx: some(0.2...0.8), dy: 0.6))
                     .press(forDuration: 0.03, thenDragTo: wheel.coordinate(withNormalizedOffset: CGVector(dx: some(0.05...0.95), dy: 0.6)), withVelocity: .fast, thenHoldForDuration: 0)
             }
+            sleep(1)        // the bars come back when the lamps have sunk
+            app.buttons["editor.mode.styles"].tap()
+            let strip = app.buttons["editor.style.customize"]
+            XCTAssertTrue(strip.waitForExistence(timeout: 5))
+            for _ in 0..<6 { drag((some(0.2...0.8), 0.79), (some(0.05...0.95), 0.79)) }
+            strip.tap()
+            let pad = app.descendants(matching: .any)["editor.style.pad"].firstMatch
+            XCTAssertTrue(pad.waitForExistence(timeout: 5))
+            for i in 0..<6 {
+                pad.coordinate(withNormalizedOffset: CGVector(dx: some(0.1...0.9), dy: some(0.1...0.9)))
+                    .press(forDuration: 0.03, thenDragTo: pad.coordinate(withNormalizedOffset: CGVector(dx: some(-0.2...1.2), dy: some(-0.2...1.2))), withVelocity: .fast, thenHoldForDuration: 0)
+                let ruler = app.descendants(matching: .any)["editor.style.ruler"].firstMatch
+                if i % 2 == 0 {
+                    ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                        .press(forDuration: 0.03, thenDragTo: ruler.coordinate(withNormalizedOffset: CGVector(dx: some(0.1...0.9), dy: 0.5)), withVelocity: .fast, thenHoldForDuration: 0)
+                }
+            }
+            app.buttons["editor.style.close"].tap()
+            XCTAssertTrue(live.waitForExistence(timeout: 5)); sleep(1)
             live.tap()
             let frames = app.descendants(matching: .any)["editor.live.frames"].firstMatch
             XCTAssertTrue(frames.waitForExistence(timeout: 8)); if round == 0 { sleep(3) }

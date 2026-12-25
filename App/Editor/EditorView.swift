@@ -24,9 +24,17 @@ struct EditorView: View {
     /// Crop shows the aspect ratios instead of the ruler
     @State private var aspects = false
     @State private var levelNote: String?
-    @State private var styleTool: StyleTool = .palette
+    /// Tone, Colour and Palette of the style are open; everything else is gone meanwhile
+    @State private var customizing = false
+    /// UNDERTONE or MOOD, for a moment after another style was chosen
+    @State private var group: String?
+    /// "UNDO STYLE", for a moment
+    @State private var undoNote: String?
+    @State private var undoCount = 0
     /// Styles are asked for in the menu, or were used before
     @State private var showsStyles = false
+    /// The other way round: Photos has no Filters for a photo taken with styles
+    @State private var showsFilters = false
     @State private var portraitPane: PortraitPane = .aperture
     @State private var markup: MarkupSheet?
     /// The photo has arrived from the viewer and the controls are there
@@ -47,7 +55,6 @@ struct EditorView: View {
 
     enum Mode: String, CaseIterable { case video = "Video", portrait = "Porträt", styles = "Stile", live = "Live", adjust = "Anpassen", filter = "Filter", crop = "Zuschneiden", tools = "Tools" }
     enum Geo: String, CaseIterable { case straighten = "Begradigen", vertical = "Vertikal", horizontal = "Horizontal" }
-    enum StyleTool: String, CaseIterable { case palette, texture, grain }
     struct MarkupSheet: Identifiable { let id = UUID(); let image: UIImage; let drawing: Data?; let canvas: CGSize? }
 
     /// Height of the bar's buttons
@@ -101,7 +108,8 @@ struct EditorView: View {
         .onDisappear { app.editorScheme = nil }
         .task {
             await session.load()
-            showsStyles = session.state.hasStyle
+            if session.state.hasStyle { showsStyles = true }
+            if session.nativeStyles && session.state.filter != .original { showsFilters = true }
             guard session.savesCopy, session.ready else { return }
             withAnimation { copyNote = true }
             try? await Task.sleep(for: .seconds(4))
@@ -142,13 +150,16 @@ struct EditorView: View {
     private var page: some View {
         let layout = sideways ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
         return VStack(spacing: sideways ? 4 : 10) {
-            topBar.opacity(open && !scrubbing ? 1 : 0)
+            topBar.opacity(open && !scrubbing && !customizing ? 1 : 0)
+                .overlay(alignment: .bottom) { if customizing { StyleValues(session: session).padding(.bottom, 3).transition(.opacity) } }
             layout {
                 stageArea
                 VStack(spacing: 0) {
                     controls.frame(minHeight: Self.pane, alignment: .top).transition(.opacity)
-                    modeBar.opacity(scrubbing ? 0 : 1)
+                    modeBar.opacity(scrubbing || customizing ? 0 : 1)
                 }
+                // also over the place of the tabs, which are gone
+                .overlay(alignment: .top) { if customizing { StyleCustomPane(session: session).transition(.opacity) } }
                 .frame(maxWidth: sideways ? 380 : .infinity)
                 .disabled(!session.ready)
                 .opacity(open ? 1 : 0)
@@ -172,11 +183,41 @@ struct EditorView: View {
                     }
                     if let name { chip(name) }
                 }
-                .padding(.bottom, mode == .crop ? 19 : 9)
+                .padding(.bottom, mode == .crop ? 19 : mode == .styles ? 14 : 9)
                 .opacity(open ? 1 : 0)
             }
             .overlay(alignment: .top) {
                 if copyNote { chip("Edits will be saved as a new photo.").padding(.top, 9).transition(.opacity) }
+                else if let group, mode == .styles, !customizing {
+                    Text(group).font(.system(size: 12)).kerning(0.2).foregroundStyle(.white).contentTransition(.opacity)
+                        .padding(.horizontal, 12).frame(height: 24).background(.ultraThinMaterial, in: .capsule).environment(\.colorScheme, .dark)
+                        .padding(.top, 11 + above).transition(.opacity).allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .top) {
+                if let undoNote {
+                    Text(undoNote).font(.system(size: 14)).kerning(0.2).foregroundStyle(.white).contentTransition(.opacity)
+                        .padding(.horizontal, 8).frame(height: 24).background(.black.opacity(0.8), in: .rect(cornerRadius: 5))
+                        .padding(.top, 37 + above).transition(.opacity).allowsHitTesting(false)
+                        .accessibilityIdentifier("editor.undo.note")
+                }
+            }
+            .overlay {
+                if customizing {
+                    Button { withAnimation(.easeInOut(duration: 0.25)) { customizing = false } } label: { Color.clear.contentShape(.rect) }
+                        .buttonStyle(.plain).accessibilityLabel("Close").accessibilityIdentifier("editor.style.close")
+                }
+            }
+            .task(id: undoCount) {
+                guard undoNote != nil else { return }
+                try? await Task.sleep(for: .seconds(1.1 + Linger.extra))
+                if !Task.isCancelled { withAnimation(.easeOut(duration: 0.25)) { undoNote = nil } }
+            }
+            .task(id: mode == .styles ? session.state.style : nil) {
+                guard mode == .styles else { group = nil; return }
+                withAnimation(.easeInOut(duration: 0.25)) { group = session.state.style.group }
+                try? await Task.sleep(for: .seconds(2.5))
+                if !Task.isCancelled { withAnimation(.easeInOut(duration: 0.4)) { group = nil } }
             }
     }
 
@@ -185,6 +226,7 @@ struct EditorView: View {
         switch mode {
         case .adjust: dial.title.uppercased()
         case .filter: session.state.filter.title.uppercased()
+        case .styles: customizing ? nil : session.state.style.title.uppercased()
         case .crop: levelNote ?? (aspects ? nil : L(geo.rawValue).uppercased())
         default: nil
         }
@@ -203,6 +245,8 @@ struct EditorView: View {
         if let s = session.preview?.size, s.height > 0 { return s.width / s.height }
         return max(0.05, asset.ratio)
     }
+    /// Free room over a photo that does not fill the stage
+    private var above: CGFloat { max(0, (stage.height - min(stage.height, (stage.width - 24) / max(0.05, ratio))) / 2) }
     /// From its place in the viewer the photo shrinks onto the stage, and back.
     private var flight: (scale: CGFloat, move: CGSize)? {
         guard !open, !calm, mode != .crop, stage.width > 60, stage.height > 60, let from = home.rect(ratio) else { return nil }
@@ -224,7 +268,7 @@ struct EditorView: View {
         session.wantsCrop = m == .crop
         if m != .video { session.video?.pause() }
         if m != .live { session.peek = nil }
-        levelNote = nil; aspects = false
+        levelNote = nil; aspects = false; customizing = false
     }
 
     /// Save or revert, then back to the viewer. A "Don't Allow" in iOS' question leaves everything as it is.
@@ -522,8 +566,13 @@ struct EditorView: View {
             }
         }
         Section {
-            if !showsStyles {
-                Button("Styles", systemImage: "square.grid.2x2") { showsStyles = true; withAnimation(.snappy) { mode = .styles } }
+            if !asset.isVideo {
+                if !modes.contains(.styles) {
+                    Button("Styles", systemImage: "square.grid.2x2") { showsStyles = true; withAnimation(.snappy) { mode = .styles } }
+                }
+                if !modes.contains(.filter) {
+                    Button("Filters", systemImage: "camera.filters") { showsFilters = true; withAnimation(.snappy) { mode = .filter } }
+                }
             }
             if session.state.markup != nil {
                 Button("Remove Markup", systemImage: "pencil.slash") {
@@ -557,8 +606,22 @@ struct EditorView: View {
         Task { if await !session.setRedEye(on) { app.toast("No red eyes found in this photo") } else { Haptics.light() } }
     }
 
-    private func undo() { Haptics.light(); withAnimation(.snappy) { session.undo() } }
-    private func redo() { Haptics.light(); withAnimation(.snappy) { session.redo() } }
+    private func undo() {
+        let name = session.undoName
+        Haptics.light(); withAnimation(.snappy) { session.undo() }
+        note(name.map { "Undo \($0)" })
+    }
+    private func redo() {
+        let name = session.redoName
+        Haptics.light(); withAnimation(.snappy) { session.redo() }
+        note(name.map { "Redo \($0)" })
+    }
+    /// What was taken back, over the photo
+    private func note(_ s: String?) {
+        guard let s else { return }
+        withAnimation(.easeInOut(duration: 0.2)) { undoNote = s.uppercased() }
+        undoCount += 1
+    }
     private func openMarkup() {
         Task {
             guard let img = await session.canvasForMarkup() else { return }
@@ -572,11 +635,13 @@ struct EditorView: View {
     @ViewBuilder private var controls: some View {
         switch mode {
         case .video: if let v = session.video { VideoControlsPane(session: session, video: v, scrubbing: $scrubbing) }
-        case .live: LivePane(session: session)
+        case .live: LivePane(session: session, scrubbing: $scrubbing)
         case .portrait: portraitControls
         case .adjust: AdjustPane(session: session, shown: $dial, scrubbing: $scrubbing)
         case .filter: FilterPane(session: session, scrubbing: $scrubbing)
-        case .styles: styleControls
+        case .styles:
+            StyleStrip(session: session) { withAnimation(.easeInOut(duration: 0.25)) { customizing = true } }
+                .opacity(customizing ? 0 : 1).allowsHitTesting(!customizing).accessibilityHidden(customizing)
         case .crop: cropControls
         case .tools: tools
         }
@@ -606,7 +671,8 @@ struct EditorView: View {
             case .video: asset.isVideo
             case .live: session.isLive
             case .portrait: session.hasDepth
-            case .styles: showsStyles
+            case .styles: !asset.isVideo && (session.nativeStyles || showsStyles || mode == .styles)
+            case .filter: !session.nativeStyles || showsFilters || mode == .filter
             case .tools: !asset.isVideo
             default: true
             }
@@ -649,7 +715,8 @@ struct EditorView: View {
             Image(systemName: "triangle.fill").font(.system(size: 5)).rotationEffect(.degrees(180)).foregroundStyle(.yellow)
                 .opacity(mode == m ? 1 : 0).offset(y: -24.5)
             Group {
-                if m == .tools { ToolsGlyph().stroke(lineWidth: 1.5).frame(width: 21, height: 21) }
+                if m == .styles { StylesGlyph(on: mode == m) }
+                else if m == .tools { ToolsGlyph().stroke(lineWidth: 1.5).frame(width: 21, height: 21) }
                 else { Image(systemName: Self.symbol(m, on: mode == m)).font(.system(size: 19)) }
             }
             .offset(y: -7.4)
@@ -671,55 +738,6 @@ struct EditorView: View {
         }
     }
 
-    // MARK: Stile
-
-    /// Fotografische Stile wie Apple: Vorlagen, Steuerfeld (Ton ↕, Farbe ↔), daneben Palette, Textur, Körnung.
-    private var styleControls: some View {
-        VStack(spacing: 12) {
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) { ForEach(PhotoStyle.allCases) { styleTile($0) } }.padding(.horizontal, 16)
-            }
-            .scrollIndicators(.hidden)
-            HStack(spacing: 16) {
-                StylePad(tone: $session.state.styleTone, color: $session.state.styleColor) { scrubbing = $0 }.frame(width: 92, height: 92)
-                VStack(spacing: 6) {
-                    Picker("", selection: $styleTool) {
-                        ForEach(StyleTool.allCases, id: \.self) { Text(Self.title($0)).tag($0) }
-                    }
-                    .pickerStyle(.segmented).labelsHidden()
-                    Text("\(Int((styleValue.wrappedValue * 100).rounded()))").font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundStyle(.secondary)
-                    TickDial(value: styleValue, scale: DialScale(range: styleTool == .texture ? -1...1 : 0...1), home: styleTool == .palette ? 1 : 0,
-                             label: Self.title(styleTool)) { scrubbing = $0 }
-                        .id(styleTool).frame(height: 36)
-                }
-            }
-            .padding(.horizontal, 20)
-        }
-        .padding(.vertical, 10)
-        .task { await session.renderStyleThumbs() }
-    }
-    private static func title(_ t: StyleTool) -> String {
-        switch t { case .palette: "Palette"; case .texture: "Texture"; case .grain: "Grain" }
-    }
-    private var styleValue: Binding<Double> {
-        switch styleTool {
-        case .palette: $session.state.stylePalette
-        case .texture: $session.state.styleTexture
-        case .grain: $session.state.styleGrain
-        }
-    }
-    private func styleTile(_ st: PhotoStyle) -> some View {
-        let on = session.state.style == st
-        return Button { if !on { Haptics.selection(); session.state.style = st } } label: {
-            VStack(spacing: 5) {
-                PhotoTile(image: session.styleThumbs[st], side: 56, selected: on)
-                Text(st.title).font(.system(size: 10, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(on ? Color.yellow : .secondary)
-            }
-            .frame(width: 72)
-        }
-        .buttonStyle(.plain).accessibilityLabel(st.title).accessibilityAddTraits(on ? .isSelected : [])
-    }
-
     // MARK: Porträt
 
     private var portraitActive: Bool { session.state.aperture != nil && !session.state.portraitOff }
@@ -738,26 +756,30 @@ struct EditorView: View {
     @ViewBuilder private var portraitControls: some View {
         if lighting {
             let light = session.state.light
-            TickDial(value: Binding(get: { session.state.strength(light) }, set: { session.state.lightStrength[light] = $0 }),
-                     scale: DialScale(range: 0...1, step: 0.025), home: 0.5, enabled: portraitActive && light != .natural, lit: portraitActive, label: light.title) { scrubbing = $0 }
-                .id(light).frame(height: 44)
-                .opacity(light == .natural ? 0 : 1).allowsHitTesting(light != .natural)
-                .padding(.top, 71)
-                .frame(maxWidth: .infinity)
-                .overlay(alignment: .top) {
-                    // over the lower edge of the photo
-                    LightWheel(light: lightValue, active: portraitActive) { scrubbing = $0 }.offset(y: -28 - LightWheel.top)
-                }
+            VStack(spacing: 0) {
+                LightWheel(light: lightValue, active: portraitActive) { scrubbing = $0 }
+                TickDial(value: Binding(get: { session.state.strength(light) }, set: { session.state.lightStrength[light] = $0 }),
+                         scale: DialScale(range: 0...1, step: 0.025), home: 0.5, enabled: portraitActive && light != .natural, lit: portraitActive, label: light.title) { scrubbing = $0 }
+                    .id(light).frame(height: 44)
+                    .opacity(light == .natural ? 0 : 1).allowsHitTesting(light != .natural).accessibilityHidden(light == .natural)
+                    .animation(.easeInOut(duration: 0.2), value: light)
+            }
         } else {
-            let f = session.state.aperture ?? firstAperture
+            let f = portraitActive ? session.state.aperture : nil
             VStack(spacing: 27) {
                 ZStack {
                     Text("DEPTH").frame(maxWidth: .infinity, alignment: .leading)
-                    Text(verbatim: "ƒ" + FNumber.text(f)).monospacedDigit().accessibilityIdentifier("editor.aperture")
+                    Text(verbatim: f.map { "ƒ" + FNumber.text($0) } ?? "OFF").font(.system(size: 13, design: .monospaced))
+                        .foregroundStyle(scrubbing ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(.secondary))
+                        .contentTransition(.opacity).accessibilityIdentifier("editor.aperture")
                 }
-                .font(.system(size: 15)).kerning(0.3).foregroundStyle(.secondary).padding(.horizontal, 16).frame(height: 22)
-                ApertureDial(value: Binding(get: { f }, set: { session.state.aperture = $0; session.state.portraitOff = false }),
-                             home: firstAperture, enabled: portraitActive) { scrubbing = $0 }
+                .font(.system(size: 13)).kerning(0.3).foregroundStyle(.secondary).padding(.horizontal, 11).frame(height: 22)
+                ApertureDial(value: Binding(get: { f }, set: { v in
+                    var s = session.state
+                    if let v { s.aperture = v }
+                    s.portraitOff = v == nil
+                    session.state = s
+                }), home: firstAperture) { scrubbing = $0 }
                     .frame(height: 44)
             }
             .padding(.top, 28)
@@ -1009,27 +1031,14 @@ private struct FilterPane: View {
     }
 }
 
-/// Square thumbnail with a yellow frame when chosen
-private struct PhotoTile: View {
-    let image: UIImage?
-    let side: CGFloat
-    let selected: Bool
-    var body: some View {
-        Color.appFill2
-            .overlay { if let image { Image(uiImage: image).resizable().scaledToFill() } }
-            .frame(width: side, height: side)
-            .clipShape(.rect(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(selected ? Color.yellow : .clear, lineWidth: 2.5))
-            .contentShape(.rect)
-    }
-}
-
 // MARK: - Live Photo
 
 /// Photos' frame viewer: all pictures of the motion in a grey track, a white frame around the one that is shown, a dot over
 /// the photo itself. Another one is only looked at until "Make Key Photo" is tapped.
 private struct LivePane: View {
     let session: EditSession
+    @Binding var scrubbing: Bool
+    @GestureState private var touched = false
     /// Measured in Apple's pictures of the editor
     private static let height: CGFloat = 51, side: CGFloat = 18
 
@@ -1040,6 +1049,11 @@ private struct LivePane: View {
             .task { await session.loadLive() }
     }
 
+    private func release(_ key: Double) {
+        guard scrubbing else { return }
+        session.interacting = false; scrubbing = false
+        if session.peek == key { session.peek = nil }
+    }
     private func viewer(_ width: CGFloat) -> some View {
         let w = max(1, width - 2 * Self.side), d = max(session.liveDuration, 0.01), n = CGFloat(max(1, session.liveFrames.count))
         let size = session.photoSize, frame = max(30, min(66, 45 * size.width / max(1, size.height)))
@@ -1054,9 +1068,20 @@ private struct LivePane: View {
             }
             .frame(width: w, height: 41).background(Color.appFill2).offset(x: Self.side, y: 5)
             .opacity(session.state.liveOff == true ? 0.45 : 1)
-            if session.liveFrames.isEmpty { LoadingIndicator(diameter: 22).tint(.primary).frame(width: width, height: Self.height) }
-            else {
-                Circle().fill(.primary).frame(width: 6, height: 6).position(x: x(session.liveStill), y: -11).accessibilityHidden(true)
+            if session.liveFrames.isEmpty {
+                // until the motion is there: the photo itself, blurred, like Photos
+                if let p = session.preview {
+                    HStack(spacing: 0) { ForEach(0..<12, id: \.self) { _ in Image(uiImage: p).resizable().scaledToFill().frame(width: w / 12, height: 41).blur(radius: 4).clipped() } }
+                        .frame(width: w, height: 41).clipped().opacity(0.7).offset(x: Self.side, y: 5)
+                }
+            } else {
+                Group {
+                    if session.hasDepth {
+                        Circle().fill(.primary).frame(width: 10, height: 10)
+                            .overlay { Text(verbatim: "ƒ").font(.system(size: 8, weight: .heavy)).foregroundStyle(Color(.systemBackground)) }
+                    } else { Circle().fill(.primary).frame(width: 6, height: 6) }
+                }
+                .position(x: x(session.liveStill), y: -11.5).accessibilityHidden(true)
                 RoundedRectangle(cornerRadius: 4).strokeBorder(.white, lineWidth: 2.5).shadow(color: .black.opacity(0.35), radius: 1.5)
                     .frame(width: frame, height: 47).position(x: x(shown), y: Self.height / 2)
             }
@@ -1064,8 +1089,10 @@ private struct LivePane: View {
         .frame(width: width, height: Self.height)
         .contentShape(Rectangle().inset(by: -8))
         .gesture(DragGesture(minimumDistance: 0)
+            .updating($touched) { _, on, _ in on = true }
             .onChanged { v in
                 guard !session.liveFrames.isEmpty else { return }
+                if !scrubbing { scrubbing = true }
                 session.interacting = true
                 // in steps of a frame: that is what can be told apart, and felt; it catches at the photo itself
                 var t = (Double(max(0, min(1, (v.location.x - Self.side - frame / 2) / max(1, w - frame)))) * d * 30).rounded() / 30
@@ -1073,14 +1100,12 @@ private struct LivePane: View {
                 if abs(x(t) - x(session.liveStill)) < 5 { t = session.liveStill }
                 if t != session.peek { Haptics.selection(); session.peek = t }
             }
-            .onEnded { _ in
-                session.interacting = false
-                if session.peek == key { session.peek = nil }
-            })
+            .onEnded { _ in release(key) })
+        .onChange(of: touched) { _, on in if !on { release(key) } }        // also when the system took the finger away
         .accessibilityElement(children: .ignore).accessibilityLabel("Key Photo").accessibilityIdentifier("editor.live.frames")
         .accessibilityValue(session.state.keyFrame == nil ? "Original" : String(format: "%.1f s", key))
         .overlay {
-            if let p = session.peek, p != key {
+            if let p = session.peek, p != key, !scrubbing {
                 Button { Haptics.rigid(); withAnimation(.snappy) { session.setKeyFrame(session.isStill(p) ? nil : p) } } label: {
                     Text("Make Key Photo").font(.system(size: 17)).foregroundStyle(.primary).fixedSize().padding(.horizontal, 12).frame(height: 44)
                         .background(alignment: .bottom) { Bubble().fill(.regularMaterial).frame(height: 53).offset(y: 9) }
@@ -1090,7 +1115,8 @@ private struct LivePane: View {
                 .transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.15), value: session.peek != nil)
+        .animation(.easeOut(duration: 0.15), value: session.peek != nil && !scrubbing)
+        .onDisappear { if scrubbing { scrubbing = false } }
     }
 
     /// Rounded, with a point below (9 high)

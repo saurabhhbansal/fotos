@@ -321,8 +321,13 @@ Albums shared between people who use this app, with Drime's own accounts and per
 - **Looks like Photos** (measured in the owner's recordings, 402 × 874 pt; the recordings stay private): Cancel and Done stand beside
   the camera (28 pt high, `EditorView.beside`), the tab's tools at y 63–107, the photo from 116 to 652, 131 pt of controls
   (`EditorView.pane`, the same in every tab so the photo stays where it is), the tab bar 62 pt high, 29 above the edge. The name of what
-  is being set lies on the photo. Tabs: photo Adjust, Filters, Crop, Tools; video Video, Adjust, Filters, Crop. Live, Portrait and
-  Styles are ours: Styles only from the "…" menu or if the photo has one. System glass wherever there is a control for it.
+  is being set lies on the photo. Tabs: photo Adjust, Filters, Crop, Tools; video Video, Adjust, Filters, Crop. Portrait and Live
+  stand where Photos has them. A photo taken with Photographic Styles (`EditSession.hasStyles`: the file names a
+  `styledeltamap`) has Styles instead of Filters, like in Photos; the other one of the two is in the "…" menu. System glass wherever there is a control for it.
+- **Portrait, Styles, Live** (`PortraitPane.swift`, `StylesPane.swift`, `LivePane`): the aperture ruler ends in OFF; the lamps stand in
+  a row and rise onto the wheel only under a finger; Styles is a strip with the chosen one under the dot, "Customize" a field
+  for Tone and Color and the Palette below it (tap the photo to go back). The styles themselves are our own rendering.
+  Tests: `HR_EDIT_SAMPLE=1` makes up depth, motion and styles, `HR_EDIT_LINGER=2.5` keeps what only a finger shows for a picture.
 - **Opening and closing**: `EditorHome` (environment, set by the viewer) says where the photo lies in the viewer; `EditorView.flight`
   scales the stage from there. The viewer's page keeps its place below the editor.
 - **Video**: `VideoTrim.speed` (nil = as recorded; slo-mo clips: speed of the slow part) becomes a `SlowMo` over the whole clip and is
