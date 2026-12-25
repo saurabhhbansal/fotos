@@ -408,7 +408,7 @@ final class BackupEngine {
         }
     }
 
-    /// Counts again without uploading (Backup & Offline opened): deleted or changed items since the last run.
+    /// Counts again without uploading (Backup opened): deleted or changed items since the last run.
     func refreshPending() async {
         let auth = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard !running, connected, auth == .authorized || auth == .limited else { return }

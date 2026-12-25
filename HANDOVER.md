@@ -236,6 +236,17 @@ Albums shared between people who use this app, with Drime's own accounts and per
   CI invites anybody. **Not yet tried with two real accounts**: invitation mail, a member adding (copy or upload),
   the `users`/`permissions` fields of a listed folder (undocumented; the app says so when they are missing).
 
+## The menu under the profile picture (from beta 8)
+
+One row per subject, every setting in exactly one place: **Backup** (`BackupPage`: switch, when, background, notifications,
+what holds it back, Recent Activity) · **Storage** (`StoragePage`: Drime bar, clips, Optimize, Free Up, previews) ·
+**Search & People** (`SearchAnalysisPage`) · **Shared Albums** · **AI** (`AgentPage`: assistants, what they may do, photo
+editing) · view options · **Drime Account** (`DrimePage`: e-mail, refresh, disconnect – the former Sign Out is
+"Disconnect and Erase Previews") · Share Performance Log. The status line of the Library opens `BackupView`, the same
+`BackupPage` in a sheet. What needs explaining has an ⓘ: texts in `InfoTopic.points` (short points, never paragraphs), rows
+with `InfoToggle` / `InfoLabel`. A new setting gets its place in one of these pages and, if its name is not enough, an ⓘ.
+Sections below that say "Backup & Offline" mean these pages.
+
 ## Backup & Offline (items 13, 15, 16, 26, 29)
 
 - **What is pending** comes from one place: `BackupPlan.make` (PhotoKit, off the main thread) applies `BackupRules.need`.

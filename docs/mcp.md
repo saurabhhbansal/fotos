@@ -3,7 +3,7 @@
 Fotos can let an AI assistant that speaks MCP (Claude and others) work with your library: search it, look at pictures, make and
 fill albums, write captions, group, merge and name people, find duplicates, and – if you allow it – use the photos and videos themselves in a project.
 
-Everything is **off** until you switch it on: Collections → your picture → **AI Assistants**.
+Everything is **off** until you switch it on: Collections → your picture → **AI**.
 
 | | On this iPhone | Your own Cloudflare |
 |---|---|---|
@@ -11,7 +11,7 @@ Everything is **off** until you switch it on: Collections → your picture → *
 | You need | a computer with, for example, Claude Code | a free Cloudflare account |
 | Your changes | are made at once | wait in your Drime until the app opens |
 
-Your own Cloudflare: open **AI Assistants → Your Own Cloudflare**.
+Your own Cloudflare: open **AI → Your Own Cloudflare**.
 
 1. **Set Up with Cloudflare**: sign in and allow it. (If Cloudflare shows an error, take the second way.) Or **Use a Cloudflare Token**: Cloudflare opens with the form filled in; create the token, copy it, paste it into the app.
    The app makes the server in your account and waits until its address answers, which can take a few minutes. You can leave the page; if the app is closed, it goes on later.

@@ -49,7 +49,7 @@ final class DrimeConnection {
         UserDefaults.standard.set(true, forKey: Self.toldKey)
         let c = UNMutableNotificationContent()
         c.title = String(localized: "Reconnect Drime")
-        c.body = String(localized: "Backup is waiting. Sign in to Drime again under Backup & Offline. Nothing was lost.")
+        c.body = String(localized: "Backup is waiting. Sign in to Drime again under Backup. Nothing was lost.")
         try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "drime-reconnect", content: c, trigger: nil))
     }
 
@@ -61,9 +61,9 @@ final class DrimeConnection {
         var errorDescription: String? {
             switch self {
             case .otherAccount:
-                String(localized: "This is another Drime account than the one your library is backed up to, so nothing was changed. To switch accounts, disconnect Drime first (Backup & Offline → Drime).")
+                String(localized: "This is another Drime account than the one your library is backed up to, so nothing was changed. To switch accounts, disconnect Drime first (Drime Account in the settings).")
             case .unknownAccount:
-                String(localized: "Drime could not confirm that this is the account your library is backed up to, so nothing was changed. Disconnect Drime first (Backup & Offline → Drime), then connect again.")
+                String(localized: "Drime could not confirm that this is the account your library is backed up to, so nothing was changed. Disconnect Drime first (Drime Account in the settings), then connect again.")
             case .keychain: String(localized: "The sign-in could not be saved in this iPhone’s Keychain. Please try again.")
             case .missing(let scopes):
                 String(localized: "Backup needs permission to \(Self.words(scopes)). Sign in again and leave that switched on.")

@@ -1,27 +1,28 @@
 import SwiftUI
 
-/// The way into "AI Assistants" from the account sheet, with the number of proposals that wait.
+/// The way into everything with AI, with the number of proposals that wait.
 struct AgentRow: View {
     var body: some View {
         let n = AgentCenter.inUse ? AgentCenter.shared.requests.count : 0
         // (`.badge` stands behind the arrow here)
-        NavigationLink { AgentPage() } label: { LabeledContent("AI Assistants") { if n > 0 { Text(n.formatted()) } } }
+        NavigationLink { AgentPage() } label: { LabeledContent("AI") { if n > 0 { Text(n.formatted()) } } }
             .accessibilityIdentifier("account.agents")
     }
 }
 
-/// AI assistants (Claude and others that speak MCP): two ways to connect, what they may do, what they did.
+/// Everything with AI on one page: assistants (Claude and others that speak MCP) and editing photos with an own key.
 /// Dialogs and tasks hang on the list, never on a `Section`.
 struct AgentPage: View {
     @State private var agents = AgentCenter.shared
+    @State private var ai = AIEditor.shared
 
     var body: some View {
         List {
             if !agents.requests.isEmpty { waiting }
-            ways
-            allowed
+            assistants
+            editing
         }
-        .navigationTitle("AI Assistants")
+        .navigationTitle("AI")
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -35,48 +36,65 @@ struct AgentPage: View {
         }
     }
 
-    private var ways: some View {
+    private var assistants: some View {
         Section {
-            NavigationLink { AgentLocalPage() } label: {
-                way("On This iPhone", "While this app is open", agents.serverWanted)
-            }
-            .accessibilityIdentifier("agents.local")
+            NavigationLink { AgentLocalPage() } label: { way("On This iPhone", .onThisPhone, agents.serverWanted) }
+                .accessibilityIdentifier("agents.local")
             NavigationLink { AgentWorkerPage() } label: {
-                way("Your Own Cloudflare", agents.serverSignedOut ? "Drime has ended its access. Tap to allow it again." : "Also while your iPhone is off", agents.link != nil)
+                way("Your Own Cloudflare", .ownServer, agents.link != nil,
+                    detail: agents.serverSignedOut ? "Drime has ended its access. Tap to allow it again." : nil)
             }
             .accessibilityIdentifier("agents.own")
+            NavigationLink("What They May Do") { AgentRightsPage() }
+                .accessibilityIdentifier("agents.rights")
             NavigationLink("Activity") { AgentActivityPage() }
                 .accessibilityIdentifier("agents.activity")
+        } header: {
+            HStack(spacing: 2) { Text("AI Assistants"); InfoButton(topic: .assistants) }.textCase(nil)
         } footer: {
-            Text("Hidden and deleted photos are never visible to an assistant. What it reads goes to the company that runs it.")
+            Text("What an assistant reads goes to the company that runs it.")
         }
     }
 
-    private func way(_ name: LocalizedStringKey, _ what: LocalizedStringKey, _ on: Bool) -> some View {
+    private var editing: some View {
+        Section {
+            NavigationLink { AIEditingPage() } label: { LabeledContent("Service", value: ai.hasKey ? ai.service.title : "No Key") }
+                .accessibilityIdentifier("account.ai")
+        } header: {
+            HStack(spacing: 2) { Text("Photo Editing"); InfoButton(topic: .photoEditing) }.textCase(nil)
+        }
+    }
+
+    private func way(_ name: String, _ topic: InfoTopic, _ on: Bool, detail: String? = nil) -> some View {
         HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name)
-                Text(what).font(.footnote).foregroundStyle(.secondary)
-            }
-            Spacer()
+            InfoLabel(title: name, topic: topic, detail: detail)
+            Spacer(minLength: 8)
             Text(on ? "On" : "Off").foregroundStyle(.secondary)
         }
-        .accessibilityElement(children: .combine)
     }
+}
 
-    private var allowed: some View {
+/// What assistants may see and change, each switch for itself.
+struct AgentRightsPage: View {
+    @State private var agents = AgentCenter.shared
+
+    var body: some View {
         @Bindable var agents = agents
-        return Section {
-            Toggle("Allow Changes", isOn: $agents.allowChanges)
-                .accessibilityIdentifier("agents.allowChanges")
-            Toggle("Share People", isOn: $agents.sharePeople)
-            Toggle("Share Locations", isOn: $agents.shareLocations)
-            Toggle("Share Originals", isOn: $agents.shareOriginals)
-                .accessibilityIdentifier("agents.shareOriginals")
-        } header: { HeaderWithInfo(title: String(localized: "What Assistants May Do"), topic: .assistants) } footer: {
-            // must be read before it is switched on: the place goes along
-            if agents.shareOriginals, agents.link != nil { Text("Originals contain the place where they were taken.") }
+        List {
+            Section {
+                InfoToggle(title: "Allow Changes", topic: .allowChanges, id: "agents.allowChanges", isOn: $agents.allowChanges)
+            }
+            Section {
+                InfoToggle(title: "Share People", topic: .sharePeople, id: "agents.sharePeople", isOn: $agents.sharePeople)
+                InfoToggle(title: "Share Locations", topic: .shareLocations, id: "agents.shareLocations", isOn: $agents.shareLocations)
+                InfoToggle(title: "Share Originals", topic: .shareOriginals, id: "agents.shareOriginals", isOn: $agents.shareOriginals)
+            } footer: {
+                // must be read before it is switched on: the place goes along
+                if agents.shareOriginals, agents.link != nil { Text("Originals contain the place where they were taken.") }
+            }
         }
+        .navigationTitle("What They May Do")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -128,7 +146,7 @@ struct AgentLocalPage: View {
                     .accessibilityIdentifier("agents.server")
                 if agents.serverWanted { status }
             } footer: {
-                Text("For a computer in the same Wi-Fi, while this app is on screen. Not encrypted: only use it in a Wi-Fi you trust.")
+                Text("Not encrypted: only use it in a Wi-Fi you trust.")
             }
             if agents.serverWanted {
                 setup
