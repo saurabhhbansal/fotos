@@ -119,7 +119,7 @@ final class CollectionsModel {
         }
         let (days, t) = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
         guard !Task.isCancelled else { return }
-        if days != days { days = days }
+        if self.days != days { self.days = days }
         if trips != t { trips = t }
         for d in days.prefix(12) where dayCovers[d.day] == nil {
             let pool = [d.keyAsset] + d.assets.filter { $0.isImage && $0.id != d.keyAsset.id && !MemoryEngine.looksLikeScreenshot($0) }
