@@ -456,7 +456,8 @@ struct AllGrid: View {
         let app = self.app, timeline = self.timeline, query = self.query, caption = self.caption
         PhotoGrid(items: items, columns: app.columns,
                   // (with the system's bar the first row starts behind the title, as in Photos)
-                  topInset: app.freeScale ? 0 : 120, bottomInset: app.freeScale ? insets.bottom + 76 : 95, topFade: !app.freeScale, controller: grid,
+                  // and the last row ends at the edge of the screen, with Years/Months/All over it; only while selecting it can go above the bar
+                  topInset: app.freeScale ? 0 : 120, bottomInset: !app.freeScale ? 95 : app.selecting ? insets.bottom + 76 : 0, topFade: !app.freeScale, controller: grid,
                   fit: app.aspectGrid, selection: app.selecting ? app.selected : nil, highlight: highlight,
                   hiddenID: app.viewer != nil ? app.zoomID : nil, me: app.userID,
                   onTop: { i in
