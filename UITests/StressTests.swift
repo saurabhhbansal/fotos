@@ -707,6 +707,35 @@ final class StressTests: XCTestCase {
         }
     }
 
+    /// Styles, Customize and back: afterwards the strip, the tabs and Undo can be reached, also with VoiceOver, every time
+    func testCustomizeAndBack() throws {
+        continueAfterFailure = true
+        openEditor(["HR_EDIT_SAMPLE": "1"])
+        XCTAssertTrue(tapFirst([app.buttons["editor.mode.styles"]], timeout: 15)); sleep(1)
+        XCTAssertTrue(tapFirst([app.buttons["editor.style.vibrant"]])); sleep(1)
+        let customize = app.buttons["editor.style.customize"], close = app.buttons["editor.style.close"]
+        let bars = [customize, app.buttons["editor.mode.crop"], app.buttons["editor.undo"]]
+        for i in 0..<12 {
+            XCTAssertTrue(tapFirst([customize]), "round \(i): Customize")
+            XCTAssertTrue(app.buttons["editor.style.reset"].waitForExistence(timeout: 5), "round \(i): its page")
+            // sometimes something is set, sometimes it is closed at once
+            if i % 3 == 0 {
+                let field = app.descendants(matching: .any)["editor.style.pad"].firstMatch
+                field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05, thenDragTo: field.coordinate(withNormalizedOffset: CGVector(dx: some(0.2...0.8), dy: some(0.2...0.8))))
+            }
+            XCTAssertTrue(tapFirst([close]), "round \(i): close")
+            let until = Date().addingTimeInterval(6)
+            while Date() < until, !bars.allSatisfy({ $0.exists && $0.isHittable }) { usleep(300_000) }
+            let missing = bars.filter { !($0.exists && $0.isHittable) }.map(\.identifier)
+            XCTAssertTrue(missing.isEmpty, "round \(i): not back: \(missing)")
+            if !missing.isEmpty {
+                shot("customize-\(i)"); note("round \(i): not back: \(missing)")
+                try? app.debugDescription.write(toFile: "\(dir)/customize-\(i).txt", atomically: true, encoding: .utf8)
+            }
+        }
+        check("customizing a style")
+    }
+
     /// Typed and deleted quickly
     func testSearch() throws {
         launch()
