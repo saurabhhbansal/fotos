@@ -81,16 +81,35 @@ final class GridCollectionView: UICollectionView {
 
     /// Opened at the newest photo and not touched yet: then it stays there, whatever arrives meanwhile. Heights only known
     /// once the months are loaded (one photo per row) or an inset set late left it a photo above the end, its tabs folded.
-    var holdsEnd = false
+    /// Fingers, the scrubber, the status bar, VoiceOver and `scroll(to:)` end this.
+    var holdsEnd = false { didSet { if holdsEnd { changed() } } }
     private var heldAt: CGFloat?
+    /// When its photos, their heights or the insets last changed, and how often it was put back since
+    private var changedAt: CFTimeInterval = 0
+    private var putBack = 0
+    func changed() { changedAt = CACurrentMediaTime(); putBack = 0 }
     private func holdEnd() {
         guard holdsEnd, pending == nil, bounds.width > 0, bounds.height > 0, contentSize.height > 0 else { return }
         let end = max(-contentInset.top, contentSize.height + contentInset.bottom - bounds.height)
-        defer { heldAt = end }
-        guard abs(contentOffset.y - end) > 1 else { return }
-        // the end is where it was, only the photos have moved: somebody went elsewhere (VoiceOver, a keyboard)
-        if let heldAt, abs(heldAt - end) < 1 { holdsEnd = false; Log.note("grid: left the end by itself"); return }
+        if let heldAt, abs(heldAt - end) >= 1 { changed() }
+        heldAt = end
+        let away = end - contentOffset.y
+        guard abs(away) > 1 else { return }
+        // UIKit moves the photos itself after a reload, also a moment later. Without any such change somebody went
+        // elsewhere (the arrow keys of a keyboard).
+        let since = CACurrentMediaTime() - changedAt
+        guard since < 3, putBack < 30 else {
+            holdsEnd = false
+            Log.note("grid: left the end by \(Int(away)) pt, \(Int(since * 1000)) ms after a change, put back \(putBack)×")
+            return
+        }
+        putBack += 1
         contentOffset.y = end
+    }
+
+    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        holdsEnd = false
+        return super.accessibilityScroll(direction)
     }
 
     private func remember() {
@@ -703,7 +722,7 @@ struct PhotoGrid: UIViewRepresentable {
             let atTop = v.contentOffset.y <= 1 - v.contentInset.top
             v.contentInset = UIEdgeInsets(top: topInset, left: 0, bottom: bottom, right: 0)
             v.verticalScrollIndicatorInsets = UIEdgeInsets(top: topInset, left: 0, bottom: bottom, right: trailingBar)
-            if v.holdsEnd { v.setNeedsLayout() }
+            if v.holdsEnd { v.changed(); v.setNeedsLayout() }
             if c.headerHost != nil {
                 v.headerHeight = topInset
                 if atTop { v.contentOffset.y = -topInset }
@@ -728,12 +747,14 @@ struct PhotoGrid: UIViewRepresentable {
             // Abstand zum Ende halten (man schaut meist auf das Neueste unten); Neueste oben: Position oben halten
             let fromBottom = v.contentSize.height - v.contentOffset.y
             c.keepPictures()
+            v.changed()
             v.reloadData()
             if c.didInitialScroll, v.contentSize.height > 0, !startAtTop {
                 v.layoutIfNeeded()
                 if !v.holdsEnd { v.contentOffset.y = max(-topInset, v.contentSize.height - fromBottom) }
             }
         } else if !changedVisible.isEmpty {
+            v.changed()
             UIView.performWithoutAnimation { v.reloadItems(at: changedVisible) }
             c.refreshVisible(content: true)
         } else if sameCount, columns >= GridZoom.dense {
@@ -932,6 +953,8 @@ struct PhotoGrid: UIViewRepresentable {
             }
         }
 
+        func scrollViewShouldScrollToTop(_ sv: UIScrollView) -> Bool { view?.holdsEnd = false; return true }
+
         func scrollViewWillBeginDragging(_ sv: UIScrollView) {
             view?.holdsEnd = false
             dragStart = sv.contentOffset.y
@@ -1087,6 +1110,7 @@ struct PhotoGrid: UIViewRepresentable {
             let maxY = max(-v.contentInset.top, v.contentSize.height + v.contentInset.bottom - v.bounds.height)
             let newY = min(maxY, max(-v.contentInset.top, v.contentOffset.y + dy))
             swipePoint.y += newY - v.contentOffset.y
+            v.holdsEnd = false
             v.contentOffset.y = newY
             extendSwipe()
         }
