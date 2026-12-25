@@ -422,7 +422,12 @@ final class DrimeAPI: @unchecked Sendable {
         return DrimeAccount(id: r.user.id, email: r.user.email, displayName: r.user.display_name)
     }
 
-    struct Usage: Decodable { let used: Int64; let available: Int64 }
+    /// What Drime calls "available" is the size of the plan (n × 1024⁴ for n TB, however full it is), not what is free.
+    struct Usage: Decodable {
+        let used: Int64, available: Int64
+        var total: Int64 { available }
+        var free: Int64 { max(0, available - used) }
+    }
     /// Whether this sign-in may ask for the storage (sign-ins before 2.1.0 beta 5 and access tokens: see `usage`)
     var mayReadUsage: Bool { oauth.scope.map { DrimeOAuth.missing([DrimeOAuth.storage], in: $0).isEmpty } ?? true }
     /// Not asked without the permission: Drime counts every refusal in the application's statistics.

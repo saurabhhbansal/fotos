@@ -39,8 +39,10 @@ enum AccountPhoto {
 /// as of the last listing) – not the whole Drime account.
 enum PhotoStorage {
     static func text(_ c: LibraryCounts) -> String {
-        c.drimeFiles > 0 ? ByteCountFormatter.string(fromByteCount: c.drimeBytes, countStyle: .file) : "–"
+        c.drimeFiles > 0 ? size(c.drimeBytes) : "–"
     }
+    /// Counted like Drime does (1 TB = 1024 GB), so that a plan has the size it was sold with
+    static func size(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .binary) }
 }
 
 /// Like the account sheet in Photos (tap on the avatar): large detent only, no title, a floating glass ✕, a header

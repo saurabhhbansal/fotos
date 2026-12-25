@@ -4,6 +4,7 @@ struct RootView: View {
     #if DEBUG && targetEnvironment(simulator)
     @State private var sampleAlbum = false
     @State private var sampleClips = false
+    @State private var sampleSpace = false
     #endif
     @State private var backupConsent = false
     @State private var index = PhotoIndex.shared
@@ -138,6 +139,12 @@ struct RootView: View {
         #if DEBUG && targetEnvironment(simulator)
         .sheet(isPresented: $sampleAlbum) { NewSharedAlbumSheet() }
         .sheet(isPresented: $sampleClips) { NavigationStack { ClipsPage() } }
+        .sheet(isPresented: $sampleSpace) {
+            List {
+                DrimeSpaceBar(photos: 80 << 30, used: 240 << 30, total: 5 << 40)
+                DrimeSpaceBar(photos: 300 << 30, used: 1200 << 30, total: 2 << 40)
+            }
+        }
         #endif
         .sheet(isPresented: Binding(get: { backupConsent }, set: { if !$0 { backupConsent = false } })) { BackupConsentView() }
         .task {
@@ -161,6 +168,7 @@ struct RootView: View {
                 await index.settled()
                 SharedAlbums.shared.sample(linked: page == "linked")
                 if page == "new" { sampleAlbum = true }
+                else if page == "space" { sampleSpace = true }
                 else if page == "clips" {
                     // a video first; found to be a clip it leaves the library for its own page
                     let id = PhotoIndex.cloudID(-2)

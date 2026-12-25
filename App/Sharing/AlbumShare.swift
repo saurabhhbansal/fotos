@@ -108,7 +108,7 @@ final class AlbumShare {
                 let shared = SharedAlbums.shared
                 // before anything is made: does it fit?
                 let known = shared.copies(of: ref.id).map { shared.missing(ids, in: $0.id) } ?? ids
-                if !known.isEmpty, let u = try? await DrimeAPI.shared.usage(), Self.bytes(known) > u.available { throw DrimeError.storageFull }
+                if !known.isEmpty, let u = try? await DrimeAPI.shared.usage(), Self.bytes(known) > u.free { throw DrimeError.storageFull }
                 let id = try await shared.folder(for: ref.id, named: ref.name, plain: plain)
                 let rest = shared.missing(ids, in: id)
                 total = rest.count

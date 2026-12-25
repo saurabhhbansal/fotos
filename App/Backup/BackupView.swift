@@ -282,7 +282,6 @@ private struct DrimeSection: View {
                 Text(verbatim: email).textSelection(.enabled)
             }
             DrimeStorageRow()
-            LabeledContent("Photos in Drime", value: PhotoStorage.text(index.counts))
             if !index.clips.isEmpty {
                 NavigationLink { ClipsPage() } label: { LabeledContent("Live Photo Clips", value: index.clips.count.formatted()) }
             }
@@ -301,8 +300,48 @@ private struct DrimeSection: View {
     }
 }
 
-/// How much of the Drime storage is used, like iCloud in Settings. An earlier sign-in lacks the permission: once more then.
+/// The space in Drime like iPhone Storage in Settings: the photos in colour, everything else there in grey, out of the plan.
+struct DrimeSpaceBar: View {
+    let photos: Int64, used: Int64, total: Int64
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Storage")
+                Spacer(minLength: 8)
+                Text("\(PhotoStorage.size(max(used, photos))) of \(PhotoStorage.size(total)) used").foregroundStyle(.secondary).monospacedDigit()
+            }
+            GeometryReader { g in
+                let w = CatalogRules.spaceBar(photos: photos, used: used, total: total, width: g.size.width)
+                HStack(spacing: 0) {
+                    Rectangle().fill(Color.accentColor).frame(width: w.photos)
+                    Rectangle().fill(Color(.systemGray)).frame(width: w.other)
+                        .overlay(alignment: .leading) { if w.photos > 0, w.other > 2 { Color(.secondarySystemGroupedBackground).frame(width: 1) } }
+                    Spacer(minLength: 0)
+                }
+                .background(Color(.systemGray5))
+            }
+            .frame(height: 20).clipShape(.rect(cornerRadius: 5))
+            HStack(spacing: 16) {
+                part("Photos", photos, .accentColor)
+                part("Other", max(0, used - photos), Color(.systemGray))
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("drime.storage")
+    }
+    private func part(_ name: String, _ bytes: Int64, _ color: Color) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(verbatim: "\(name)  \(PhotoStorage.size(bytes))").font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+        }
+    }
+}
+
+/// Without the size of the plan only what the photos take. An earlier sign-in lacks the permission: once more then.
 private struct DrimeStorageRow: View {
+    @State private var index = PhotoIndex.shared
     @State private var usage: DrimeAPI.Usage?
     @State private var allowed = DrimeAPI.shared.mayReadUsage
     @State private var busy = false
@@ -310,33 +349,22 @@ private struct DrimeStorageRow: View {
 
     var body: some View {
         Group {
-            if let u = usage, u.used + u.available > 0 {
-                let total = u.used + max(0, u.available)
-                VStack(alignment: .leading, spacing: 8) {
-                    LabeledContent("Drime Storage") {
-                        Text("\(size(u.used)) of \(size(total)) used").monospacedDigit()
-                    }
-                    ProgressView(value: min(1, Double(u.used) / Double(total)))
-                        .tint(Double(u.used) > Double(total) * 0.9 ? .orange : .accentColor)
-                        .accessibilityHidden(true)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("drime.storage")
-            } else if !allowed {
-                Button { Task { await ask() } } label: {
-                    HStack { Text("Show Drime Storage"); Spacer(); if busy { LoadingIndicator() } }
-                }
-                .disabled(busy)
-                .accessibilityIdentifier("drime.storage.allow")
+            if let u = usage, u.total > 0 {
+                DrimeSpaceBar(photos: index.counts.drimeBytes, used: u.used, total: u.total)
             } else {
-                LabeledContent("Drime Storage", value: "–")     // a row must be there for the task to run
+                LabeledContent("Photos in Drime", value: PhotoStorage.text(index.counts))
+                    .task(id: allowed) { if allowed { usage = try? await DrimeAPI.shared.usage() } }
+                if !allowed {
+                    Button { Task { await ask() } } label: {
+                        HStack { Text("Show All Drime Storage"); Spacer(); if busy { LoadingIndicator() } }
+                    }
+                    .disabled(busy)
+                    .accessibilityIdentifier("drime.storage.allow")
+                }
             }
             if let error { Text(error).font(.footnote).foregroundStyle(.red) }
         }
-        .task(id: allowed) { if allowed { usage = try? await DrimeAPI.shared.usage() } }
     }
-
-    private func size(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
 
     /// Signing in again to the same account changes nothing else.
     private func ask() async {

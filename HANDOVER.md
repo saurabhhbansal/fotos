@@ -636,3 +636,5 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Albums**: Drime's folders are not listed in Personal (asked for twice by the owner; they are reached by pinning Folders). No line under the last row (`LinedRows`).
 - **Segmented glass**: never `.glassEffect(.regular.interactive())` on a system control, it takes some of its taps.
 - **Two bars at the bottom of the Library**: `RootView.folded` no longer depends on selecting or the tab. Coming back it was false for one update, iOS showed its tab bar and left it there.
+- **Storage in Drime** (`DrimeSpaceBar`): one bar like iPhone Storage, photos in colour, everything else in Drime grey, out of the plan. Drime's `available` (`user/space-usage`) is the size
+  of the plan, not what is free (checked in `LiveCheck`): added to `used` it showed a plan that was too large, and told assistants and album sharing too much free space. Sizes here count 1 TB as 1024 GB, as Drime does.
