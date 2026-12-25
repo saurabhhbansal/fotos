@@ -446,7 +446,7 @@ Numbers, licences and limits: `docs/people-quality.md`. Photos' own People canno
 - **Never weaken**: no tool deletes; hidden, deleted and shared-album items do not exist for agents, also behind an old link; `AgentLibraryAdapter.exists`
   is the one check for that. Without "Share Locations" the app hands out no file with a place in it; when in doubt it refuses.
 - Every way to narrow what is shared calls `endLinks()` and an urgent export. A new switch has to do the same.
-- `AgentConfig.donate`: the owner's Ko-fi page (row "Support the Developer"; hidden while empty). The website has the same in `site/site.js`.
+- `AgentConfig.donate`: the donate page of the website, with UPI and Ko-fi (row "Support the Developer"; hidden while empty).
 - Simulator: `HR_AGENTS_DEMO=1` puts a proposal and two entries into the history.
 - Not tried on a device: local-network prompt, Wi-Fi server, `CGImageDestinationCopyImageSource` without GPS for HEIC, video export for sharing, anything with Drime.
 
