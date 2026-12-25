@@ -678,7 +678,8 @@ review at most 25 people can sign in; the access token has no such limit.
   `CollectionsFeed` fills the one `CollectionsModel`; with a sidebar the root view runs it, otherwise Collections.
 - **Library** sits in a `NavigationStack` for the system's bar; on other iPhones that bar is hidden. The grid keeps clear of sidebar and side bars, its tile rects are window coordinates.
 - **Another width means other columns**: `GridCollectionView.stood` remembers the photo in the middle (or the end) and goes back to it.
-- **Viewer**: with room the info stands beside the photo (`InfoGeometry(beside:)`), swiping goes on. Typed captions are saved before the photo changes.
+- **Viewer**: iPad windows from 700 pt: all buttons in the top bar (`wideBar`), the info is a card over the photo (`InfoGeometry(card:)`), as in Photos on iPad. An open iPhone Duo in landscape: the info stands beside the photo (`InfoGeometry(beside:)`). Swiping goes on in both.
+- **Sizes of self-drawn bars**: `BarSize`, measured on Photos (iOS 26): 44 pt at the top, 48 pt at the bottom, 28 pt from the edges, symbols 21/22 pt medium. `.buttonStyle(.glass)` adds 7 pt around its label and 5 pt of empty room beside a circle. Typed captions are saved before the photo changes.
 - **Texts**: "iPhone" reads "iPad" there through the string catalog (`scripts/ipad-words.py`; run it after adding such a text, the smoke test checks it).
 - **Not seen on a real iPad or iPhone Duo yet.** Pictures of every page in every pose: branch `claude/test-devices` (never merged).
 
