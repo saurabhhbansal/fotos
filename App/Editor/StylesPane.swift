@@ -177,8 +177,6 @@ struct StyleStrip: View {
 /// ruler with a big number while it is dragged. Everything else is gone meanwhile; a tap on the photo goes back.
 struct StyleCustomPane: View {
     @Bindable var session: EditSession
-    /// It stays in place under the strip; only one of the two is seen
-    let shown: Bool
     @State private var palette = false
     @State private var rest: Task<Void, Never>?
     @State private var field = false
@@ -206,10 +204,8 @@ struct StyleCustomPane: View {
             .animation(.easeInOut(duration: 0.2), value: field)
         }
         .frame(maxWidth: .infinity)
-        .onChange(of: shown) { _, on in if !on { stop() } }
-        .onDisappear { if shown { stop() } }
+        .onDisappear { rest?.cancel(); session.interacting = false }
     }
-    private func stop() { rest?.cancel(); palette = false; field = false; session.interacting = false }
     private var percent: Int { Int((session.state.stylePalette * 100).rounded()) }
 
     private func turn(_ on: Bool) {
