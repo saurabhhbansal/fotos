@@ -554,6 +554,7 @@ final class LibraryQuery {
             let inAlbum = Set(((try? await ImmichClient.shared.search(filter: ["hasAlbums": ["eq": true]], size: 100_000)) ?? []).map(\.id))
             all.removeAll { inAlbum.contains($0.id) }
         }
+        guard !Task.isCancelled else { return }        // another filter was chosen meanwhile
         if app.sortByAdded { all.sort { ($0.addedAt ?? $0.date) < ($1.addedAt ?? $1.date) } }
         list = all
     }

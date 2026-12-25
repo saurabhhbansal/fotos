@@ -72,7 +72,11 @@ enum MemoryExport {
         let frames = Int(duration * Double(fps))
         let black = CIImage(color: .black).cropped(to: CGRect(origin: .zero, size: size))
         for f in 0..<frames {
-            while !input.isReadyForMoreMediaData { try? await Task.sleep(for: .milliseconds(5)) }
+            while !input.isReadyForMoreMediaData {
+                // left the app meanwhile: iOS takes the encoder away, and it never gets ready again
+                guard w.status == .writing, !Task.isCancelled else { w.cancelWriting(); return false }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
             let t = Double(f) / Double(fps)
             var frame = black
             if t < titleTime + fade {
@@ -98,7 +102,7 @@ enum MemoryExport {
             CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb)
             guard let pb else { return false }
             ctx.render(frame, to: pb)
-            adaptor.append(pb, withPresentationTime: CMTime(value: CMTimeValue(f), timescale: fps))
+            guard adaptor.append(pb, withPresentationTime: CMTime(value: CMTimeValue(f), timescale: fps)) else { return false }
             if f % 15 == 0 { progress(Double(f) / Double(frames)) }
         }
         input.markAsFinished()

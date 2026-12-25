@@ -204,10 +204,15 @@ final class AgentApplier {
                 if !missing.isEmpty { try await library.addToAlbum(made, missing) }
                 state.albumIDs[key] = made
             } else {
+                let before = library.album(named: name)
                 b.creating = key
                 state.put(b); commit()
                 do { state.albumIDs[key] = try await library.createAlbum(name, there) }
-                catch { b.creating = nil; throw error }
+                catch {
+                    // made, but not all photos are in it: the next try goes on with this one
+                    if library.album(named: name) == before { b.creating = nil }
+                    throw error
+                }
             }
             r.applied = 1
             if let made = state.albumIDs[key] { undo = AgentOp("take_album_back", items: there, album: made, name: name) }
