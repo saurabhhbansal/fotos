@@ -73,6 +73,7 @@ jobs:
           /tmp/check-viewer
           swiftc -O -parse-as-library App/Intelligence/AppleGroups.swift App/Drime/CaptionMerge.swift scripts/check-people-groups.swift -o /tmp/check-people-groups && /tmp/check-people-groups
           python3 scripts/check-english.py
+          python3 scripts/ipad-words.py --check
           python3 scripts/check-whats-new.py
           swiftc App/Sharing/SharedManifest.swift scripts/check-sharing.swift -o /tmp/check-sharing && /tmp/check-sharing
       - name: Check backup and preview rules
