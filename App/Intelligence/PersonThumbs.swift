@@ -22,26 +22,26 @@ enum PersonThumbs {
         guard let f = FaceStore.shared.coverFace(person, visible: visible) else { return nil }
         let key = "\(person)|\(f.id)"
         if let d = cache[key] { return d }
+        let d = await cut(f)?.jpegData(compressionQuality: 0.85)
+        if let d { cache[key] = d }
+        return d
+    }
+
+    /// The face cut from its photo's preview. Boxes are normalized to the upright picture (origin top left); the preview may
+    /// still carry an orientation (its pixels stored turned).
+    static func cut(_ f: FaceRecord) async -> UIImage? {
         guard let img = await MediaSource.shared.image(f.asset, .preview), let cg = img.cgImage else { return nil }
-        // Face boxes are normalized to the upright picture (origin top left). The preview may still carry an
-        // orientation (its pixels stored turned): crop in its upright form.
-        let orientation = VisionIndexer.orientation(img.imageOrientation)
-        let face = f.face
-        let d = await Task.detached(priority: .userInitiated) { () -> Data? in
+        let orientation = VisionIndexer.orientation(img.imageOrientation), face = f.face
+        return await Task.detached(priority: .userInitiated) { () -> UIImage? in
             let upright = VisionAnalyzer.upright(cg, orientation)
             guard let square = PersonThumbs.square(face, width: upright.width, height: upright.height),
                   let crop = upright.cropping(to: square) else { return nil }
-            let edge: CGFloat = 320
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = 1
-            format.opaque = true
-            let out = UIGraphicsImageRenderer(size: CGSize(width: edge, height: edge), format: format).image { _ in
+            let edge: CGFloat = 320, format = UIGraphicsImageRendererFormat()
+            format.scale = 1; format.opaque = true
+            return UIGraphicsImageRenderer(size: CGSize(width: edge, height: edge), format: format).image { _ in
                 UIImage(cgImage: crop).draw(in: CGRect(x: 0, y: 0, width: edge, height: edge))
             }
-            return out.jpegData(compressionQuality: 0.85)
         }.value
-        if let d { cache[key] = d }
-        return d
     }
 
     /// A square around the face with room like Photos (pixels, origin top left), moved – not cut – at the picture's

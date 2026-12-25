@@ -318,6 +318,8 @@ struct GlassSegments<T: Hashable>: View {
     let items: [T]
     @Binding var selection: T
     let title: (T) -> String
+    @State private var width: CGFloat = 0
+    @Environment(\.layoutDirection) private var layout
 
     var body: some View {
         Picker("View", selection: $selection.animation(.smooth(duration: 0.25))) {
@@ -325,7 +327,19 @@ struct GlassSegments<T: Hashable>: View {
         }
         .pickerStyle(.segmented).labelsHidden()
         .controlSize(.extraLarge)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        // not `.interactive()`: that glass takes touches of its own, and a tap now and then never reached the switch
+        .glassEffect(.regular, in: .capsule)
+        .contentShape(.capsule)
+        // a tap anywhere on the capsule counts, also between two names and at its edge
+        .overlay { GeometryReader { g in
+            Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { _, w in width = w }
+        }.allowsHitTesting(false) }
+        .simultaneousGesture(SpatialTapGesture().onEnded { tap in
+            guard width > 0, !items.isEmpty else { return }
+            let i = min(items.count - 1, max(0, Int(tap.location.x / width * CGFloat(items.count))))
+            let item = items[layout == .rightToLeft ? items.count - 1 - i : i]
+            if item != selection { withAnimation(.smooth(duration: 0.25)) { selection = item } }
+        })
         .sensoryFeedback(.selection, trigger: selection)
     }
 }

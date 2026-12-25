@@ -13,6 +13,7 @@ func loadImage(_ path: String) -> CGImage? {
 func peopleChecks(models: [(FaceModel, String?)], faces dir: String?) throws {
     clusteringChecks()
     peopleEditsChecks()
+    appleGroupChecks()
     peopleFitChecks()
     for (kind, path) in models {
         guard let path, let dir else { print("SKIP \(kind.id) (no model given)"); continue }
