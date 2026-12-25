@@ -67,7 +67,12 @@ struct LibraryView: View {
             // Photos shows no header over Months and Years; leaving "All" it is gone in ≈ 50 ms
             if current == .all {
                 Group {
-                    if app.freeScale { Color.clear.frame(height: 30).background(alignment: .top) { TopBlur().environment(\.colorScheme, .dark) } }
+                    if app.freeScale {
+                        // up to the window's edge, behind the sidebar too: the clock over it is light
+                        Color.clear.frame(height: 30).background(alignment: .top) {
+                            TopBlur().environment(\.colorScheme, .dark).padding(.leading, app.sidebar ? -app.sideWidth : 0)
+                        }
+                    }
                     else { LibraryHeader(caption: caption) }
                 }
                     .transition(AnyTransition.asymmetric(insertion: AnyTransition.opacity.animation(.easeOut(duration: 0.2)),
