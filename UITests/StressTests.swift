@@ -681,6 +681,32 @@ final class StressTests: XCTestCase {
         shot("collections-end")
     }
 
+    /// Every swipe from the left edge goes back: twelve as iOS takes them, then six it is made to lose (the page closes itself).
+    func testSwipesBack() throws {
+        continueAfterFailure = true
+        for (deaf, rounds) in [(false, 12), (true, 6)] {
+            launch(["HR_TEST_TRASH": "sample", "HR_DEAF_SWIPE": deaf ? "1" : "0"], ["-pinned", "hidden,trash,recentlySaved,favorites"])
+            XCTAssertTrue(tapFirst([tab("Collections")], timeout: 30)); sleep(3)
+            for i in 0..<rounds {
+                let hidden = i % 2 == 0, pin = app.buttons["pin.\(hidden ? "hidden" : "recentlySaved")"]
+                XCTAssertTrue(tapFirst([pin], timeout: 8), "round \(i): the tile")
+                // the page must be there first: a swipe before that belongs to Collections
+                XCTAssertTrue(back[0].waitForExistence(timeout: 15), "round \(i): the page")
+                if hidden {
+                    XCTAssertTrue(tapFirst([app.buttons["privateAlbum.unlock"]], timeout: 8), "round \(i): the lock")
+                    XCTAssertTrue(app.descendants(matching: .any)["hidden.status"].waitForExistence(timeout: 8))
+                }
+                sleep(2)
+                at(0, 0.5).press(forDuration: 0.05, thenDragTo: at(0.9, 0.5), withVelocity: 500, thenHoldForDuration: 0)
+                let gone = pin.waitForExistence(timeout: 6) && pin.isHittable
+                XCTAssertTrue(gone, "\(deaf ? "missed by iOS, " : "")round \(i): the swipe from the edge must go back")
+                if !gone { shot("swipe-\(deaf)-\(i)"); tapFirst(back) }
+                sleep(1)
+            }
+            check(deaf ? "swiping back, missed by iOS" : "swiping back")
+        }
+    }
+
     /// Typed and deleted quickly
     func testSearch() throws {
         launch()
