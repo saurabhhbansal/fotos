@@ -11,7 +11,7 @@ Building needs Xcode 27 (GitHub runner `xcode-27`).
 | --- | --- |
 | `FaceGroupAnalyzer` (Media Intelligence): finds and groups faces | People, `ApplePeople`, `AppleGroups` |
 | `PHAssetChangeRequest.caption`, `PHAsset.extendedMetadata`: captions are the same in Photos and here | `PhotosCaptions`, `CaptionMerge` |
-| `GenerateIterativeSegmentationRequest`: cuts out exactly what is tapped | Clean Up, `ThingOutline.best` |
+| `GenerateIterativeSegmentationRequest`: cuts out exactly what is tapped | Clean Up, `ThingFinder` |
 | Image Playground with `creationStrategy = .editExisting`: describe a change without a key, saved as a new photo | Clean Up without a key, `Playground` |
 | `HighlightAnalysisRequest`: the good part of a video | Memories, `VideoHighlights` |
 | `PHAssetResource.dataSize` instead of an undocumented key | `ResourceSize` |

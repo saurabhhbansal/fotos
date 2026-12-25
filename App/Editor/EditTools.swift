@@ -72,6 +72,10 @@ struct EditToolPage: View {
         }
         .alert("AI Editing", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             if failure?.kind == .key || failure?.kind == .refused { Button("Open Settings") { settings = true } }
+            // the service is down, the marks are still there: this iPhone can do it
+            if tool == .clean, !ai.here, CleanModel.shared != nil, wish.isEmpty, !session.marks.isEmpty, failure?.kind == .busy || failure?.kind == .limit {
+                Button("Use On Device") { ai.here = true; start() }
+            }
             Button("OK", role: .cancel) {}
         } message: { Text(verbatim: failure?.text ?? "") }
         .alert("Saved as a New Photo", isPresented: $playground) { Button("OK", role: .cancel) {} } message: { Text("This photo stays as it is.") }
@@ -96,7 +100,7 @@ struct EditToolPage: View {
                 }
                 Spacer(minLength: 0)
                 if tool == .clean {
-                    if ai.hasKey {
+                    if ai.hasKey, !ai.here {
                         circle("character.cursor.ibeam", "Describe a Change") {
                             describing.toggle(); typing = describing
                             if !describing { text = "" }
@@ -120,30 +124,39 @@ struct EditToolPage: View {
             .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel(name)
     }
 
+    /// Who does it: this iPhone, or the service with the owner's key
+    private enum Way: Hashable { case here, fast, best }
+    private var way: Binding<Way> {
+        Binding(get: { ai.here ? .here : ai.quality == .fast ? .fast : .best }, set: { w in
+            guard w == .here || ai.hasKey else { settings = true; return }
+            ai.here = w == .here
+            if w != .here { ai.quality = w == .fast ? .fast : .best } else { describing = false; text = "" }
+        })
+    }
     private var quality: some View {
         Menu {
-            Picker("Quality", selection: $ai.quality) {
-                ForEach(AIQuality.allCases) { q in
-                    Button {} label: {
-                        Text(q.title)
-                        Text(q == .fast ? "Quick touch-ups" : "Best for detailed work")
-                    }
-                    .tag(q)
-                }
+            Picker("Quality", selection: way) {
+                if CleanModel.shared != nil { row("On Device", "Private, works offline").tag(Way.here) }
+                row(AIQuality.fast.title, "Quick touch-ups with \(ai.service.company)").tag(Way.fast)
+                row(AIQuality.best.title, "Best for detailed work").tag(Way.best)
             }
         } label: {
-            HStack(spacing: 5) { Text(ai.quality.title); Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold)) }
+            HStack(spacing: 5) { Text(ai.here ? "On Device" : ai.quality.title); Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold)) }
                 .font(.system(size: 15, weight: .medium)).fixedSize()
         }
         .buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.small)
-        .frame(height: 30).disabled(session.cleaning).opacity(ai.hasKey ? 1 : 0)
+        .accessibilityIdentifier("editor.clean.way")
+        .frame(height: 30).disabled(session.cleaning).opacity(cleans ? 1 : 0)
     }
+    private func row(_ title: String, _ about: String) -> some View { Button {} label: { Text(title); Text(about) } }
+    /// Something here can clean up
+    private var cleans: Bool { ai.here || ai.hasKey }
 
     // MARK: Picture
 
     @ViewBuilder private var stage: some View {
         if tool == .clean {
-            EditorStage(session: session, playing: false, focusing: false, marking: ai.hasKey, ratio: nil, dialing: false)
+            EditorStage(session: session, playing: false, focusing: false, marking: cleans, ratio: nil, dialing: false)
         } else {
             ZStack {
                 if let draft, let flat = session.flat {
@@ -174,10 +187,10 @@ struct EditToolPage: View {
                 }
                 .font(.system(size: 15)).foregroundStyle(.secondary)
                 Button("Cancel") { work?.cancel() }.buttonStyle(.glass).controlSize(.large).accessibilityIdentifier("editor.clean.cancel")
-                small("This can take a minute.")
+                if tool != .clean || !ai.here { small("This can take a minute.") }
             }
             .padding(.top, 18)
-        } else if !ai.hasKey, tool != .reframe {
+        } else if tool == .clean ? !cleans : tool == .extend && !ai.hasKey {
             VStack(spacing: 12) {
                 hint(tool == .extend ? "Add more to the edges of your photos." : "Remove things from your photos, or describe a change.")
                 Button("Set Up AI Editing") { settings = true }.buttonStyle(.glass).controlSize(.large).accessibilityIdentifier("editor.clean.setup")
@@ -205,7 +218,7 @@ struct EditToolPage: View {
 
     private var advice: String {
         switch tool {
-        case .clean: session.marks.isEmpty ? "Tap, brush or circle what you want to remove. Pinch to pan and zoom." : "Keep brushing to remove additional objects."
+        case .clean: session.marks.isEmpty ? (session.shownSuggestions.isEmpty ? "Tap, brush or circle what you want to remove. Pinch to pan and zoom." : "Tap what is highlighted, or brush over anything else.") : "Keep brushing to remove additional objects."
         case .extend: moved ? "" : "Drag the edges outwards."
         case .reframe: moved ? "" : "Touch and drag to adjust the perspective. Use two fingers to pan, zoom or rotate."
         }
@@ -215,6 +228,7 @@ struct EditToolPage: View {
         let who = ai.service.company
         switch tool {
         case .clean:
+            if ai.here { return session.marks.isEmpty || !session.asset.isLivePhoto ? nil : "The Live Photo is saved as a still photo." }
             if session.marks.isEmpty { return wish.isEmpty ? nil : "The whole photo is sent to \(who)." }
             return "The part you mark and what is around it are sent to \(who)." + (session.asset.isLivePhoto ? " The Live Photo is saved as a still photo." : "")
         case .extend, .reframe:
@@ -255,7 +269,7 @@ struct EditToolPage: View {
         let wish = wish
         work = Task {
             do {
-                if tool == .clean { try await session.clean(wish); text = ""; describing = false }
+                if tool == .clean { try await session.clean(wish, here: ai.here); text = ""; describing = false }
                 else if let draft { try await session.extend(draft); close() }
                 Haptics.success()
             } catch {
