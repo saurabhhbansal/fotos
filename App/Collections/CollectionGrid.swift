@@ -100,7 +100,8 @@ struct AssetGridScreen: View {
                          header: AnyView(header(list, bar: bar)))
             // another order or filter: built anew, from the top
             .id("\(newestFirst)\(filter.rawValue)")
-            .ignoresSafeArea()
+            // beside a sidebar or a bar at the side the photos keep clear of it
+            .ignoresSafeArea(edges: app.freeScale ? .vertical : .all)
             .overlay {
                 if list.isEmpty {
                     Group {
