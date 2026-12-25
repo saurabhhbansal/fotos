@@ -3,11 +3,13 @@ import UniformTypeIdentifiers
 import UIKit
 
 /// iPhone-Suche (Spotlight) wie Fotos (REA: PXPhotoKitAssetSpotlightActionPerformer): Alben, benannte Personen und
-/// Rückblicke sind dort auffindbar; Tippen öffnet sie hier (homeroll://album|person|memory/<id>).
+/// Rückblicke sind dort auffindbar; Tippen öffnet sie hier (fotos://album|person|memory/<id>).
 /// Nur Namen und Titel, keine Fotos – die bleiben auf dem Server. Je Konto: beim Wechsel wird alles ersetzt.
 @MainActor
 enum SpotlightIndex {
-    private static let domain = "homeroll"
+    private static let domain = "fotos"
+    /// Entries of older versions ("homeroll") go with the first new ones, else everything would be found twice
+    private static let domains = [domain, "homeroll"]
 
     static func update(albums: [AlbumDTO], people: [PersonDTO], memories: [Memory], account: String) {
         guard !account.isEmpty else { return }
@@ -36,22 +38,23 @@ enum SpotlightIndex {
         let index = CSSearchableIndex.default()
         let index2 = { index.indexSearchableItems(items) { _ in } }
         // anderes Konto: alte Einträge weg (sonst führen sie zu fremden Alben)
-        if UserDefaults.standard.string(forKey: "spotlight.account") != account {
-            index.deleteSearchableItems(withDomainIdentifiers: [domain]) { _ in index2() }
+        let mark = domain + ":" + account
+        if UserDefaults.standard.string(forKey: "spotlight.account") != mark {
+            index.deleteSearchableItems(withDomainIdentifiers: domains) { _ in index2() }
         } else {
             index2()
         }
-        UserDefaults.standard.set(account, forKey: "spotlight.account")
+        UserDefaults.standard.set(mark, forKey: "spotlight.account")
     }
 
     /// Abmelden: nichts mehr in der iPhone-Suche
     static func clear() {
         UserDefaults.standard.removeObject(forKey: "spotlight.account")
-        CSSearchableIndex.default().deleteSearchableItems(withDomainIdentifiers: [domain]) { _ in }
+        CSSearchableIndex.default().deleteSearchableItems(withDomainIdentifiers: domains) { _ in }
     }
 
     private static func item(_ path: String, _ attr: CSSearchableItemAttributeSet) -> CSSearchableItem {
-        let i = CSSearchableItem(uniqueIdentifier: "homeroll://" + path, domainIdentifier: domain, attributeSet: attr)
+        let i = CSSearchableItem(uniqueIdentifier: "fotos://" + path, domainIdentifier: domain, attributeSet: attr)
         i.expirationDate = Date().addingTimeInterval(60 * 86_400)
         return i
     }

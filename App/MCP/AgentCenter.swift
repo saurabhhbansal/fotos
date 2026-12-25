@@ -51,7 +51,7 @@ final class AgentCenter {
     private(set) var state = AgentState()
     @ObservationIgnored private var applier: AgentApplier!
     private let library = AgentLibraryAdapter()
-    private let disk = DispatchQueue(label: "org.homeroll.drime.agents.state", qos: .utility)
+    private let disk = DispatchQueue(label: "fotos.agents.state", qos: .utility)
 
     nonisolated private static let folder: URL = {
         let u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Drime/agent", isDirectory: true)

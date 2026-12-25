@@ -9,7 +9,7 @@ final class AgentServer: @unchecked Sendable {
     private let core: MCPCore
     private let port: UInt16
     private let report: @Sendable (Status) -> Void
-    private let queue = DispatchQueue(label: "org.homeroll.drime.agents", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "fotos.agents", qos: .userInitiated)
     // on `queue`
     private var listener: NWListener?
     private var open: [ObjectIdentifier: Peer] = [:]

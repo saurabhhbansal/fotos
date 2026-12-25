@@ -14,8 +14,12 @@ Requirements that were stated explicitly:
 - Battery-friendly background backup that is still fast.
 - Uploads organised like the existing Drime library; **never re-upload** what Drime's own app already uploaded
   (match by SHA-256 / name+size) – must also work for other people switching over.
-- Home-screen name **Photos**; the project is called **Fotos** (before: HomeRoll Drime). Internal names keep "homeroll": bundle IDs, app group,
-  URL scheme, Keychain, Drime folder `HomeRoll Drime`, file formats, the Worker's name. Data and connections depend on them.
+- Home-screen name **Photos**; the project is called **Fotos** (before: HomeRoll Drime). Since beta 9 project, scheme, targets, links
+  (`fotos://`) and new Workers (`fotos-agents`) say Fotos. **These keep "homeroll" because data and connections depend on them:** bundle IDs and
+  what is derived from them (background tasks, the upload session, the log), app group, Keychain, the marks of saved edits, the assistants' file
+  formats, header and `service`. The old URL scheme and old Workers are still accepted. The Drime folder is `Fotos` for new accounts; an existing
+  `HomeRoll Drime` stays in use (`AppFolder`) and may be renamed only once every version in use is beta 9 or later, because an older one would
+  make a second folder.
 - On-device intelligence (in this order): text/object search (Vision) ✅, People ✅, natural-language search
   (MobileCLIP) ✅. Clean Up: see below.
 - Free Up Space with a deferred, in-app/notification confirmation, then iOS' own delete prompt ✅.
@@ -47,7 +51,7 @@ PhotoKit + Drime. No Immich server.
 | Backup engine (BG tasks, album-folder layout, reconcile, dedupe) | `App/Backup/BackupEngine.swift`, `BackgroundUploader.swift` |
 | Free Up Space + Optimize Automatically (card / notification / review → iOS prompt) | `App/Backup/FreeUp.swift`, `OptimizeStorage.swift` |
 | On-device analysis: Vision labels, Live Text, categories, faces, MobileCLIP | `App/Intelligence/*` |
-| Analysis copy in Drime (`HomeRoll Drime/analysis-v1.lzfse`, keyed by SHA-256) | `App/Intelligence/AnalysisFile.swift`, `VisionIndexer.swift` (VisionSync) |
+| Analysis copy in Drime (`analysis-v1.lzfse` in the app's folder, keyed by SHA-256) | `App/Intelligence/AnalysisFile.swift`, `VisionIndexer.swift` (VisionSync) |
 
 Drime layout (from a live check of the owner's account: 7 365 files): `Camera uploads/<phone>/<Album>/…` for photos
 in a phone album (smallest album wins), `Camera uploads/<phone>/…` otherwise. Live Photos linked, edits as
@@ -133,7 +137,7 @@ Swift 5 language mode. `simctl privacy grant` doesn't give full photo access on 
 ```bash
 git clone https://github.com/saurabhhbansal/homeroll-drime && cd homeroll-drime
 brew install xcodegen && scripts/face-model.sh && scripts/clip-model.sh   # models (Python 3.11 venvs)
-xcodegen generate && open HomeRollDrime.xcodeproj                         # scheme "HomeRoll"
+xcodegen generate && open Fotos.xcodeproj                                 # scheme "Fotos"
 ```
 
 Then start Claude Code in the repo and point it at this file. With Xcode locally you can build and run on the
@@ -213,7 +217,7 @@ simulator/device directly instead of waiting for CI.
 
 Albums shared between people who use this app, with Drime's own accounts and permissions (no extra server).
 
-- **Where**: an album is a folder `HomeRoll Drime/Shared/<name>` in the owner's Drime, shared by e-mail with
+- **Where**: an album is a folder `Shared/<name>` in the app's folder in the owner's Drime, shared by e-mail with
   `file-entries/{id}/share` (view = view+download, add = view+edit+download). It is outside "Camera uploads", so the
   backup's listing never sees it. Members find it with `drive/file-entries?sharedOnly=true`.
 - **Photos are copies**: `file-entries/duplicate` with `destinationId`, 20 files per call (Drime answers in order; sizes are
@@ -441,7 +445,7 @@ Numbers, licences and limits: `docs/people-quality.md`. Photos' own People canno
   and a Worker in the user's own Cloudflare account (`worker/`, see below). No hosted service, nothing is sold.
 - **Rules without iOS** in `App/MCP`: `AgentModels`, `AgentApply`, `AgentDuplicates`, `AgentCatalog`, `AgentExport`, `AgentFiles`, `AgentTools`, `MCPJSON`,
   `MCPCore`, `Cloudflare`, `AgentConsent` – Foundation only, checked on Linux by `scripts/check-mcp.swift` (its file list is in `smoke.yml`; add new files there).
-- **App side**: `AgentCenter` (switches `agents.*`, sync, proposals, links), `AgentAdapter` (library), `AgentDrive` (folder `HomeRoll Drime/AI Assistants/`),
+- **App side**: `AgentCenter` (switches `agents.*`, sync, proposals, links), `AgentAdapter` (library), `AgentDrive` (folder `AI Assistants/`),
   `AgentOriginals` (files behind download links), `AgentWorker`, pages `AgentPage`, `AgentWorkerPage`, `AgentActivity`. State in `Application Support/Drime/agent/`.
 - **Never weaken**: no tool deletes; hidden, deleted and shared-album items do not exist for agents, also behind an old link; `AgentLibraryAdapter.exists`
   is the one check for that. Without "Share Locations" the app hands out no file with a place in it; when in doubt it refuses.

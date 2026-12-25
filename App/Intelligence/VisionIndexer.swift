@@ -765,14 +765,13 @@ extension Notification.Name {
     static let peopleChanged = Notification.Name("peopleChanged")
 }
 
-/// The analysis is also kept in Drime ("HomeRoll Drime/analysis-v1.lzfse"): labels, text and faces keyed by the
+/// The analysis is also kept in Drime (analysis-v1.lzfse in the app's folder): labels, text and faces keyed by the
 /// files' SHA-256, plus the people and their names. A new iPhone (or a reinstall) searches the whole library and
 /// knows everyone at once instead of analyzing again for nights.
 @MainActor
 enum VisionSync {
     typealias File = AnalysisFile.File
     typealias SyncFace = AnalysisFile.SyncFace
-    static let folderName = AnalysisFile.folderName
     static func pack(_ v: [Float]) -> String { AnalysisFile.pack(v) }
     nonisolated static func unpack(_ s: String) -> [Float]? { AnalysisFile.unpack(s) }
 
@@ -791,7 +790,7 @@ enum VisionSync {
         let last = UserDefaults.standard.object(forKey: "analysis.imported") as? Date ?? .distantPast
         guard Date().timeIntervalSince(last) > 86_400 else { return }
         do {
-            let folder = try await DrimeAPI.shared.folder(named: folderName, in: nil)
+            let folder = try await DrimeAPI.shared.ownAppFolder()
             guard let entry = try await copies(in: folder).first else {
                 UserDefaults.standard.set(Date(), forKey: "analysis.imported"); return
             }
@@ -876,7 +875,7 @@ enum VisionSync {
         let ids = shaOf
         do {
             let api = DrimeAPI.shared
-            let folder = try await api.folder(named: folderName, in: nil)
+            let folder = try await api.ownAppFolder()
             let old = try await copies(in: folder)
             var remote = File(version: 1, items: [:], faces: [:], people: [])
             if let o = old.first {

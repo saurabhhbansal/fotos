@@ -125,7 +125,7 @@ struct Uploader {
         let created = ((try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date())
         let fields = ["workspaceId": "0", "relativePath": "/\(folder)/\(safeFilename(name))", "fileHash": sum,
                       "lastModified": String(Int64(created.timeIntervalSince1970 * 1000))]
-        let boundary = "homeroll-\(UUID().uuidString)"
+        let boundary = "fotos-\(UUID().uuidString)"
         let body = FileManager.default.temporaryDirectory.appendingPathComponent("upload-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: body) }
         FileManager.default.createFile(atPath: body.path, contents: nil)

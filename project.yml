@@ -1,4 +1,4 @@
-name: HomeRollDrime
+name: Fotos
 options:
   bundleIdPrefix: org.homeroll.drime
   deploymentTarget:
@@ -16,7 +16,7 @@ settings:
     SWIFT_EMIT_LOC_STRINGS: YES
     LOCALIZATION_PREFERS_STRING_CATALOGS: YES
 targets:
-  HomeRoll:
+  Fotos:
     type: application
     platform: iOS
     sources:
@@ -29,7 +29,7 @@ targets:
       - target: FotosWidget
       - sdk: libsqlite3.tbd
     entitlements:
-      path: App/HomeRoll.entitlements
+      path: App/Fotos.entitlements
       properties:
         com.apple.security.application-groups: [group.org.homeroll.drime]
     info:
@@ -57,11 +57,11 @@ targets:
         NSLocalNetworkUsageDescription: "So an AI assistant on your own computer can reach this app while you have switched that on."
         CFBundleURLTypes:
           - CFBundleURLName: org.homeroll.drime
-            CFBundleURLSchemes: [homeroll]
+            CFBundleURLSchemes: [fotos, homeroll]   # the second: links and widgets of older versions
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
     scheme:
-      testTargets: [HomeRollUITests]
+      testTargets: [FotosUITests]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.homeroll.drime
@@ -69,12 +69,12 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
 
-  HomeRollUITests:
+  FotosUITests:
     type: bundle.ui-testing
     platform: iOS
     sources: [UITests]
     dependencies:
-      - target: HomeRoll
+      - target: Fotos
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.homeroll.drime.uitests

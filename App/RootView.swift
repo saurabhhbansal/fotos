@@ -304,7 +304,7 @@ struct RootView: View {
                 .presentationBackground(.clear)
         }
 
-        // Tippen aufs Widget: homeroll://memory/<id> bzw. homeroll://asset/<id>
+        // Tippen aufs Widget: fotos://memory/<id> bzw. fotos://asset/<id>
         .onOpenURL { open($0) }
         .onReceive(NotificationCenter.default.publisher(for: .openFotosURL)) { n in if let u = n.object as? URL { open(u) } }
         .fullScreenCover(item: $app.memory) { m in
@@ -354,7 +354,8 @@ struct RootView: View {
     }
 
     private func open(_ url: URL) {
-            guard url.scheme == "homeroll", let id = url.pathComponents.dropFirst().first else { return }
+            // "homeroll": widgets and search results made by an older version
+            guard ["fotos", "homeroll"].contains(url.scheme), let id = url.pathComponents.dropFirst().first else { return }
             app.viewer = nil; app.showSearch = false
             // status widget and Live Activity
             if url.host == "backup" { app.tab = .library; app.showBackup = true; return }

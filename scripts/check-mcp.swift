@@ -776,8 +776,10 @@ actor FakeCloudflare {
     var dropAnswer = false, takenNames = 0, status: Int?
 
     func set(_ f: @Sendable (isolated FakeCloudflare) -> Void) { f(self) }
-    func put(_ name: String, tags: [String]?, migration: String? = "v1", in account: String = one) {
-        workers[account, default: [:]][name] = Worker(tags: tags, migration: migration, meta: [:], open: true)
+    func put(_ name: String, tags: [String]?, migration: String? = "v1", secret: String? = nil, in account: String = one) {
+        var w = Worker(tags: tags, migration: migration, meta: [:], open: true)
+        w.secret = secret
+        workers[account, default: [:]][name] = w
     }
 
     nonisolated var send: CloudflareSend { { try await self.answer($0) } }
@@ -924,13 +926,13 @@ func checkCloudflare() async throws {
     var f = FakeCloudflare()
     await f.set { $0.subdomains = [:]; $0.takenNames = 1 }
     var place = try await maker(f).look(one)
-    check(place == .init(account: one, script: "homeroll-agents", kind: .new), "an empty account gets a new server")
+    check(place == .init(account: one, script: "fotos-agents", kind: .new), "an empty account gets a new server")
     var notes: [AgentSetup] = []
     let s = try await maker(f).install(place, secret: secret) { notes.append($0) }
-    let w = await f.worker("homeroll-agents")!
+    let w = await f.worker("fotos-agents")!
     check(w.migration == "v1" && w.open && w.secret == secret, "it is uploaded, with its storage, and open at its address")
-    check(w.json.contains(#""observability":{"enabled":false}"#) && w.json.contains(#""tags":["homeroll-agents"]"#) && w.json.contains(#""class_name":"Connection""#) && w.json.contains("\"text\":\"\(s.setupID)\""), "with no logs, our mark, its class and the upload's ID")
-    check(s.base.host?.hasPrefix("homeroll-agents.hr-") == true && s.base.host?.hasSuffix(".workers.dev") == true, "a taken subdomain is drawn again")
+    check(w.json.contains(#""observability":{"enabled":false}"#) && w.json.contains(#""tags":["fotos-agents","homeroll-agents"]"#) && w.json.contains(#""class_name":"Connection""#) && w.json.contains("\"text\":\"\(s.setupID)\""), "with no logs, our mark, its class and the upload's ID")
+    check(s.base.host?.hasPrefix("fotos-agents.fotos-") == true && s.base.host?.hasSuffix(".workers.dev") == true, "a taken subdomain is drawn again")
     check(notes.map(\.step) == [.cloudflare, .address] && notes.last == s, "every step is remembered, the first before the upload")
     let kept = String(data: try JSONEncoder().encode(notes), encoding: .utf8)!
     check(!kept.contains(secret) && !kept.contains(FakeCloudflare.token), "nothing secret is remembered")
@@ -946,49 +948,62 @@ func checkCloudflare() async throws {
     place = try await maker(f).look(one, unfinished: notes[0])
     check(place.kind == .ours("v1"), "going on finds the server that was begun")
     let again = try await maker(f).install(place, secret: secret + "2") { _ in }
-    let w2 = await f.worker("homeroll-agents")!
+    let w2 = await f.worker("fotos-agents")!
     check(w2.secret == secret + "2" && w2.migration == "v1" && !w2.hasMigrations && w2.open && again.step == .address, "and finishes it, the storage only once")
-    check(await f.names() == ["homeroll-agents"], "there is one server, not two")
+    check(await f.names() == ["fotos-agents"], "there is one server, not two")
 
     // an update keeps the connection
     let id = try await maker(f).update(place)
-    let w3 = await f.worker("homeroll-agents")!, last = await f.uploads().last!
+    let w3 = await f.worker("fotos-agents")!, last = await f.uploads().last!
     check(w3.secret == secret + "2" && !w3.hasMigrations && w3.json.contains(#""type":"inherit""#) && w3.json.contains(id) && last.url.query == "bindings_inherit=strict", "an update keeps the storage and the secret")
     check(!w3.json.contains(secret), "an update carries no secret")
 
     // somebody else's Worker of that name
     f = FakeCloudflare()
-    await f.put("homeroll-agents", tags: ["mine"], migration: nil)
+    await f.put("fotos-agents", tags: ["mine"], migration: nil)
     place = try await maker(f).look(one)
-    check(place.kind == .new && place.script.hasPrefix("homeroll-agents-") && Cloudflare.isName(place.script), "a foreign Worker is left alone, ours gets another name")
+    check(place.kind == .new && place.script.hasPrefix("fotos-agents-") && Cloudflare.isName(place.script), "a foreign Worker is left alone, ours gets another name")
     _ = try await maker(f).install(place, secret: secret) { _ in }
-    check(await f.names().count == 2 &&& (await f.worker("homeroll-agents"))?.json == "{}", "it is still what it was")
+    check(await f.names().count == 2 &&& (await f.worker("fotos-agents"))?.json == "{}", "it is still what it was")
     check(try await maker(f).look(one).script == place.script, "the next time ours is found by its mark")
-    check(try await maker(f).find(URL(string: "https://homeroll-agents.someone.workers.dev")!, account: one) == .foreign, "a foreign Worker is never removed")
+    check(try await maker(f).find(URL(string: "https://fotos-agents.someone.workers.dev")!, account: one) == .foreign, "a foreign Worker is never removed")
+    f = FakeCloudflare()
+    await f.put("fotos-agents", tags: nil)
+    check(try await maker(f, ours: true).look(one).kind == .ours("v1"), "one made by hand is recognised by what it answers")
+
+    // a server from before the app was called Fotos stays where it is, with its address
+    f = FakeCloudflare()
+    await f.put("homeroll-agents", tags: ["homeroll-agents"], secret: secret)
+    place = try await maker(f).look(one)
+    check(place == .init(account: one, script: "homeroll-agents", kind: .ours("v1")), "a server with the old name is found")
+    check(try await maker(f).find(URL(string: "https://homeroll-agents.someone.workers.dev")!, account: one) == .here(place), "and stays ours at its address")
+    _ = try await maker(f).update(place)
+    check(await f.names() == ["homeroll-agents"], "an update makes no second one")
     f = FakeCloudflare()
     await f.put("homeroll-agents", tags: nil)
-    check(try await maker(f, ours: true).look(one).kind == .ours("v1"), "one made by hand is recognised by what it answers")
+    check(try await maker(f, ours: true).look(one).script == "homeroll-agents", "one made by hand under the old name is recognised")
+    check(try await maker(f).look(one) == .init(account: one, script: "fotos-agents", kind: .new), "something else under the old name does not matter")
 
     // removing
     f = FakeCloudflare()
     await f.set { $0.accounts = [one, two]; $0.subdomains[two] = "other" }
-    await f.put("homeroll-agents", tags: [Cloudflare.tag], in: two); await f.put("shop", tags: nil, in: two)
-    let there = URL(string: "https://homeroll-agents.other.workers.dev")!
-    check(try await maker(f).find(there, account: two) == .here(.init(account: two, script: "homeroll-agents", kind: .ours("v1"))), "the server is found in its account")
+    await f.put("fotos-agents", tags: Cloudflare.tags, in: two); await f.put("shop", tags: nil, in: two)
+    let there = URL(string: "https://fotos-agents.other.workers.dev")!
+    check(try await maker(f).find(there, account: two) == .here(.init(account: two, script: "fotos-agents", kind: .ours("v1"))), "the server is found in its account")
     check(try await maker(f).find(there, account: String(repeating: "c", count: 32)) == .otherAccount, "a sign-in to another account is noticed")
-    check(try await maker(f).find(URL(string: "https://homeroll-agents.someone.workers.dev")!, account: two) == .foreign, "the address has to fit as well")
+    check(try await maker(f).find(URL(string: "https://fotos-agents.someone.workers.dev")!, account: two) == .foreign, "the address has to fit as well")
     check(try await maker(f).find(URL(string: "https://agents.example.com")!, account: two) == .foreign, "an own domain is not ours to remove")
-    try await f.api.delete(two, "homeroll-agents")
+    try await f.api.delete(two, "fotos-agents")
     check(await f.names(two) == ["shop"], "only the server is removed")
     check(try await maker(f).find(there, account: two) == .gone, "and is gone")
-    check(await failure { try await f.api.delete(two, "homeroll-agents") } == nil, "removing it again is no error")
+    check(await failure { try await f.api.delete(two, "fotos-agents") } == nil, "removing it again is no error")
     let odd = await failure { try await f.api.delete(two, "../subdomain") }, odder = await failure { _ = try await f.api.scripts("../x") }
     check(odd != nil && odder != nil, "names are checked before they go into an address")
 
     // refusals
     f = FakeCloudflare()
     await f.set { $0.refuseUpload = "Bad \(FakeCloudflare.token) and \(secret)\u{202E}" }
-    let said = await failure { _ = try await maker(f).install(.init(account: one, script: "homeroll-agents", kind: .new), secret: secret) { _ in } } ?? ""
+    let said = await failure { _ = try await maker(f).install(.init(account: one, script: "fotos-agents", kind: .new), secret: secret) { _ in } } ?? ""
     check(said.hasPrefix("Cloudflare says: Bad … and …") && !said.contains(FakeCloudflare.token) && !said.contains(secret), "an error shows Cloudflare's words without anything secret")
     for n in [401, 403, 429, 500] {
         await f.set { $0.status = n }
@@ -998,7 +1013,7 @@ func checkCloudflare() async throws {
     check(await failure { _ = try await CloudflareAPI(token: FakeCloudflare.token) { _ in throw URLError(.timedOut) }.accounts() } != nil, "no answer is an error")
 
     // waiting for the address
-    let base = URL(string: "https://homeroll-agents.someone.workers.dev")!
+    let base = URL(string: "https://fotos-agents.someone.workers.dev")!
     actor Clock { var t = 0.0, asked = 0; func pass(_ s: Double) { t += s }; func ask() -> Int { asked += 1; return asked } }
     let c = Clock()
     let wait = AgentServerWait(info: { _ in let n = await c.ask(); return n < 4 ? nil : (n < 6 ? "old" : "new", nil) }, pause: { await c.pass($0) })

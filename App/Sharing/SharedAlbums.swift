@@ -33,7 +33,7 @@ enum SharingError: LocalizedError {
 
 /// Albums shared between people who use this app, on nothing but Drime's own accounts.
 ///
-/// An album is a folder ("HomeRoll Drime/Shared/<name>" in the owner's Drime) shared with Drime's own permissions.
+/// An album is a folder ("Shared/<name>" in the app's folder in the owner's Drime) shared with Drime's own permissions.
 /// Photos in it are copies made by Drime from the backup; the backup itself is never moved or shared. The albums appear
 /// next to the iCloud Shared Albums and, like those, live in `PhotoIndex.sharedItems` only: not in the timeline, its
 /// counts, the backup, the analysis or Free Up Space.
@@ -288,15 +288,10 @@ final class SharedAlbums {
         switch e { case DrimeError.http(403, _), DrimeError.http(404, _): true; default: false }
     }
 
-    /// "HomeRoll Drime/Shared"; nil if there is none and it is not to be made.
+    /// "Shared" in the app's folder; nil if there is none and it is not to be made.
     private func root(create: Bool) async throws -> DrimeEntry? {
-        let app = AnalysisFile.folderName
-        if create {
-            let home = try await api.folder(named: app, in: nil)
-            return try await api.folder(named: Self.folderName, in: home)
-        }
-        guard let home = try await api.children(of: nil, type: "folder", query: app).first(where: { $0.isFolder && $0.name == app })
-        else { return nil }
+        if create { return try await api.folder(named: Self.folderName, in: try await api.ownAppFolder()) }
+        guard let home = try await api.appFolder(create: false) else { return nil }
         return try await api.children(of: home, type: "folder").first { $0.isFolder && $0.name == Self.folderName }
     }
 

@@ -8317,7 +8317,7 @@
         }
       }
     },
-    "Face ID ist für HomeRoll ausgeschaltet. Du kannst es in den Einstellungen erlauben.": {
+    "Face ID ist für diese App ausgeschaltet. Du kannst es in den Einstellungen erlauben.": {
       "localizations": {
         "en": {
           "stringUnit": {

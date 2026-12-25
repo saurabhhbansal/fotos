@@ -3,10 +3,10 @@ import Foundation
 import Network
 
 /// Waits on 127.0.0.1 for the page Drime (or Cloudflare) sends the browser to after the sign-in (Drime refuses app addresses such as
-/// `homeroll://` there, because any app could claim them). Bound to the loopback address only: nothing outside this
+/// `fotos://` there, because any app could claim them). Bound to the loopback address only: nothing outside this
 /// iPhone can reach it, and iOS asks for no local-network permission. Open only during a sign-in.
 final class OAuthLoopback: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "org.homeroll.drime.signin")
+    private let queue = DispatchQueue(label: "fotos.signin")
     private let found: @Sendable (OAuthCallback) -> Void
     // only on `queue`
     private var gate: OAuthGate

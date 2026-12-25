@@ -368,7 +368,7 @@ struct LockGate<Content: View>: View {
         var bioErr: NSError?
         if !ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &bioErr), ctx.biometryType != .none,
            (bioErr as? LAError)?.code == .biometryNotAvailable {
-            hint = String(localized: "Face ID ist für HomeRoll ausgeschaltet. Du kannst es in den Einstellungen erlauben.")
+            hint = String(localized: "Face ID ist für diese App ausgeschaltet. Du kannst es in den Einstellungen erlauben.")
         }
         do {
             if try await ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: String(localized: "Geschützte Alben anzeigen")) {

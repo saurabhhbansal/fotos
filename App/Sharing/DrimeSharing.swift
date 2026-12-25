@@ -187,3 +187,30 @@ extension DrimeAPI {
         guard r.status == nil || r.status == "success" else { throw DrimeError.invalidResponse }
     }
 }
+
+// MARK: The app's own folder
+
+extension DrimeAPI {
+    /// nil: there is none and it is not to be made
+    func appFolder(create: Bool = true) async throws -> DrimeEntry? {
+        if let f = try await children(of: nil, type: "folder", query: AppFolder.before).first(where: { $0.isFolder && $0.name == AppFolder.before }) { return f }
+        let l = try await children(of: nil, type: "folder", query: AppFolder.name).filter { $0.isFolder && [AppFolder.name, AppFolder.spare].contains($0.name) }
+        var found: [AppFolder.Found] = []
+        if !l.isEmpty {
+            let others = Set(try await foldersSharedWithMe().map(\.entry.id))
+            for f in l {
+                let foreign = others.contains(f.id)
+                found.append(.init(id: f.id, name: f.name, content: foreign ? [] : try await children(of: f).map(\.name), foreign: foreign))
+            }
+        }
+        switch AppFolder.choose(found) {
+        case .use(let id): return l.first { $0.id == id }
+        case .make(let n): return create ? try await createFolder(n, in: nil) : nil
+        }
+    }
+
+    func ownAppFolder() async throws -> DrimeEntry {
+        guard let f = try await appFolder() else { throw DrimeError.invalidResponse }
+        return f
+    }
+}

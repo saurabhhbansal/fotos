@@ -4,7 +4,7 @@ import SwiftUI
 
 @main
 struct FotosApp: App {
-    @UIApplicationDelegateAdaptor(HomeRollAppDelegate.self) private var delegate
+    @UIApplicationDelegateAdaptor(FotosAppDelegate.self) private var delegate
     @State private var app = AppModel()
     @State private var timeline = TimelineStore()
 
@@ -60,7 +60,7 @@ struct FotosApp: App {
             .onReceive(NotificationCenter.default.publisher(for: .sessionExpired)) { _ in
                 app.loggedIn = false
             }
-            // Tippen auf einen Treffer in der iPhone-Suche → wie ein homeroll://-Link
+            // Tippen auf einen Treffer in der iPhone-Suche → wie ein fotos://-Link
             .onContinueUserActivity(CSSearchableItemActionType) { act in
                 if let s = act.userInfo?[CSSearchableItemActivityIdentifier] as? String, let url = URL(string: s) {
                     NotificationCenter.default.post(name: .openFotosURL, object: url)
