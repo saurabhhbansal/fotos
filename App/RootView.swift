@@ -22,9 +22,12 @@ struct RootView: View {
     @AppStorage("albumSort") private var albumSortRaw = AlbumSort.modified.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var systemTabBar: Visibility {
-        app.selecting || app.hideTabBar ? .hidden : .visible
+    /// Hidden only for what happens on the tab itself. A tab that is not on screen keeps its bar as it was: iOS takes a change
+    /// there for the bar everyone sees, and put it back under Years, Months and All when a selection ended (if Collections had been open).
+    private func tabBar(on shown: Bool) -> Visibility {
+        shown && (app.selecting || app.hideTabBar) ? .hidden : .visible
     }
+    private var inCollections: Bool { app.tab == .collections && app.side == nil && !app.showSearch }
 
     private var browsingLibrary: Bool { !app.outsideLibrary && !app.selecting && !app.hideTabBar }
     private var showScale: Bool {
@@ -104,14 +107,14 @@ struct RootView: View {
                 LibraryView()
                     .modifier(BesideSidebar { app.sideWidth = $0 })
                     .environment(\.zoomNamespace, zoom)
-                    .toolbar(ownBar ? .hidden : systemTabBar, for: .tabBar)
+                    .toolbar(ownBar ? .hidden : tabBar(on: !app.outsideLibrary), for: .tabBar)
             }
             .accessibilityIdentifier("tabs.library")
             SwiftUI.Tab(String(localized: "Sammlungen"), systemImage: "square.stack.fill", value: RootTab.collections) {
                 CollectionsView(model: model)
                     .modifier(BesideSidebar { app.sideWidth = $0 })
                     .environment(\.zoomNamespace, zoom)
-                    .toolbar(systemTabBar, for: .tabBar)
+                    .toolbar(tabBar(on: inCollections), for: .tabBar)
             }
             .accessibilityIdentifier("tabs.collections")
             SwiftUI.Tab(value: RootTab.search, role: .search) {
@@ -167,7 +170,9 @@ struct RootView: View {
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .actionSheets($app.sheet)
         .sheet(isPresented: $app.showSettings) { SettingsView() }
-        .sheet(item: $news) { WhatsNewSheet(news: $0) }
+        .sheet(item: $news, onDismiss: { if BackupEngine.shared.needsConsent { backupConsent = true } }) {
+            WhatsNewSheet(news: $0, welcome: BackupEngine.shared.needsConsent)
+        }
         #if DEBUG && targetEnvironment(simulator)
         .sheet(isPresented: $sampleAlbum) { NewSharedAlbumSheet() }
         .sheet(isPresented: $sampleClips) { NavigationStack { ClipsPage() } }
@@ -219,7 +224,8 @@ struct RootView: View {
             #if DEBUG
             if ProcessInfo.processInfo.environment["FOTOS_BACKUP_NOW"] != nil, BackupEngine.shared.needsConsent { BackupEngine.shared.consent(true) }
             #endif
-            if BackupEngine.shared.needsConsent { backupConsent = true }
+            if BackupEngine.shared.needsConsent, news == nil { backupConsent = true }   // else after that page
+            UpdateCheck.shared.check()
             LongWork.shared.returned()
             LocalPending.shared.timeline = timeline
             LibraryWatcher.shared.start()
@@ -271,7 +277,7 @@ struct RootView: View {
             if p == .active { PrivacyShield.hide() } else if app.privateUnlocked { PrivacyShield.show() }
             // erst nachladen, wenn das Konto feststeht (beim Start erledigt das .task)
             if p == .active { PhotoIndex.shared.start(); VisionIndexer.shared.kick(); Task { await PhotosCaptions.sync() }; fillSmallPictures(); AgentCenter.appeared { app.toast($0) } }
-            if p == .active { LongWork.shared.returned() }
+            if p == .active { LongWork.shared.returned(); UpdateCheck.shared.check() }
             if p == .active { DrimeConnection.shared.refresh(); Task { await ShareInboxSender.shared.send() } }
             if p == .active, !app.userID.isEmpty {
                 LibraryWatcher.shared.start(); LocalPending.shared.refresh()
@@ -320,7 +326,7 @@ struct RootView: View {
                 SwiftUI.Tab(item.title, systemImage: item.icon, value: RootTab.side(item.key)) {
                     SidePage(item: item, model: model)
                         .environment(\.zoomNamespace, zoom)
-                        .toolbar(systemTabBar, for: .tabBar)
+                        .toolbar(tabBar(on: app.tab == .collections && app.side == item.key && !app.showSearch), for: .tabBar)
                 }
                 .accessibilityIdentifier("side.\(item.key.place).\(item.key.id)")
             }

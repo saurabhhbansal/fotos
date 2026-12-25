@@ -54,4 +54,7 @@ if [ "$LOCAL_SIGN" = 0 ] && grep -raqF -e "$HOME/" Payload; then
   rm -rf Payload; exit 1
 fi
 zip -qr build-ipa/Fotos.ipa Payload; rm -rf Payload
+# Reads the addresses in crash reports of exactly this build
+D=build-ipa/Build/Products/Release-iphoneos
+if [ -d "$D/Fotos.app.dSYM" ]; then (cd "$D" && zip -qr ../../../Fotos-symbols.zip Fotos.app.dSYM); else echo "note: no symbols in this build"; fi
 echo "Fertig: build-ipa/Fotos.ipa"

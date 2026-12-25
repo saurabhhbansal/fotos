@@ -1,26 +1,21 @@
 [
   {
-    "build": 8, "name": "Version 2.1 beta 8",
+    "build": 9, "name": "Fotos 1.0",
     "items": [
-      { "icon": "ipad.landscape.and.iphone", "title": "Made for iPad and iPhone Duo", "text": "A sidebar, more photos at once, and room for the whole picture. It follows as you turn or fold." },
-      { "icon": "eraser.line.dashed", "title": "Clean Up on Your iPhone", "text": "Remove what’s in the way, without an AI key. Fotos suggests what could go." },
-      { "icon": "camera.aperture", "title": "Portrait, Styles, and Live", "text": "Change the depth, the style, or the key photo, laid out like in Photos." },
-      { "icon": "person.2.crop.square.stack", "title": "People, Sorted Better", "text": "A face in every picture, one group per person, and suggestions for photos that are missing." }
-    ]
-  },
-  {
-    "build": 7, "name": "Version 2.1 beta 7",
-    "items": [
-      { "icon": "person.crop.square.on.square.angled", "title": "Apple’s Face Grouping", "text": "With iOS 27, People is sorted by the iPhone itself." },
-      { "icon": "captions.bubble", "title": "Captions Everywhere", "text": "With iOS 27, captions are the same here and in Apple’s Photos." }
-    ]
-  },
-  {
-    "build": 6, "name": "Version 2.1 beta 6",
-    "items": [
-      { "icon": "square.stack", "title": "New Collections", "text": "Albums, Pinned, People, and Memories, laid out like in Photos." },
-      { "icon": "slider.horizontal.3", "title": "New Editors", "text": "Edit photos and videos with the tools you know. Trim, change the speed, or save a frame." },
-      { "icon": "square.and.arrow.down", "title": "Save to Device", "text": "Bring an original back to your iPhone, to edit it in Apple’s Photos." }
+      { "icon": "photo.on.rectangle.angled", "title": "Your Whole Library", "text": "Photos on your iPhone and in Drime in one place, each shown once." },
+      { "icon": "icloud.and.arrow.up", "title": "Back Up to Drime", "text": "Every photo and video in full quality, also after you leave the app." },
+      { "icon": "internaldrive", "title": "Optimize Storage", "text": "Originals stay in Drime, small copies on your iPhone. Nothing goes without your OK." },
+      { "icon": "eye.slash", "title": "Hidden Photos", "text": "They leave Apple’s Photos and wait behind Face ID." },
+      { "icon": "person.2.crop.square.stack", "title": "Shared Albums", "text": "Share albums with other people who use Drime." },
+      { "icon": "magnifyingglass", "title": "Search", "text": "Find things, places, people, and words in your pictures. It all happens on your iPhone." },
+      { "icon": "person.crop.circle", "title": "People", "text": "Photos of the same person go together by themselves. Just add the name." },
+      { "icon": "square.stack", "title": "Collections", "text": "Albums, trips, pinned items, and memories, laid out like in Photos." },
+      { "icon": "slider.horizontal.3", "title": "Edit Photos and Videos", "text": "The tools you know: adjust, crop, styles, portrait, Live Photos, trim. You can always go back." },
+      { "icon": "eraser.line.dashed", "title": "Clean Up", "text": "Remove what’s in the way, right on your iPhone. Fotos suggests what could go." },
+      { "icon": "bubble.left.and.text.bubble.right", "title": "Connect Your AI Assistant", "text": "It can find, sort, and use your photos. You decide what it may see and do." },
+      { "icon": "square.grid.2x2", "title": "Widgets and Live Activity", "text": "A memory on your Home Screen, the backup on your Lock Screen." },
+      { "icon": "ipad.landscape.and.iphone", "title": "iPhone, iPad, and iPhone Duo", "text": "Room for more photos on every screen. It follows as you turn or fold." },
+      { "icon": "arrow.down.circle", "title": "Updates", "text": "A small mark on your profile picture tells you when a new version is ready." }
     ]
   }
 ]

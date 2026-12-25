@@ -9,8 +9,9 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
-    MARKETING_VERSION: "2.1.0"
-    CURRENT_PROJECT_VERSION: "8"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "9"   # only ever up, whatever the version is called
+    FOTOS_BETA: ""                 # the number of a beta ("2" → "1.1 beta 2", released as v1.1-beta.2); empty: a finished version
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
     SWIFT_EMIT_LOC_STRINGS: YES
@@ -37,6 +38,7 @@ targets:
       properties:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        FotosBeta: $(FOTOS_BETA)
         CFBundleDisplayName: Photos
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en]
