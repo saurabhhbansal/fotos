@@ -444,6 +444,7 @@ final class SmokeTests: XCTestCase {
         app.launchEnvironment["HR_TEST_ALBUM_AUTH"] = "manual"
         app.launchEnvironment["HR_TEST_TRASH"] = "sample"
         app.launchEnvironment["HR_AGENTS_DEMO"] = "1"
+        app.launchEnvironment["HR_TEST_FACES"] = "1"     // somebody to review for a person
         app.launch()
         shot("9c-relaunched")   // the newest photos are there from the first frame (LaunchSnapshot)
         _ = tapFirst([app.buttons["Not now"], app.buttons["Not Now"]], timeout: 4)
@@ -519,7 +520,15 @@ final class SmokeTests: XCTestCase {
             sleep(2); shot("10a-\(page)")
             if page == "albums" {
                 XCTAssertTrue(app.segmentedControls.buttons["Shared"].exists, "Personal, Shared, Activity")
+                XCTAssertFalse(app.staticTexts["Folders in Drime"].exists, "Drime's folders are not among the albums")
+                // every place on the switch works at the first tap, also between two names and at the edge
+                let bar = app.segmentedControls.firstMatch, names = ["Personal", "Shared", "Activity"]
+                for (x, y) in [(0.36, 0.5), (0.02, 0.5), (0.64, 0.5), (0.69, 0.5), (0.31, 0.5), (0.98, 0.5), (0.5, 0.06), (0.2, 0.94), (0.8, 0.06), (0.35, 0.94), (0.03, 0.2), (0.65, 0.9)] {
+                    bar.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap(); usleep(700_000)
+                    XCTAssertTrue(bar.buttons[names[Int(x * 3)]].isSelected, "\(names[Int(x * 3)]) after a tap at \(x), \(y)")
+                }
                 app.segmentedControls.buttons["Shared"].tap(); sleep(1); shot("10a-albums-shared")
+                app.segmentedControls.buttons["Personal"].tap(); sleep(1)
                 if tapFirst([app.buttons["albums.more"]], timeout: 3) { sleep(1); shot("10a-albums-menu"); app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.9)).tap(); sleep(1) }
             }
             XCTAssertTrue(tapFirst(back)); sleep(1)
@@ -661,6 +670,24 @@ final class SmokeTests: XCTestCase {
             sleep(4)   // the person's photos and their face picture
             shot("11-person")
             note("person page header: \(app.staticTexts["collection.count"].exists ? "yes" : "no")")
+            // Review More Photos: similar groups to tap, or the word that there are none
+            if tapFirst([app.buttons["More"]], timeout: 5), tapFirst([app.buttons["Review More Photos"]], timeout: 5) {
+                sleep(4); shot("11-person-review")
+                XCTAssertTrue(app.navigationBars["Review More Photos"].exists, "The page to review opens")
+                let none = app.buttons["None of These"], word = app.staticTexts["Nothing to Review"]
+                XCTAssertTrue(none.waitForExistence(timeout: 8), "Suggestions")
+                if none.exists {
+                    let tile = app.scrollViews.buttons["Photo"].firstMatch
+                    XCTAssertTrue(tile.isHittable && tile.frame.width > 80, "a face to tap: \(tile.frame)")
+                    tile.tap(); sleep(1); shot("11-person-review-chosen")
+                    XCTAssertTrue(app.buttons["review.add"].isEnabled, "what is tapped can be added")
+                    tile.tap(); sleep(1); none.tap()
+                }
+                // it must be seen, not only be there
+                XCTAssertTrue(word.waitForExistence(timeout: 8) && word.isHittable && word.frame.width > 80, "the page says that nothing is left: \(word.frame)")
+                shot("11-person-review-empty")
+                XCTAssertTrue(tapFirst([app.buttons["Cancel"]])); sleep(1)
+            } else { XCTFail("Review More Photos is in a person's menu") }
         }
 
         // A cached cloud file, never imported into PhotoKit, exercises a different code path

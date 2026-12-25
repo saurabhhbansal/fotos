@@ -46,7 +46,7 @@ struct AlbumsPage: View {
             if tab == .shared, model.sharedAlbums.isEmpty {
                 ContentUnavailableView(String(localized: "No Shared Albums"), systemImage: "person.2.crop.square.stack",
                                        description: Text(String(localized: "Albums shared with you through Drime or iCloud appear here.")))
-            } else if tab == .personal, model.loaded, model.albums.isEmpty, folders.folders.isEmpty, smart.albums.isEmpty, FolderStore.shared.paths.isEmpty {
+            } else if tab == .personal, model.loaded, model.albums.isEmpty, folders.folders.isEmpty, smart.albums.isEmpty {
                 ContentUnavailableView("No Albums", systemImage: "rectangle.stack")
             }
         }
@@ -83,11 +83,6 @@ struct AlbumsPage: View {
                             app.toast(String(localized: "Ordner gelöscht – die Alben bleiben erhalten"))
                         }
                     }
-            }
-            // the folders of the Drime drive, as one row
-            if !FolderStore.shared.paths.isEmpty {
-                let root = FolderStore.shared.root
-                AlbumTile(route: .folder(root), title: FolderStore.shared.title(root), detail: "Folders in Drime", asList: asList) { DrimeFolderPicture(path: root) }
             }
         }
         if kind == .all || kind == .smart {
@@ -206,13 +201,27 @@ private struct FolderNaming: ViewModifier {
     }
 }
 
+/// Rows with a line between them: none below the last one, where it would stand alone in the middle of the page
+struct LinedRows<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        LazyVStack(spacing: 0) {
+            Group(subviews: content()) { rows in
+                ForEach(rows) { row in
+                    row.overlay(alignment: .bottom) { if row.id != rows.last?.id { Divider() } }
+                }
+            }
+        }
+    }
+}
+
 /// The rows of a list, or the covers in two columns
 struct AlbumTiles<Content: View>: View {
     let asList: Bool
     @ViewBuilder let content: () -> Content
     var body: some View {
         if asList {
-            LazyVStack(spacing: 0, content: content).padding(.horizontal, 16).padding(.top, 6)
+            LinedRows(content: content).padding(.horizontal, 16).padding(.top, 6)
         } else {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 18, content: content)
                 .padding(.horizontal, 16).padding(.top, 10)
@@ -241,7 +250,6 @@ struct AlbumTile<Picture: View>: View {
                     Spacer(minLength: 0)
                 }
                 .padding(.vertical, 14)
-                .overlay(alignment: .bottom) { Divider() }
                 .contentShape(.rect)
             } else {
                 VStack(alignment: .leading, spacing: 6) {
@@ -305,14 +313,6 @@ struct MosaicPicture: View {
                 .padding(6)
             }
         }
-    }
-}
-
-private struct DrimeFolderPicture: View {
-    let path: String
-    @State private var covers: [String] = []
-    var body: some View {
-        MosaicPicture(ids: covers, icon: "folder").task { covers = await FolderStore.shared.mosaic(path) }
     }
 }
 
@@ -381,7 +381,7 @@ private struct SharedActivityList: View {
                                    description: Text("Photos that people add to albums shared through Drime appear here."))
                 .padding(.top, 120)
         } else {
-            LazyVStack(spacing: 0) {
+            LinedRows {
                 ForEach(list) { e in
                     NavigationLink(value: CollectionRoute.album(e.album)) { row(e) }.buttonStyle(.plain)
                 }
@@ -411,7 +411,6 @@ private struct SharedActivityList: View {
         }
         .multilineTextAlignment(.leading)
         .padding(.vertical, 14)
-        .overlay(alignment: .bottom) { Divider() }
         .contentShape(.rect)
     }
 }

@@ -422,10 +422,11 @@ final class VisionIndexer {
                 }
                 for url in files.values { try? FileManager.default.removeItem(at: url) }
                 if !found.isEmpty { refused = 0; UserDefaults.standard.set(false, forKey: Self.groupedKey) }
+                let down = Self.boxes[Self.system]
                 store.put(batch.compactMap { it in
                     let id = it.asset.id
                     guard let f = found[id] else { failed.insert(id); return nil }
-                    return (id, .init(token: it.token, edge: edges[id] ?? 0), f)
+                    return (id, .init(token: it.token, edge: edges[id] ?? 0), down.map { d in f.map { Self.turned($0, d) } } ?? f)
                 })
                 done += batch.count
                 if limited { spend(Self.peopleKey, batch.count) }
@@ -434,6 +435,8 @@ final class VisionIndexer {
                 if done >= next, done < due.count { next = done * 3; try await group() }
             }
             if !Task.isCancelled { try await group() }
+            faceProgress = nil
+            if !Task.isCancelled { await lookAtPeople(background: background, limit: limited ? leftToday(Self.looksKey, of: 400) : .max) }
         } catch is CancellationError {
         } catch {
             peopleProblem = error.localizedDescription
@@ -444,21 +447,92 @@ final class VisionIndexer {
 
     /// The grouping was taken over completely (the app may end in between).
     private static let groupedKey = "analysis.appleGrouped", peopleKey = "analysis.batteryPeople"
+    private static let namedKey = "analysis.appleNames", looksKey = "analysis.batteryLooks", boxesKey = "analysis.appleBoxes"
 
     private func group() async throws {
-        guard !UserDefaults.standard.bool(forKey: Self.groupedKey) else { return }
+        // once more after beta 7, which forgot Apple's names of the faces
+        guard !UserDefaults.standard.bool(forKey: Self.groupedKey) || !UserDefaults.standard.bool(forKey: Self.namedKey) else { return }
         grouping = true
         defer { grouping = false }
         let started = Date()
-        let groups = try await ApplePeople.group()
+        await settleBoxes()
+        let groups = try await ApplePeople.group(FaceStore.shared.faceAssets)
         let took = Date().timeIntervalSince(started)
         let new = await Task.detached(priority: .utility) { FaceStore.shared.take(groups) }.value
-        UserDefaults.standard.set(true, forKey: Self.groupedKey)
-        Log.note("people (Apple): \(groups.count) faces in \(Set(groups.values).count) groups after \(Int(took * 1000)) ms, \(new.people) new")
+        UserDefaults.standard.set(true, forKey: Self.groupedKey); UserDefaults.standard.set(true, forKey: Self.namedKey)
+        Log.note("people (Apple): \(groups.count) faces in \(Set(groups.map(\.group)).count) groups after \(Int(took * 1000)) ms, \(new.people) new")
         revision += 1
         refreshPeople()
         writeStatus()
         NotificationCenter.default.post(name: .peopleChanged, object: nil)
+    }
+
+    // Which way up Apple's boxes are, for this version of iOS
+    private static var boxes: [String: Bool] { UserDefaults.standard.dictionary(forKey: boxesKey) as? [String: Bool] ?? [:] }
+    private static var system: String { let v = ProcessInfo.processInfo.operatingSystemVersion; return "\(v.majorVersion).\(v.minorVersion)" }
+    private nonisolated static func turned(_ f: DetectedFace, _ upsideDown: Bool) -> DetectedFace {
+        var f = f
+        if upsideDown { f.y = 1 - f.y - f.h }
+        f.fromTop = true
+        return f
+    }
+    /// Compared with where Vision sees faces, on a few photos with somebody in them.
+    private func settleBoxes() async {
+        let store = FaceStore.shared
+        guard Self.boxes[Self.system] == nil else { return }
+        let library = Self.library()
+        let some = Array(Set(store.allFaces().filter { library.contains($0.asset) && $0.face.w > 0.06 }.map(\.asset)).sorted().prefix(80))
+        var votes: [Int] = []
+        for id in some {
+            if Task.isCancelled { return }
+            guard let it = PhotoIndex.shared.item(id), let (image, orientation) = await Self.picture(it) else { continue }
+            let look = await VisionWork.run(.utility) { () -> (URL, [CGRect])? in
+                let up = VisionAnalyzer.upright(image, orientation)
+                guard let seen = try? VisionAnalyzer.faces(up, embedder: nil), !seen.isEmpty, let url = ApplePeople.write(up) else { return nil }
+                return (url, seen.map(\.box))
+            }
+            guard let (url, seen) = look else { continue }
+            votes += ((try? await ApplePeople.boxes(url)) ?? []).map { FaceBoxes.vote($0, seen: seen) }
+            try? FileManager.default.removeItem(at: url)
+            guard let down = FaceBoxes.upsideDown(votes) else { continue }
+            Log.note("people (Apple): face boxes count from the \(down ? "bottom" : "top") (\(votes.count) faces compared)")
+            var all = Self.boxes; all[Self.system] = down
+            await Task.detached(priority: .utility) { store.settleBoxes(upsideDown: down) }.value
+            UserDefaults.standard.set(all, forKey: Self.boxesKey)
+            showAnew(Set(store.allPeople().map(\.id)))
+            return
+        }
+    }
+    private func showAnew(_ people: Set<String>) {
+        for p in people { PersonThumbs.forget(p); ImageCache.shared.bumpPerson(p) }
+    }
+
+    private(set) var looking = false
+    /// Apple tells where a face is and whose, not how good it is or whom it resembles. This app's own face model looks at a
+    /// few faces of everybody: for a picture that shows the face, and to find people who may be the same (Review More Photos).
+    func lookAtPeople(first: String? = nil, background: Bool = false, limit: Int = .max) async {
+        guard FaceStore.usesApple, !looking, limit > 0 else { return }
+        looking = true
+        defer { looking = false }
+        let store = FaceStore.shared, library = Self.library()
+        var done = 0, changed = Set<String>(), had = Set<String>()
+        // somebody whose biggest faces show none gets others in the next round
+        rounds: for _ in 0..<4 {
+            let todo = await Task.detached(priority: .utility) { store.toLookAt(visible: library, first: first) }.value.filter { had.insert($0).inserted }
+            if todo.isEmpty { break }
+            for id in todo {
+                if Task.isCancelled || done >= limit || (first == nil && !conditionsOK) { break rounds }
+                if !background, UIApplication.shared.applicationState != .active { break rounds }
+                guard let it = PhotoIndex.shared.item(id), let (image, orientation) = await Self.picture(it) else { continue }
+                let found = await VisionWork.run(first == nil ? .utility : .userInitiated) { try? VisionAnalyzer.faces(image, orientation: orientation) }
+                guard let found, PhotoIndex.shared.item(id)?.token == it.token else { continue }
+                changed.formUnion(store.saw(id, found)); done += 1
+                if done % 25 == 0 { showAnew(changed); changed = [] }
+            }
+        }
+        showAnew(changed)
+        if first == nil, limit != .max { spend(Self.looksKey, done) }
+        if done > 0 { Log.note("people (Apple): looked at faces in \(done) photos"); revision += 1 }
     }
 
     /// The pictures as files, a few at a time; without one the photo waits for the next session.

@@ -323,4 +323,31 @@ enum PeopleSuggestions {
                       model: FaceModel = .current) -> [(person: String, score: Float)] {
         PeopleClusterer.samePerson(person, looks(store, library, model))
     }
+
+    /// Somebody else's group, or a face nobody has, that may be this person
+    struct Match: Sendable, Identifiable {
+        let face: FaceRecord          // the one to show
+        let person: String?           // nil: only this face
+        let photos: Int
+        let score: Float
+        var id: String { person ?? face.id }
+    }
+
+    /// Everything worth asking about for "Review More Photos", most alike first.
+    static func review(_ person: String, limit: Int = 60, store: FaceStore = .shared, library: Set<String>,
+                       model: FaceModel = .current) -> [Match] {
+        guard let me = store.person(person) else { return [] }
+        let mine = store.assets(of: person).intersection(library)
+        var out = similar(to: person, store: store, library: library, model: model).map { Match(face: $0.face, person: nil, photos: 1, score: $0.similarity) }
+        for (p, score) in alike(person, store: store, library: library, model: model) where score >= model.tuning.suggest {
+            guard let other = store.person(p), !other.hidden, me.notPeople?.contains(p) != true, other.notPeople?.contains(person) != true,
+                  other.name.isEmpty || me.name.isEmpty || other.name == me.name else { continue }
+            // side by side in photos: two people (once may be a mirror or a collage)
+            let theirs = store.assets(of: p).intersection(library), both = theirs.intersection(mine).count
+            guard !theirs.isEmpty, both == 0 || (theirs.count > 4 && both * 10 <= theirs.count),
+                  let face = store.coverFace(p, visible: library) else { continue }
+            out.append(Match(face: face, person: p, photos: theirs.count, score: score))
+        }
+        return Array(out.sorted { $0.score != $1.score ? $0.score > $1.score : $0.id < $1.id }.prefix(limit))
+    }
 }

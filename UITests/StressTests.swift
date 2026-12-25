@@ -150,6 +150,26 @@ final class StressTests: XCTestCase {
             check("Years, Months, All")
             shot("library-years")
             if scale.exists { scale.buttons.element(boundBy: 2).tap() }
+            // among older photos: one chosen, the share sheet opened and closed, selecting ended. Only the time scale may be
+            // there then, not the tab bar as well.
+            sleep(1); drag((0.5, 0.3), (0.5, 0.75)); sleep(1)
+            for round in 0..<3 where scale.waitForExistence(timeout: 5) {
+                guard tapFirst([app.buttons["library.select"]]) else { XCTFail("Select is missing"); break }
+                sleep(1); at(0.5, 0.4).tap()
+                if round < 2, tapFirst([app.buttons["select.share"]]) {
+                    let sheet = app.otherElements["ActivityListView"]
+                    if sheet.waitForExistence(timeout: 20) {
+                        sleep(1)
+                        if !tapFirst([app.buttons["header.closeButton"], sheet.buttons["Close"]], timeout: 3) { at(0.5, 0.1).tap() }
+                        XCTAssertTrue(sheet.waitForNonExistence(timeout: 10), "the share sheet closes")
+                    } else { note("no share sheet seen") }
+                }
+                XCTAssertTrue(tapFirst([app.buttons["library.cancel"]], timeout: 10), "selecting can be ended"); sleep(2)
+                shot("library-after-share-\(round)")
+                XCTAssertTrue(scale.exists, "the time scale is back")
+                XCTAssertFalse(tab("Collections").exists && tab("Collections").isHittable, "and the tab bar is not there as well")
+            }
+            check("sharing from the time scale")
         }
         for i in 0..<8 { app.pinch(withScale: i % 2 == 0 ? 2.5 : 0.4, velocity: i % 2 == 0 ? 6 : -6) }
         check("pinching")
