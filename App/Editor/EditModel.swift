@@ -97,7 +97,12 @@ final class EditSession {
     private(set) var cropShown = false
     var wantsCrop = false { didSet { if wantsCrop != oldValue { if wantsCrop { startCrop() }; setNeedsRender() } } }
     private(set) var filterThumbs: [PhotoFilter: UIImage] = [:]
-    private(set) var styleThumbs: [PhotoStyle: UIImage] = [:]
+    /// Without colour; the strip of styles tints it
+    private(set) var styleThumb: UIImage?
+    /// Taken with Photographic Styles: Photos then offers Styles instead of Filters
+    private(set) var nativeStyles = false
+    /// What was set for a style, for when it is chosen again
+    @ObservationIgnored private var styleLooks: [PhotoStyle: StyleLook] = [:]
     private(set) var ready = false
     private(set) var saving = false
     private(set) var error: String?
@@ -195,6 +200,7 @@ final class EditSession {
             photoInput = input
             hadEdits = PhotoEdits.hasEdits(a)
             if let st = input.state { state = st }
+            nativeStyles = await Self.hasStyles(url) || Self.sample
             base = image; photoBase = image
             return
         }
@@ -433,16 +439,33 @@ final class EditSession {
         }
         thumbKey = s
     }
-    func renderStyleThumbs() async {
-        guard let base, styleThumbs.isEmpty else { return }
-        let r = renderer, small = r.prepare(base, EditState(), edge: 180)
-        for st in PhotoStyle.allCases {
-            var t = EditState(); t.style = st
-            let look = t
-            let cg = await EditWork.run { r.cgImage(r.finish(small, look)) }
-            guard !Task.isCancelled else { styleThumbs = [:]; return }
-            if let cg { styleThumbs[st] = UIImage(cgImage: cg) }
-        }
+    func renderStyleThumb() async {
+        guard let base, styleThumb == nil else { return }
+        var look = EditState(); look.style = .mutedBW
+        let r = renderer, small = r.prepare(base, EditState(), edge: 180), grey = look
+        if let cg = await EditWork.run({ r.cgImage(r.finish(small, grey)) }) { styleThumb = UIImage(cgImage: cg) }
+    }
+    func choose(_ st: PhotoStyle) {
+        guard st != state.style else { return }
+        styleLooks[state.style] = StyleLook(state)
+        let look = styleLooks[st] ?? StyleLook()
+        var s = state
+        s.style = st; s.styleTone = look.tone; s.styleColor = look.color; s.stylePalette = look.palette
+        state = s
+    }
+    func resetStyle() {
+        var s = state
+        s.styleTone = 0; s.styleColor = 0; s.stylePalette = 1; s.styleTexture = 0; s.styleGrain = 0
+        state = s
+    }
+    /// The Camera leaves a map of the style in the file; its name stands in the first kilobytes.
+    private nonisolated static func hasStyles(_ url: URL) async -> Bool {
+        await Task.detached(priority: .userInitiated) {
+            guard let f = try? FileHandle(forReadingFrom: url) else { return false }
+            defer { try? f.close() }
+            guard let head = try? f.read(upToCount: 128 * 1024) else { return false }
+            return head.range(of: Data("photo:aux:styledeltamap".utf8)) != nil
+        }.value
     }
 
     // MARK: Auto
@@ -543,6 +566,9 @@ final class EditSession {
     private(set) var marks: [CleanStroke] = []
     /// An AI service is at work
     private(set) var cleaning = false
+    @ObservationIgnored private var cleanRun = 0
+    /// Cancel: the marks can be used again at once. The step that is still being calculated ends by itself, and nothing comes of it.
+    func stopCleaning() { cleanRun += 1; cleaning = false }
     /// Files made since the editor was opened, and those the saved settings need
     @ObservationIgnored private var made: Set<String> = []
     @ObservationIgnored private var kept: Set<String> = []
@@ -630,8 +656,9 @@ final class EditSession {
     func clean(_ wish: String, here: Bool) async throws {
         let ai = AIEditor.shared, service = ai.service, quality = ai.quality
         guard !cleaning, !(marks.isEmpty && (wish.isEmpty || here)) else { return }
-        cleaning = true
-        defer { cleaning = false }
+        cleaning = true; cleanRun += 1
+        let run = cleanRun
+        defer { if run == cleanRun { cleaning = false } }
         let time = BackgroundTime.begin("ai edit")
         defer { time.end() }
         let s = state, strokes = marks, r = renderer
@@ -677,8 +704,9 @@ final class EditSession {
         guard draft.cropSpace(size).beyond(draft.cropFrame(size)).contains(where: { $0 > 0.5 }) else { state = draft; return }
         let ai = AIEditor.shared, service = ai.service, quality = ai.quality
         guard let key = ai.key else { throw AIFailure(kind: .key, text: "Add your key first.") }
-        cleaning = true
-        defer { cleaning = false }
+        cleaning = true; cleanRun += 1
+        let run = cleanRun
+        defer { if run == cleanRun { cleaning = false } }
         let time = BackgroundTime.begin("ai edit")
         defer { time.end() }
         let s = state, r = renderer, canvas = AICanvas(draft)
