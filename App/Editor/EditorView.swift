@@ -156,7 +156,7 @@ struct EditorView: View {
         let layout = sideways ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
         return VStack(spacing: sideways ? 4 : 10) {
             topBar.opacity(open && !scrubbing && !customizing ? 1 : 0)
-                .overlay(alignment: .bottom) { if customizing { StyleValues(session: session).padding(.bottom, 3).transition(.opacity) } }
+                .overlay(alignment: .bottom) { if mode == .styles { StyleValues(session: session).padding(.bottom, 3).inPlace(customizing) } }
             layout {
                 stageArea
                 VStack(spacing: 0) {
@@ -166,7 +166,7 @@ struct EditorView: View {
                     modeBar.opacity(scrubbing || customizing ? 0 : 1)
                 }
                 // also over the place of the tabs, which are gone
-                .overlay(alignment: .top) { if customizing { StyleCustomPane(session: session).transition(.opacity) } }
+                .overlay(alignment: .top) { if mode == .styles { StyleCustomPane(session: session, shown: customizing).inPlace(customizing) } }
                 .frame(maxWidth: sideways ? 380 : .infinity)
                 .disabled(!session.ready)
                 .opacity(open ? 1 : 0)
@@ -213,6 +213,7 @@ struct EditorView: View {
                 if customizing {
                     Button { withAnimation(.easeInOut(duration: 0.25)) { customizing = false } } label: { Color.clear.contentShape(.rect) }
                         .buttonStyle(.plain).accessibilityLabel("Close").accessibilityIdentifier("editor.style.close")
+                        .transition(.identity)      // nothing to see that could fade
                 }
             }
             .task(id: undoCount) {
@@ -653,7 +654,7 @@ struct EditorView: View {
         case .filter: FilterPane(session: session, scrubbing: $scrubbing)
         case .styles:
             StyleStrip(session: session) { withAnimation(.easeInOut(duration: 0.25)) { customizing = true } }
-                .opacity(customizing ? 0 : 1).allowsHitTesting(!customizing).accessibilityHidden(customizing)
+                .inPlace(!customizing)
         case .crop: cropControls
         case .tools: tools
         }
@@ -1139,4 +1140,10 @@ private struct LivePane: View {
             return p
         }
     }
+}
+
+private extension View {
+    /// Two rows of controls that take each other's place: both stay where they are and only one can be seen, touched and
+    /// read out. One that is taken away while it fades out can stay behind for VoiceOver and cover the other one.
+    func inPlace(_ on: Bool) -> some View { opacity(on ? 1 : 0).allowsHitTesting(on).accessibilityHidden(!on) }
 }
