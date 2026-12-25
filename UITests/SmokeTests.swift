@@ -71,6 +71,15 @@ final class SmokeTests: XCTestCase {
         return grey
     }
 
+    /// The first photos load every model of the analysis at once (up to 90 s on the simulator, which has only the CPU). The Mac
+    /// is then so busy that iOS gives no screenshot within its 40 s, which ends the test wherever it is. It takes pictures only after
+    /// that: the first face cut out by the app says that the models are there. Without one (no face sample) it goes on as before.
+    private func waitForModels(timeout: TimeInterval) {
+        let start = Date(), face = "\(dir)/face-crop-1.png"
+        while !FileManager.default.fileExists(atPath: face), Date().timeIntervalSince(start) < timeout { usleep(500_000) }
+        note("models of the analysis \(FileManager.default.fileExists(atPath: face) ? "loaded" : "NOT loaded") after \(Int(Date().timeIntervalSince(start))) s")
+    }
+
     private func note(_ line: String) {
         summary.append(line)
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
@@ -137,6 +146,7 @@ final class SmokeTests: XCTestCase {
 
     func testWalkthrough() throws {
         try? FileManager.default.removeItem(atPath: statusFile)
+        try? FileManager.default.removeItem(atPath: "\(dir)/face-crop-1.png")
         let app = XCUIApplication()
         app.launchEnvironment["HR_TEST_AI"] = "sample"      // the answer of the AI service comes from the app itself
         app.launch()
@@ -175,6 +185,7 @@ final class SmokeTests: XCTestCase {
                 return
             }
         }
+        waitForModels(timeout: 150)
         shot("2-library")
         // Every visible tile gets its picture, also after the app sat in the background.
         let waitingTile = app.images["tile.loading"].firstMatch

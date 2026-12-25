@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 /// What the app is doing is said under "Library", and goes on being said after the app was left.
 final class WorkTests: XCTestCase {
@@ -6,6 +7,43 @@ final class WorkTests: XCTestCase {
     private func shot(_ name: String) {
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+    }
+
+    /// What can be seen, in a few greys: a part of the screen (in points), and all of it
+    private func look(_ part: CGRect) -> (part: [UInt8], all: [UInt8]) {
+        func greys(_ image: CGImage, _ w: Int, _ h: Int) -> [UInt8] {
+            var grey = [UInt8](repeating: 0, count: w * h)
+            grey.withUnsafeMutableBytes { p in
+                let c = CGContext(data: p.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+                c?.interpolationQuality = .medium
+                c?.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            }
+            return grey
+        }
+        let picture = XCUIScreen.main.screenshot().image
+        guard let image = picture.cgImage else { return ([], []) }
+        let s = CGFloat(image.width) / picture.size.width
+        let cut = image.cropping(to: CGRect(x: part.minX * s, y: part.minY * s, width: part.width * s, height: part.height * s))
+        return (cut.map { greys($0, 44, 8) } ?? [], greys(image, 24, 52))
+    }
+
+    /// After `activate()` XCTest calls the app idle while iOS is still opening it (seen on CI over 15 s later): the Home Screen or the
+    /// long form of the Dynamic Island (down to 127 pt, the status line is at 105–123 pt) can lie over it, and a tap goes nowhere.
+    /// Nobody taps a line that is not to be seen yet: wait until it looks as before the app was left and nothing moves.
+    /// Only waits and says how long; whether the tap works is for the test to check.
+    private func waitUntilSeen(_ part: CGRect, as before: [UInt8]) {
+        func apart(_ a: [UInt8], _ b: [UInt8]) -> [Int] { a.isEmpty || a.count != b.count ? [255] : zip(a, b).map { abs(Int($0) - Int($1)) } }
+        let start = Date()
+        var last: [UInt8] = [], seen = false
+        while !seen, Date().timeIntervalSince(start) < 60 {
+            let now = look(part), off = apart(now.part, before)
+            // measured on CI: 0 once it is back, 70 and more with the Home Screen or the Dynamic Island in its place
+            seen = off.reduce(0, +) < off.count * 6 && (apart(now.all, last).max() ?? 255) < 8
+            last = now.all
+            if !seen { usleep(300_000) }
+        }
+        print(String(format: "status line %@ %.1f s after the return", seen ? "seen" : "NOT SEEN", Date().timeIntervalSince(start)))
     }
 
     @MainActor
@@ -22,6 +60,7 @@ final class WorkTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: says, evaluatedWith: line)], timeout: 15), .completed, "the running backup should be named: \(line.label)")
         shot("20-status-line")
         sleep(6)   // the app's own Live Activity (the simulator has no continued processing)
+        let place = line.frame, before = look(place).part
         // out of the app: Dynamic Island, then its long form
         XCUIDevice.shared.press(.home)
         sleep(3); shot("21-live-activity")
@@ -30,7 +69,10 @@ final class WorkTests: XCTestCase {
         sleep(2); shot("22-live-activity-expanded")
         app.activate()
         XCTAssertTrue(line.waitForExistence(timeout: 10))
-        line.tap()
+        waitUntilSeen(place, as: before)
+        shot("22a-returned")      // what the tap meets
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: says, evaluatedWith: line)], timeout: 5), .completed, "still named after the return: \(line.label)")
+        line.tap()                // once: a tap that does nothing is a fault
         XCTAssertTrue(app.navigationBars["Backup"].waitForExistence(timeout: 8), "the line leads to the backup page")
         let row = app.descendants(matching: .any)["backup.background"].firstMatch
         for _ in 0..<4 where !(row.exists && row.isHittable) { app.swipeUp() }
