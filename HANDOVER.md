@@ -667,3 +667,25 @@ review at most 25 people can sign in; the access token has no such limit.
   (`LightWheel`, `ApertureDial` with a dot over the camera's own aperture, `DepthMaps.aperture`), the focus frame stays; Live has the sound button and the frame viewer (`LivePane`). A frame is only looked at (`EditSession.peek`)
   until "Make Key Photo". With another key photo it stays a Live Photo (`PhotoEdits.saveLive(key:)`: that frame is returned for the `.photo` frame). Not possible with PhotoKit: trimming the motion, so there are no yellow handles.
   `HR_EDIT_SAMPLE=1` gives any photo depth and motion in tests. Saving a real Live Photo with a new key photo has not been tried on a device yet.
+
+## 25 Dec 2026: iPad and iPhone Duo
+
+- **What decides**: size classes and the window (`AppWindow`), never the screen, an orientation or a layout per pose. `AppModel.sidebar` = regular width on an iPad; `AppModel.barsAtSide` =
+  iOS 27.1 puts the bars at the side (`toolbarVerticalEdge`); either one = `freeScale`: the system's bars stay on screen and Years · Months · All is a control of its own (`FreeScale`). Everywhere else
+  the Library keeps its folding bar (`LibraryScaleBar`) and its own header.
+- **Sidebar** (`App/Collections/Sidebar.swift`): sections of the `TabView` placed `.sidebarOnly`. The selection remembers place and ID, not the title. A window that becomes narrow carries the open page on into Collections.
+  `CollectionsFeed` fills the one `CollectionsModel`; with a sidebar the root view runs it, otherwise Collections.
+- **Library** sits in a `NavigationStack` for the system's bar; on other iPhones that bar is hidden. The grid keeps clear of sidebar and side bars, its tile rects are window coordinates.
+- **Another width means other columns**: `GridCollectionView.stood` remembers the photo in the middle (or the end) and goes back to it.
+- **Viewer**: with room the info stands beside the photo (`InfoGeometry(beside:)`), swiping goes on. Typed captions are saved before the photo changes.
+- **Texts**: "iPhone" reads "iPad" there through the string catalog (`scripts/ipad-words.py`; run it after adding such a text, the smoke test checks it).
+- **Not seen on a real iPad or iPhone Duo yet.** Pictures of every page in every pose: branch `claude/test-devices` (never merged).
+
+## 25 Dec 2026: Search for serious bugs (backup, hide, free up, viewer, editor, analysis, assistants)
+
+- **Live Photos in halves**: a record counts as backed up only with picture and motion in Drime; missing motions are sent later. A file in Drime's trash is no backup.
+- **Background time**: the next run is asked for first; photos and short videos go first (`BackupRules.forShortTime`); analysis ends when iOS says so. The copy of the analysis in Drime is written at most once a day or after 100 photos.
+- **Photos never answers for ever**: `PhotosAnswer` / `OneAnswer` with a time limit; `MediaSource.write` can be cancelled and notices a standstill.
+- **Free Up Space** asks iOS in parts (`FreeUp.part`), so that a nearly full iPhone and a "Don't Allow" cost only one part.
+- **Editor**: Done without a change takes back only what this app had set; an edit made in Apple's Photos stays.
+- Looked at and left: resuming multipart uploads after a wake-up, reading the ledger off the main thread at launch.
