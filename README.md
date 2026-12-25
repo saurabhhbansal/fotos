@@ -23,7 +23,7 @@ Fotos is a free, open-source app for iPhone and iPad. It shows your whole photo 
 | **Backup** | Full-size originals, Live Photos with their motion, and edits next to the original. What Drime already has is recognised and not uploaded again. |
 | **Free Up Space** | Like *Optimize iPhone Storage*: Drime first proves that it holds exactly the same file, then iOS asks you, and a small copy stays that opens offline. |
 | **Editing** | Light, filters, crop and markup. Non-destructive: *Revert to Original* works, in Apple's Photos too. |
-| **AI editing** | *Clean Up* in the editor removes what you mark, or changes what you describe, with your own key from Google or OpenAI. |
+| **AI editing** | *Clean Up* in the editor suggests what is in the way and removes what you mark, on the iPhone itself. With your own key from Google or OpenAI it also changes what you describe, extends and reframes photos. |
 | **Search and people** | Things, scenes, text in pictures and faces are recognised on the iPhone itself. |
 | **Hidden and shared albums** | Hidden photos stay behind Face ID and leave Apple's Photos. Albums can be shared with other Drime users. |
 | **AI assistants (MCP)** | See below. |
@@ -81,4 +81,4 @@ Automated and device checks: [simulator walkthrough](docs/simulator-checks.md). 
 
 Fotos began as a fork of [HomeRoll](https://github.com/silentprovider423/HomeRoll), a client for Immich in the style of Apple's Photos, and builds on its grid, transitions, viewer, editor and memories. Some internal names still say HomeRoll, so that existing installations keep their data.
 
-[GPL-3.0](LICENSE), like HomeRoll. Models: [GhostFaceNetV1](https://github.com/HamadYA/GhostFaceNets) (© 2022 HamadYA, MIT), SFace (OpenCV Zoo, Apache-2.0), MobileCLIP (Apple, Apple Sample Code License), Depth Anything V2 Small (Apache-2.0, Core ML version by Apple), CLIP tokenizer merges (OpenAI, MIT). Not affiliated with Apple, Immich or Drime.
+[GPL-3.0](LICENSE), like HomeRoll. Models: [GhostFaceNetV1](https://github.com/HamadYA/GhostFaceNets) (© 2022 HamadYA, MIT), SFace (OpenCV Zoo, Apache-2.0), MobileCLIP (Apple, Apple Sample Code License), Depth Anything V2 Small (Apache-2.0, Core ML version by Apple), [LaMa](https://github.com/advimman/lama) (Samsung, Apache-2.0), CLIP tokenizer merges (OpenAI, MIT). Not affiliated with Apple, Immich or Drime.

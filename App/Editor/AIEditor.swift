@@ -1,6 +1,5 @@
 import SwiftUI
 import UIKit
-import Vision
 import CoreImage
 
 /// The owner's own key for an AI service. The key lies in the Keychain of this iPhone only.
@@ -10,6 +9,12 @@ final class AIEditor {
     var service: AIService { didSet { UserDefaults.standard.set(service.rawValue, forKey: "ai.service"); look() } }
     var quality: AIQuality { didSet { UserDefaults.standard.set(quality.rawValue, forKey: "ai.quality") } }
     private(set) var hasKey = false
+    /// Who cleans up: the model on this iPhone, or the service. Not chosen yet: the iPhone, unless there is a key.
+    var here: Bool {
+        get { CleanModel.shared != nil && (!hasKey || (chosenHere ?? false)) }
+        set { chosenHere = newValue; UserDefaults.standard.set(newValue, forKey: "ai.here") }
+    }
+    private var chosenHere = UserDefaults.standard.object(forKey: "ai.here") as? Bool
 
     #if DEBUG
     /// Tests: answers come from this iPhone (`AIClient`), nothing is sent.
@@ -70,78 +75,43 @@ enum AIClient {
         return ((answer as? HTTPURLResponse)?.statusCode ?? 0, d)
     }
 
+    /// Asks until there is a picture: again when the service is overloaded, then the next model.
+    static func picture(_ service: AIService, _ job: AIJob) async throws -> Data {
+        var first: AIFailure?
+        for (i, model) in job.models.enumerated() {
+            var tried = 0
+            asking: while true {
+                try Task.checkCancellation()
+                let answer = try await send(try job.call(model))
+                guard let f = AIEdit.failure(service, status: answer.status, answer.data) else {
+                    return try AIEdit.picture(service, status: answer.status, answer.data)
+                }
+                tried += 1
+                Log.note("ai edit: \(model) said \(answer.status)")
+                if first == nil || first?.kind == .busy { first = f }
+                switch AIEdit.step(status: answer.status, kind: f.kind, tried: tried, more: i + 1 < job.models.count) {
+                case .again(let s): try await Task.sleep(for: .seconds(s * Double.random(in: 0.8...1.4)))
+                case .other: break asking
+                case .stop: throw first ?? f
+                }
+            }
+        }
+        throw first ?? AIFailure(kind: .other, text: "\(service.company) sent no picture back. Try again.")
+    }
+
     #if DEBUG
     /// The photo that would have been sent comes back with its colours turned round.
     private static func sample(_ call: AICall) async throws -> (status: Int, data: Data) {
         try await Task.sleep(for: .seconds(2))
         guard let b = call.body, let o = try JSONSerialization.jsonObject(with: b) as? [String: Any],
               let parts = (o["contents"] as? [[String: Any]])?.first?["parts"] as? [[String: Any]],
-              let s = (parts.compactMap { $0["inline_data"] as? [String: Any] }.first)?["data"] as? String, let d = Data(base64Encoded: s),
+              let s = (parts.compactMap { ($0["inlineData"] ?? $0["inline_data"]) as? [String: Any] }.first)?["data"] as? String, let d = Data(base64Encoded: s),
               let img = CIImage(data: d)?.applyingFilter("CIColorInvert"),
               let jpeg = CIContext().jpegRepresentation(of: img, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!) else { return (500, Data()) }
         let answer: [String: Any] = ["candidates": [["content": ["parts": [["inlineData": ["mimeType": "image/jpeg", "data": jpeg.base64EncodedString()]]]], "finishReason": "STOP"]]]
         return (200, try JSONSerialization.data(withJSONObject: answer))
     }
     #endif
-}
-
-/// The thing under the finger, as an outline. `at` only on `VisionWork`'s queue.
-enum ThingOutline {
-    /// iOS 27 cuts out exactly what is tapped, also something small in the background. Its model may have to be loaded from
-    /// Apple first; until then, and before iOS 27, only things that stand out are found.
-    static func best(_ p: CGPoint, in image: CGImage) async -> CleanStroke? {
-        #if canImport(MediaIntelligence)
-        if #available(iOS 27, *), let o = await tapped(p, in: image) { return o }
-        #endif
-        return await VisionWork.run(.userInitiated) { at(p, in: image) }
-    }
-
-    #if canImport(MediaIntelligence)
-    @available(iOS 27, *)
-    private static func tapped(_ p: CGPoint, in image: CGImage) async -> CleanStroke? {
-        // y runs up in Vision
-        let cut = GenerateIterativeSegmentationRequest(seedPoint: NormalizedPoint(x: p.x, y: 1 - p.y), nil)
-        guard case .ready = await cut.assetStatus else {
-            Task.detached(priority: .utility) {
-                do { try await cut.downloadAssets() } catch { Log.note("tap to select: \(error.localizedDescription)") }
-            }
-            return nil
-        }
-        cut.qualityLevel = .accurate
-        guard let found = try? await cut.perform(on: image, orientation: nil), let mask = try? found.cgImage else { return nil }
-        return await VisionWork.run(.userInitiated) { outline(VNImageRequestHandler(cgImage: mask), around: p) }
-    }
-    #endif
-
-    /// The white area around p in a mask
-    private static func outline(_ mask: VNImageRequestHandler, around p: CGPoint) -> CleanStroke? {
-        let find = VNDetectContoursRequest()
-        find.detectsDarkOnLight = false; find.contrastAdjustment = 1; find.maximumImageDimension = 512
-        guard (try? mask.perform([find])) != nil, let all = find.results?.first else { return nil }
-        let q = CGPoint(x: p.x, y: 1 - p.y)
-        let around = all.topLevelContours.filter { $0.normalizedPath.contains(q) }.max { $0.pointCount < $1.pointCount }
-        guard let c = around, let line = try? c.polygonApproximation(epsilon: 0.002), line.pointCount > 2 else { return nil }
-        let points = line.normalizedPoints.map { CGPoint(x: CGFloat($0.x), y: 1 - CGFloat($0.y)) }
-        guard area(points) < 0.6 else { return nil }
-        return CleanStroke(points: points, width: 0.012, filled: true)
-    }
-    private static func area(_ p: [CGPoint]) -> CGFloat {
-        abs(zip(p, p.dropFirst() + p.prefix(1)).reduce(0) { $0 + $1.0.x * $1.1.y - $1.1.x * $1.0.y }) / 2
-    }
-
-    /// p: 0…1, y runs down. nil = nothing stands out there, or it is most of the photo.
-    static func at(_ p: CGPoint, in image: CGImage) -> CleanStroke? {
-        let h = VNImageRequestHandler(cgImage: image), cut = VNGenerateForegroundInstanceMaskRequest()
-        guard (try? h.perform([cut])) != nil, let o = cut.results?.first else { return nil }
-        for i in o.allInstances {
-            guard let mask = try? o.generateMask(forInstances: [i]), let plane = SpatialPlane(buffer: mask) else { continue }
-            let x = min(plane.w - 1, max(0, Int(p.x * CGFloat(plane.w)))), y = min(plane.h - 1, max(0, Int(p.y * CGFloat(plane.h))))
-            guard plane.v[y * plane.w + x] > 0.5 else { continue }
-            guard Double(plane.v.count(where: { $0 > 0.5 })) < 0.6 * Double(plane.v.count) else { return nil }
-            return outline(VNImageRequestHandler(cvPixelBuffer: mask), around: p)
-        }
-        return nil
-    }
 }
 
 // MARK: - Settings
