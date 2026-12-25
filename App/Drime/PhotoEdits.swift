@@ -99,6 +99,7 @@ enum PhotoEdits {
             return render(large.cropped(to: e))
         }
         if state.liveMuted == true { ctx.audioVolume = 0 }
+        defer { withExtendedLifetime(ctx) {} }       // it renders until the callback below
         let output = PHContentEditingOutput(contentEditingInput: input.input)
         output.adjustmentData = PHAdjustmentData(formatIdentifier: format, formatVersion: version,
                                                  data: try JSONEncoder().encode(state))

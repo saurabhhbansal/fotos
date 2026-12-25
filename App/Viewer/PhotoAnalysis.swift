@@ -16,6 +16,9 @@ final class PhotoAnalysis {
     func hasLookUp(_ id: String) -> Bool { results[id]?.hasResults(for: .visualLookUp) ?? false }
     func hasText(_ id: String) -> Bool { results[id]?.hasResults(for: .text) ?? false }
 
+    /// The photo was edited: text and subjects are elsewhere now
+    func forget(_ id: String) { results[id] = nil }
+
     /// Große Vorschau analysieren (reicht für Text und Objekte; das Original müsste erst geladen werden).
     func analyze(_ a: Asset) async {
         guard Self.supported, a.isImage, results[a.id] == nil, !running.contains(a.id) else { return }
