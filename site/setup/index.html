@@ -71,7 +71,7 @@
 </ul>
 
 <h2 id="ai">4. AI assistants (optional)</h2>
-<p>An assistant that speaks MCP, such as Claude, can search your library, look at pictures, make and fill albums, write captions and find duplicates. Everything is off until you switch it on under Collections → your picture → <strong>AI Assistants</strong>.</p>
+<p>An assistant that speaks MCP, such as Claude, can search your library, look at pictures, make and fill albums, write captions and find duplicates. Everything is off until you switch it on under Collections → your picture → <strong>AI</strong>.</p>
 <ul>
 <li>It never sees hidden, recently deleted or shared-album photos.</li>
 <li><strong>Allow Changes</strong>, <strong>Share People</strong>, <strong>Share Locations</strong> and <strong>Original Photos &amp; Videos</strong> are separate switches, all off at first.</li>
@@ -93,7 +93,7 @@
 
 <h3 id="iphone">On this iPhone</h3>
 <ol>
-<li>In the app: AI Assistants → <strong>On This iPhone</strong> → switch on <strong>Allow Connections</strong>. Allow access to the local network when iOS asks.</li>
+<li>In the app: AI → <strong>On This iPhone</strong> → switch on <strong>Allow Connections</strong>. Allow access to the local network when iOS asks.</li>
 <li>Copy the <strong>Command for Claude Code</strong> and run it on your computer. It looks like this:
 <pre><code>claude mcp add --transport http fotos http://192.168.1.5:8765/mcp \
   --header "Authorization: Bearer YOUR-KEY"</code></pre></li>
@@ -105,7 +105,7 @@
 <h3 id="cloudflare">Your own Cloudflare</h3>
 <p>You put a small server into your own <a href="https://www.cloudflare.com">Cloudflare</a> account. The free plan is enough. Nobody else runs or sees it; the app’s developer has no access.</p>
 <ol>
-<li>In the app: AI Assistants → <strong>Your Own Cloudflare</strong> → <strong>Set Up with Cloudflare</strong>. Sign in to Cloudflare and allow it.<br>If Cloudflare shows an error, close its page and use a <strong>Cloudflare Token</strong> instead: tap <strong>Open Cloudflare</strong>. The form is filled in already; create the token, copy it, go back to the app and paste it.</li>
+<li>In the app: AI → <strong>Your Own Cloudflare</strong> → <strong>Set Up with Cloudflare</strong>. Sign in to Cloudflare and allow it.<br>If Cloudflare shows an error, close its page and use a <strong>Cloudflare Token</strong> instead: tap <strong>Open Cloudflare</strong>. The form is filled in already; create the token, copy it, go back to the app and paste it.</li>
 <li>Wait. The app makes the server in your account and connects to it. A new address can take a few minutes to answer.</li>
 <li>Tap <strong>Allow Access to Drime</strong> and allow it, with the same Drime account as in the app.<br>If the app does not show this button, or Drime does not let you, use a token instead: in Drime, open Settings → Developers and create one only for this server: <strong>Restricted</strong>, <strong>Files</strong> on <strong>Write</strong>, everything else <strong>No Access</strong>. Paste it into the app.</li>
 </ol>
@@ -116,7 +116,7 @@
 <summary>Set up by hand instead</summary>
 <p>This way the server is built from a copy of its source code in your own GitHub account, so that you can change it.</p>
 <ol>
-<li>In the app: AI Assistants → Your Own Cloudflare → <strong>Set Up by Hand</strong> → <strong>Deploy to Cloudflare</strong>, or use <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/saurabhhbansal/fotos/tree/main/worker">this link</a>.</li>
+<li>In the app: AI → Your Own Cloudflare → <strong>Set Up by Hand</strong> → <strong>Deploy to Cloudflare</strong>, or use <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/saurabhhbansal/fotos/tree/main/worker">this link</a>.</li>
 <li>Sign in to Cloudflare and connect your GitHub account. Cloudflare copies the server’s source code into a new repository of yours, so that you can see and change it.</li>
 <li>Cloudflare asks for a <strong>SETUP_SECRET</strong>. Replace what is there with a long random password of at least 16 characters, and keep it for step 5.</li>
 <li>Press deploy and wait until it is done. Cloudflare then shows the address, <code>https://….workers.dev</code>.</li>
@@ -146,7 +146,7 @@
 <ul>
 <li><strong>AI assistants on the iPhone:</strong> switch off <em>Allow Connections</em>. A new key locks out everyone with the old one.</li>
 <li data-cloudflare hidden><strong>Your Cloudflare server:</strong> tap <em>Remove Server</em> in the app. If you set it up by hand: tap <em>Disconnect</em>, then delete the Worker in Cloudflare and the repository in GitHub. If you made a Drime token for the server, delete it in Drime. If you allowed the access with a tap, the server ends it; you can check in Drime under Settings → Devices &amp; apps.</li>
-<li><strong>The app:</strong> sign out first, then delete it. Your photos stay in Drime and on the iPhone. The originals of photos you removed with Free Up Space are only in Drime.</li>
+<li><strong>The app:</strong> choose Drime Account → <strong>Disconnect and Erase Previews</strong> first, then delete it. Your photos stay in Drime and on the iPhone. The originals of photos you removed with Free Up Space are only in Drime.</li>
 </ul>
 
 <h2 id="help">If something goes wrong</h2>

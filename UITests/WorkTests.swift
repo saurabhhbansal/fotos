@@ -95,7 +95,9 @@ final class WorkTests: XCTestCase {
         shot("33-styles")
         let vibrant = app.buttons["editor.style.vibrant"], customize = app.buttons["editor.style.customize"]
         XCTAssertTrue(vibrant.waitForExistence(timeout: 5) && app.buttons["editor.style.standard"].isSelected)
-        XCTAssertEqual(app.buttons["editor.style.standard"].frame.midX, app.frame.midX, accuracy: 3, "the chosen one stands in the middle")
+        let standard = app.buttons["editor.style.standard"]
+        for _ in 0..<10 where abs(standard.frame.midX - app.frame.midX) > 3 { usleep(500_000) }      // a slow Mac takes its time
+        XCTAssertEqual(standard.frame.midX, app.frame.midX, accuracy: 3, "the chosen one stands in the middle")
         vibrant.tap(); sleep(2)
         XCTAssertTrue(vibrant.isSelected); XCTAssertEqual(vibrant.frame.midX, app.frame.midX, accuracy: 3)
         shot("33a-styles-vibrant")
@@ -127,6 +129,8 @@ final class WorkTests: XCTestCase {
         live.tap(); sleep(3)
         let frames = app.descendants(matching: .any)["editor.live.frames"].firstMatch, key = app.buttons["editor.live.key"]
         XCTAssertTrue(frames.waitForExistence(timeout: 10))
+        for _ in 0..<20 where frames.value as? String == "Loading" { sleep(1) }
+        XCTAssertEqual(frames.value as? String, "Original", "the pictures of the motion are there")
         shot("31-live")
         XCTAssertFalse(key.exists, "nothing else chosen yet")
         frames.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).tap(); sleep(2)
