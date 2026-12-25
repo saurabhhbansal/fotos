@@ -134,9 +134,12 @@ struct Uploader {
         for (k, v) in fields.sorted(by: { $0.key < $1.key }) { head += "--\(boundary)\r\nContent-Disposition: form-data; name=\"\(k)\"\r\n\r\n\(v)\r\n" }
         let mime = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
         head += "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(safeFilename(name))\"\r\nContent-Type: \(mime)\r\n\r\n"
-        try? out.write(contentsOf: Data(head.utf8))
-        try? src.forEachChunk { try? out.write(contentsOf: $0) }
-        try? out.write(contentsOf: Data("\r\n--\(boundary)--\r\n".utf8)); try? out.close(); try? src.close()
+        do {   // with the storage full, half a file must not go out under the hash of the whole one
+            try out.write(contentsOf: Data(head.utf8))
+            try src.forEachChunk { try out.write(contentsOf: $0) }
+            try out.write(contentsOf: Data("\r\n--\(boundary)--\r\n".utf8))
+            try out.close(); try? src.close()
+        } catch { return .failed }
         var req = URLRequest(url: base.appendingPathComponent("uploads"))
         req.httpMethod = "POST"; req.timeoutInterval = 600
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")

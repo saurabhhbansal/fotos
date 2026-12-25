@@ -42,7 +42,10 @@ final class LongWork {
     @ObservationIgnored private var before = 0
 
     /// The app is in front, or iOS lets it work on as if it were.
-    static var inFrontOrGranted: Bool { UIApplication.shared.applicationState == .active || shared.granted }
+    static var inFrontOrGranted: Bool { inFront || shared.granted || night }
+    static var inFront: Bool { UIApplication.shared.applicationState == .active }
+    /// iOS' long run at night (minutes): work goes on as in front, not through the slow background session
+    static var night = false
 
     static func register() {
         // false: not among the permitted identifiers. Submitting it all the same would end the app.

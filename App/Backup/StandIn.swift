@@ -63,13 +63,13 @@ enum StandIn {
         o.resizeMode = .exact
         o.isNetworkAccessAllowed = true
         o.isSynchronous = false
-        final class Box: @unchecked Sendable { var img: UIImage? }
-        let box = Box()
-        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-            PHImageManager.default().requestImage(for: a, targetSize: CGSize(width: edge, height: edge), contentMode: .aspectFit,
-                                                  options: o) { img, _ in box.img = img; c.resume() }
+        let picture = await PhotosAnswer<UIImage>.to(quiet: 60) { w in
+            o.progressHandler = { _, _, _, _ in w.moved() }
+            let id = PHImageManager.default().requestImage(for: a, targetSize: CGSize(width: edge, height: edge), contentMode: .aspectFit,
+                                                           options: o) { img, _ in w.give(img) }
+            return { PHImageManager.default().cancelImageRequest(id) }
         }
-        guard let img = box.img, let d = img.heicData() ?? img.jpegData(compressionQuality: 0.8) else { return false }
+        guard let img = picture, let d = img.heicData() ?? img.jpegData(compressionQuality: 0.8) else { return false }
         return (try? d.write(to: file, options: .atomic)) != nil
     }
 
@@ -78,14 +78,12 @@ enum StandIn {
         o.version = .current
         o.deliveryMode = .highQualityFormat
         o.isNetworkAccessAllowed = true
-        final class Box: @unchecked Sendable { var session: AVAssetExportSession? }
-        let box = Box()
-        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-            PHImageManager.default().requestExportSession(forVideo: a, options: o, exportPreset: AVAssetExportPreset1280x720) { s, _ in
-                box.session = s; c.resume()
-            }
+        let session = await PhotosAnswer<AVAssetExportSession>.to(quiet: 60) { w in
+            o.progressHandler = { _, _, _, _ in w.moved() }
+            let id = PHImageManager.default().requestExportSession(forVideo: a, options: o, exportPreset: AVAssetExportPreset1280x720) { s, _ in w.give(s) }
+            return { PHImageManager.default().cancelImageRequest(id) }
         }
-        guard let s = box.session else { return false }
+        guard let s = session else { return false }
         try? FileManager.default.removeItem(at: file)
         do { try await s.export(to: file, as: .mp4); return true } catch { return false }
     }
@@ -120,7 +118,9 @@ enum StandIn {
     /// returns localIdentifier and size of each copy by the original's localIdentifier. Files are moved into Photos.
     static func add(_ items: [Prepared]) async -> [String: (lid: String, size: Int64)] {
         var out: [String: (lid: String, size: Int64)] = [:]
-        for chunk in stride(from: 0, to: items.count, by: 25).map({ Array(items[$0..<min(items.count, $0 + 25)]) }) {
+        var groups = stride(from: 0, to: items.count, by: 25).map { Array(items[$0..<min(items.count, $0 + 25)]) }
+        while !groups.isEmpty {
+            let chunk = groups.removeFirst()
             let sizes = Dictionary(chunk.map { ($0.localID, Int64((try? $0.file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)) },
                                    uniquingKeysWith: { a, _ in a })
             let box = Created()
@@ -151,6 +151,8 @@ enum StandIn {
                 await MainActor.run { Ledger.shared.saveNames(names) }
             } catch {
                 Log.note("stand-ins not added: \(error.localizedDescription)")
+                // Photos refuses all of them for one it does not like: each on its own
+                if chunk.count > 1 { groups = chunk.map { [$0] } + groups; continue }
             }
             for p in chunk { try? FileManager.default.removeItem(at: p.file) }   // left over when Photos refused
         }

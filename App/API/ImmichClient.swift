@@ -34,6 +34,7 @@ final class ImmichClient: @unchecked Sendable {
         DrimeAPI.shared.setToken(nil)   // ends a sign-in at Drime too
         DrimeAccountStore.account = nil
         Task { @MainActor in
+            BackupEngine.shared.cancel()
             AgentCenter.signedOut()
             Ledger.shared.reset(); BackupIssues.shared.reset(); SharedAlbums.shared.forget(); PhotoIndex.shared.rebuild()
         }
