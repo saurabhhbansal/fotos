@@ -329,57 +329,6 @@ struct SearchAnalysisPage: View {
     }
 }
 
-/// Who is signed in, and signing out. The one place for it.
-struct DrimePage: View {
-    let refresh: () async -> Void
-    @Environment(AppModel.self) private var app
-    @Environment(TimelineStore.self) private var timeline
-    @Environment(\.dismiss) private var dismiss
-    @State private var inbox = ShareInboxSender.shared
-    @State private var confirmDisconnect = false
-    @State private var refreshing = false
-
-    private var disconnectText: String {
-        let text = "Your files stay in Drime. Photos that are only in Drime disappear from this app until you connect again."
-        guard DrimeConnection.shared.signedIn else { return text }
-        return text + " This also ends the sign-in of this app on your other devices."
-    }
-
-    var body: some View {
-        List {
-            Section {
-                if let email = DrimeAccountStore.account?.email { Text(verbatim: email).textSelection(.enabled) }
-                if inbox.waiting > 0 { LabeledContent("Shared Items Waiting", value: inbox.waiting.formatted()) }
-                Button {
-                    guard !refreshing else { return }
-                    refreshing = true
-                    Task { await refresh(); refreshing = false }
-                } label: {
-                    HStack { Text("Refresh Library"); Spacer(); if refreshing { LoadingIndicator(diameter: 22) } }.contentShape(.rect)
-                }
-            }
-            DrimeSignInSection()
-            Section {
-                Button("Disconnect Drime…", role: .destructive) { confirmDisconnect = true }
-                    .accessibilityIdentifier("drime.disconnect")
-                    .confirmationDialog("Disconnect Drime?", isPresented: $confirmDisconnect, titleVisibility: .visible) {
-                        Button("Disconnect", role: .destructive) {
-                            BackupEngine.shared.cancel()
-                            ImmichClient.shared.logout()
-                            DrimeLayout.shared.reset()
-                            dismiss()
-                            DrimeConnection.shared.refresh()
-                        }
-                        Button("Disconnect and Erase Previews", role: .destructive) { BackupEngine.shared.cancel(); app.signOut(timeline) }
-                        Button("Cancel", role: .cancel) {}
-                    } message: { Text(verbatim: disconnectText) }
-            }
-        }
-        .navigationTitle("Drime Account")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
 /// The space in Drime like iPhone Storage in Settings: the photos in colour, everything else there in grey, out of the plan.
 struct DrimeSpaceBar: View {
     let photos: Int64, used: Int64, total: Int64
@@ -459,7 +408,7 @@ private struct DrimeStorageRow: View {
 }
 
 /// For who is connected with an access token: change to "Sign in with Drime". Everything stays as it is.
-private struct DrimeSignInSection: View {
+struct DrimeSignInSection: View {
     @State private var drime = DrimeConnection.shared
     @State private var busy = false
     @State private var error: String?

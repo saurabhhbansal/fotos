@@ -72,12 +72,21 @@ struct FotosApp: App {
     }
 }
 
-/// App-Version für Profil-Menü und Backup-Seite (GitHub-Issue #12), z. B. „1.0.10 (11)“
+/// Which version this is, and where the app is at home
 enum AppInfo {
-    static var version: String {
-        let i = Bundle.main.infoDictionary
-        return "\(i?["CFBundleShortVersionString"] as? String ?? "?") (\(i?["CFBundleVersion"] as? String ?? "?"))"
-    }
+    private static func info(_ key: String) -> String { Bundle.main.infoDictionary?[key] as? String ?? "" }
+    /// "1.0", in a beta "1.1 beta 2"
+    static var version: String { current?.name ?? info("CFBundleShortVersionString") }
+    static var build: String { info("CFBundleVersion") }
+    /// The number of a beta; nil in a finished version (project.yml, `FotosBeta`)
+    static var beta: Int? { Int(info("FotosBeta")) }
+    static var current: AppVersion? { AppVersion(info("CFBundleShortVersionString") + (beta.map { "-beta.\($0)" } ?? "")) }
+
+    static let repo = "https://github.com/saurabhhbansal/fotos"
+    static let author = "https://github.com/saurabhhbansal"
+    static let releases = "https://api.github.com/repos/saurabhhbansal/fotos/releases?per_page=20"
+    /// How to get and update the app
+    static let getPage = "https://fotos.saurabhbansal.dev/setup/"
 }
 
 enum Tab: Hashable { case library, collections }

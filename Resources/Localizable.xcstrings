@@ -9858,6 +9858,52 @@
           }
         }
       }
+    },
+    "The app notes on this iPhone what it does and what goes wrong.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The app notes on this iPad what it does and what goes wrong."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The app notes on this iPhone what it does and what goes wrong."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "your iPhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "your iPad"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "your iPhone"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "version": "1.1"

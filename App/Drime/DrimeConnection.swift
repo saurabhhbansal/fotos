@@ -61,9 +61,9 @@ final class DrimeConnection {
         var errorDescription: String? {
             switch self {
             case .otherAccount:
-                String(localized: "This is another Drime account than the one your library is backed up to, so nothing was changed. To switch accounts, disconnect Drime first (Drime Account in the settings).")
+                String(localized: "This is another Drime account than the one your library is backed up to, so nothing was changed. To switch accounts, disconnect Drime first (tap your picture in Collections).")
             case .unknownAccount:
-                String(localized: "Drime could not confirm that this is the account your library is backed up to, so nothing was changed. Disconnect Drime first (Drime Account in the settings), then connect again.")
+                String(localized: "Drime could not confirm that this is the account your library is backed up to, so nothing was changed. Disconnect Drime first (tap your picture in Collections), then connect again.")
             case .keychain: String(localized: "The sign-in could not be saved in this iPhone’s Keychain. Please try again.")
             case .missing(let scopes):
                 String(localized: "Backup needs permission to \(Self.words(scopes)). Sign in again and leave that switched on.")
