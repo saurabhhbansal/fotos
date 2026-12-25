@@ -166,34 +166,19 @@ struct AdjustDial: View {
     }
 }
 
-/// Die Symbole aus Fotos, wo es kein passendes SF-Symbol gibt, selbst gezeichnet.
+/// Apple's own symbols, the ones Photos uses. Only the two coloured circles are drawn: they exist in no symbol font.
 struct AdjustGlyph: View {
     let adjust: Adjust
-    private let line: CGFloat = 1.4
 
     var body: some View {
         switch adjust {
         case .exposure: sf("plusminus.circle")
-        case .brilliance:
-            GeometryReader { g in
-                let d = g.size.width, bg = Color.dialFill
-                ZStack {
-                    Rectangle().fill(.primary).frame(width: d / 2, height: d).offset(x: d / 4)
-                    Circle().fill(.primary).frame(width: d / 2, height: d / 2).offset(y: -d / 4)
-                    Circle().fill(bg).frame(width: d / 2, height: d / 2).offset(y: d / 4)
-                    Circle().fill(bg).frame(width: d / 7, height: d / 7).offset(y: -d / 4)
-                    Circle().fill(.primary).frame(width: d / 7, height: d / 7).offset(y: d / 4)
-                }
-                .frame(width: d, height: d)
-                .clipShape(Circle())
-                .overlay(Circle().stroke(.primary, lineWidth: line))
-            }
-        case .highlights: halfCircle(leftStriped: true, rightFilled: false)
-        case .shadows: halfCircle(leftStriped: false, rightFilled: true)
+        case .brilliance: sf("swirl.circle.righthalf.filled")
+        case .highlights: sf("circle.lefthalf.striped.horizontal")
+        case .shadows: sf("circle.lefthalf.filled.righthalf.striped.horizontal")
         case .contrast: sf("circle.lefthalf.filled")
         case .brightness: sf("sun.min.fill")
-        case .blackPoint:
-            ZStack { Circle().fill(.primary); Circle().fill(Color.dialFill).frame(width: 6, height: 6) }
+        case .blackPoint: sf("smallcircle.filled.circle.fill")
         case .saturation:
             Circle().fill(LinearGradient(colors: Self.rainbow, startPoint: .leading, endPoint: .trailing))
         case .vibrance:
@@ -209,26 +194,8 @@ struct AdjustGlyph: View {
         case .tint: sf("drop.halffull")
         case .sharpness: sf("righttriangle.fill")
         case .definition: sf("righttriangle")
-        case .noiseReduction:
-            Canvas { ctx, size in
-                let r = CGRect(origin: .zero, size: size)
-                ctx.stroke(Path(ellipseIn: r.insetBy(dx: line / 2, dy: line / 2)), with: .color(.primary), lineWidth: line)
-                // untere rechte Hälfte gerastert
-                var half = Path(); half.move(to: CGPoint(x: size.width, y: 0)); half.addLine(to: CGPoint(x: 0, y: size.height))
-                half.addLine(to: CGPoint(x: size.width, y: size.height)); half.closeSubpath()
-                ctx.clip(to: Path(ellipseIn: r)); ctx.clip(to: half)
-                let c: CGFloat = 2.2
-                for yi in 0..<Int(size.height / c) + 1 {
-                    for xi in 0..<Int(size.width / c) + 1 where (xi + yi) % 2 == 0 {
-                        ctx.fill(Path(CGRect(x: CGFloat(xi) * c, y: CGFloat(yi) * c, width: c, height: c)), with: .color(.primary))
-                    }
-                }
-            }
-        case .vignette:
-            ZStack {
-                Circle().stroke(.primary, lineWidth: line)
-                Circle().stroke(.primary, style: StrokeStyle(lineWidth: line, dash: [1.4, 2])).padding(4.5)
-            }
+        case .noiseReduction: sf("circle.bottomrighthalf.pattern.checkered")
+        case .vignette: sf("circle.dotted.circle")
         }
     }
 
@@ -236,25 +203,6 @@ struct AdjustGlyph: View {
 
     private func sf(_ name: String) -> some View {
         Image(systemName: name).resizable().scaledToFit().fontWeight(.medium).foregroundStyle(.primary)
-    }
-
-    /// Kreis halb gestreift / halb gefüllt (Glanzlichter, Schatten).
-    private func halfCircle(leftStriped: Bool, rightFilled: Bool) -> some View {
-        Canvas { ctx, size in
-            let r = CGRect(origin: .zero, size: size)
-            ctx.stroke(Path(ellipseIn: r.insetBy(dx: line / 2, dy: line / 2)), with: .color(.primary), lineWidth: line)
-            ctx.clip(to: Path(ellipseIn: r))
-            let leftHalf = CGRect(x: 0, y: 0, width: size.width / 2, height: size.height)
-            let rightHalf = CGRect(x: size.width / 2, y: 0, width: size.width / 2, height: size.height)
-            if rightFilled { ctx.fill(Path(leftHalf), with: .color(.primary)) }
-            let striped = leftStriped ? leftHalf : rightHalf
-            var y: CGFloat = 1.5
-            while y < size.height {
-                ctx.fill(Path(CGRect(x: striped.minX, y: y, width: striped.width, height: 1)), with: .color(.primary))
-                y += 2.6
-            }
-            ctx.fill(Path(CGRect(x: size.width / 2 - line / 2, y: 0, width: line, height: size.height)), with: .color(.primary))
-        }
     }
 }
 
