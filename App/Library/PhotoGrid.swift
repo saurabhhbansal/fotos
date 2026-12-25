@@ -578,6 +578,8 @@ struct PhotoGrid: UIViewRepresentable {
     let onSelect: (Set<String>) -> Void
     /// Langes Drücken: Menü wie in Fotos
     let menu: (Asset) -> UIMenu
+    /// The system's bar lies over the photos at the right (iPhone Duo): the scroll indicator stays beside it
+    var trailingBar: CGFloat = 0
     /// Videos und Live Photos in der 1-Spalten-Stufe automatisch (stumm) abspielen
     var autoplay = true
     /// Neueste oben (Sammlungen): beim Öffnen oben statt beim Neuesten unten beginnen
@@ -680,10 +682,10 @@ struct PhotoGrid: UIViewRepresentable {
         if let footer, let h = c.footerHost { h.rootView = footer }
         let clearance = bottomInset ?? (96 + (v.window?.safeAreaInsets.bottom ?? 34))
         let bottom = clearance + (c.footerHost != nil ? footerHeight + 6 : 0)
-        if v.contentInset.top != topInset || v.contentInset.bottom != bottom {
+        if v.contentInset.top != topInset || v.contentInset.bottom != bottom || v.verticalScrollIndicatorInsets.right != trailingBar {
             let atTop = v.contentOffset.y <= 1 - v.contentInset.top
             v.contentInset = UIEdgeInsets(top: topInset, left: 0, bottom: bottom, right: 0)
-            v.verticalScrollIndicatorInsets = v.contentInset
+            v.verticalScrollIndicatorInsets = UIEdgeInsets(top: topInset, left: 0, bottom: bottom, right: trailingBar)
             if c.headerHost != nil {
                 v.headerHeight = topInset
                 if atTop { v.contentOffset.y = -topInset }

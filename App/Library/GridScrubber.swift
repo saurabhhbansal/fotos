@@ -106,13 +106,13 @@ final class GridScrubber: UIView {
             lastText = value; text.text = value
             text.textAlignment = .center
         }
-        let width = min(max(0, bounds.width - 44), max(132, ceil(text.intrinsicContentSize.width) + 28))
         let track = sv.verticalScrollIndicatorInsets
+        let width = min(max(0, bounds.width - track.right - 44), max(132, ceil(text.intrinsicContentSize.width) + 28))
         let inset = sv.adjustedContentInset
         let midY = GridIndicator.center(height: bounds.height, top: track.top, bottom: track.bottom,
                                         contentHeight: sv.contentSize.height + inset.top + inset.bottom,
                                         offset: sv.contentOffset.y + inset.top)
-        let x = sv.effectiveUserInterfaceLayoutDirection == .rightToLeft ? 20 : bounds.width - width - 20
+        let x = sv.effectiveUserInterfaceLayoutDirection == .rightToLeft ? 20 : bounds.width - track.right - width - 20
         bubble.frame = CGRect(x: x, y: (midY - bubbleHeight / 2).rounded(), width: width, height: bubbleHeight)
         text.frame = bubble.bounds.insetBy(dx: 10, dy: 0)
     }
