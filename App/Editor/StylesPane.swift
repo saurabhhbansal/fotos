@@ -40,51 +40,73 @@ struct StyleLook: Equatable {
 struct StyleStrip: View {
     let session: EditSession
     let customise: () -> Void
-    @State private var current: PhotoStyle?
-    @State private var placed = false
+    @State private var position: ScrollPosition
+    /// How far it is scrolled, and how wide it is
+    @State private var offset: CGFloat?
     @State private var width: CGFloat = 402
     /// Shown once the chosen one stands under the dot
     @State private var ready = false
-    /// Where the chosen one really stands
-    @State private var middle: CGFloat?
-    private static let side: CGFloat = 52, space = "styles"
+    @State private var phase = ScrollPhase.idle
+    nonisolated private static let side: CGFloat = 52, gap: CGFloat = 3, wide: CGFloat = 112       // Standard with its bars
 
     init(session: EditSession, customise: @escaping () -> Void) {
         self.session = session; self.customise = customise
-        _current = State(initialValue: session.state.style)
+        _position = State(initialValue: ScrollPosition(x: Self.stop(session.state.style)))
+    }
+
+    nonisolated private static func size(_ st: PhotoStyle) -> CGFloat { st == .standard ? wide : side }
+    /// Where the strip is scrolled to while this one stands in the middle. The margins at both ends are half the width, so
+    /// this holds for every width.
+    nonisolated private static func stop(_ st: PhotoStyle) -> CGFloat {
+        var x: CGFloat = 0
+        for s in PhotoStyle.allCases {
+            if s == st { return x + (size(s) - size(PhotoStyle.allCases[0])) / 2 }
+            x += size(s) + gap
+        }
+        return 0
+    }
+    nonisolated private static func nearest(_ x: CGFloat) -> PhotoStyle {
+        PhotoStyle.allCases.min { abs(stop($0) - x) < abs(stop($1) - x) } ?? .standard
+    }
+    /// A swipe ends with one of them in the middle.
+    private struct OnOne: ScrollTargetBehavior {
+        func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+            target.rect.origin.x = StyleStrip.stop(StyleStrip.nearest(target.rect.origin.x))
+        }
     }
 
     var body: some View {
         let chosen = session.state.style
         VStack(spacing: 0) {
             Circle().fill(.primary).frame(width: 5, height: 5).padding(.top, 6).padding(.bottom, 6)
-            ScrollViewReader { reader in
             ScrollView(.horizontal) {
-                HStack(spacing: 3) {
-                    ForEach(PhotoStyle.allCases, id: \.self) { st in       // the id has to be of `current`'s type
-                        Button { placed = true; withAnimation(.snappy) { current = st } } label: { tile(st) }
+                HStack(spacing: Self.gap) {
+                    ForEach(PhotoStyle.allCases, id: \.self) { st in
+                        Button { choose(st) } label: { tile(st) }
                             .buttonStyle(.plain)
                             .accessibilityLabel(st.title).accessibilityAddTraits(st == chosen ? .isSelected : [])
                             .accessibilityIdentifier("editor.style.\(st.rawValue)")
-                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).midX } action: { if st == session.state.style { middle = $0 } }
                     }
                 }
-                .scrollTargetLayout()
                 .frame(height: Self.side)
+                .padding(.leading, max(0, (width - Self.size(PhotoStyle.allCases[0])) / 2))
+                .padding(.trailing, max(0, (width - Self.size(PhotoStyle.allCases.last ?? .standard)) / 2))
             }
-            .contentMargins(.horizontal, max(0, (width - Self.side) / 2), for: .scrollContent)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-            // Standard is wider than the others: by the middle, not by the edge
-            .scrollTargetBehavior(.viewAligned(limitBehavior: .automatic, anchor: .center))
-            .scrollPosition(id: $current, anchor: .center)
+            .scrollTargetBehavior(OnOne())
+            .scrollPosition($position)
             .scrollIndicators(.hidden)
-            .coordinateSpace(.named(Self.space))
-            .onScrollPhaseChange { _, p in
-                if p == .interacting { placed = true }
-                if placed { session.interacting = p != .idle }
-            }     // one undo step per swipe
-            .task { await place(reader) }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x + $0.contentInsets.leading } action: { _, x in
+                offset = x
+                if phase == .interacting || phase == .decelerating { pick(Self.nearest(x)) }      // under the finger
             }
+            .onScrollPhaseChange { old, p in
+                phase = p
+                if p == .interacting { ready = true }
+                if ready { session.interacting = p != .idle }        // one undo step per swipe
+                if p == .idle, old == .decelerating || old == .interacting, let offset { pick(Self.nearest(offset)) }
+            }
+            .task { await place() }
             .frame(height: Self.side)
             .opacity(ready ? 1 : 0).animation(.easeOut(duration: 0.15), value: ready)
             .mask(LinearGradient(stops: [.init(color: .clear, location: 0.05), .init(color: .black, location: 0.12),
@@ -98,38 +120,39 @@ struct StyleStrip: View {
             .accessibilityLabel("Customize").accessibilityIdentifier("editor.style.customize")
         }
         .frame(height: EditorView.pane, alignment: .top)
-        .onChange(of: current) { _, st in
-            guard placed, let st, st != session.state.style else { return }
-            Haptics.selection()
-            session.choose(st)
+        .onChange(of: chosen) { _, st in                      // undo
+            guard phase != .interacting, phase != .decelerating, let offset, Self.nearest(offset) != st else { return }
+            withAnimation(.snappy) { position.scrollTo(x: Self.stop(st)) }
         }
-        .onChange(of: chosen) { _, st in if current != st { withAnimation(.snappy) { current = st } } }      // undo
-        .onDisappear { if placed { session.interacting = false } }
+        .onDisappear { if ready { session.interacting = false } }
         .task { await session.renderStyleThumb() }
     }
 
-    /// The first position is worked out before everything has its size and can end one tile off: look where the chosen one
-    /// landed, and put it right (a busy iPhone takes longer to tell; a finger ends it)
-    private func place(_ reader: ScrollViewProxy) async {
-        var good = 0, tries = 0
-        for _ in 0..<40 where good < 3 {
-            try? await Task.sleep(for: .milliseconds(ready ? 80 : 30))
-            guard !Task.isCancelled else { return }
-            guard !placed else { break }
-            guard let m = middle else { continue }
-            if abs(m - width / 2) <= 2 { good += 1; ready = true; continue }
-            good = 0; tries += 1
-            let style = session.state.style
-            if tries % 2 == 1 { reader.scrollTo(style, anchor: .center); continue }
-            // the same place again is not a change: by way of the neighbour
-            let all = PhotoStyle.allCases, at = all.firstIndex(of: style) ?? 0
-            current = all[at > 0 ? at - 1 : at + 1]
-            try? await Task.sleep(for: .milliseconds(40))
-            guard !Task.isCancelled else { return }
-            if !placed { current = style }
+    private func choose(_ st: PhotoStyle) {
+        ready = true
+        pick(st)
+        withAnimation(.snappy) { position.scrollTo(x: Self.stop(st)) }
+    }
+    private func pick(_ st: PhotoStyle) {
+        guard st != session.state.style else { return }
+        Haptics.selection()
+        session.choose(st)
+    }
+
+    /// The first position may be given before the strip has its size: look where it is, and say it again until it is right
+    /// (a busy iPhone takes longer to tell; a finger ends it)
+    private func place() async {
+        var tries = 0
+        for _ in 0..<60 where !ready {
+            try? await Task.sleep(for: .milliseconds(30))
+            guard !Task.isCancelled, !ready else { return }
+            let x = Self.stop(session.state.style)
+            if let offset, abs(offset - x) <= 1.5 { ready = true; break }
+            tries += 1
+            position.scrollTo(x: x + (tries % 2 == 0 ? 0 : 0.5))        // the same place again would be no change
         }
-        if tries > 0 { Log.note("styles: placed after \(tries) corrections, \(Int((middle ?? 0) - width / 2)) pt off") }
-        placed = true; ready = true
+        if tries > 0 { Log.note("styles: placed after \(tries) corrections, \(Int((offset ?? -1) - Self.stop(session.state.style))) pt off") }
+        ready = true
     }
 
     private func tile(_ st: PhotoStyle) -> some View {
@@ -144,7 +167,7 @@ struct StyleStrip: View {
                 .frame(width: Self.side, height: Self.side).clipShape(.rect(cornerRadius: 6))
             if st == .standard { bar }
         }
-        .padding(.horizontal, st == .standard ? 11.5 : 0)
+        .frame(width: Self.size(st))
         .contentShape(.rect)
     }
     private var bar: some View { Capsule().fill(.primary.opacity(0.16)).frame(width: 4, height: 35).accessibilityHidden(true) }

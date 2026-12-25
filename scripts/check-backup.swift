@@ -176,6 +176,12 @@ import Foundation
         expect(H.newest([(id: 5, modified: 200), (id: 9, modified: 100)]) == 5, "newest by date")
         expect(H.newest([(id: 5, modified: nil), (id: 9, modified: nil)]) == 9, "newest by entry")
 
+        // the order while the time may end at any moment: (id, length)
+        let mixed: [(String, Double)] = [("long", 900), ("p1", 0), ("short", 12), ("p2", 0), ("mid", 45), ("short2", 12)]
+        expect(BackupRules.forShortTime(mixed, hurried: false) { $0.1 }.map(\.0) == ["p1", "p2", "short", "short2", "mid", "long"], "photos first, long videos last")
+        expect(BackupRules.forShortTime(mixed, hurried: true) { $0.1 }.map(\.0) == ["p1", "p2", "short", "short2", "mid"], "half a minute: no long video")
+        expect(BackupRules.forShortTime([("v", 900)], hurried: false) { $0.1 }.count == 1, "nothing is forgotten")
+
         // large previews
         typealias P = PreviewPolicy
         func e(_ id: String, _ p: P.Place, days: Double, _ size: Int = 10) -> P.Entry {

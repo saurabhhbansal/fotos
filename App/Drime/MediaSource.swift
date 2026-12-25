@@ -93,11 +93,10 @@ final class MediaSource: @unchecked Sendable {
         o.version = .current
         o.deliveryMode = .highQualityFormat
         o.isNetworkAccessAllowed = false
-        final class Box: @unchecked Sendable { let av: AVURLAsset?; init(_ av: AVAsset?) { self.av = av as? AVURLAsset } }
-        let box: Box = await withCheckedContinuation { c in
-            PHImageManager.default().requestAVAsset(forVideo: a, options: o) { av, _, _ in c.resume(returning: Box(av)) }
+        return await PhotosAnswer<AVURLAsset>.to(quiet: 10) { w in
+            let id = PHImageManager.default().requestAVAsset(forVideo: a, options: o) { av, _, _ in w.give(av as? AVURLAsset) }
+            return { PHImageManager.default().cancelImageRequest(id) }
         }
-        return box.av
     }
 
     /// Always answers: with the picture, nil when the task is cancelled, or nil after a while. PhotoKit does not promise
@@ -370,10 +369,13 @@ final class MediaSource: @unchecked Sendable {
         if case .local = it.source, !it.asset.isVideo, edited, let a = phAsset(id) {
             // current rendition (with edits) straight from Photos
             let o = PHImageRequestOptions(); o.version = .current; o.isNetworkAccessAllowed = true; o.deliveryMode = .highQualityFormat
-            let d: Data? = await withCheckedContinuation { c in
-                PHImageManager.default().requestImageDataAndOrientation(for: a, options: o) { d, _, _, _ in c.resume(returning: d) }
+            let d = await PhotosAnswer<Data>.to(quiet: 60) { w in
+                o.progressHandler = { _, _, _, _ in w.moved() }
+                let id = PHImageManager.default().requestImageDataAndOrientation(for: a, options: o) { d, _, _, _ in w.give(d) }
+                return { PHImageManager.default().cancelImageRequest(id) }
             }
             if let d { return d }
+            try Task.checkCancellation()
         }
         let (f, _, temporary) = try await namedOriginal(id, edited: edited)
         defer { if temporary { try? FileManager.default.removeItem(at: f) } }
@@ -400,14 +402,38 @@ final class MediaSource: @unchecked Sendable {
         }
     }
 
-    static func write(_ r: PHAssetResource, to url: URL, network: Bool, progress: (@Sendable (Double) -> Void)? = nil) async throws {
-        let o = PHAssetResourceRequestOptions()
-        o.isNetworkAccessAllowed = network
-        o.progressHandler = progress
+    /// Ends at once when it is cancelled, and when nothing has come for `stall` seconds; nothing half written stays behind.
+    static func write(_ r: PHAssetResource, to url: URL, network: Bool, stall: TimeInterval = 300,
+                      progress: (@Sendable (Double) -> Void)? = nil, moved: (@Sendable () -> Void)? = nil) async throws {
         try? FileManager.default.removeItem(at: url)
-        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
-            PHAssetResourceManager.default().writeData(for: r, toFile: url, options: o) { err in
-                if let err { c.resume(throwing: err) } else { c.resume() }
+        guard FileManager.default.createFile(atPath: url.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
+        let out = try FileWriter(url)
+        do {
+            try await BackupEngine.read(r, network: network, stall: stall, loading: progress) { d in out.add(d); moved?() }
+            try out.close()
+        } catch {
+            try? out.close()
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
+    }
+    /// Takes the pieces as they come, whichever thread brings them. A full iPhone shows at `close`.
+    private final class FileWriter: @unchecked Sendable {
+        private let lock = NSLock(), handle: FileHandle
+        private var open = true, trouble: Error?
+        init(_ url: URL) throws { handle = try FileHandle(forWritingTo: url) }
+        func add(_ d: Data) {
+            lock.withLock {
+                guard open, trouble == nil else { return }
+                do { try handle.write(contentsOf: d) } catch { trouble = error }
+            }
+        }
+        func close() throws {
+            try lock.withLock {
+                guard open else { return }
+                open = false
+                do { try handle.close() } catch { trouble = trouble ?? error }
+                if let trouble { throw trouble }
             }
         }
     }
@@ -424,11 +450,11 @@ final class MediaSource: @unchecked Sendable {
             o.version = .current
             o.deliveryMode = .highQualityFormat
             o.isNetworkAccessAllowed = true
-            final class Box: @unchecked Sendable { let av: AVURLAsset?; init(_ av: AVAsset?) { self.av = av as? AVURLAsset } }
-            let box: Box = await withCheckedContinuation { c in
-                PHImageManager.default().requestAVAsset(forVideo: a, options: o) { av, _, _ in c.resume(returning: Box(av)) }
+            return await PhotosAnswer<AVURLAsset>.to(quiet: 60) { w in
+                o.progressHandler = { _, _, _, _ in w.moved() }
+                let id = PHImageManager.default().requestAVAsset(forVideo: a, options: o) { av, _, _ in w.give(av as? AVURLAsset) }
+                return { PHImageManager.default().cancelImageRequest(id) }
             }
-            return box.av
         case .freed, .cloud:
             guard let hash = it.entryHash else { return nil }
             let ext = ((it.filename ?? "") as NSString).pathExtension
@@ -504,17 +530,21 @@ final class MediaSource: @unchecked Sendable {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let f = dir.appendingPathComponent("\(id)-\(it.token.dropFirst()).mov")
         if FileManager.default.fileExists(atPath: f.path) { return f }
+        // under its name only when it is complete: half a file would be taken for the motion from then on
+        let part = dir.appendingPathComponent("part-\(UUID().uuidString).mov")
+        defer { try? FileManager.default.removeItem(at: part) }
         switch it.source {
         case .local:
             guard let a = phAsset(id) else { return nil }
             let res = PHAssetResource.assetResources(for: a)
             guard let r = res.first(where: { $0.type == .fullSizePairedVideo }) ?? res.first(where: { $0.type == .pairedVideo }) else { return nil }
-            do { try await Self.write(r, to: f, network: true) } catch { return nil }
+            do { try await Self.write(r, to: part, network: true) } catch { return nil }
         case .freed, .cloud:
             guard let hash = it.liveHash else { return nil }
-            do { try await DrimeAPI.shared.download(hash, to: f) } catch { return nil }
+            do { try await DrimeAPI.shared.download(hash, to: part) } catch { return nil }
         }
-        return f
+        try? FileManager.default.moveItem(at: part, to: f)       // (two at once: the first one's file is as good)
+        return FileManager.default.fileExists(atPath: f.path) ? f : nil
     }
 }
 
@@ -558,6 +588,58 @@ final class OneAnswer: @unchecked Sendable {
         c?.resume(returning: img)
     }
     func cancel() {
+        let f = lock.withLock { () -> (() -> Void)? in defer { stop = nil }; return done ? nil : stop }
+        give(nil)
+        f?()
+    }
+}
+
+/// A question to Photos that is answered in any case. PhotoKit promises no callback for a cancelled request, for one under
+/// way when iOS suspended the app, or for some originals in iCloud: whoever waited for it bare waited for ever.
+/// nil: cancelled, or nothing moved for `quiet` seconds (seconds in which iOS had stopped the app don't count).
+final class PhotosAnswer<T>: @unchecked Sendable {
+    private struct Box: @unchecked Sendable { let value: T? }
+    private let lock = NSLock()
+    private var waiting: CheckedContinuation<Box, Never>?
+    private var stop: (() -> Void)?
+    private var done = false, still = 0
+
+    /// `ask` starts the request and returns how to cancel it.
+    static func to(quiet: Int, _ ask: @escaping (PhotosAnswer<T>) -> (() -> Void)?) async -> T? {
+        let a = PhotosAnswer<T>()
+        let box = await withTaskCancellationHandler {
+            await withCheckedContinuation { (c: CheckedContinuation<Box, Never>) in
+                guard a.begin(c) else { c.resume(returning: Box(value: nil)); return }
+                a.keep(ask(a))
+                Task.detached(priority: .utility) {
+                    while !a.over {
+                        try? await Task.sleep(for: .seconds(1))
+                        if a.tick() > quiet { a.cancel() }
+                    }
+                }
+            }
+        } onCancel: { a.cancel() }
+        return box.value
+    }
+
+    private func begin(_ c: CheckedContinuation<Box, Never>) -> Bool { lock.withLock { if !done { waiting = c }; return !done } }
+    private func keep(_ f: (() -> Void)?) {
+        let late = lock.withLock { () -> Bool in if !done { stop = f }; return done }
+        if late { f?() }
+    }
+    private var over: Bool { lock.withLock { done } }
+    private func tick() -> Int { lock.withLock { still += 1; return still } }
+    /// Something arrived (a download from iCloud goes on)
+    func moved() { lock.withLock { still = 0 } }
+    func give(_ value: T?) {
+        let c = lock.withLock { () -> CheckedContinuation<Box, Never>? in
+            done = true; stop = nil
+            defer { waiting = nil }
+            return waiting
+        }
+        c?.resume(returning: Box(value: value))
+    }
+    private func cancel() {
         let f = lock.withLock { () -> (() -> Void)? in defer { stop = nil }; return done ? nil : stop }
         give(nil)
         f?()

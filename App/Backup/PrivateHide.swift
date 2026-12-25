@@ -507,6 +507,7 @@ enum PrivateHide {
 
         // All this can take minutes: shown again, or edited, meanwhile → it stays.
         let checked = Set(originals.map(\.localIdentifier))
+        let names = await Task.detached(priority: .userInitiated) { PhotoIndex.originalNames(Array(checked)) }.value
         originals = photos(Array(checked)).filter { a in
             guard let r = ledger.record(local: a.localIdentifier), ledger.isHidden(r) || a.isHidden else { return false }
             guard BackupEngine.shared.currentVersionBackedUp(a), let was = wholes[a.localIdentifier], let w = PhotoParts.whole(a),
@@ -522,7 +523,7 @@ enum PrivateHide {
             // noted before the removal: if iOS ends the app right after it, the next start still knows the photo
             // (`HiddenRules.leftUnnoted`); as long as it is in Photos this changes nothing
             r.snapshot = FreeUp.snapshot(a, r)
-            r.nameInPhotos = PhotoIndex.originalName(a)
+            r.nameInPhotos = names[a.localIdentifier] ?? PhotoIndex.originalName(a)
             if let b = a.burstIdentifier { r.burstIDs = [r.burstIDs?.first ?? b] + (r.burstIDs?.first ?? b == b ? [] : [b]) }
             ledger.save(r)
             // while it was in Photos, Photos had the say; from here on the app keeps it
@@ -735,6 +736,7 @@ enum PrivateHide {
     /// where Drime has only the result of the edit; a Live Photo then shows the edited still, and Revert brings the motion back.
     private static func putBack(_ r: BackupRecord, keep: Bool = false, unknown: Bool = false) async -> Bool? {
         guard let s = r.snapshot else { return nil }
+        let wasHidden = Ledger.shared.isHidden(r)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("original-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -778,6 +780,12 @@ enum PrivateHide {
         }
         if let ids = r.burstIDs { await PhotoParts.renew(made, from: ids) }
         let numbers = made.indices.filter { n in made[n].files.contains { $0.type == PhotoFile.Kind.photo || $0.type == PhotoFile.Kind.video } }
+        // A large video takes minutes to arrive. Hidden (again), back already or deleted meanwhile: it must not appear in Photos.
+        // (One that was in Drime only has no record yet.)
+        let now = Ledger.shared.record(local: r.localID)
+        guard now?.freed ?? r.localID.hasPrefix("drime/"), wasHidden || !Ledger.shared.isHidden(now ?? r) else {
+            Log.note("not put back: changed while it was loading"); return nil
+        }
         guard numbers.first == 0, let (lids, withEdit) = await PhotoParts.make(numbers.map { made[$0] }, edit: !keep && rendition != nil && (s.isVideo || s.live))
         else { return nil }
 
@@ -869,11 +877,12 @@ enum PrivateHide {
     private static func applyEdit(_ rendition: URL, to a: PHAsset) async -> Bool {
         let opts = PHContentEditingInputRequestOptions()
         opts.isNetworkAccessAllowed = true
-        let box = EditInput()
-        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-            a.requestContentEditingInput(with: opts) { input, _ in box.input = input; c.resume() }
+        let answer = await PhotosAnswer<PHContentEditingInput>.to(quiet: 90) { w in
+            opts.progressHandler = { _, _ in w.moved() }
+            let id = a.requestContentEditingInput(with: opts) { input, _ in w.give(input) }
+            return { a.cancelContentEditingInputRequest(id) }
         }
-        guard let input = box.input else { return false }
+        guard let input = answer else { return false }
         let out = PHContentEditingOutput(contentEditingInput: input)
         out.adjustmentData = PHAdjustmentData(formatIdentifier: "org.homeroll.drime.edit", formatVersion: "1",
                                               data: Data("Edit restored from Drime".utf8))
@@ -907,5 +916,4 @@ enum PrivateHide {
         }
     }
 
-    private final class EditInput: @unchecked Sendable { var input: PHContentEditingInput? }
 }
