@@ -102,12 +102,14 @@ struct RootView: View {
         TabView(selection: rootTab) {
             SwiftUI.Tab(String(localized: "Mediathek"), systemImage: "photo.on.rectangle.angled", value: RootTab.library) {
                 LibraryView()
+                    .modifier(BesideSidebar { app.sideWidth = $0 })
                     .environment(\.zoomNamespace, zoom)
                     .toolbar(ownBar ? .hidden : systemTabBar, for: .tabBar)
             }
             .accessibilityIdentifier("tabs.library")
             SwiftUI.Tab(String(localized: "Sammlungen"), systemImage: "square.stack.fill", value: RootTab.collections) {
                 CollectionsView(model: model)
+                    .modifier(BesideSidebar { app.sideWidth = $0 })
                     .environment(\.zoomNamespace, zoom)
                     .toolbar(systemTabBar, for: .tabBar)
             }
@@ -151,12 +153,12 @@ struct RootView: View {
         .overlay(alignment: .bottom) {
             if !app.showSearch && !app.hideTabBar {
                 if app.selecting {
-                    SelectionBar().frame(maxWidth: 600)
-                        .padding(.horizontal, BarSize.side - BarSize.slack).padding(.bottom, BarSize.below)
+                    SelectionBar().modifier(SelectionPlace())
+                        .padding(.leading, app.sidebar ? app.sideWidth : 0)
                         .transition(.blurReplace)
                 } else if app.tab == .library && optimize.showsCard && !showScale {
                     OptimizeCard().frame(maxWidth: 600)
-                        .padding(.bottom, 92)
+                        .padding(.bottom, 92).padding(.leading, app.sidebar ? app.sideWidth : 0)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
@@ -625,6 +627,16 @@ struct ScalePill: View {
     }
 }
 
+/// Tells how far the page starts from the window's left edge (the sidebar of an iPad; 0 without one)
+private struct BesideSidebar: ViewModifier {
+    let tell: (CGFloat) -> Void
+    func body(content: Content) -> some View {
+        content.background {
+            Color.clear.onGeometryChange(for: CGFloat.self) { max(0, $0.frame(in: .global).minX) } action: { tell($0) }
+        }
+    }
+}
+
 /// The same control by itself over the photos, where the system's bars are elsewhere (iPad, iPhone Duo).
 struct FreeScale: View {
     @Environment(AppModel.self) private var app
@@ -674,6 +686,9 @@ private struct ScaleTabBar: UIViewRepresentable {
         bar.tintColor = .label
         bar.delegate = context.coordinator
         bar.accessibilityIdentifier = "library.scale"
+        if long {      // three parts of the same width, not as narrow as their words
+            bar.itemPositioning = .centered; bar.itemSpacing = 0; bar.itemWidth = 400 / 3 * ScaleTabBar.glass / 44
+        }
         let font = UIFont.systemFont(ofSize: fontSize, weight: .medium)
         bar.items = LibraryScale.allCases.enumerated().map { n, s in
             let word = long && s == .all ? "All Photos" : L(s.rawValue)
