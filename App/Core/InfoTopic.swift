@@ -146,7 +146,7 @@ struct InfoButton: View {
         }
         .buttonStyle(.borderless)
         .padding(.vertical, -6)
-        .accessibilityLabel("About \(topic.title)")
+        .accessibilityLabel("About \(L(topic.title))")
         .accessibilityIdentifier("info.\(topic.rawValue)")
         .popover(isPresented: $shown) {
             ViewThatFits(in: .vertical) {
@@ -160,12 +160,12 @@ struct InfoButton: View {
 
     private var explanation: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(verbatim: topic.title).font(.headline)
+            Text(verbatim: L(topic.title)).font(.headline)
             ForEach(topic.points, id: \.self) { p in
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Image(systemName: p.symbol).font(.subheadline).foregroundStyle(Color.accentColor).frame(width: 22)
+                    Image(systemName: UIDevice.current.userInterfaceIdiom == .pad ? p.symbol.replacing("iphone", with: "ipad") : p.symbol).font(.subheadline).foregroundStyle(Color.accentColor).frame(width: 22)
                         .accessibilityHidden(true)
-                    Text(verbatim: p.text).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                    Text(verbatim: L(p.text)).font(.subheadline).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -184,7 +184,7 @@ struct InfoLabel: View {
     var body: some View {
         HStack(spacing: 2) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: title)
+                Text(verbatim: L(title))
                 if let detail { Text(verbatim: detail).font(.footnote).foregroundStyle(.secondary).monospacedDigit() }
             }
             InfoButton(topic: topic)

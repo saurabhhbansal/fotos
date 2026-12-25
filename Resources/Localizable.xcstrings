@@ -1117,9 +1117,21 @@
     "%lld Objekte vom iPhone gelöscht · %@ frei": {
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld items deleted from iPhone · %2$@ freed"
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld items deleted from iPad · %2$@ freed"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld items deleted from iPhone · %2$@ freed"
+                }
+              }
+            }
           }
         }
       }
@@ -1127,9 +1139,21 @@
     "%lld Objekte vom iPhone löschen (%@)?": {
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delete %1$lld items from iPhone (%2$@)?"
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Delete %1$lld items from iPad (%2$@)?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Delete %1$lld items from iPhone (%2$@)?"
+                }
+              }
+            }
           }
         }
       }
@@ -2163,9 +2187,21 @@
     "Alles vor dem %@ ist schon aus iCloud übernommen. Eingeschaltet prüft die App auch ältere Fotos – aber nur die, die auf dem iPhone liegen, ohne sie aus iCloud zu laden.": {
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Everything before %@ has already been imported from iCloud. When turned on, the app also checks older photos – but only those stored on the iPhone, without downloading them from iCloud."
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Everything before %@ has already been imported from iCloud. When turned on, the app also checks older photos – but only those stored on the iPad, without downloading them from iCloud."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Everything before %@ has already been imported from iCloud. When turned on, the app also checks older photos – but only those stored on the iPhone, without downloading them from iCloud."
+                }
+              }
+            }
           }
         }
       }
@@ -3475,9 +3511,21 @@
     "Favoriten auf dem iPhone behalten": {
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keep Favorites on iPhone"
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Keep Favorites on iPad"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Keep Favorites on iPhone"
+                }
+              }
+            }
           }
         }
       }
@@ -4689,9 +4737,21 @@
     "Liegt nur in iCloud (nicht auf dem iPhone)": {
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Only in iCloud (not on the iPhone)"
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Only in iCloud (not on the iPad)"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Only in iCloud (not on the iPhone)"
+                }
+              }
+            }
           }
         }
       }
@@ -4769,9 +4829,21 @@
     "Löscht auf dem iPhone nur Fotos und Videos, die nachweislich auf deinem Server liegen. iOS fragt vorher nach, und in Apples Fotos-App liegen sie danach noch 30 Tage unter „Zuletzt gelöscht“. Achtung: Ist iCloud-Fotos eingeschaltet, löscht iOS sie auch dort.": {
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Deletes only photos and videos from the iPhone that are verified to be on your server. iOS asks first, and they stay in “Recently Deleted” in Apple’s Photos app for 30 days. Note: if iCloud Photos is on, iOS deletes them there too."
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Deletes only photos and videos from the iPad that are verified to be on your server. iOS asks first, and they stay in “Recently Deleted” in Apple’s Photos app for 30 days. Note: if iCloud Photos is on, iOS deletes them there too."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Deletes only photos and videos from the iPhone that are verified to be on your server. iOS asks first, and they stay in “Recently Deleted” in Apple’s Photos app for 30 days. Note: if iCloud Photos is on, iOS deletes them there too."
+                }
+              }
+            }
           }
         }
       }
@@ -5060,9 +5132,21 @@
     "Neue Fotos und Videos landen auf deinem eigenen Server – im Hintergrund, wenn das iPhone nachts am Strom hängt, und sobald du die App öffnest. Auf dem iPhone wird nur gelöscht, wenn du unten „Speicher freigeben“ wählst.": {
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "New photos and videos go to your own server – in the background while the iPhone charges at night, and whenever you open the app. Nothing is deleted from the iPhone unless you choose “Free Up Space” below."
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "New photos and videos go to your own server – in the background while the iPad charges at night, and whenever you open the app. Nothing is deleted from the iPad unless you choose “Free Up Space” below."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "New photos and videos go to your own server – in the background while the iPhone charges at night, and whenever you open the app. Nothing is deleted from the iPhone unless you choose “Free Up Space” below."
+                }
+              }
+            }
           }
         }
       }
@@ -6583,9 +6667,21 @@
     "Vom iPhone löschen": {
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delete from iPhone"
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Delete from iPad"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Delete from iPhone"
+                }
+              }
+            }
           }
         }
       }
@@ -6593,9 +6689,21 @@
     "Vorschauen auf dem iPhone speichern": {
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Store Previews on iPhone"
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Store Previews on iPad"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Store Previews on iPhone"
+                }
+              }
+            }
           }
         }
       }
@@ -7125,9 +7233,21 @@
     "iPhone neigen": {
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tilt your iPhone"
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Tilt your iPad"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Tilt your iPhone"
+                }
+              }
+            }
           }
         }
       }
@@ -7135,9 +7255,21 @@
     "iPhone-Speicher": {
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone Storage"
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "iPad Storage"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "iPhone Storage"
+                }
+              }
+            }
           }
         }
       }
@@ -7145,9 +7277,21 @@
     "iPhone-Speicher fast voll – pausiert": {
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone storage almost full – paused"
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "iPad storage almost full – paused"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "iPhone storage almost full – paused"
+                }
+              }
+            }
           }
         }
       }
@@ -7285,9 +7429,21 @@
     "Dieses Video kann das iPhone nicht abspielen": {
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This video can't be played on iPhone"
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This video can't be played on iPad"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This video can't be played on iPhone"
+                }
+              }
+            }
           }
         }
       }
@@ -7555,9 +7711,21 @@
     "Neue Fotos und Videos von diesem iPhone werden als Originale hochgeladen nach": {
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "New photos and videos from this iPhone will be uploaded as originals to"
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "New photos and videos from this iPad will be uploaded as originals to"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "New photos and videos from this iPhone will be uploaded as originals to"
+                }
+              }
+            }
           }
         }
       }
@@ -7565,9 +7733,21 @@
     "%@ Fotos und Videos auf diesem iPhone": {
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ photos and videos on this iPhone"
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@ photos and videos on this iPad"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@ photos and videos on this iPhone"
+                }
+              }
+            }
           }
         }
       }
@@ -7585,9 +7765,21 @@
     "Auf dem iPhone wird nichts gelöscht. Ändern kannst du das jederzeit unter Backup.": {
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nothing is deleted from your iPhone. You can change this any time in Backup."
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Nothing is deleted from your iPad. You can change this any time in Backup."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Nothing is deleted from your iPhone. You can change this any time in Backup."
+                }
+              }
+            }
           }
         }
       }
@@ -8046,9 +8238,21 @@
     "Ohne Verbindung zum Server siehst du alle Fotos als Vorschau; Videos und Originale brauchen den Server. Kleine Vorschauen sind für das Raster, große für die Einzelansicht. Geladen wird nur im WLAN, und das iPhone behält mindestens 10 GB frei.": {
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Without a connection to the server you see all photos as previews; videos and originals need the server. Small previews are for the grid, large ones for the full-screen view. Downloads only happen over Wi-Fi, and the iPhone always keeps at least 10 GB free."
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Without a connection to the server you see all photos as previews; videos and originals need the server. Small previews are for the grid, large ones for the full-screen view. Downloads only happen over Wi-Fi, and the iPad always keeps at least 10 GB free."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Without a connection to the server you see all photos as previews; videos and originals need the server. Small previews are for the grid, large ones for the full-screen view. Downloads only happen over Wi-Fi, and the iPhone always keeps at least 10 GB free."
+                }
+              }
+            }
           }
         }
       }
@@ -8179,6 +8383,1478 @@
           "stringUnit": {
             "state": "translated",
             "value": "Continue"
+          }
+        }
+      }
+    },
+    "%@ photos and videos on this iPhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@ photos and videos on this iPad"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@ photos and videos on this iPhone"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Nothing is deleted from this iPhone. You can change this any time in Backup.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Nothing is deleted from this iPad. You can change this any time in Backup."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Nothing is deleted from this iPhone. You can change this any time in Backup."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Not enough free space on this iPhone to prepare the upload": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Not enough free space on this iPad to prepare the upload"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Not enough free space on this iPhone to prepare the upload"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "This iPhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This iPad"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This iPhone"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Optimize iPhone Storage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Optimize iPad Storage"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Optimize iPhone Storage"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%@ left – this iPhone is almost full": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@ left – this iPad is almost full"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@ left – this iPhone is almost full"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Photos no longer uses the access token and has removed it from this iPhone. You can delete it in Drime under Settings → Developers.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Photos no longer uses the access token and has removed it from this iPad. You can delete it in Drime under Settings → Developers."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Photos no longer uses the access token and has removed it from this iPhone. You can delete it in Drime under Settings → Developers."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "When Optimize iPhone Storage Is On": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "When Optimize iPad Storage Is On"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "When Optimize iPhone Storage Is On"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "The preview couldn’t be saved on this iPhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The preview couldn’t be saved on this iPad"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The preview couldn’t be saved on this iPhone"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "The burst isn’t complete on this iPhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The burst isn’t complete on this iPad"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The burst isn’t complete on this iPhone"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "The original is in iCloud and hasn’t arrived on this iPhone yet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The original is in iCloud and hasn’t arrived on this iPad yet"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The original is in iCloud and hasn’t arrived on this iPhone yet"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "They are safe in Drime. Open the app and tap Delete when iOS asks, so they leave iPhone Photos.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "They are safe in Drime. Open the app and tap Delete when iOS asks, so they leave iPad Photos."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "They are safe in Drime. Open the app and tap Delete when iOS asks, so they leave iPhone Photos."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Every photo and video on this iPhone is in Drime.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Every photo and video on this iPad is in Drime."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Every photo and video on this iPhone is in Drime."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "These are tried again automatically, less often after each failure. Everything stays on this iPhone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "These are tried again automatically, less often after each failure. Everything stays on this iPad."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "These are tried again automatically, less often after each failure. Everything stays on this iPhone."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Free Up %@ on This iPhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Free Up %@ on This iPad"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Free Up %@ on This iPhone"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%@ photos and videos are safe in Drime. Their previews stay on the iPhone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@ photos and videos are safe in Drime. Their previews stay on the iPad."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@ photos and videos are safe in Drime. Their previews stay on the iPhone."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Remove from iPhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Remove from iPad"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Remove from iPhone"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld Still in iPhone Photos": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld Still in iPad Photos"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld Still in iPhone Photos"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "1 Item Has Left iPhone Photos": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "1 Item Has Left iPad Photos"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "1 Item Has Left iPhone Photos"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld Items Have Left iPhone Photos": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld Items Have Left iPad Photos"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld Items Have Left iPhone Photos"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Moving out of iPhone Photos": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Moving out of iPad Photos"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Moving out of iPhone Photos"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Moving out of iPhone Photos: %lld of %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Moving out of iPad Photos: %lld of %lld"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Moving out of iPhone Photos: %lld of %lld"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Still in iPhone Photos": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Still in iPad Photos"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Still in iPhone Photos"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld left iPhone Photos just now. These couldn’t yet:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld left iPad Photos just now. These couldn’t yet:"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld left iPhone Photos just now. These couldn’t yet:"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Hidden here. Keep the app open while %lld photos leave iPhone Photos.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Hidden here. Keep the app open while %lld photos leave iPad Photos."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Hidden here. Keep the app open while %lld photos leave iPhone Photos."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Hidden here. %lld are still in iPhone Photos.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Hidden here. %lld are still in iPad Photos."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Hidden here. %lld are still in iPhone Photos."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Hidden here. %lld are still in iPhone Photos – the Hidden album shows why.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Hidden here. %lld are still in iPad Photos – the Hidden album shows why."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Hidden here. %lld are still in iPhone Photos – the Hidden album shows why."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Shown again. %lld go back into iPhone Photos when Drime can be reached.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Shown again. %lld go back into iPad Photos when Drime can be reached."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Shown again. %lld go back into iPhone Photos when Drime can be reached."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "iPhone copies moved to Recently Deleted. Check Drime Trash separately.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "iPad copies moved to Recently Deleted. Check Drime Trash separately."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "iPhone copies moved to Recently Deleted. Check Drime Trash separately."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "On This iPhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "On This iPad"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "On This iPhone"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Nothing is removed from this iPhone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Nothing is removed from this iPad."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Nothing is removed from this iPhone."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Your photos are looked at on this iPhone only. A copy of the results goes to your Drime, for your other devices.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Your photos are looked at on this iPad only. A copy of the results goes to your Drime, for your other devices."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Your photos are looked at on this iPhone only. A copy of the results goes to your Drime, for your other devices."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "The whole library is done while the iPhone is charging, recent photos at any time.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The whole library is done while the iPad is charging, recent photos at any time."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The whole library is done while the iPhone is charging, recent photos at any time."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Puts photos of the same person together, on this iPhone only.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Puts photos of the same person together, on this iPad only."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Puts photos of the same person together, on this iPhone only."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Works also while your iPhone is off.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Works also while your iPad is off."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Works also while your iPhone is off."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "They see how alike faces are only as numbers from this iPhone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "They see how alike faces are only as numbers from this iPad."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "They see how alike faces are only as numbers from this iPhone."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Clean Up works on this iPhone, without a key.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Clean Up works on this iPad, without a key."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Clean Up works on this iPhone, without a key."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "The key stays on this iPhone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The key stays on this iPad."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The key stays on this iPhone."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Shows photos on this iPhone in full quality and HDR brightness as soon as you open them.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Shows photos on this iPad in full quality and HDR brightness as soon as you open them."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Shows photos on this iPhone in full quality and HDR brightness as soon as you open them."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "The copies need %@, and only %@ are free on this iPhone. Share a link instead, or fewer photos.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The copies need %@, and only %@ are free on this iPad. Share a link instead, or fewer photos."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The copies need %@, and only %@ are free on this iPhone. Share a link instead, or fewer photos."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "The sign-in could not be saved in this iPhone’s Keychain. Please try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The sign-in could not be saved in this iPad’s Keychain. Please try again."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The sign-in could not be saved in this iPhone’s Keychain. Please try again."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%@ gets the part of the photo you mark, or all of it if you mark nothing, and bills your account there. The key stays on this iPhone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@ gets the part of the photo you mark, or all of it if you mark nothing, and bills your account there. The key stays on this iPad."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@ gets the part of the photo you mark, or all of it if you mark nothing, and bills your account there. The key stays on this iPhone."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Remove the key from this iPhone?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Remove the key from this iPad?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Remove the key from this iPhone?"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Turn off Low Power Mode or let the iPhone cool down first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Turn off Low Power Mode or let the iPad cool down first."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Turn off Low Power Mode or let the iPhone cool down first."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Paused while the iPhone is hot": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Paused while the iPad is hot"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Paused while the iPhone is hot"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "iPhone copies move to Recently Deleted. Backups move to Drime Trash.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "iPad copies move to Recently Deleted. Backups move to Drime Trash."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "iPhone copies move to Recently Deleted. Backups move to Drime Trash."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "The originals stay in Drime, compressed copies on this iPhone. Tap photos you want to leave as they are.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The originals stay in Drime, compressed copies on this iPad. Tap photos you want to leave as they are."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The originals stay in Drime, compressed copies on this iPhone. Tap photos you want to leave as they are."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "They are deleted from this iPhone and moved to the trash in Drime. Tap photos you want to keep.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "They are deleted from this iPad and moved to the trash in Drime. Tap photos you want to keep."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "They are deleted from this iPhone and moved to the trash in Drime. Tap photos you want to keep."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "The app keeps a list of your photos, without hidden ones, in your Drime. A server in your own Cloudflare account reads it for your assistant, also while your iPhone is off. This way it is built from a copy of its source code in your GitHub account. Replace the SETUP_SECRET there with a long password of your own, at least 16 characters.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The app keeps a list of your photos, without hidden ones, in your Drime. A server in your own Cloudflare account reads it for your assistant, also while your iPad is off. This way it is built from a copy of its source code in your GitHub account. Replace the SETUP_SECRET there with a long password of your own, at least 16 characters."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The app keeps a list of your photos, without hidden ones, in your Drime. A server in your own Cloudflare account reads it for your assistant, also while your iPhone is off. This way it is built from a copy of its source code in your GitHub account. Replace the SETUP_SECRET there with a long password of your own, at least 16 characters."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Only Drime has this item, and the iPhone cannot reach Drime right now.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Only Drime has this item, and the iPad cannot reach Drime right now."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Only Drime has this item, and the iPhone cannot reach Drime right now."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Nothing was removed from the iPhone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Nothing was removed from the iPad."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Nothing was removed from the iPhone."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "The server’s keys are not on this iPhone. Make it again; nothing is lost.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The server’s keys are not on this iPad. Make it again; nothing is lost."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The server’s keys are not on this iPhone. Make it again; nothing is lost."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Treat the key like a password. Keep this page open to stop the iPhone from locking.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Treat the key like a password. Keep this page open to stop the iPad from locking."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Treat the key like a password. Keep this page open to stop the iPhone from locking."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Drime asks you once more, this time for your server and not for this app. Use the same Drime account as in this app. The server may then see, create and edit files; technically that is every file in your Drime, although it only needs this app’s list and the originals you ask for. Its access is stored there encrypted with your access key and never comes to this iPhone. You can end it here, or in Drime under Settings, Devices & apps.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Drime asks you once more, this time for your server and not for this app. Use the same Drime account as in this app. The server may then see, create and edit files; technically that is every file in your Drime, although it only needs this app’s list and the originals you ask for. Its access is stored there encrypted with your access key and never comes to this iPad. You can end it here, or in Drime under Settings, Devices & apps."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Drime asks you once more, this time for your server and not for this app. Use the same Drime account as in this app. The server may then see, create and edit files; technically that is every file in your Drime, although it only needs this app’s list and the originals you ask for. Its access is stored there encrypted with your access key and never comes to this iPhone. You can end it here, or in Drime under Settings, Devices & apps."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Sign in and allow it. The app then makes a small server in your own Cloudflare account; the free plan is enough. It reads a list of your photos, without hidden ones, from your Drime for your assistant, also while your iPhone is off. The app ends its access to Cloudflare as soon as the server is there.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Sign in and allow it. The app then makes a small server in your own Cloudflare account; the free plan is enough. It reads a list of your photos, without hidden ones, from your Drime for your assistant, also while your iPad is off. The app ends its access to Cloudflare as soon as the server is there."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Sign in and allow it. The app then makes a small server in your own Cloudflare account; the free plan is enough. It reads a list of your photos, without hidden ones, from your Drime for your assistant, also while your iPhone is off. The app ends its access to Cloudflare as soon as the server is there."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "The app makes a small server in your own Cloudflare account; the free plan is enough. It reads a list of your photos, without hidden ones, from your Drime for your assistant, also while your iPhone is off.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The app makes a small server in your own Cloudflare account; the free plan is enough. It reads a list of your photos, without hidden ones, from your Drime for your assistant, also while your iPad is off."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The app makes a small server in your own Cloudflare account; the free plan is enough. It reads a list of your photos, without hidden ones, from your Drime for your assistant, also while your iPhone is off."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "“%@” in your Cloudflare account is a server made for Fotos. The app can bring it up to date and connect it to this iPhone. What was connected to it before loses access.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "“%@” in your Cloudflare account is a server made for Fotos. The app can bring it up to date and connect it to this iPad. What was connected to it before loses access."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "“%@” in your Cloudflare account is a server made for Fotos. The app can bring it up to date and connect it to this iPhone. What was connected to it before loses access."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "So assistants can look at photos while your iPhone is off. About 40 KB each, in your Drime.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "So assistants can look at photos while your iPad is off. About 40 KB each, in your Drime."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "So assistants can look at photos while your iPhone is off. About 40 KB each, in your Drime."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld hidden photos are leaving iPhone Photos. iOS will ask you: tap Delete.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld hidden photos are leaving iPad Photos. iOS will ask you: tap Delete."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld hidden photos are leaving iPhone Photos. iOS will ask you: tap Delete."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "iPhone copies move to Recently Deleted in Apple Photos. Drime copies move to Drime Trash.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "iPad copies move to Recently Deleted in Apple Photos. Drime copies move to Drime Trash."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "iPhone copies move to Recently Deleted in Apple Photos. Drime copies move to Drime Trash."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Anyone who has the link can look at the album in a browser. Nothing is loaded to this iPhone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Anyone who has the link can look at the album in a browser. Nothing is loaded to this iPad."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Anyone who has the link can look at the album in a browser. Nothing is loaded to this iPhone."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%@. The files are loaded to this iPhone first, then you choose where they go.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@. The files are loaded to this iPad first, then you choose where they go."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@. The files are loaded to this iPhone first, then you choose where they go."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "On this iPhone: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "On this iPad: %@"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "On this iPhone: %@"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "iPhone Language": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "iPad Language"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "iPhone Language"
+                }
+              }
+            }
           }
         }
       }

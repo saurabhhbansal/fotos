@@ -127,6 +127,7 @@ struct RootView: View {
             // the page of the sidebar goes on in Collections when the window becomes narrow
             if !app.sidebar, let key = app.side { app.pendingRoute = sideItem(key)?.route }
         }
+        .modifier(BarsAtSide { app.barsAtSide = $0 })
         .modifier(CollectionsFeed(model: model, on: app.sidebar))
         // the open page is gone (album deleted, no longer pinned): on to Collections
         .onChange(of: app.sidebar ? sides.flatMap(\.items).map(\.key) : []) { _, keys in
@@ -425,6 +426,27 @@ extension Notification.Name {
     static let personThumbChanged = Notification.Name("personThumbChanged")
 }
 
+
+/// Tells when iPhone Duo puts the system's bars at the side of the screen (closed, or open and turned).
+private struct BarsAtSide: ViewModifier {
+    let changed: (Bool) -> Void
+    func body(content: Content) -> some View {
+        #if canImport(MediaIntelligence)
+        if #available(iOS 27.1, *) { content.background { Reader(changed: changed) } } else { content }
+        #else
+        content
+        #endif
+    }
+
+    #if canImport(MediaIntelligence)
+    @available(iOS 27.1, *)
+    private struct Reader: View {
+        let changed: (Bool) -> Void
+        @Environment(\.toolbarVerticalEdge) private var edge
+        var body: some View { Color.clear.onChange(of: edge != nil, initial: true) { _, on in changed(on) } }
+    }
+    #endif
+}
 
 enum RootTab: Hashable { case library, collections, search, side(SideItem.Key) }
 
