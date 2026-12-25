@@ -670,6 +670,7 @@ review at most 25 people can sign in; the access token has no such limit.
 
 ## 25 Dec 2026: iPad and iPhone Duo
 
+- **One codebase for iPhone, iPad and iPhone Duo** (owner's rule): no separate targets or copies of a page. A bug found on one of them is looked for on the others too.
 - **What decides**: size classes and the window (`AppWindow`), never the screen, an orientation or a layout per pose. `AppModel.sidebar` = regular width on an iPad; `AppModel.barsAtSide` =
   iOS 27.1 puts the bars at the side (`toolbarVerticalEdge`); either one = `freeScale`: the system's bars stay on screen and Years · Months · All is a control of its own (`FreeScale`). Everywhere else
   the Library keeps its folding bar (`LibraryScaleBar`) and its own header.
