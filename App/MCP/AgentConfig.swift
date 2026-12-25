@@ -20,7 +20,7 @@ enum AgentConfig {
         return registeredDrimeServerClientID
     }
     /// "Support the Developer" at the end of the settings
-    static let donate = ""
+    static let donate = "https://ko-fi.com/saurabhhbansal"
 
     static let port: UInt16 = 8765
 
