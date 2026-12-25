@@ -101,7 +101,7 @@ struct SearchView: View {
             .toolbar(app.sidebar ? .visible : .hidden, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(selecting ? .hidden : .visible, for: .tabBar)
-            .navigationDestination(for: CollectionRoute.self) { r in CollectionDetail(route: r, model: model) }
+            .navigationDestination(for: CollectionRoute.self) { r in CollectionDetail(route: r, model: model).surelySwipesBack() }
         }
         // the system's search field in the tab bar (Search tab), with tokens for people, places, categories …
         .searchable(text: $query, tokens: $tokens, isPresented: $searchPresented, placement: .automatic,
