@@ -191,9 +191,9 @@ struct CollectionsView: View {
             .navigationTitle(String(localized: "Sammlungen"))
             .toolbarTitleDisplayMode(.inline)           // the bar shows `bigTitle` instead
             .toolbar { headerItems }
-            .navigationDestination(for: CollectionRoute.self) { r in CollectionPage(route: r, model: model) }
+            .navigationDestination(for: CollectionRoute.self) { r in CollectionPage(route: r, model: model).surelySwipesBack() }
             // from a tile: the page grows out of it
-            .navigationDestination(for: CollectionLink.self) { l in CollectionPage(route: l.route, model: model).grown(from: l.source, in: space) }
+            .navigationDestination(for: CollectionLink.self) { l in CollectionPage(route: l.route, model: model).grown(from: l.source, in: space).surelySwipesBack() }
         }
         .environment(\.collectionSpace, space)
         .environment(\.cardSide, side)

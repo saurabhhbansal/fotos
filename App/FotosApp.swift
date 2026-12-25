@@ -23,7 +23,8 @@ struct FotosApp: App {
         BackgroundUploader.shared.reconnect()   // Ergebnisse von Übertragungen aus früheren Sitzungen abholen
         DrimeAPI.shared.allowsCellular = !(UserDefaults.standard.object(forKey: "backup.wifiOnly") as? Bool ?? true)
         PerfLog.start()
-        Diagnostics.shared.start()   // Hänger-/Absturzberichte von iOS (MetricKit)
+        // iOS' reports about freezes and crashes. Loading MetricKit took up to a second of the first start: not on the main thread
+        DispatchQueue.global(qos: .utility).async { Diagnostics.shared.start() }
         #if DEBUG
         // Simulator-Test „lokale Kopie bevorzugen“: simctl kann vollen Fotozugriff nicht setzen → Systemdialog
         if ProcessInfo.processInfo.environment["FOTOS_TEST_ASK_PHOTOS"] != nil { PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in } }

@@ -45,9 +45,9 @@ struct SidePage: View {
     var body: some View {
         NavigationStack(path: $path) {
             CollectionPage(route: item.route, model: model)
-                .navigationDestination(for: CollectionRoute.self) { r in CollectionPage(route: r, model: model) }
+                .navigationDestination(for: CollectionRoute.self) { r in CollectionPage(route: r, model: model).surelySwipesBack() }
                 .navigationDestination(for: CollectionLink.self) { l in
-                    CollectionPage(route: l.route, model: model).grown(from: l.source, in: space)
+                    CollectionPage(route: l.route, model: model).grown(from: l.source, in: space).surelySwipesBack()
                 }
         }
         .environment(\.collectionSpace, space)
