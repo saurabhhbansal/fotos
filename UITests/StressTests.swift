@@ -232,6 +232,18 @@ final class StressTests: XCTestCase {
         shot("library-end")
     }
 
+    /// With one photo per row their heights are known only once the months are loaded: the Library still opens at the newest
+    /// photo, with its tabs.
+    func testOpensAtNewest() throws {
+        for round in 0..<5 {
+            launch([:], ["-lib.columns", "<integer>1</integer>"])
+            XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 60)); sleep(3)
+            shot("newest-\(round)")
+            XCTAssertTrue(tab("Collections").exists, "round \(round): opened at the newest photo, with the tabs")
+            XCTAssertGreaterThan(app.images["tile.sharp"].firstMatch.frame.width, 300, "one photo per row")
+        }
+    }
+
     /// Among older photos the Library shows Library · Years/Months/All · Search. Ending a selection there must not bring iOS's
     /// tab bar back behind it, also after Collections was open (it then has a bar of its own to say something about).
     func testOneBarAfterSelecting() throws {

@@ -31,6 +31,7 @@ final class GridController {
     /// Springen, sobald das Raster seine Größe kennt (vorher ist scrollToItem wirkungslos).
     func scroll(to index: Int, anchor: UnitPoint) {
         guard let v = view else { return }
+        v.holdsEnd = false
         v.pending = (index, anchor)
         v.setNeedsLayout()
     }
@@ -47,6 +48,7 @@ final class GridController {
                              height: v.bounds.height - top - v.contentInset.bottom - 160)
         if reveal, !visible.contains(f) {
             let maxY = max(-v.contentInset.top, v.contentSize.height + v.contentInset.bottom - v.bounds.height)
+            v.holdsEnd = false
             v.contentOffset.y = min(maxY, max(-v.contentInset.top, f.midY - v.bounds.height / 2))
             v.layoutIfNeeded()
         }
@@ -76,6 +78,20 @@ final class GridCollectionView: UICollectionView {
     /// The photo that was kept in place at the last change of width, and where the grid came to stand for it. A small library
     /// may end at an edge then: turned back without scrolling, it is still that photo.
     private var kept: (item: Int, y: CGFloat)?
+
+    /// Opened at the newest photo and not touched yet: then it stays there, whatever arrives meanwhile. Heights only known
+    /// once the months are loaded (one photo per row) or an inset set late left it a photo above the end, its tabs folded.
+    var holdsEnd = false
+    private var heldAt: CGFloat?
+    private func holdEnd() {
+        guard holdsEnd, pending == nil, bounds.width > 0, bounds.height > 0, contentSize.height > 0 else { return }
+        let end = max(-contentInset.top, contentSize.height + contentInset.bottom - bounds.height)
+        defer { heldAt = end }
+        guard abs(contentOffset.y - end) > 1 else { return }
+        // the end is where it was, only the photos have moved: somebody went elsewhere (VoiceOver, a keyboard)
+        if let heldAt, abs(heldAt - end) < 1 { holdsEnd = false; Log.note("grid: left the end by itself"); return }
+        contentOffset.y = end
+    }
 
     private func remember() {
         guard bounds.width > 0, bounds.height > 0, let layout = collectionViewLayout as? GridLayout, contentSize.height > 0 else { return }
@@ -113,6 +129,7 @@ final class GridCollectionView: UICollectionView {
             if h.frame != f { h.frame = f }
         }
         defer { onLayout?() }
+        defer { holdEnd() }
         guard let (index, anchor) = pending, bounds.width > 0 else { return }
         let n = numberOfItems(inSection: 0)
         guard n > 0 else { return }
@@ -686,6 +703,7 @@ struct PhotoGrid: UIViewRepresentable {
             let atTop = v.contentOffset.y <= 1 - v.contentInset.top
             v.contentInset = UIEdgeInsets(top: topInset, left: 0, bottom: bottom, right: 0)
             v.verticalScrollIndicatorInsets = UIEdgeInsets(top: topInset, left: 0, bottom: bottom, right: trailingBar)
+            if v.holdsEnd { v.setNeedsLayout() }
             if c.headerHost != nil {
                 v.headerHeight = topInset
                 if atTop { v.contentOffset.y = -topInset }
@@ -713,7 +731,7 @@ struct PhotoGrid: UIViewRepresentable {
             v.reloadData()
             if c.didInitialScroll, v.contentSize.height > 0, !startAtTop {
                 v.layoutIfNeeded()
-                v.contentOffset.y = max(-topInset, v.contentSize.height - fromBottom)
+                if !v.holdsEnd { v.contentOffset.y = max(-topInset, v.contentSize.height - fromBottom) }
             }
         } else if !changedVisible.isEmpty {
             UIView.performWithoutAnimation { v.reloadItems(at: changedVisible) }
@@ -730,7 +748,7 @@ struct PhotoGrid: UIViewRepresentable {
         if items.isEmpty { c.didInitialScroll = false }      // geleert (z. B. Kontowechsel) → danach wieder ans Ende
         if !c.didInitialScroll, !items.isEmpty {
             c.didInitialScroll = true
-            if v.pending == nil { controller.scroll(to: startAtTop ? 0 : items.count - 1, anchor: startAtTop ? .top : .bottom) }
+            if v.pending == nil { controller.scroll(to: startAtTop ? 0 : items.count - 1, anchor: startAtTop ? .top : .bottom); v.holdsEnd = !startAtTop }
         }
     }
 
@@ -747,6 +765,7 @@ struct PhotoGrid: UIViewRepresentable {
         /// Ziehen am schnellen Rollbalken wirkt wie Scrollen: Videos anhalten, Offline-Laden pausieren
         func scrubbing(_ on: Bool) {
             if on {
+                view?.holdsEnd = false
                 view?.visibleCells.forEach { ($0 as? AssetCell)?.stopPlayback() }
                 OfflineSync.shared.userBusy(true)
             } else { motionEnded() }
@@ -914,6 +933,7 @@ struct PhotoGrid: UIViewRepresentable {
         }
 
         func scrollViewWillBeginDragging(_ sv: UIScrollView) {
+            view?.holdsEnd = false
             dragStart = sv.contentOffset.y
             view?.visibleCells.forEach { ($0 as? AssetCell)?.stopPlayback() }
             PerfLog.motionBegan("Scrolling, \(columns) columns")
@@ -1196,6 +1216,7 @@ struct PhotoGrid: UIViewRepresentable {
             switch g.state {
             case .began:
                 PerfLog.motionBegan("Zooming from \(columns) columns")
+                v.holdsEnd = false
                 // Wischen abbrechen: sonst läuft sein Schwung nach dem Zoomen weiter und schiebt das Raster weg
                 v.panGestureRecognizer.isEnabled = false; v.panGestureRecognizer.isEnabled = true
                 let p = g.location(in: v)
