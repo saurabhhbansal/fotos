@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// What a background job is doing right now, as the Backup & Offline page shows it.
+/// What a background job is doing right now, as the pages under the profile picture show it.
 enum ActivityState: Equatable {
     case working(String)
     case waiting(String)
@@ -121,100 +121,5 @@ final class RateMeter {
             : minutes < 120 ? String(localized: "about \(minutes) min left")
             : String(localized: "about \((minutes + 30) / 60) h left")
         return String(localized: "\(r.formatted()) per minute · \(left)")
-    }
-}
-
-/// ⓘ in a section header: the explanation opens in a popover instead of a paragraph under every section.
-struct InfoButton: View {
-    let topic: HelpTopic
-    @State private var shown = false
-
-    var body: some View {
-        Button { shown = true } label: {
-            Image(systemName: "info.circle").font(.body).imageScale(.medium)
-        }
-        .buttonStyle(.borderless)
-        .accessibilityLabel(String(localized: "About \(topic.title)"))
-        .popover(isPresented: $shown) {
-            ViewThatFits(in: .vertical) {
-                explanation.fixedSize(horizontal: false, vertical: true)
-                ScrollView { explanation }.scrollBounceBehavior(.basedOnSize)
-            }
-            .frame(idealWidth: 320, maxWidth: 360)
-            .presentationCompactAdaptation(.popover)
-        }
-    }
-
-    private var explanation: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label(topic.title, systemImage: topic.symbol).font(.headline)
-            Text(topic.text).font(.subheadline).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(20)
-    }
-}
-
-/// Section header with an ⓘ at its end.
-struct HeaderWithInfo: View {
-    let title: String
-    let topic: HelpTopic
-    var body: some View {
-        HStack {
-            Text(title)
-            Spacer()
-            InfoButton(topic: topic).textCase(nil)
-        }
-    }
-}
-
-/// The explanations of the Backup & Offline page, shown by ⓘ and together on the Help page at the bottom.
-enum HelpTopic: String, CaseIterable, Identifiable {
-    case status, backup, drime, storage, previews, analysis, performance, assistants
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .status: String(localized: "What the States Mean")
-        case .backup: String(localized: "Backup")
-        case .drime: "Drime"
-        case .storage: String(localized: "iPhone Storage")
-        case .previews: String(localized: "Offline Previews")
-        case .analysis: String(localized: "On-Device Search")
-        case .performance: String(localized: "Performance Log")
-        case .assistants: String(localized: "AI Assistants")
-        }
-    }
-    var symbol: String {
-        switch self {
-        case .status: "circle.dotted.circle"
-        case .backup: "icloud.and.arrow.up"
-        case .drime: "externaldrive.connected.to.line.below"
-        case .storage: "internaldrive"
-        case .previews: "photo.stack"
-        case .analysis: "sparkle.magnifyingglass"
-        case .performance: "waveform.path.ecg"
-        case .assistants: "sparkles"
-        }
-    }
-    var text: String {
-        switch self {
-        case .status:
-            String(localized: "Running (blue, turning): working right now – the speed and time left show once it has run for a few seconds. Waiting (orange): ready to go on, held back by something it names – Wi-Fi, the charger, Low Power Mode, or you scrolling (previews pause then so the grid stays smooth). Paused (grey): you paused it. Up to Date (green): nothing left to do. Problem (red): it stopped; the message says why.")
-        case .backup:
-            String(localized: "New photos and videos are backed up while the app is open, and by iOS in the background – best at night on Wi-Fi and power. A longer backup goes on when you leave the app and shows its progress on the Lock Screen (Background Activity). Low Power Mode pauses background backup. Nothing is deleted from this iPhone unless you choose Free Up Space.")
-        case .drime:
-            String(localized: "Photos is the space your photos and videos take in Drime (originals, Live Photo videos and edits). Other is everything else you keep there. Backup checks Drime for existing files automatically.")
-        case .storage:
-            String(localized: "Optimize iPhone Storage checks in the background which originals Drime holds. Check All Eligible Items runs a fresh check using your filters. Both keep originals in Drime and ask for confirmation before removing anything from Photos. A compressed copy (≈ 2048 px, videos 720p) takes each original’s place in Photos, so Apple’s Photos and other apps’ photo pickers still show it; nothing is removed whose copy could not be made. If iCloud Photos is on, removal syncs to your other Apple devices – and with “Optimize iPhone Storage” iOS may offload the copies too: choose “Download and Keep Originals” (Settings → Photos).")
-        case .previews:
-            String(localized: "Only photos without any copy in the Photos app need a preview; all others are drawn from there. A small one fills the grid, and one as sharp as the screen is kept when you open such a photo. The app loads them, keeps them within limits and clears them out by itself.")
-        case .analysis:
-            String(localized: "Search finds what is in your photos – things, places, text, receipts, documents, pets – using the iPhone’s Neural Engine. Nothing leaves the iPhone except a copy of the results in your Drime, so your other devices skip the work. The full library is analysed while the iPhone is charging; on battery only recent photos are. It pauses in Low Power Mode and when the iPhone is hot.")
-        case .performance:
-            String(localized: "The app notes when it hangs or stutters while scrolling – without photos or names. Send the log when something is slow.")
-        case .assistants:
-            String(localized: "Allow Changes: albums, favourites and captions, and with Share People also putting a person’s photos together, merging, naming and hiding people. For that they see how alike faces are, as numbers from this iPhone. You can undo it under Activity; deleting is only ever a proposal. Share Originals: assistants can download the files, never change or delete them. A download link works for 15 minutes, for anyone who has it. Through your Cloudflare server, files always contain the place where they were taken.")
-        }
     }
 }

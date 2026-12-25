@@ -477,14 +477,30 @@ final class SmokeTests: XCTestCase {
             note("account counts: \(counts.label)")
             XCTAssertTrue(counts.label.hasSuffix(" 1 Video"), counts.label)
             shot("10-account")
-            if tapFirst([app.buttons["account.agents"]], timeout: 3) {
-                sleep(1)
-                note("AI Assistants: \(app.buttons["agents.local"].exists ? "opened" : "not found")")
-                shot("10-agents")
-                _ = tapFirst([app.navigationBars.buttons["BackButton"], app.navigationBars.buttons.element(boundBy: 0)], timeout: 3)
-                sleep(1)
-            }
-            if tapFirst([app.buttons["account.ai"]], timeout: 3) {
+            // one place for each subject, and an ⓘ that explains without changing anything
+            func back() { _ = tapFirst([app.navigationBars.buttons["BackButton"], app.navigationBars.buttons.element(boundBy: 0)], timeout: 3); sleep(1) }
+            let any = app.descendants(matching: .any)
+            XCTAssertTrue(tapFirst([any["account.storage"].firstMatch], timeout: 3))
+            let optimize = app.switches["optimize.auto"]
+            XCTAssertTrue(optimize.waitForExistence(timeout: 5), "Storage must open")
+            let was = optimize.value as? String
+            shot("10-storage")
+            XCTAssertTrue(tapFirst([app.buttons["info.optimize"]], timeout: 3))
+            XCTAssertTrue(app.staticTexts["Asks you before anything is removed."].waitForExistence(timeout: 4), "The ⓘ must explain")
+            sleep(1); shot("10-info")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap(); sleep(1)
+            XCTAssertEqual(optimize.value as? String, was, "The ⓘ must not turn the switch")
+            back()
+            XCTAssertTrue(tapFirst([any["account.search"].firstMatch], timeout: 3))
+            XCTAssertTrue(app.switches["search.enabled"].waitForExistence(timeout: 5)); shot("10-search-people")
+            back()
+            XCTAssertTrue(tapFirst([any["account.agents"].firstMatch], timeout: 3))
+            XCTAssertTrue(any["agents.local"].firstMatch.waitForExistence(timeout: 5), "AI must open")
+            shot("10-agents")
+            XCTAssertTrue(tapFirst([any["agents.rights"].firstMatch], timeout: 3))
+            XCTAssertTrue(app.switches["agents.allowChanges"].waitForExistence(timeout: 5)); shot("10-rights")
+            back()
+            if tapFirst([any["account.ai"].firstMatch], timeout: 3) {
                 sleep(1)
                 shot("10-ai")
                 let field = app.secureTextFields["ai.key"], remove = app.buttons["ai.remove"]
@@ -969,7 +985,7 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["hidden.status"].waitForExistence(timeout: 10))
         shot("16a-unhidden")
 
-        // Backup & Offline: the header, the review of a sample batch (it used to take the page down) and back again.
+        // Backup and Storage: the header, the review of a sample batch (it used to take the page down) and back again.
         app.launchEnvironment["HR_VIEWER_SAMPLE"] = nil
         app.launchEnvironment["HR_REVIEW_SAMPLE"] = "1"
         app.launchEnvironment["DRIME_OAUTH_CLIENT_ID"] = "smoke-test"   // shows "Sign in with Drime"; never tapped
@@ -977,12 +993,14 @@ final class SmokeTests: XCTestCase {
         app.launch()
         XCTAssertTrue(tapFirst([collectionTab], timeout: 12))
         XCTAssertTrue(tapFirst([app.buttons["Account"], app.buttons["Konto"]], timeout: 10))
-        XCTAssertTrue(tapFirst([app.buttons["Backup"]], timeout: 8))
+        XCTAssertTrue(tapFirst([app.descendants(matching: .any)["account.backup"].firstMatch], timeout: 8))
         let review = app.descendants(matching: .any)["optimize.review"].firstMatch
-        XCTAssertTrue(app.navigationBars["Backup & Offline"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.navigationBars["Backup"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["drime.signin"].waitForExistence(timeout: 5), "Sign in with Drime must be offered")
         XCTAssertTrue(app.buttons["drime.token"].exists, "The access token stays as the second way")
         shot("17-backup")
+        XCTAssertTrue(tapFirst([app.navigationBars["Backup"].buttons.firstMatch], timeout: 4))
+        XCTAssertTrue(tapFirst([app.descendants(matching: .any)["account.storage"].firstMatch], timeout: 8))
         if !review.waitForExistence(timeout: 3) || !review.isHittable { app.swipeUp() }
         XCTAssertTrue(tapFirst([review], timeout: 8))
         XCTAssertTrue(app.buttons["optimize.remove"].waitForExistence(timeout: 8), "The review must open")
@@ -990,6 +1008,6 @@ final class SmokeTests: XCTestCase {
         shot("17a-review")
         // this page's own bar: the first button of all bars is the "…" of Collections behind the sheet
         XCTAssertTrue(tapFirst([app.navigationBars["Free Up Space"].buttons.firstMatch]))
-        XCTAssertTrue(review.waitForExistence(timeout: 8), "Backup & Offline must still be there")
+        XCTAssertTrue(review.waitForExistence(timeout: 8), "Storage must still be there")
     }
 }

@@ -1,41 +1,91 @@
 import SwiftUI
 
-/// Backup & Offline (account menu in Collections), laid out like iCloud Photos in Settings: how it stands on top, the
-/// few switches that matter with a line of explanation each, everything else one level down.
-/// Tasks and dialogs hang on the list, a page or a button, never on a `Section`: in a `List` those run once per row.
+/// Backup from the Library's status line: the same page as under the profile picture, in a sheet of its own.
 struct BackupView: View {
     @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            BackupPage(alone: true)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button(String(localized: "Fertig")) { dismiss() } } }
+        }
+    }
+}
+
+/// How the backup stands on top, then the few switches that matter. Space is on `StoragePage`.
+/// Tasks and dialogs hang on the list, a page or a button, never on a `Section`: in a `List` those run once per row.
+struct BackupPage: View {
+    /// Opened from the Library: the other two subjects of its status line are one tap away
+    var alone = false
     @State private var engine = BackupEngine.shared
-    @State private var optimize = OptimizeStorage.shared
-    @State private var sync = OfflineSync.shared
+    @State private var work = LongWork.shared
     @State private var indexer = VisionIndexer.shared
     @State private var drime = DrimeConnection.shared
     @State private var askBackup = false
-    @State private var askPreviews = false
+    @State private var notify = Notices.enabled
+    @State private var refused = false
+    @State private var refresh = UIApplication.shared.backgroundRefreshStatus
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     private var connected: Bool { drime.connected }
 
     var body: some View {
-        NavigationStack {
-            List {
-                BackupHeader(connected: connected)
-                if !connected { connect }
-                backup
-                storage
-                details
+        List {
+            BackupHeader(connected: connected)
+            if !connected { connect }
+            backup
+            background
+            if refresh != .available || lowPower || work.works == false { heldBack }
+            if alone {
+                Section {
+                    NavigationLink("Storage") { StoragePage() }
+                    NavigationLink { SearchAnalysisPage() } label: { LabeledContent("Search & People", value: indexer.shortState) }
+                }
             }
-            .navigationTitle(String(localized: "Backup & Offline"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(String(localized: "Fertig")) { dismiss() } } }
         }
+        .navigationTitle("Backup")
+        .navigationBarTitleDisplayMode(.inline)
         .onAppear { drime.refresh(); ShareInboxSender.shared.count() }
-        .task {
-            await engine.refreshPending(); indexer.refreshCounts()
-            while !Task.isCancelled { sync.refreshStats(); try? await Task.sleep(for: .seconds(2)) }
-        }
+        .task { await engine.refreshPending(); indexer.refreshCounts() }
         .sheet(isPresented: $askBackup) { BackupConsentView() }
         .onChange(of: engine.enabled) { engine.schedule(); if engine.enabled { engine.start() } }
         .onChange(of: engine.chargingOnly) { if !engine.chargingOnly { engine.runIfDue() } }
         .onChange(of: engine.wifiOnly) { if !engine.wifiOnly { engine.runIfDue() } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            refresh = UIApplication.shared.backgroundRefreshStatus; lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
+        .onChange(of: notify) { _, on in
+            guard on != Notices.enabled else { return }
+            Task {
+                let ok = await Notices.set(on)
+                if on, !ok { notify = false; refused = true }
+            }
+        }
+        .alert("Notifications Are Off", isPresented: $refused) {
+            Button("Open Settings") { if let u = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(u) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("Allow them for this app in Settings.") }
+    }
+
+    private var background: some View {
+        @Bindable var work = work
+        return Section {
+            InfoToggle(title: "Continue in Background", topic: .continueInBackground, id: "background.continue", isOn: $work.enabled)
+            InfoToggle(title: "Notifications", topic: .notifications, id: "background.notify", isOn: $notify)
+            NavigationLink { BackgroundPage() } label: { InfoLabel(title: "Recent Activity", topic: .activity) }
+                .accessibilityIdentifier("backup.background")
+        }
+    }
+
+    /// Only what stands in the way
+    private var heldBack: some View {
+        Section("Held Back By") {
+            if refresh != .available {
+                Button { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } } label: {
+                    LabeledContent("Background App Refresh", value: "Off")
+                }
+            }
+            if lowPower { LabeledContent("Low Power Mode", value: "On") }
+            if work.works == false { LabeledContent("Continuing After Leaving", value: "Not Allowed by iOS") }
+        }
     }
 
     private var connect: some View {
@@ -45,14 +95,13 @@ struct BackupView: View {
                 // signing in again keeps the switch as it was; "Not now" before: ask, never upload unasked
                 if !again, !engine.enabled { askBackup = true } else if engine.enabled { engine.start() } else { engine.browse() }
             }
-        } header: { HeaderWithInfo(title: "Drime", topic: .drime) }
+        }
     }
 
     private var backup: some View {
         @Bindable var engine = engine
         return Section {
-            Toggle(String(localized: "Fotos sichern"), isOn: $engine.enabled)
-                .accessibilityIdentifier("backup.enabled")
+            InfoToggle(title: "Back Up Photos", topic: .backup, id: "backup.enabled", isOn: $engine.enabled)
             if engine.enabled {
                 Picker("When", selection: when) { ForEach(When.allCases) { Text($0.title).tag($0) } }
                     .accessibilityIdentifier("backup.when")
@@ -80,31 +129,61 @@ struct BackupView: View {
             if engine.chargingOnly != charging { engine.chargingOnly = charging }
         })
     }
+}
 
-    private var storage: some View {
+/// Space, in Drime and on this iPhone, in one place.
+struct StoragePage: View {
+    @State private var optimize = OptimizeStorage.shared
+    @State private var sync = OfflineSync.shared
+    @State private var index = PhotoIndex.shared
+    @State private var drime = DrimeConnection.shared
+    @State private var askPreviews = false
+
+    var body: some View {
+        List {
+            if drime.connected { inDrime }
+            onPhone
+        }
+        .navigationTitle("Storage")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { while !Task.isCancelled { sync.refreshStats(); try? await Task.sleep(for: .seconds(2)) } }
+    }
+
+    private var inDrime: some View {
+        Section {
+            DrimeStorageRow()
+            if !index.clips.isEmpty {
+                NavigationLink { ClipsPage() } label: {
+                    HStack {
+                        InfoLabel(title: "Live Photo Clips", topic: .clips)
+                        Spacer(minLength: 8)
+                        Text(index.clips.count.formatted()).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        } header: {
+            HStack(spacing: 2) { Text("Drime"); InfoButton(topic: .drimeStorage) }.textCase(nil)
+        }
+    }
+
+    private var onPhone: some View {
         @Bindable var optimize = optimize
-        return Section {
-            Toggle("Optimize iPhone Storage", isOn: $optimize.auto)
-                .accessibilityIdentifier("optimize.auto")
+        return Section("This iPhone") {
+            InfoToggle(title: "Optimize iPhone Storage", topic: .optimize, id: "optimize.auto", isOn: $optimize.auto)
             if optimize.auto, !optimize.ready.isEmpty {
                 NavigationLink { OptimizeReviewPage() } label: {
-                    LabeledContent("Review \(optimize.ready.count) Verified Items",
+                    LabeledContent("Review \(optimize.ready.count) Items",
                                    value: ByteCountFormatter.string(fromByteCount: optimize.readyBytes, countStyle: .file))
                 }
                 .accessibilityIdentifier("optimize.review")
             }
-            NavigationLink(String(localized: "Free Up Space")) { FreeUpPage() }
-            Toggle(isOn: previews) {
-                Text("Offline Previews")
-                Text(verbatim: previewState).monospacedDigit()
-            }
-            .accessibilityIdentifier("offline.enabled")
-            .confirmationDialog("Remove the saved previews, too?", isPresented: $askPreviews, titleVisibility: .visible) {
-                Button("Remove Previews", role: .destructive) { OfflineStore.shared.clear(); sync.refreshStats() }
-                Button("Keep Them") {}
-            }
-        } footer: {
-            Text("Originals stay in Drime. You are asked before anything is removed from this iPhone.")
+            NavigationLink { FreeUpPage() } label: { InfoLabel(title: "Free Up Space", topic: .freeUp) }
+                .accessibilityIdentifier("storage.freeup")
+            InfoToggle(title: "Offline Previews", topic: .previews, detail: previewState, id: "offline.enabled", isOn: previews)
+                .confirmationDialog("Remove the saved previews, too?", isPresented: $askPreviews, titleVisibility: .visible) {
+                    Button("Remove Previews", role: .destructive) { OfflineStore.shared.clear(); sync.refreshStats() }
+                    Button("Keep Them") {}
+                }
         }
     }
 
@@ -115,46 +194,40 @@ struct BackupView: View {
             if !on, sync.thumbBytes + sync.previewBytes > 0 { askPreviews = true }
         })
     }
-    private var previewState: String {
+    private var previewState: String? {
         let bytes = sync.thumbBytes + sync.previewBytes, left = max(0, sync.total - sync.thumbs)
         let size = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
-        if !sync.enabled { return bytes > 0 ? String(localized: "\(size) kept") : String(localized: "For photos that are only in Drime") }
+        if !sync.enabled { return bytes > 0 ? "\(size) kept" : nil }
         if left > 0 {
-            if sync.lowSpace { return String(localized: "\(left.formatted()) left – this iPhone is almost full") }
-            if let wait = Connectivity.shared.networkWait { return String(localized: "\(left.formatted()) left") + " – " + wait }
-            return String(localized: "\(left.formatted()) left")
+            if sync.lowSpace { return "\(left.formatted()) left – this iPhone is almost full" }
+            if let wait = Connectivity.shared.networkWait { return "\(left.formatted()) left – " + wait }
+            return "\(left.formatted()) left"
         }
-        return bytes > 0 ? String(localized: "Up to date · \(size)") : String(localized: "Up to date")
+        return bytes > 0 ? "Up to date · \(size)" : "Up to date"
     }
+}
 
-    private var details: some View {
-        Section {
-            if connected || drime.needsReconnect { NavigationLink("Account") { DrimePage() } }
-            NavigationLink { SearchAnalysisPage() } label: {
-                LabeledContent(String(localized: "On-Device Search"), value: searchState)
-            }
-            NavigationLink { BackgroundPage() } label: {
-                LabeledContent("Background Activity", value: LongWork.shared.enabled ? String(localized: "On") : String(localized: "Off"))
-            }
-            .accessibilityIdentifier("backup.background")
-            ShareLink(item: PerfLog.url, preview: SharePreview("Performance Log")) { Text("Share Performance Log") }
-                .accessibilityIdentifier("backup.log")
-        } footer: {
-            // installierte Version, zum Vergleich mit dem neuesten Release (GitHub-Issue #12)
-            Text(verbatim: "Fotos \(AppInfo.version)").frame(maxWidth: .infinity).padding(.top, 8)
-        }
+extension BackupEngine {
+    /// How the backup stands, in a word or two, for a row
+    var shortState: String {
+        if !DrimeConnection.shared.connected { return DrimeConnection.shared.needsReconnect ? "Reconnect" : "Not Connected" }
+        if !enabled { return "Off" }
+        if paused { return "Paused" }
+        if case .failed = phase { return "Stopped" }
+        guard let n = pending else { return "" }
+        return n == 0 ? "Up to Date" : "\(n.formatted()) Left"
     }
-
-    private var searchState: String {
-        guard indexer.enabled else { return String(localized: "Off") }
-        guard indexer.total > 0 else { return "" }
-        return indexer.analyzed >= indexer.total ? String(localized: "Up to Date")
-            : String(localized: "\(indexer.analyzed.formatted()) of \(indexer.total.formatted())")
+}
+extension VisionIndexer {
+    var shortState: String {
+        guard enabled else { return "Off" }
+        guard total > 0 else { return "" }
+        return analyzed >= total ? "Up to Date" : "\((total - analyzed).formatted()) Left"
     }
 }
 
 /// On-device search and people: how far they are, and the few things to do about it.
-private struct SearchAnalysisPage: View {
+struct SearchAnalysisPage: View {
     @State private var rate = RateMeter()
     @State private var confirmStartOver = false
     @State private var confirmRegroup = false
@@ -165,27 +238,29 @@ private struct SearchAnalysisPage: View {
         @Bindable var indexer = indexer
         List {
             Section {
-                Toggle(String(localized: "Analyse Photos on iPhone"), isOn: $indexer.enabled)
+                InfoToggle(title: "Search in Photos", topic: .search, id: "search.enabled", isOn: $indexer.enabled)
                 if indexer.enabled {
-                    ActivityStatusRow(title: String(localized: "On-Device Search"), state: state, progress: progress)
+                    ActivityStatusRow(title: "Photos Looked At", state: state, progress: progress)
                     if indexer.retryCount > 0 && !indexer.running {
                         Button("Retry Analysis (\(indexer.retryCount))") { indexer.retryFailed() }
                     }
                 }
-            } header: { HeaderWithInfo(title: String(localized: "On-Device Search"), topic: .analysis) }
+            }
             if indexer.enabled {
-                Section("People") {
-                    LabeledContent("People Found") {
+                Section {
+                    HStack {
+                        InfoLabel(title: "People Found", topic: .people)
+                        Spacer(minLength: 8)
                         HStack(spacing: 8) {
                             if indexer.grouping || indexer.regrouping { ProgressView() }
-                            Text(indexer.peopleShown.formatted()).monospacedDigit()
+                            Text(indexer.peopleShown.formatted()).foregroundStyle(.secondary).monospacedDigit()
                         }
                     }
                     if FaceStore.usesApple { applePeople } else { ownPeople }
                 }
             }
         }
-        .navigationTitle(String(localized: "On-Device Search"))
+        .navigationTitle("Search & People")
         .navigationBarTitleDisplayMode(.inline)
         .task {
             while !Task.isCancelled {
@@ -202,8 +277,12 @@ private struct SearchAnalysisPage: View {
         if indexer.facesDue > 0 {
             Button("Group \(indexer.facesDue.formatted()) Photos Now") { indexer.findPeopleNow() }.disabled(indexer.running || indexer.regrouping)
         }
-        Button("Start People Over…") { confirmStartOver = true }
-            .disabled(indexer.running || indexer.regrouping)
+        HStack {
+            Button("Start People Over…") { confirmStartOver = true }.buttonStyle(.borderless)
+                .disabled(indexer.running || indexer.regrouping)
+            InfoButton(topic: .startOver)
+            Spacer(minLength: 0)
+        }
             .confirmationDialog("Start people over?", isPresented: $confirmStartOver, titleVisibility: .visible) {
                 Button("Start Over", role: .destructive) { Task { await indexer.startPeopleOver() } }
             } message: {
@@ -250,53 +329,54 @@ private struct SearchAnalysisPage: View {
     }
 }
 
-/// Account and storage.
-private struct DrimePage: View {
-    var body: some View {
-        List {
-            DrimeSection()
-            DrimeSignInSection()
-        }
-            .navigationTitle("Account")
-            .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-/// The account, and the space the library's own files take in Drime (not everything stored there).
-private struct DrimeSection: View {
-    @State private var engine = BackupEngine.shared
-    @State private var inbox = ShareInboxSender.shared
+/// Who is signed in, and signing out. The one place for it.
+struct DrimePage: View {
+    let refresh: () async -> Void
+    @Environment(AppModel.self) private var app
+    @Environment(TimelineStore.self) private var timeline
     @Environment(\.dismiss) private var dismiss
+    @State private var inbox = ShareInboxSender.shared
     @State private var confirmDisconnect = false
-    @State private var index = PhotoIndex.shared
+    @State private var refreshing = false
 
     private var disconnectText: String {
-        let text = String(localized: "Your files stay in Drime. Photos that are only in Drime disappear from this app until you connect again.")
+        let text = "Your files stay in Drime. Photos that are only in Drime disappear from this app until you connect again."
         guard DrimeConnection.shared.signedIn else { return text }
-        return text + " " + String(localized: "This also ends the sign-in of this app on your other devices.")
+        return text + " This also ends the sign-in of this app on your other devices."
     }
 
     var body: some View {
-        Section {
-            if let email = DrimeAccountStore.account?.email {
-                Text(verbatim: email).textSelection(.enabled)
+        List {
+            Section {
+                if let email = DrimeAccountStore.account?.email { Text(verbatim: email).textSelection(.enabled) }
+                if inbox.waiting > 0 { LabeledContent("Shared Items Waiting", value: inbox.waiting.formatted()) }
+                Button {
+                    guard !refreshing else { return }
+                    refreshing = true
+                    Task { await refresh(); refreshing = false }
+                } label: {
+                    HStack { Text("Refresh Library"); Spacer(); if refreshing { LoadingIndicator(diameter: 22) } }.contentShape(.rect)
+                }
             }
-            DrimeStorageRow()
-            if !index.clips.isEmpty {
-                NavigationLink { ClipsPage() } label: { LabeledContent("Live Photo Clips", value: index.clips.count.formatted()) }
+            DrimeSignInSection()
+            Section {
+                Button("Disconnect Drime…", role: .destructive) { confirmDisconnect = true }
+                    .accessibilityIdentifier("drime.disconnect")
+                    .confirmationDialog("Disconnect Drime?", isPresented: $confirmDisconnect, titleVisibility: .visible) {
+                        Button("Disconnect", role: .destructive) {
+                            BackupEngine.shared.cancel()
+                            ImmichClient.shared.logout()
+                            DrimeLayout.shared.reset()
+                            dismiss()
+                            DrimeConnection.shared.refresh()
+                        }
+                        Button("Disconnect and Erase Previews", role: .destructive) { BackupEngine.shared.cancel(); app.signOut(timeline) }
+                        Button("Cancel", role: .cancel) {}
+                    } message: { Text(verbatim: disconnectText) }
             }
-            if inbox.waiting > 0 { LabeledContent("Shared Items Waiting", value: inbox.waiting.formatted()) }
-            Button(String(localized: "Disconnect Drime"), role: .destructive) { confirmDisconnect = true }
-                .confirmationDialog(String(localized: "Disconnect Drime?"), isPresented: $confirmDisconnect, titleVisibility: .visible) {
-                    Button(String(localized: "Disconnect"), role: .destructive) {
-                        engine.cancel()
-                        ImmichClient.shared.logout()
-                        DrimeLayout.shared.reset()
-                        dismiss()
-                        DrimeConnection.shared.refresh()
-                    }
-                } message: { Text(verbatim: disconnectText) }
-        } header: { HeaderWithInfo(title: "Drime", topic: .drime) }
+        }
+        .navigationTitle("Drime Account")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -422,7 +502,7 @@ private struct DrimeSignInSection: View {
     }
 }
 
-/// Top of Backup & Offline: one line that says how the backup stands (and what it waits for), a bar while it runs, and
+/// Top of Backup: one line that says how the backup stands (and what it waits for), a bar while it runs, and
 /// the one button that fits.
 private struct BackupHeader: View {
     let connected: Bool

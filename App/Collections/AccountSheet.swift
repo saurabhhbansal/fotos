@@ -45,21 +45,21 @@ enum PhotoStorage {
     static func size(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .binary) }
 }
 
-/// Like the account sheet in Photos (tap on the avatar): large detent only, no title, a floating glass ✕, a header
-/// with the avatar, the name and "N Photos, M Videos", then inset-grouped settings. Holds what the avatar menu
-/// offered before (Backup, Shared Library, Refresh, Sign Out, version) and the app settings (appearance, view options).
+/// Like the account sheet in Photos (tap on the avatar): large detent only, no title, a floating glass ✕, a header with
+/// the avatar, the name and "N Photos, M Videos". Below it one row per subject, each with how it stands; every setting has
+/// exactly one place, and an ⓘ where its name doesn't say enough.
 struct AccountSheet: View {
     let name: String
-    /// Reloads Collections and the timeline (formerly "Refresh" in the avatar menu).
+    /// Reloads Collections and the timeline
     let refresh: () async -> Void
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
     @Environment(\.dismiss) private var dismiss
     @State private var index = PhotoIndex.shared
-    @State private var showBackup = false
-    @State private var showShared = false
-    @State private var confirmSignOut = false
-    @State private var refreshing = false
+    @State private var engine = BackupEngine.shared
+    @State private var drime = DrimeConnection.shared
+    @State private var indexer = VisionIndexer.shared
+    @State private var optimize = OptimizeStorage.shared
     @State private var photoItem: PhotosPickerItem?
 
     private var displayName: String { name.isEmpty ? app.userName : name }
@@ -71,29 +71,29 @@ struct AccountSheet: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
-                Section("Account") {
-                    row(String(localized: "Backup")) { showBackup = true }
-                    row(String(localized: "Geteilte Mediathek")) { showShared = true }
+                Section {
+                    NavigationLink { BackupPage() } label: { LabeledContent("Backup", value: engine.shortState) }
+                        .accessibilityIdentifier("account.backup")
+                    NavigationLink { StoragePage() } label: { LabeledContent("Storage", value: storage) }
+                        .accessibilityIdentifier("account.storage")
+                    NavigationLink { SearchAnalysisPage() } label: { LabeledContent("Search & People", value: indexer.shortState) }
+                        .accessibilityIdentifier("account.search")
+                    NavigationLink("Shared Albums") { SharedLibraryView() }
+                        .accessibilityIdentifier("account.shared")
                     AgentRow()
-                    AIEditingRow()
                 }
                 ViewOptionsSection()
                 Section {
-                    Button {
-                        guard !refreshing else { return }
-                        refreshing = true
-                        Task { await refresh(); refreshing = false }
-                    } label: {
-                        HStack {
-                            Text(String(localized: "Aktualisieren")).foregroundStyle(.primary)
-                            Spacer()
-                            if refreshing { LoadingIndicator(diameter: 22) }
-                        }
-                        .contentShape(.rect)
+                    if drime.connected || drime.needsReconnect {
+                        NavigationLink("Drime Account") { DrimePage(refresh: refresh) }
+                            .accessibilityIdentifier("account.drime")
                     }
-                    .tint(.primary)
-                    // Abmelden löscht Offline-Vorschauen und Zwischenspeicher → vorher nachfragen
-                    Button(String(localized: "Abmelden"), role: .destructive) { confirmSignOut = true }
+                    HStack {
+                        ShareLink(item: PerfLog.url, preview: SharePreview("Performance Log")) { Text("Share Performance Log") }
+                            .buttonStyle(.borderless).accessibilityIdentifier("account.log")
+                        InfoButton(topic: .log)
+                        Spacer(minLength: 0)
+                    }
                 } footer: {
                     Text(verbatim: "Fotos \(AppInfo.version)")   // installierte Version (GitHub-Issue #12)
                 }
@@ -103,14 +103,13 @@ struct AccountSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } }
             }
-            .confirmationDialog(String(localized: "Abmelden"), isPresented: $confirmSignOut, titleVisibility: .visible) {
-                Button(String(localized: "Abmelden"), role: .destructive) { app.signOut(timeline) }
-                Button(String(localized: "Abbrechen"), role: .cancel) {}
-            }
         }
         .presentationDetents([.large])
-        .sheet(isPresented: $showBackup) { BackupView() }
-        .sheet(isPresented: $showShared) { SharedLibraryView() }
+        .task { await engine.refreshPending(); indexer.refreshCounts() }
+    }
+
+    private var storage: String {
+        optimize.auto && !optimize.ready.isEmpty ? "\(ByteCountFormatter.string(fromByteCount: optimize.readyBytes, countStyle: .file)) to Free Up" : ""
     }
 
     /// Avatar ≈ 90 pt, name 28 pt bold, counts 15 pt semibold, centred.
@@ -153,18 +152,5 @@ struct AccountSheet: View {
         .foregroundStyle(.primary)
         .frame(maxWidth: .infinity)
         .padding(.bottom, 8)
-    }
-
-    /// A row that opens another screen (text and a grey chevron, like the rows in Photos' account sheet).
-    private func row(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Text(title).foregroundStyle(.primary)
-                Spacer()
-                Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(.tertiary)
-            }
-            .contentShape(.rect)
-        }
-        .tint(.primary)   // `.primary` inside a button is the tint's first level: blue
     }
 }

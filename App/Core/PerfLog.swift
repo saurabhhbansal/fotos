@@ -4,7 +4,7 @@ import QuartzCore
 
 /// Leistungsprotokoll – läuft auch in der installierten App, damit Ruckeln auf dem echten iPhone messbar ist:
 /// Hänger des Hauptthreads ab 250 ms und Ruckler beim Scrollen/Zoomen (zu spät gezeichnete Bilder, „Hitches“).
-/// Datei in Application Support/leistung.log, teilbar unter „Backup & Offline“.
+/// Datei in Application Support/leistung.log, teilbar unter den Einstellungen.
 enum PerfLog {
     static let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("leistung.log")

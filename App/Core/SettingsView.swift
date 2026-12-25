@@ -34,9 +34,8 @@ struct ViewOptionsSection: View {
                 ForEach(AppTheme.allCases) { Text($0.title).tag($0) }
             }
             .accessibilityIdentifier("view.theme")
-            Toggle(String(localized: "Videos & Live Photos automatisch abspielen"), isOn: $app.autoplay)
-                .accessibilityIdentifier("view.autoplay")
-            Toggle(String(localized: "Original immer anzeigen (HDR)"), isOn: $app.alwaysOriginal)
+            InfoToggle(title: "Autoplay Videos & Live Photos", topic: .autoplay, id: "view.autoplay", isOn: $app.autoplay)
+            InfoToggle(title: "Always Show Original (HDR)", topic: .original, id: "view.original", isOn: $app.alwaysOriginal)
         }
     }
 }
