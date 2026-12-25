@@ -33,7 +33,12 @@ final class VisionIndexer {
 
     @ObservationIgnored private var task: Task<Void, Never>?
     private var failed = Set<String>()
-    @ObservationIgnored private var sinceExport = 0
+    /// The night run iOS started: ended when its time is over
+    @ObservationIgnored private var night: Task<Void, Never>?
+    /// Photos analysed since the copy in Drime was last written (kept over a restart)
+    @ObservationIgnored private var sinceExport = UserDefaults.standard.integer(forKey: "analysis.unsent") {
+        didSet { if sinceExport % 25 == 0 || sinceExport < oldValue { UserDefaults.standard.set(sinceExport, forKey: "analysis.unsent") } }
+    }
     @ObservationIgnored private var clusteredOnce = false
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
@@ -50,15 +55,18 @@ final class VisionIndexer {
 
     /// Long run on the charger, when iOS picks the time (usually at night).
     private func handle(_ t: BGTask) {
-        t.expirationHandler = { Task { @MainActor in VisionIndexer.shared.stop() } }
-        Task {
+        schedule()      // first: if iOS ends the app now, the next night is still asked for
+        t.expirationHandler = { Task { @MainActor in VisionIndexer.shared.night?.cancel(); VisionIndexer.shared.stop() } }
+        night = Task {
             await PhotoIndex.shared.settled()
             await VisionSync.importIfDue()
             Processors.background = true
             await run(background: true)
             Processors.background = false
+            night = nil
             t.setTaskCompleted(success: true)
             schedule()
+            kick()          // opened meanwhile: on with it the way it goes in front
         }
     }
 
@@ -96,8 +104,11 @@ final class VisionIndexer {
         task = Task {
             await VisionSync.importIfDue()
             if !clusteredOnce, !FaceStore.usesApple, FaceStore.shared.faceCount > 0 { await cluster() }
+            let plugged = charging
             await run(background: false)
+            guard !Task.isCancelled else { return }
             task = nil
+            if charging != plugged { kick() }        // on or off the charger meanwhile: another amount of work is right
         }
     }
 
@@ -112,6 +123,13 @@ final class VisionIndexer {
     /// Never in Low Power Mode or when the iPhone is hot.
     private var conditionsOK: Bool {
         !ProcessInfo.processInfo.isLowPowerModeEnabled && ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+    }
+
+    /// May the run go on? `everything` was decided on the charger; off it again, only the small daily amount is right.
+    private func goesOn(background: Bool, everything: Bool) -> Bool {
+        if Task.isCancelled || !conditionsOK { return false }
+        if background { return true }
+        return UIApplication.shared.applicationState == .active && (!everything || charging)
     }
 
     // MARK: Run
@@ -171,8 +189,7 @@ final class VisionIndexer {
         if !quick.isEmpty { faceProgress = (0, quick.count) }
         var quickDone = 0, quickNew = 0
         for it in quick {
-            if Task.isCancelled || !conditionsOK { break }
-            if !background, UIApplication.shared.applicationState != .active { break }
+            guard goesOn(background: background, everything: everything) else { break }
             let id = it.asset.id
             guard let picture = await Self.picture(it) else { failed.insert(id); continue }
             let (image, orientation) = picture
@@ -208,9 +225,9 @@ final class VisionIndexer {
 
         // 2. the full analysis
         var fullDone = 0
+        var counted = Date()
         for it in todo {
-            if Task.isCancelled || !conditionsOK { break }
-            if !background, UIApplication.shared.applicationState != .active { break }
+            guard goesOn(background: background, everything: everything) else { break }
             let id = it.asset.id
             guard let picture = await Self.picture(it) else { failed.insert(id); continue }
             let (image, orientation) = picture
@@ -236,16 +253,26 @@ final class VisionIndexer {
             if fullDone <= 3 || !faces.isEmpty {
                 Log.note("analysis: photo \(fullDone) of \(todo.count) took \(Int(Date().timeIntervalSince(started) * 1000)) ms, \(image.width)×\(image.height) px, \(faces.count) faces")
             }
-            if fullDone % 25 == 0 { refreshCounts(); revision += 1; Log.note("analysis: \(fullDone) of \(todo.count)") }
-            if fullDone % 500 == 0 { await cluster(); if await VisionSync.export() { sinceExport = 0 } }
+            if fullDone % 25 == 0, Date().timeIntervalSince(counted) > 4 { refreshCounts(); revision += 1; counted = Date(); Log.note("analysis: \(fullDone) of \(todo.count)") }
+            if fullDone % 500 == 0 { await cluster(); await writeCopy(wait: background) }
         }
         // after an expired night run the rest waits for the next start (iOS wants the task to end quickly)
         if !(background && Task.isCancelled), newFaces > 0 || (done > 0 && !clusteredOnce) { await cluster() }
         if done > 0 { revision += 1 }
-        if sinceExport >= 100 || (done > 0 && todo.count + quick.count == done) {
-            if await VisionSync.export() { sinceExport = 0 }
+        // The copy holds the whole library: not for every new photo, but once a day when everything is done
+        let last = UserDefaults.standard.object(forKey: "analysis.exported") as? Date ?? .distantPast
+        if sinceExport >= 100 || (sinceExport > 0 && todo.count + quick.count == done && Date().timeIntervalSince(last) > 86_400) {
+            await writeCopy(wait: background)
         }
         Log.note("analysis: \(done) new, \(VisionStore.shared.count) total")
+    }
+
+    /// In front, nothing waits for the upload: a slow connection held up the whole analysis.
+    private func writeCopy(wait: Bool) async {
+        let had = sinceExport
+        let t = Task { if await VisionSync.export() { sinceExport = max(0, sinceExport - had) } }
+        guard wait else { return }
+        await withTaskCancellationHandler { await t.value } onCancel: { t.cancel() }
     }
 
     /// Not analyzed yet, newest first. Hidden items are left alone.
@@ -408,8 +435,7 @@ final class VisionIndexer {
             if !due.isEmpty { faceProgress = (0, due.count) }
             var done = 0, refused = 0, next = 300
             while done < due.count {
-                if Task.isCancelled || !conditionsOK { break }
-                if !background, UIApplication.shared.applicationState != .active { break }
+                guard goesOn(background: background, everything: everything && !peopleNow) else { break }
                 let batch = Array(due[done..<min(done + 12, due.count)])
                 let (files, edges) = await Self.files(batch)
                 let started = Date()
@@ -542,10 +568,12 @@ final class VisionIndexer {
             func more() {
                 guard let it = rest.next() else { return }
                 g.addTask {
+                    // A photo of this iPhone, or the preview kept here, is as big as it gets – whatever its size: a small
+                    // one would be looked at again in every run
+                    let best = it.isLocal || OfflineStore.shared.has(.preview, it.asset.id)
                     guard let (image, orientation) = await picture(it),
                           let url = await VisionWork.run(.utility, { ApplePeople.write(VisionAnalyzer.upright(image, orientation)) }) else { return nil }
-                    // a photo of this iPhone is as big as it gets
-                    return (it.asset.id, url, it.isLocal ? bigEnough : max(image.width, image.height))
+                    return (it.asset.id, url, best ? bigEnough : max(image.width, image.height))
                 }
             }
             for _ in 0..<3 { more() }
@@ -709,12 +737,9 @@ final class VisionIndexer {
         o.isNetworkAccessAllowed = false
         o.isSynchronous = false
         let size = CGSize(width: VisionAnalyzer.faceEdge, height: VisionAnalyzer.faceEdge)
-        return await withCheckedContinuation { c in
-            let once = Once()
-            // synchronous = false with these modes calls back once; `once` guards against a second call anyway
-            PHImageManager.default().requestImage(for: a, targetSize: size, contentMode: .aspectFit, options: o) { img, _ in
-                if once.take() { c.resume(returning: img) }
-            }
+        return await PhotosAnswer<UIImage>.to(quiet: 15) { w in
+            let id = PHImageManager.default().requestImage(for: a, targetSize: size, contentMode: .aspectFit, options: o) { img, _ in w.give(img) }
+            return { PHImageManager.default().cancelImageRequest(id) }
         }
     }
 
@@ -740,13 +765,6 @@ extension Notification.Name {
     static let peopleChanged = Notification.Name("peopleChanged")
 }
 
-/// Resumes a continuation once, whatever PhotoKit calls back.
-final class Once: @unchecked Sendable {
-    private let lock = NSLock()
-    private var done = false
-    func take() -> Bool { lock.withLock { if done { return false }; done = true; return true } }
-}
-
 /// The analysis is also kept in Drime ("HomeRoll Drime/analysis-v1.lzfse"): labels, text and faces keyed by the
 /// files' SHA-256, plus the people and their names. A new iPhone (or a reinstall) searches the whole library and
 /// knows everyone at once instead of analyzing again for nights.
@@ -759,6 +777,7 @@ enum VisionSync {
     nonisolated static func unpack(_ s: String) -> [Float]? { AnalysisFile.unpack(s) }
 
     private static var exportTask: Task<Void, Never>?
+    private static var exporting = false
 
     /// After a change by hand (name, merge …): upload in a little while, once the person is done.
     static func exportSoon() {
@@ -807,10 +826,10 @@ enum VisionSync {
         // faces from an older alignment are not taken over, nor the unnamed people only they made up
         let remoteFaces = (file.faceAlignment ?? 1) >= AnalysisFile.faceAlignment ? (file.faces ?? [:]) : [:]
         let remoteUsed = Set(remoteFaces.values.flatMap { $0.compactMap(\.p) })
-        for p in file.people ?? [] {
+        for p in file.people ?? [] where !faces.isMergedAway(p.id) {      // the copy may be older than the merge
             if let mine = faces.person(p.id) {
                 var named = mine
-                named.adoptName(of: p)
+                if !faces.isUnnamed(p.id) { named.adoptName(of: p) }
                 if named != mine { faces.save(named) }
             } else if !p.name.isEmpty || remoteUsed.contains(p.id) {
                 faces.save(p)
@@ -820,7 +839,7 @@ enum VisionSync {
         for (sha, list) in remoteFaces {
             for id in bySHA[sha] ?? [] {
                 let records = list.enumerated().map { i, f in
-                    FaceRecord(id: "\(id)#\(i)", asset: id, face: f.face, person: f.p, manual: f.m ?? false, rejected: f.r ?? [])
+                    FaceRecord(id: "\(id)#\(i)", asset: id, face: f.face, person: f.p.flatMap { faces.isMergedAway($0) ? nil : $0 }, manual: f.m ?? false, rejected: f.r ?? [])
                 }
                 if faces.adopt(asset: id, records) { adopted += 1 }
             }
@@ -839,7 +858,12 @@ enum VisionSync {
     /// Upload this iPhone's analysis merged with what is already in Drime (other devices' work is kept).
     @discardableResult
     static func export() async -> Bool {
-        guard DrimeAPI.shared.token != nil else { return false }
+        guard DrimeAPI.shared.token != nil, !exporting else { return false }
+        // the copy of a large library is tens of megabytes, down and up again
+        let net = Connectivity.shared
+        guard !net.checked || (!net.serverOffline && (!BackupEngine.shared.wifiOnly || net.previewNetworkOK)) else { return false }
+        exporting = true
+        defer { exporting = false }
         // Hashes learned after the analysis (backed up since) are filled in first.
         var shaOf: [String: String] = [:]
         for it in PhotoIndex.shared.items.values {
@@ -890,6 +914,7 @@ enum VisionSync {
             }.value
             try await AnalysisFile.upload(packed, to: folder, replacing: old)
             Log.note("analysis export: \(count) items, \(packed.count) bytes")
+            UserDefaults.standard.set(Date(), forKey: "analysis.exported")
             return true
         } catch {
             Log.note("analysis export failed: \(error.localizedDescription)")
