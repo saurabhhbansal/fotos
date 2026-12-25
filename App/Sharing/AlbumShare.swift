@@ -246,7 +246,7 @@ private struct AlbumCopyPage: View {
                 if let d = link.expires { expiry = .custom; customDate = d } else { expiry = .never }
                 problem = nil; editing = true
             }
-            Button(String(localized: "Turn Off Link"), systemImage: "link.badge.minus", role: .destructive) { confirmEnd = true }
+            Button(String(localized: "Turn Off Link"), systemImage: "xmark.circle", role: .destructive) { confirmEnd = true }
         }
     }
 

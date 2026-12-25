@@ -865,7 +865,7 @@ struct EditorView: View {
     }
 }
 
-/// Six loops around a middle
+/// Six loops around a middle: Photos' sign for Tools. Apple's own is `apple.intelligence`, which may only stand for Apple Intelligence.
 struct ToolsGlyph: Shape {
     func path(in r: CGRect) -> Path {
         var p = Path()
@@ -1077,8 +1077,7 @@ private struct LivePane: View {
             } else {
                 Group {
                     if session.hasDepth {
-                        Circle().fill(.primary).frame(width: 10, height: 10)
-                            .overlay { Text(verbatim: "ƒ").font(.system(size: 8, weight: .heavy)).foregroundStyle(Color(.systemBackground)) }
+                        Image(systemName: "f.cursive.circle.fill").resizable().scaledToFit().foregroundStyle(.primary).frame(width: 11, height: 11)
                     } else { Circle().fill(.primary).frame(width: 6, height: 6) }
                 }
                 .position(x: x(session.liveStill), y: -11.5).accessibilityHidden(true)
