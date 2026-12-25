@@ -795,11 +795,15 @@ final class EditSession {
     /// Gibt das Objekt zurück, das danach angezeigt werden soll.
     func save() async throws -> Asset {
         saving = true; defer { saving = false }
+        let time = BackgroundTime.begin("save edit")        // the app may be left while it writes
+        defer { time.end() }
         guard let input = photoInput else { return try await saveCopy() }
         guard let a = MediaSource.shared.phAsset(asset.id) else { throw LocalServer.Failure.notFound }
         if state.isIdentity {
-            if hadEdits { return try await restore() }
-            return asset        // never edited: nothing to write
+            // Our own settings, all taken back: the photo as it was. An edit made in Apple's Photos (or one whose AI picture
+            // is missing here) is what `base` shows: nothing was changed about it, so it stays.
+            if hadEdits, input.state != nil { return try await restore() }
+            return asset
         }
         if let video {
             let movie = try await exportVideo(video)

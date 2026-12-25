@@ -88,6 +88,7 @@ struct ViewerView: View {
         // Quer drehen nur in der Einzelansicht selbst – Bearbeiten, Info und Teilen bleiben im Hochformat
         .onChange(of: !stage.landed || editing != nil || stage.infoOpen || sheet != nil) { _, busy in
             Orientation.set(busy ? .portrait : .allButUpsideDown)
+            spatial.covered = busy
         }
         // Text/Objekte im Foto erkennen, sobald es gezeigt wird (VisionKit, auf dem iPhone)
         .task(id: settledID) {
@@ -542,6 +543,9 @@ struct ViewerView: View {
         revisions[new.id, default: 0] += 1
         assets[i] = new
         selection = new.id
+        // what was found in the picture as it was, and the player with the video as it was
+        analysis.forget(new.id); captions.forget(new.id)
+        if new.isVideo, video.id == new.id { video.stop(); video.attach(new); captions.follow(new.id) }
         Task { await timeline.reload() }
     }
 
@@ -827,7 +831,7 @@ private struct ZoomableImage: View {
             // its first frame is the photo itself, then the light runs over it and it gains depth; zoomed in, the
             // original takes over (the scene is only as sharp as the screen)
             if let scene {
-                SpatialPhotoView(scene: scene, finger: finger, paused: scale > 1.01)
+                SpatialPhotoView(scene: scene, finger: finger, paused: scale > 1.01 || spatial.covered)
                     .id(ObjectIdentifier(scene))
                     .opacity(scale > 1.01 ? 0 : 1)
                     .animation(.easeInOut(duration: 0.2), value: scale > 1.01)
