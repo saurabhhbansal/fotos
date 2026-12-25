@@ -102,6 +102,32 @@ final class CollectionsModel {
             UserDefaults.standard.set(d, forKey: "featured.cache.\(account)")
         }
     }
+
+    /// The last days and the trips
+    func rebuildDerived(_ timeline: TimelineStore) async {
+        let all = timeline.allLoaded
+        // wie Apple auch Aufnahmen, die erst auf dem iPhone liegen (noch nicht gesichert) – GitHub #69
+        let local = timeline.localAssets
+        let worker = Task.detached(priority: .userInitiated) { () -> ([DayGroup], [Trip]) in
+            // die neuesten Objekte nach Aufnahmedatum (nicht nach Ladereihenfolge der Monate – sonst zeigte „Letzte Tage“
+            // Monate alte Tage, solange die neuesten Monate noch nicht geladen waren, GitHub #69); Zukunftsdaten raus
+            let limit = Date().addingTimeInterval(2 * 86_400)
+            let tail = (all + local).filter { $0.date < limit && $0.trashedAt == nil }.sorted { $0.date > $1.date }.prefix(5000)
+            let g = Dictionary(grouping: tail) { Calendar.wall.startOfDay(for: $0.date) }
+            let days = g.keys.sorted(by: >).prefix(60).map { DayGroup(day: $0, assets: g[$0]!) }
+            return (days, CollectionsView.trips(from: all))
+        }
+        let (days, t) = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+        guard !Task.isCancelled else { return }
+        if days != days { days = days }
+        if trips != t { trips = t }
+        for d in days.prefix(12) where dayCovers[d.day] == nil {
+            let pool = [d.keyAsset] + d.assets.filter { $0.isImage && $0.id != d.keyAsset.id && !MemoryEngine.looksLikeScreenshot($0) }
+            for c in pool.prefix(8) where !MemoryEngine.looksLikeScreenshot(c) {
+                if await !TextHeavy.check(c) { dayCovers[d.day] = c.id; break }
+            }
+        }
+    }
 }
 
 struct CollectionsView: View {
@@ -109,7 +135,7 @@ struct CollectionsView: View {
     @AppStorage("folderSort") private var folderSortRaw = FolderSort.nameAsc.rawValue
     @State private var folderOrder: [String] = []
     @Environment(TimelineStore.self) private var timeline
-    @State private var model = CollectionsModel()
+    let model: CollectionsModel
     @State private var memories = MemoryCenter.shared
     @State private var path = NavigationPath()
     @State private var position = ScrollPosition(edge: .top)
@@ -165,24 +191,15 @@ struct CollectionsView: View {
             .navigationTitle(String(localized: "Sammlungen"))
             .toolbarTitleDisplayMode(.inline)           // the bar shows `bigTitle` instead
             .toolbar { headerItems }
-            .navigationDestination(for: CollectionRoute.self) { r in destination(r) }
+            .navigationDestination(for: CollectionRoute.self) { r in CollectionPage(route: r, model: model) }
             // from a tile: the page grows out of it
-            .navigationDestination(for: CollectionLink.self) { l in destination(l.route).grown(from: l.source, in: space) }
+            .navigationDestination(for: CollectionLink.self) { l in CollectionPage(route: l.route, model: model).grown(from: l.source, in: space) }
         }
         .environment(\.collectionSpace, space)
         .environment(\.cardSide, side)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .task {
-            await PhotoIndex.shared.settled()
-            model.restore(account: timeline.account)
-            memories.restore(account: timeline.account)
-            if !model.loaded { await model.load() }
-            await timeline.loadAll()
-            await memories.rebuild(timeline: timeline, server: model.memories)
-            SpotlightIndex.update(albums: model.albums, people: model.people, memories: memories.items, account: app.userID)
-            AlbumFolders.shared.use(app.userID)
-            SmartAlbums.shared.use(app.userID)
-        }
+        // (with a sidebar the root view does this: the sidebar shows the same model)
+        .modifier(CollectionsFeed(model: model, on: !app.sidebar))
         .onChange(of: path.count) { _, n in Log.note("collections: depth \(n)") }
         // Spotlight / Deep-Link: Album oder Person direkt öffnen
         .onChange(of: app.pendingRoute) { _, r in
@@ -191,18 +208,12 @@ struct CollectionsView: View {
             if reordering { endReorder() }
             path = NavigationPath(); path.append(r)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .collectionsReselected)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .collectionsReselected)) { n in
+            guard n.object == nil else { return }   // a page of the sidebar
             // the tab tapped again: back to the page, there to its top
             if !path.isEmpty { path = NavigationPath() }
             else if !reordering { withAnimation(.smooth(duration: 0.45)) { position.scrollTo(edge: .top) } }
         }
-        .onChange(of: PhotoIndex.shared.version) {
-            model.featured.removeAll { PhotoIndex.shared.item($0.id)?.asset.isHidden != false }
-            memories.removeUnavailable()
-            Task { await model.reloadAlbums() }
-        }
-        .onChange(of: timeline.totalCount) { Task { await memories.rebuild(timeline: timeline, server: model.memories) } }
-        .task(id: timeline.version) { await rebuildDerived() }
         .sheet(isPresented: $editPinned) { PinnedEditor(raw: $pinnedRaw) }
         .sheet(isPresented: $newAlbum) { NewAlbumSheet() }
         .sheet(isPresented: $createMemory) { CreateMemorySheet() }
@@ -213,17 +224,6 @@ struct CollectionsView: View {
         // Recently Deleted opens with its list ready (metadata only, shown after the unlock)
         .onAppear { TrashStore.shared.prefetch() }
         .onChange(of: app.privateUnlocked) { _, open in if !open { TrashStore.shared.forgetPictures() } }
-        .onReceive(NotificationCenter.default.publisher(for: .albumsChanged)) { _ in Task { await model.reloadAlbums() } }
-        // people found by the on-device analysis show up while the app is open
-        .onReceive(NotificationCenter.default.publisher(for: .peopleChanged)) { _ in Task { await model.reloadPeople() } }
-        .onReceive(NotificationCenter.default.publisher(for: .notFeaturedChanged)) { _ in
-            Task { await model.load(); await memories.rebuild(timeline: timeline, server: model.memories, force: true) }
-        }
-    }
-
-    @ViewBuilder private func destination(_ r: CollectionRoute) -> some View {
-        if r == .allPinned { PinnedScreen(items: PinItem.parse(pinnedRaw), model: model) }
-        else { CollectionDetail(route: r, model: model) }
     }
 
     private var sectionsScroll: some View {
@@ -594,31 +594,6 @@ struct CollectionsView: View {
 
     /// Letzte Tage und Reisen kosten bei 80 000 Objekten spürbar → nur bei neuer Zeitleisten-Version, im Hintergrund.
     /// Kommt eine neuere Version, bricht die Rechnung ab und überschreibt deren Ergebnis nicht (Idee aus dem Fork vands2013).
-    private func rebuildDerived() async {
-        let all = timeline.allLoaded
-        // wie Apple auch Aufnahmen, die erst auf dem iPhone liegen (noch nicht gesichert) – GitHub #69
-        let local = timeline.localAssets
-        let worker = Task.detached(priority: .userInitiated) { () -> ([DayGroup], [Trip]) in
-            // die neuesten Objekte nach Aufnahmedatum (nicht nach Ladereihenfolge der Monate – sonst zeigte „Letzte Tage“
-            // Monate alte Tage, solange die neuesten Monate noch nicht geladen waren, GitHub #69); Zukunftsdaten raus
-            let limit = Date().addingTimeInterval(2 * 86_400)
-            let tail = (all + local).filter { $0.date < limit && $0.trashedAt == nil }.sorted { $0.date > $1.date }.prefix(5000)
-            let g = Dictionary(grouping: tail) { Calendar.wall.startOfDay(for: $0.date) }
-            let days = g.keys.sorted(by: >).prefix(60).map { DayGroup(day: $0, assets: g[$0]!) }
-            return (days, CollectionsView.trips(from: all))
-        }
-        let (days, t) = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
-        guard !Task.isCancelled else { return }
-        if model.days != days { model.days = days }
-        if model.trips != t { model.trips = t }
-        for d in days.prefix(12) where model.dayCovers[d.day] == nil {
-            let pool = [d.keyAsset] + d.assets.filter { $0.isImage && $0.id != d.keyAsset.id && !MemoryEngine.looksLikeScreenshot($0) }
-            for c in pool.prefix(8) where !MemoryEngine.looksLikeScreenshot(c) {
-                if await !TextHeavy.check(c) { model.dayCovers[d.day] = c.id; break }
-            }
-        }
-    }
-
     private var recentDaysRow: some View {
         row {
             ForEach(model.days.prefix(10)) { d in

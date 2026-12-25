@@ -48,6 +48,25 @@ enum PinItem: Hashable {
             }
         }
     }
+    /// The page it opens
+    @MainActor func route(_ model: CollectionsModel) -> CollectionRoute {
+        switch self {
+        case .category(let c): return .category(c)
+        case .album(let id): return .album(AlbumRef(id: id, name: title))
+        case .section(let s):
+            switch s {
+            case .people: return .allPeople
+            case .albums: return .allAlbums
+            case .sharedAlbums: return .allSharedAlbums
+            case .folders: return .folder(FolderStore.shared.root)
+            case .trips: return .allTrips
+            case .featured: return .assets(title: String(localized: "Empfohlene Fotos"), ids: model.featured.map(\.id))
+            case .mediaTypes: return .allMediaTypes
+            case .others: return .allOthers
+            default: return .allMemories
+            }
+        }
+    }
     static func parse(_ raw: String) -> [PinItem] {
         raw.split(separator: ",").compactMap { PinItem(key: String($0)) }
             .filter { if case .album(let id) = $0 { AlbumNames.byID.isEmpty || AlbumNames.byID[id] != nil } else { true } }
@@ -81,24 +100,7 @@ struct PinCard: View {
             }
     }
 
-    private var route: CollectionRoute {
-        switch item {
-        case .category(let c): return .category(c)
-        case .album(let id): return .album(AlbumRef(id: id, name: item.title))
-        case .section(let s):
-            switch s {
-            case .people: return .allPeople
-            case .albums: return .allAlbums
-            case .sharedAlbums: return .allSharedAlbums
-            case .folders: return .folder(FolderStore.shared.root)
-            case .trips: return .allTrips
-            case .featured: return .assets(title: String(localized: "Empfohlene Fotos"), ids: model.featured.map(\.id))
-            case .mediaTypes: return .allMediaTypes
-            case .others: return .allOthers
-            default: return .allMemories
-            }
-        }
-    }
+    private var route: CollectionRoute { item.route(model) }
 
     @ViewBuilder private var card: some View {
         switch item {
