@@ -153,6 +153,7 @@ struct SelectionMenuButton: View {
             Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(.primary).frame(width: 46, height: 46).contentShape(.rect)
         }
+        .tint(.primary)
         .disabled(assets.isEmpty)
     }
 }
