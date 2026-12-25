@@ -1,0 +1,26 @@
+[
+  {
+    "build": 8, "name": "Version 2.1 beta 8",
+    "items": [
+      { "icon": "eraser.line.dashed", "title": "Clean Up on Your iPhone", "text": "Remove what’s in the way, without an AI key. Fotos suggests what could go." },
+      { "icon": "camera.aperture", "title": "Portrait, Styles, and Live", "text": "Change the depth, the style, or the key photo, laid out like in Photos." },
+      { "icon": "person.2.crop.square.stack", "title": "People, Sorted Better", "text": "A face in every picture, one group per person, and suggestions for photos that are missing." },
+      { "icon": "person.crop.circle", "title": "A Simpler Menu", "text": "One place for each setting behind your profile picture. Tap the ⓘ to see what it does." }
+    ]
+  },
+  {
+    "build": 7, "name": "Version 2.1 beta 7",
+    "items": [
+      { "icon": "person.crop.square.on.square.angled", "title": "Apple’s Face Grouping", "text": "With iOS 27, People is sorted by the iPhone itself." },
+      { "icon": "captions.bubble", "title": "Captions Everywhere", "text": "With iOS 27, captions are the same here and in Apple’s Photos." }
+    ]
+  },
+  {
+    "build": 6, "name": "Version 2.1 beta 6",
+    "items": [
+      { "icon": "square.stack", "title": "New Collections", "text": "Albums, Pinned, People, and Memories, laid out like in Photos." },
+      { "icon": "slider.horizontal.3", "title": "New Editors", "text": "Edit photos and videos with the tools you know. Trim, change the speed, or save a frame." },
+      { "icon": "square.and.arrow.down", "title": "Save to Device", "text": "Bring an original back to your iPhone, to edit it in Apple’s Photos." }
+    ]
+  }
+]

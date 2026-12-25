@@ -7,6 +7,7 @@ struct RootView: View {
     @State private var sampleSpace = false
     #endif
     @State private var backupConsent = false
+    @State private var news: WhatsNew?
     @State private var index = PhotoIndex.shared
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
@@ -136,6 +137,7 @@ struct RootView: View {
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .actionSheets($app.sheet)
         .sheet(isPresented: $app.showSettings) { SettingsView() }
+        .sheet(item: $news) { WhatsNewSheet(news: $0) }
         #if DEBUG && targetEnvironment(simulator)
         .sheet(isPresented: $sampleAlbum) { NewSharedAlbumSheet() }
         .sheet(isPresented: $sampleClips) { NavigationStack { ClipsPage() } }
@@ -150,6 +152,8 @@ struct RootView: View {
         .task {
             PhotoIndex.shared.start()
             await timeline.showCached()
+            // nothing else is open yet, unless a widget or a notification led here: then the next start shows it
+            if app.viewer == nil, app.memory == nil, app.sheet == nil { news = WhatsNew.afterUpdate(newHere: BackupEngine.shared.needsConsent) }
             Task { await ImmichClient.shared.prepareVideo() }
             var reloaded = false
             if let me = try? await ImmichClient.shared.me() {
