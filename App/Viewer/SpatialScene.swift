@@ -20,6 +20,8 @@ final class SpatialState {
     private(set) var offeredID: String?
     /// Its scene is being made
     var working = false
+    /// The editor, the info or a sheet is over it: it stands still (no light, no motion sensor)
+    var covered = false
 
     /// Not for videos and screenshots, like Photos
     func offer(_ a: Asset?) {
