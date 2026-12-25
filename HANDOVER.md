@@ -644,3 +644,7 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Overloaded services** (503, asked for by the owner): `AIEdit.step` asks again after a moment, then the next model of `AIService.models`; a wrong key or a refusal ends at once. The marks stay, and "Use On Device" is offered.
 - **Suggestions** (`MagicBrush.distractions`): people far behind the main one or cut off at the side, small things that stand out. Drawn by `GlowLayer`; a tap marks one. A guess, nothing is removed by itself.
 - **Brush**: what a rough stroke mostly covers is taken as a whole (`MagicBrush.fit`); only the part of the photo on screen is looked at, so zooming in finds small things. A short stroke on something large stays a stroke.
+- **Portrait and Live pages** laid out after Apple's pictures of the editor (measured there, sizes in the code): tabs in Photos' order; the tab's name is a yellow switch (`tag`); Portrait has its two pages top left
+  (`LightWheel`, `ApertureDial` with a dot over the camera's own aperture, `DepthMaps.aperture`), the focus frame stays; Live has the sound button and the frame viewer (`LivePane`). A frame is only looked at (`EditSession.peek`)
+  until "Make Key Photo". With another key photo it stays a Live Photo (`PhotoEdits.saveLive(key:)`: that frame is returned for the `.photo` frame). Not possible with PhotoKit: trimming the motion, so there are no yellow handles.
+  `HR_EDIT_SAMPLE=1` gives any photo depth and motion in tests. Saving a real Live Photo with a new key photo has not been tried on a device yet.

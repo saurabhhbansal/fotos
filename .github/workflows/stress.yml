@@ -17,7 +17,7 @@ jobs:
       matrix:
         include:
           - part: library
-            tests: testLibrary
+            tests: testLibrary testPortraitLive
           - part: collections
             tests: testCollections testSearch testHidingHundreds testAtRandom
           - part: editor

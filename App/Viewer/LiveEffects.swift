@@ -37,6 +37,26 @@ enum LiveClip {
         await MediaSource.shared.liveFile(videoID)
     }
 
+    /// The second the photo itself was taken at: Apple marks it in a track of its own.
+    static func stillTime(_ av: AVURLAsset) async -> Double? {
+        let id = "mdta/com.apple.quicktime.still-image-time"
+        for track in (try? await av.loadTracks(withMediaType: .metadata)) ?? [] {
+            guard let kinds = try? await track.load(.formatDescriptions),
+                  kinds.contains(where: { (CMMetadataFormatDescriptionGetIdentifiers($0) as? [String])?.contains(id) == true }),
+                  let reader = try? AVAssetReader(asset: av) else { continue }
+            let out = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+            guard reader.canAdd(out) else { continue }
+            reader.add(out)
+            let groups = AVAssetReaderOutputMetadataAdaptor(assetReaderTrackOutput: out)
+            guard reader.startReading() else { continue }
+            defer { reader.cancelReading() }
+            while let g = groups.nextTimedMetadataGroup() {
+                if g.items.contains(where: { $0.identifier?.rawValue == id }), g.timeRange.start.seconds.isFinite { return g.timeRange.start.seconds }
+            }
+        }
+        return nil
+    }
+
     /// Langzeitbelichtung: alle Bilder des Clips gemittelt (fließendes Wasser wird weich, Lichter ziehen Spuren).
     /// Wie Apple werden die Bilder vorher aufeinander ausgerichtet (Vision), sonst verwischt das Verwackeln der Hand alles.
     static func longExposure(_ videoID: String) async -> UIImage? {
