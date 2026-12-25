@@ -15,6 +15,11 @@ struct RootView: View {
     @Environment(\.scenePhase) private var phase
 
     @State private var optimize = OptimizeStorage.shared
+    /// Behind Collections and the sidebar
+    @State private var model = CollectionsModel()
+    @Environment(\.horizontalSizeClass) private var widthClass
+    @AppStorage("pinned") private var pinnedRaw = PinItem.defaults
+    @AppStorage("albumSort") private var albumSortRaw = AlbumSort.modified.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var systemTabBar: Visibility {
@@ -32,10 +37,10 @@ struct RootView: View {
     @State private var searchHandoff = false
 
     /// Our bar is only on screen while folded (Years/Months/All); at rest the Library shows the system tab bar.
-    private var ownBar: Bool { browsingLibrary && compact && !searchHandoff }
+    private var ownBar: Bool { browsingLibrary && compact && !searchHandoff && !app.freeScale }
 
     private func openSearch() {
-        guard browsingLibrary && compact else { app.showSearch = true; return }
+        guard browsingLibrary && compact && !app.freeScale else { app.showSearch = true; return }
         guard !searchHandoff else { return }
         searchHandoff = true
         Task { @MainActor in
@@ -60,7 +65,7 @@ struct RootView: View {
 
     /// The tab bar's selection: Search is a tab of its own, Library/Collections are the app's `tab`.
     private var rootTab: Binding<RootTab> {
-        Binding(get: { app.showSearch ? .search : (app.tab == .library ? .library : .collections) },
+        Binding(get: { app.showSearch ? .search : (app.tab == .library ? .library : app.side.map { .side($0) } ?? .collections) },
                 set: { v in
                     switch v {
                     case .search: openSearch()
@@ -68,9 +73,16 @@ struct RootView: View {
                         if app.tab == .library && !app.showSearch { app.goToNewest() }
                         selectBrowserTab(.library)
                     case .collections:
-                        if app.tab == .collections && !app.showSearch {
+                        if app.tab == .collections && app.side == nil && !app.showSearch {
                             NotificationCenter.default.post(name: .collectionsReselected, object: nil)
                         }
+                        app.side = nil
+                        selectBrowserTab(.collections)
+                    case .side(let key):
+                        if app.side == key && !app.showSearch {
+                            NotificationCenter.default.post(name: .collectionsReselected, object: key)
+                        }
+                        app.side = key
                         selectBrowserTab(.collections)
                     }
                 })
@@ -95,7 +107,7 @@ struct RootView: View {
             }
             .accessibilityIdentifier("tabs.library")
             SwiftUI.Tab(String(localized: "Sammlungen"), systemImage: "square.stack.fill", value: RootTab.collections) {
-                CollectionsView()
+                CollectionsView(model: model)
                     .environment(\.zoomNamespace, zoom)
                     .toolbar(systemTabBar, for: .tabBar)
             }
@@ -104,6 +116,21 @@ struct RootView: View {
                 SearchView()
             }
             .accessibilityIdentifier("tabs.search")
+            if app.sidebar {
+                ForEach(sides, id: \.title) { s in sideSection(s.title, s.items) }
+            }
+        }
+        .tabViewStyle(.sidebarAdaptable)
+        .onChange(of: widthClass, initial: true) { _, w in
+            // iPhones have no sidebar, however wide they are held
+            app.sidebar = w == .regular && UIDevice.current.userInterfaceIdiom == .pad
+            // the page of the sidebar goes on in Collections when the window becomes narrow
+            if !app.sidebar, let key = app.side { app.pendingRoute = sideItem(key)?.route }
+        }
+        .modifier(CollectionsFeed(model: model, on: app.sidebar))
+        // the open page is gone (album deleted, no longer pinned): on to Collections
+        .onChange(of: app.sidebar ? sides.flatMap(\.items).map(\.key) : []) { _, keys in
+            if let key = app.side, !keys.isEmpty, !keys.contains(key) { app.side = nil }
         }
         .tabViewSearchActivation(.searchTabSelection)
         .tabBarMinimizeBehavior(.never)
@@ -234,6 +261,7 @@ struct RootView: View {
             }
         }
         .onChange(of: app.tab) { app.endSelection() }
+        .onChange(of: app.side) { app.endSelection() }
         .onChange(of: perfScreen, initial: true) { _, s in PerfLog.setScreen(s) }
         .onChange(of: phase) { _, p in
             // before iOS takes the picture for the app switcher; stays until the app is in front again
@@ -281,6 +309,30 @@ struct RootView: View {
             MemoryPlayer(memory: m).preferredColorScheme(.dark).grown(from: MemoryZoom.source(m), in: zoom)
         }
     }
+
+    /// A heading of the sidebar with its pages. Only there: the tab bar at the top keeps Library, Collections and Search.
+    private func sideSection(_ title: String, _ items: [SideItem]) -> some TabContent<RootTab> {
+        TabSection(title) {
+            ForEach(items) { item in
+                SwiftUI.Tab(item.title, systemImage: item.icon, value: RootTab.side(item.key)) {
+                    SidePage(item: item, model: model)
+                        .environment(\.zoomNamespace, zoom)
+                        .toolbar(systemTabBar, for: .tabBar)
+                }
+                .accessibilityIdentifier("side.\(item.key.place).\(item.key.id)")
+            }
+        }
+        .tabPlacement(.sidebarOnly)
+    }
+
+    private var sides: [(title: String, items: [SideItem])] {
+        [("Pinned", SideItem.pinned(pinnedRaw, model)),
+         ("Albums", SideItem.albums((AlbumSort(rawValue: albumSortRaw) ?? .modified).apply(model.albums), shared: false)),
+         ("Shared Albums", SideItem.albums(AlbumSort.modified.apply(model.sharedAlbums), shared: true)),
+         ("Media Types", SideItem.categories("types", Category.mediaTypes)),
+         ("Utilities", SideItem.categories("others", Category.others))]
+    }
+    private func sideItem(_ key: SideItem.Key) -> SideItem? { sides.lazy.flatMap(\.items).first { $0.key == key } }
 
     /// Hidden photos that are still in Apple's Photos go on leaving it.
     private func resumeHiding() async {
@@ -374,7 +426,7 @@ extension Notification.Name {
 }
 
 
-enum RootTab: Hashable { case library, collections, search }
+enum RootTab: Hashable { case library, collections, search, side(SideItem.Key) }
 
 /// The resting tabs belong to TabView. During the fold the Library half
 /// contracts to its icon and the Collections half widens into the native picker.
