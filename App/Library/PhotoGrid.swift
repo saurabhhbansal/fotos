@@ -98,13 +98,14 @@ final class GridCollectionView: UICollectionView {
         // UIKit moves the photos itself after a reload, also a moment later. Without any such change somebody went
         // elsewhere (the arrow keys of a keyboard).
         let since = CACurrentMediaTime() - changedAt
-        guard since < 3, putBack < 30 else {
+        guard since < 3, putBack < 200 else {
             holdsEnd = false
             Log.note("grid: left the end by \(Int(away)) pt, \(Int(since * 1000)) ms after a change, put back \(putBack)×")
             return
         }
         putBack += 1
-        contentOffset.y = end
+        // not `contentOffset.y = end`: UIKit scrolls to where it wants to be for a third of a second, this ends that as well
+        setContentOffset(CGPoint(x: contentOffset.x, y: end), animated: false)
     }
 
     override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
