@@ -51,6 +51,7 @@ struct AssetGridScreen: View {
         .overlay(alignment: .top) {
             // behind the title and the status bar once the header has scrolled away
             TopBlur().frame(height: 24).opacity(titleShown ? 1 : 0)
+                .ignoresSafeArea(edges: app.barsAtSide ? .horizontal : [])
         }
         .overlay(alignment: .bottom) {
             // RootView's bar for the selection lives in the Library and Collections only
@@ -85,7 +86,9 @@ struct AssetGridScreen: View {
 
     private func gridView(_ photos: ShownPhotos, _ geo: GeometryProxy) -> some View {
         let list = photos.list
-        let width = geo.size.width, bar = geo.safeAreaInsets.top
+        // under the bars at the side of an iPhone Duo the photos go on
+        let sides = app.barsAtSide ? geo.safeAreaInsets : EdgeInsets()
+        let width = geo.size.width + sides.leading + sides.trailing, bar = geo.safeAreaInsets.top
         let height = headerHeight(width: width, bar: bar, screen: geo.size.height + bar + geo.safeAreaInsets.bottom)
         let perRow = GridLayout.effective(columns, width: width)
         return PhotoGrid(items: photos.items, columns: columns, topInset: height, controller: grid,
@@ -95,13 +98,13 @@ struct AssetGridScreen: View {
                          onColumns: { columns = $0 },
                          onOpen: { i, rect in open(list, i, rect) },
                          onToggle: { app.toggle($0) }, onSelect: { app.selected = $0 },
-                         menu: { a in photoMenu(a) },
+                         menu: { a in photoMenu(a) }, trailingBar: sides.trailing,
                          autoplay: app.autoplay && app.viewer == nil && app.memory == nil, startAtTop: true,
-                         header: AnyView(header(list, bar: bar)))
+                         header: AnyView(header(list, sides: sides)))
             // another order or filter: built anew, from the top
             .id("\(newestFirst)\(filter.rawValue)")
-            // beside a sidebar or a bar at the side the photos keep clear of it
-            .ignoresSafeArea(edges: app.freeScale ? .vertical : .all)
+            // beside a sidebar the photos keep clear of it
+            .ignoresSafeArea(edges: app.sidebar ? .vertical : .all)
             .overlay {
                 if list.isEmpty {
                     Group {
@@ -118,9 +121,9 @@ struct AssetGridScreen: View {
         return max(bar + 120, min(width * 1.225, 600, screen * 0.563))   // 492 of 874
     }
 
-    private func header(_ list: [Asset], bar: CGFloat) -> some View {
+    private func header(_ list: [Asset], sides: EdgeInsets) -> some View {
         CollectionHeader(title: title, detail: detail(list), cover: hero ? cover ?? list.first(where: \.isImage)?.id ?? list.first?.id : nil,
-                         hero: hero, symbol: symbol, play: list.isEmpty || !hero ? nil : { app.sheet = .slideshow(list) })
+                         hero: hero, symbol: symbol, sides: sides, play: list.isEmpty || !hero ? nil : { app.sheet = .slideshow(list) })
     }
 
     private func detail(_ list: [Asset]) -> String {
@@ -333,6 +336,8 @@ private struct CollectionHeader: View {
     let cover: String?
     let hero: Bool
     let symbol: String
+    /// What the system's bars at the side cover: the picture goes on there, the words don't
+    let sides: EdgeInsets
     let play: (() -> Void)?
 
     var body: some View {
@@ -365,6 +370,7 @@ private struct CollectionHeader: View {
                 }
             }
             .padding(.horizontal, 16).padding(.bottom, 16)
+            .padding(.leading, sides.leading).padding(.trailing, sides.trailing)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
@@ -383,6 +389,7 @@ private struct CollectionHeader: View {
             }
         }
         .padding(.horizontal, 16).padding(.bottom, 12)
+        .padding(.leading, sides.leading).padding(.trailing, sides.trailing)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
     }
 }

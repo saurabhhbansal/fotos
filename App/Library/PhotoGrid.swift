@@ -464,6 +464,9 @@ final class AssetCell: UICollectionViewCell {
         if let i = ImageCache.shared.get("\(id)-\(size.rawValue)") { set(i, sharp: true) } else { ask() }
     }
 
+    /// The picture this tile had before the grid was filled again: it stays until the sharp one is there.
+    func stay(_ img: UIImage) { if image.image == nil { image.image = img; under.contents = nil } }
+
     private func ask() {
         guard ImageCache.shared.canLoad(id) else { return }
         let want = id, size = self.size
@@ -575,6 +578,8 @@ struct PhotoGrid: UIViewRepresentable {
     let onSelect: (Set<String>) -> Void
     /// Langes Drücken: Menü wie in Fotos
     let menu: (Asset) -> UIMenu
+    /// The system's bar lies over the photos at the right (iPhone Duo): the scroll indicator stays beside it
+    var trailingBar: CGFloat = 0
     /// Videos und Live Photos in der 1-Spalten-Stufe automatisch (stumm) abspielen
     var autoplay = true
     /// Neueste oben (Sammlungen): beim Öffnen oben statt beim Neuesten unten beginnen
@@ -677,10 +682,10 @@ struct PhotoGrid: UIViewRepresentable {
         if let footer, let h = c.footerHost { h.rootView = footer }
         let clearance = bottomInset ?? (96 + (v.window?.safeAreaInsets.bottom ?? 34))
         let bottom = clearance + (c.footerHost != nil ? footerHeight + 6 : 0)
-        if v.contentInset.top != topInset || v.contentInset.bottom != bottom {
+        if v.contentInset.top != topInset || v.contentInset.bottom != bottom || v.verticalScrollIndicatorInsets.right != trailingBar {
             let atTop = v.contentOffset.y <= 1 - v.contentInset.top
             v.contentInset = UIEdgeInsets(top: topInset, left: 0, bottom: bottom, right: 0)
-            v.verticalScrollIndicatorInsets = v.contentInset
+            v.verticalScrollIndicatorInsets = UIEdgeInsets(top: topInset, left: 0, bottom: bottom, right: trailingBar)
             if c.headerHost != nil {
                 v.headerHeight = topInset
                 if atTop { v.contentOffset.y = -topInset }
@@ -704,6 +709,7 @@ struct PhotoGrid: UIViewRepresentable {
         } else if !sameCount || old.fit != fit {
             // Abstand zum Ende halten (man schaut meist auf das Neueste unten); Neueste oben: Position oben halten
             let fromBottom = v.contentSize.height - v.contentOffset.y
+            c.keepPictures()
             v.reloadData()
             if c.didInitialScroll, v.contentSize.height > 0, !startAtTop {
                 v.layoutIfNeeded()
@@ -801,6 +807,23 @@ struct PhotoGrid: UIViewRepresentable {
                       selected: p.selection.map { $0.contains(a.id) }, highlighted: p.highlight == a.id,
                       sharedFromOther: !p.me.isEmpty && a.ownerId != nil && a.ownerId != p.me, hidden: p.hiddenID == a.id,
                       later: rushing)
+            if !kept.isEmpty, let img = kept[a.id] { cell.stay(img) }
+        }
+
+        /// What the tiles on screen show, while the grid is filled again. When iOS had emptied the picture memory, one
+        /// photo more (each new one in a shared album) made every tile go grey for a moment.
+        private var kept: [String: UIImage] = [:]
+        private var keepRound = 0
+        func keepPictures() {
+            guard columns < GridZoom.dense else { return }
+            for case let cell as AssetCell in view?.visibleCells ?? [] where !cell.id.isEmpty {
+                if let img = cell.image.image { kept[cell.id] = img }
+            }
+            keepRound += 1
+            let round = keepRound
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                if let self, self.keepRound == round { self.kept = [:] }
+            }
         }
 
         /// Sichtbare Kacheln an den Zustand angleichen (ohne reloadData – das würde die Bilder neu setzen).

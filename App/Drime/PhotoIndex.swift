@@ -112,7 +112,18 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         register()
         if !ready && job == nil { rebuild() }
         else if builtAccess != authorized { rebuild() }   // access granted/changed (e.g. in Settings) since the last build
+        // Restored on a new device: the first page is done, but iOS asks for the photos once more. Without waiting for
+        // the answer the library would stay empty until the app is opened again.
+        if BackupEngine.shared.consented, !asking, PHPhotoLibrary.authorizationStatus(for: .readWrite) == .notDetermined {
+            asking = true
+            Task {
+                _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+                asking = false
+                if builtAccess != authorized { rebuild() }
+            }
+        }
     }
+    @ObservationIgnored private var asking = false
     @ObservationIgnored private var builtAccess = false
 
     private func register() {

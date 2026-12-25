@@ -30,7 +30,7 @@ struct LibraryView: View {
                 .toolbar { LibraryBar(caption: caption, app: app, shown: app.freeScale && current == .all) }
                 .toolbar(app.freeScale ? .visible : .hidden, for: .navigationBar)
                 // buttons, clock and battery are light on the dark fade over the photos
-                .toolbarColorScheme(app.sidebar && current == .all ? .dark : nil, for: .navigationBar)
+                .toolbarColorScheme(app.freeScale && current == .all ? .dark : nil, for: .navigationBar)
                 .overlay(alignment: .bottom) {
                     if app.freeScale && !app.selecting { FreeScale().transition(.opacity) }
                 }
@@ -67,7 +67,13 @@ struct LibraryView: View {
             // Photos shows no header over Months and Years; leaving "All" it is gone in ≈ 50 ms
             if current == .all {
                 Group {
-                    if app.freeScale { Color.clear.frame(height: 30).background(alignment: .top) { TopBlur().environment(\.colorScheme, .dark) } }
+                    if app.freeScale {
+                        // up to the window's edge, behind the sidebar too: the clock over it is light
+                        Color.clear.frame(height: 30).background(alignment: .top) {
+                            TopBlur().environment(\.colorScheme, .dark).padding(.leading, app.sidebar ? -app.sideWidth : 0)
+                                .ignoresSafeArea(edges: app.barsAtSide ? .horizontal : [])
+                        }
+                    }
                     else { LibraryHeader(caption: caption) }
                 }
                     .transition(AnyTransition.asymmetric(insertion: AnyTransition.opacity.animation(.easeOut(duration: 0.2)),
@@ -280,21 +286,36 @@ private struct LibraryBar: ToolbarContent {
                 Menu { LibraryMenu() } label: { Label("Sort and Filter", systemImage: "line.3.horizontal.decrease") }
                     .tint(app.libraryCustomized ? Color.blue : Color.primary)
             }
+            .staysOnTop()
             if app.selecting {
-                ToolbarItem(placement: .topBarTrailing) { SelectionMenuButton() }
+                ToolbarItem(placement: .topBarTrailing) { SelectionMenuButton() }.staysOnTop()
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(role: .close) { withAnimation(.smooth(duration: 0.32)) { app.endSelection() } }
                         .accessibilityLabel("Cancel").accessibilityIdentifier("library.cancel")
                 }
+                .staysOnTop()
             } else {
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Select") { Haptics.selection(); withAnimation(.smooth(duration: 0.32)) { app.selecting = true } }
                         .accessibilityIdentifier("library.select")
                 }
+                .staysOnTop()
             }
         }
+    }
+}
+
+private extension ToolbarContent {
+    /// Beside Select above the photos, as in Photos: iPhone Duo would move a button with a symbol into the bar at the side,
+    /// and Select ↔ Cancel would jump between the two.
+    @ToolbarContentBuilder func staysOnTop() -> some ToolbarContent {
+        #if canImport(MediaIntelligence)
+        if #available(iOS 27.1, *) { axisBehavior(.horizontalOnly) } else { self }
+        #else
+        self
+        #endif
     }
 }
 
@@ -451,7 +472,8 @@ struct AllGrid: View {
         let app = self.app, timeline = self.timeline, query = self.query, caption = self.caption
         PhotoGrid(items: items, columns: app.columns,
                   // (with the system's bar the first row starts behind the title, as in Photos)
-                  topInset: app.freeScale ? 0 : 120, bottomInset: app.freeScale ? insets.bottom + 76 : 95, topFade: !app.freeScale, controller: grid,
+                  // and the last row ends at the edge of the screen, with Years/Months/All over it; only while selecting it can go above the bar
+                  topInset: app.freeScale ? 0 : 120, bottomInset: !app.freeScale ? 95 : app.selecting ? insets.bottom + 76 : 0, topFade: !app.freeScale, controller: grid,
                   fit: app.aspectGrid, selection: app.selecting ? app.selected : nil, highlight: highlight,
                   hiddenID: app.viewer != nil ? app.zoomID : nil, me: app.userID,
                   onTop: { i in
@@ -488,6 +510,7 @@ struct AllGrid: View {
                   onSelect: { app.selected = $0.filter { !$0.hasPrefix(LocalPending.prefix) } },
                   menu: { a in AssetMenuUIKit.context(a, app: app, timeline: timeline) },
                   // nicht hinter der Einzelansicht oder in anderen Tabs weiterspielen (Akku, Leitung fürs Video vorn)
+                  trailingBar: app.barsAtSide ? insets.trailing : 0,
                   autoplay: app.autoplay && app.tab == .library && app.scale == .all && app.viewer == nil && app.memory == nil,
                   showsScrollIndicator: true,
                   scrubLabel: { i in
@@ -514,8 +537,8 @@ struct AllGrid: View {
                   // Apple shows no footer; ours only when the backup needs a tap (paused, failed)
                   footer: app.libraryCustomized || !LibraryFooter.needsAttention ? nil
                       : AnyView(LibraryFooter(refresh: timeline.totalCount) { app.showBackup = true }))
-            // beside a sidebar or a bar at the side the photos keep clear of it
-            .ignoresSafeArea(edges: app.freeScale ? .vertical : .all)
+            // beside a sidebar the photos keep clear of it; under the bars at the side of an iPhone Duo they go on, as in Photos
+            .ignoresSafeArea(edges: app.sidebar ? .vertical : .all)
             .background { Color.clear.onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { insets = $0 } }
             .overlay {
                 // Quelle des Zoom-Übergangs: unsichtbar über der Kachel (UIKit-Kacheln können selbst keine sein)
