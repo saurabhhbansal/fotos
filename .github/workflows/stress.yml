@@ -87,18 +87,18 @@ jobs:
           xcrun simctl addmedia "$UDID" media/p3??.jpg media/p400.jpg media/p?.jpg media/p??.jpg media/receipt.png scripts/fixtures/portrait.mp4
       - name: Build for the simulator
         run: |
-          xcodebuild -project HomeRollDrime.xcodeproj -scheme HomeRoll -configuration Debug \
+          xcodebuild -project Fotos.xcodeproj -scheme Fotos -configuration Debug \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO \
             build-for-testing > compile.log 2>&1 || { grep -E 'error:|BUILD FAILED' compile.log | tail -60; exit 1; }
       - name: Stress the app
         timeout-minutes: 42
         run: |
           rm -rf /tmp/hr-stress-shots; mkdir -p /tmp/hr-stress-shots
-          only=""; for t in ${{ matrix.tests }}; do only="$only -only-testing:HomeRollUITests/StressTests/$t"; done
+          only=""; for t in ${{ matrix.tests }}; do only="$only -only-testing:FotosUITests/StressTests/$t"; done
           # what the Mac is doing while the app's main thread stands still
           python3 scripts/watch-hangs.py /tmp/hr-stress.json /tmp/hr-stress-shots & watcher=$!
           result=0
-          xcodebuild -project HomeRollDrime.xcodeproj -scheme HomeRoll -configuration Debug \
+          xcodebuild -project Fotos.xcodeproj -scheme Fotos -configuration Debug \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 1320 \
             $only test-without-building >stress.log 2>&1 || result=$?
@@ -107,9 +107,9 @@ jobs:
           echo "=====summary"; cat /tmp/hr-stress-shots/summary.txt || true
           xcrun simctl spawn "$UDID" log show --last 42m --style compact --predicate 'subsystem == "org.homeroll.drime"' > /tmp/hr-stress-shots/app-log.txt || true
           cp stress.log /tmp/hr-stress-shots/ || true
-          if ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i homeroll; then
-            head -90 ~/Library/Logs/DiagnosticReports/*HomeRoll*; cp ~/Library/Logs/DiagnosticReports/*HomeRoll* /tmp/hr-stress-shots/ || true
-            python3 scripts/crash-reports.py stress.log ~/Library/Logs/DiagnosticReports/*HomeRoll* || { echo "::error::The app crashed"; exit 1; }
+          if ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i fotos; then
+            head -90 ~/Library/Logs/DiagnosticReports/*Fotos*; cp ~/Library/Logs/DiagnosticReports/*Fotos* /tmp/hr-stress-shots/ || true
+            python3 scripts/crash-reports.py stress.log ~/Library/Logs/DiagnosticReports/*Fotos* || { echo "::error::The app crashed"; exit 1; }
           fi
           exit "$result"
       - name: Save evidence

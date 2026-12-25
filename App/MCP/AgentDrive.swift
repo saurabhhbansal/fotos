@@ -9,11 +9,11 @@ struct AgentDrive: Sendable {
     var anyNetwork = false
     private var api: DrimeAPI { .shared }
 
-    /// "HomeRoll Drime/AI Assistants". Beside "Shared", outside "Camera uploads".
+    /// "AI Assistants" in the app's folder. Beside "Shared", outside "Camera uploads".
     static let folderName = "AI Assistants"
     static func ownFolder() async throws -> DrimeEntry {
         let api = DrimeAPI.shared
-        return try await api.folder(named: folderName, in: try await api.folder(named: AnalysisFile.folderName, in: nil))
+        return try await api.folder(named: folderName, in: try await api.ownAppFolder())
     }
 
     /// The folder's sub-folders are made at connecting, so the server can write into them.

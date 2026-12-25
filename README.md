@@ -6,7 +6,7 @@
 
 Fotos is a free, open-source app for iPhone and iPad. It shows your whole photo library in one timeline, backs up the originals to your own Drime storage, and can free up space on the iPhone. On the Home Screen it is called **Photos**.
 
-[Website](https://saurabhhbansal.github.io/homeroll-drime/) · [Set-up guide](https://saurabhhbansal.github.io/homeroll-drime/setup/) · [Privacy](https://saurabhhbansal.github.io/homeroll-drime/privacy/) · [Download](../../releases)
+[Website](https://fotos.saurabhbansal.dev/) · [Set-up guide](https://fotos.saurabhbansal.dev/setup/) · [Privacy](https://fotos.saurabhbansal.dev/privacy/) · [Download](../../releases)
 
 <p align="center">
   <img src="docs/screenshots/1-library.png" width="160" alt="Library">
@@ -52,7 +52,7 @@ Full description: [AI assistants](docs/mcp.md).
 
 1. Download the `.ipa` file from the latest [release](../../releases).
 2. Install it with [SideStore](https://sidestore.io) or [AltStore](https://altstore.io). Requires iOS 26.
-3. Open **Photos**, allow access to your photos and connect your Drime account. The [set-up guide](https://saurabhhbansal.github.io/homeroll-drime/setup/) shows each step.
+3. Open **Photos**, allow access to your photos and connect your Drime account. The [set-up guide](https://fotos.saurabhbansal.dev/setup/) shows each step.
 
 > The AI assistants and *Sign in with Drime* come with version 2.1, which is in beta now ([releases](../../releases)). Version 2.0 connects with a Drime access token: Drime → **Settings → Developers → Create token** ([direct link](https://app.drime.cloud/account-settings#developers)), with read and write access to files and folders. It is kept in the iPhone's Keychain.
 
@@ -63,7 +63,7 @@ brew install xcodegen
 ./build-ipa.sh            # the unsigned .ipa is then in build-ipa/
 ```
 
-Or run `xcodegen generate`, open the project in Xcode and use the `HomeRoll` scheme. The on-device models are not in the repository; the scripts `scripts/*-model.sh` fetch and convert them. Without them the app builds, but People and sentence search stay off. Every push builds an unsigned `.ipa` in GitHub Actions; pushing a `v*` tag attaches it to a release.
+Or run `xcodegen generate`, open the project in Xcode and use the `Fotos` scheme. The on-device models are not in the repository; the scripts `scripts/*-model.sh` fetch and convert them. Without them the app builds, but People and sentence search stay off. Every push builds an unsigned `.ipa` in GitHub Actions; pushing a `v*` tag attaches it to a release.
 
 ```
 App/                Interface; App/API/ImmichClient.swift is the way to the data
@@ -79,6 +79,6 @@ Automated and device checks: [simulator walkthrough](docs/simulator-checks.md). 
 
 ## Credits and license
 
-Fotos began as a fork of [HomeRoll](https://github.com/silentprovider423/HomeRoll), a client for Immich in the style of Apple's Photos, and builds on its grid, transitions, viewer, editor and memories. Some internal names still say HomeRoll, so that existing installations keep their data.
+Fotos began as a fork of [HomeRoll](https://github.com/silentprovider423/HomeRoll), a client for Immich in the style of Apple's Photos, and builds on its grid, transitions, viewer, editor and memories. The app's internal ID still says HomeRoll, so that existing installations keep their data.
 
 [GPL-3.0](LICENSE), like HomeRoll. Models: [GhostFaceNetV1](https://github.com/HamadYA/GhostFaceNets) (© 2022 HamadYA, MIT), SFace (OpenCV Zoo, Apache-2.0), MobileCLIP (Apple, Apple Sample Code License), Depth Anything V2 Small (Apache-2.0, Core ML version by Apple), [LaMa](https://github.com/advimman/lama) (Samsung, Apache-2.0), CLIP tokenizer merges (OpenAI, MIT). Not affiliated with Apple, Immich or Drime.

@@ -407,7 +407,7 @@ the addresses of Drime are fixed in the Worker.
 **2. A token by hand.** The user makes a token just for this: **Restricted, Files: Write, everything else No Access**. It reaches all files in the user's Drime, and the app says so. It goes from the
 app to the user's Worker once (`/api/connect`) and is not kept on the iPhone.
 
-Agent folder: `HomeRoll Drime/AI Assistants/`, made by the app. It lies outside "Camera uploads" (backup, storage totals and the hidden list never see it) and beside `HomeRoll Drime/Shared/`.
+Agent folder: `Fotos/AI Assistants/` (`HomeRoll Drime/AI Assistants/` where the app's folder is from before 2.1.0 beta 9), made by the app. It lies outside "Camera uploads" (backup, storage totals and the hidden list never see it) and beside `Shared/`.
 The Worker writes only into `agent-changes/` in that folder.
 
 **Storage in the Worker.** The access key is `hrk_<id>_<secret>` (id 16, secret 43 characters base64url, both random).
@@ -453,7 +453,7 @@ Code: `App/MCP/Cloudflare.swift` (rules, Foundation only), `AgentCloudflare.swif
 In memory only, at most 10 minutes while a question waits; sent only to `api.cloudflare.com` and `dash.cloudflare.com`, no redirects; revoked afterwards when it came from the sign-in.
 
 **What is uploaded.** `Resources/agent-server.js`, made by `npm run app-bundle` in `worker/`. Its `// about:` line has the build, the compatibility date, the migrations and a sum of the sources.
-`PUT …/workers/scripts/{name}` with `CONNECTION`, `SETUP_SECRET` (32 random bytes by the app), `SETUP_ID` (random per upload), `BUILD`, the tag `homeroll-agents` and logs off.
+`PUT …/workers/scripts/{name}` with `CONNECTION`, `SETUP_SECRET` (32 random bytes by the app), `SETUP_ID` (random per upload), `BUILD`, the tags `fotos-agents` and `homeroll-agents` (servers made before 2.1.0 beta 9 have the second only, and that name) and logs off.
 `migrations` go along only from the tag Cloudflare reports (`migration_tag`) onwards. Then `POST …/subdomain` opens the workers.dev address without previews. An account without
 a workers.dev subdomain gets a random one; an existing one is never changed.
 

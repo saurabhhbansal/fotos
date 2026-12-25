@@ -97,7 +97,7 @@ final class StressTests: XCTestCase {
         (hang["stacks"] as? [[String]] ?? []).contains { stack in
             if stack.contains(where: { $0.contains("_UIActivityHelperActivityItemsIncludeICloudDriveURL") }) { return true }
             guard let k = stack.firstIndex(where: { $0.contains("-[UIKeyboardTaskQueue ") }) else { return false }
-            return !stack[k...].contains { $0.hasPrefix("HomeRoll.debug.dylib") && !$0.contains("FotosApp") && !$0.contains("__debug_main") }
+            return !stack[k...].contains { $0.hasPrefix("Fotos.debug.dylib") && !$0.contains("FotosApp") && !$0.contains("__debug_main") }
         }
     }
     /// Nothing of a closed screen may stay in memory. SwiftUI keeps the last one for a while.
