@@ -317,7 +317,7 @@ struct EditorView: View {
 
     private var cancelButton: some View {
         Button { if session.changed { confirmDiscard = true } else { leave() } } label: {
-            Text("Cancel").font(.system(size: 15, weight: .semibold)).fixedSize()
+            Text("Cancel").font(.system(size: 14, weight: .bold)).fixedSize()
         }
         .buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.small)
         .accessibilityIdentifier("editor.cancel")
@@ -330,7 +330,8 @@ struct EditorView: View {
     @ViewBuilder private var doneButton: some View {
         let ready = session.changed && session.ready && !session.saving && !session.cleaning
         let button = Button { finish { try await session.save() } } label: {
-            Text("Done").font(.system(size: 15, weight: .semibold)).foregroundStyle(ready ? Color.black : .secondary).fixedSize()
+            Text("Done").font(.system(size: 14, weight: .bold)).foregroundStyle(ready ? Color.black : .secondary).fixedSize()
+                .frame(minWidth: 46)      // as wide as Cancel
         }
         .buttonBorderShape(.capsule).controlSize(.small).disabled(!ready)
         Group {
@@ -350,7 +351,7 @@ struct EditorView: View {
             tag(L(mode.rawValue).uppercased(), nil, on: portraitActive) { switchPortrait() }
                 .accessibilityLabel("Portrait").accessibilityIdentifier("editor.portrait")
         } else if mode != .crop {
-            Text(L(mode.rawValue).uppercased()).font(.system(size: 17)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+            Text(L(mode.rawValue).uppercased()).font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
                 .contentTransition(.opacity)
         } else if session.state.croppedOrTurned {
             Button { Haptics.light(); aspect = .free; locked = nil; session.resetCrop() } label: { note("RESET", nil).foregroundStyle(.yellow) }
@@ -379,7 +380,7 @@ struct EditorView: View {
     private func note(_ s: String, _ icon: String?) -> some View {
         HStack(spacing: 4) {
             if let icon { Image(systemName: icon).font(.system(size: 13)) }
-            Text(s).font(.system(size: 16))
+            Text(s).font(.system(size: 15))
         }
         .padding(.horizontal, 6).frame(height: 26)
         .background(.regularMaterial, in: .rect(cornerRadius: 4))
@@ -410,7 +411,7 @@ struct EditorView: View {
         case .live:
             let off = session.state.liveMuted == true
             Button { Haptics.light(); session.state.liveMuted = off ? nil : true } label: {
-                Image(systemName: off ? "speaker.slash.fill" : "speaker.wave.2.fill").font(.system(size: 17, weight: .medium)).frame(width: 32, height: 32)
+                Image(systemName: off ? "speaker.slash.fill" : "speaker.wave.2.fill").font(.system(size: 18, weight: .medium)).frame(width: BarSize.inTop, height: BarSize.inTop)
             }
             .buttonStyle(.glass).buttonBorderShape(.circle).disabled(!session.ready || session.state.liveOff == true)
             .accessibilityLabel(off ? "Sound Off" : "Sound On").accessibilityIdentifier("editor.live.sound")
@@ -472,7 +473,7 @@ struct EditorView: View {
         Button(action: action) { icon(name) }.buttonStyle(.plain).disabled(disabled).opacity(disabled ? 0.35 : 1)
     }
     private func icon(_ name: String) -> some View {
-        Image(systemName: name).font(.system(size: 19, weight: .medium)).frame(width: Self.bar, height: Self.bar).contentShape(.rect)
+        Image(systemName: name).font(BarSize.topSymbol).frame(width: Self.bar, height: Self.bar).contentShape(.rect)
     }
 
     /// The photo as it lies now: turned photos count with their new sides

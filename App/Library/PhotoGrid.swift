@@ -137,6 +137,11 @@ final class GridLayout: UICollectionViewLayout {
     private(set) var cols = 3
     static func effective(_ columns: Int, width: CGFloat) -> Int {
         guard columns > 1, width > 500 else { return columns }
+        // iPad: 5 across and 7 in landscape at the usual step, as in Photos; the same number beside the sidebar
+        let window = AppWindow.bounds.size
+        if UIDevice.current.userInterfaceIdiom == .pad, window.width >= 700, width > window.width * 0.6 {
+            return max(columns, Int((CGFloat(columns) * (window.width > window.height ? 7 : 5) / 3).rounded()))
+        }
         return max(columns, Int((CGFloat(columns) * width / 430).rounded()))
     }
     /// Seitenverhältnis je Objekt – nur für die 1-Spalten-Stufe (Fotos in voller Breite, unterschiedlich hoch).
@@ -534,6 +539,8 @@ struct PhotoGrid: UIViewRepresentable {
     let topInset: CGFloat
     /// Total clearance when the grid extends under the floating Library controls.
     var bottomInset: CGFloat? = nil
+    /// The system's own fade under its bar (not where the app draws one)
+    var topFade = true
     let controller: GridController
     /// Seitenverhältnisraster (ganzes Bild in der Kachel)
     let fit: Bool
@@ -655,6 +662,7 @@ struct PhotoGrid: UIViewRepresentable {
         let old: PhotoGrid = c.parent
         c.parent = self
         controller.view = v
+        if v.topEdgeEffect.isHidden == topFade { v.topEdgeEffect.isHidden = !topFade }
         if old.autoplay != autoplay { c.updateAutoplay() }
         if let footer, let h = c.footerHost { h.rootView = footer }
         let clearance = bottomInset ?? (96 + (v.window?.safeAreaInsets.bottom ?? 34))

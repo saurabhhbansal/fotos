@@ -359,6 +359,7 @@ final class HomeRollAppDelegate: NSObject, UIApplicationDelegate {
 /// The app's own window. The screen says nothing about it on an iPad or an iPhone Duo.
 @MainActor enum AppWindow {
     static var bounds: CGRect { scene?.keyWindow?.bounds ?? scene?.windows.first?.bounds ?? CGRect(x: 0, y: 0, width: 393, height: 852) }
+    static var safeBottom: CGFloat { (scene?.keyWindow ?? scene?.windows.first)?.safeAreaInsets.bottom ?? 34 }
     /// The appearance chosen in iOS, whatever the app's pages show themselves in
     static var systemStyle: UIUserInterfaceStyle { scene?.screen.traitCollection.userInterfaceStyle ?? .unspecified }
     private static var scene: UIWindowScene? {

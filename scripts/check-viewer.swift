@@ -209,6 +209,16 @@ enum CheckViewer {
                 precondition(g.opens(at: 0.6, velocity: 0) && !g.opens(at: 0.4, velocity: 0))
             }
         }
+        // iPad: the info floats as a card and the photo stays where it is
+        precondition(InfoGeometry.card(in: CGSize(width: 402, height: 874), top: 62, bottom: 34, trailing: 0) == nil)
+        for size in [CGSize(width: 744, height: 1133), CGSize(width: 1133, height: 744), CGSize(width: 1032, height: 1376), CGSize(width: 1376, height: 1032)] {
+            let card = InfoGeometry.card(in: size, top: 32, bottom: 20, trailing: 0)!
+            precondition(card.minX > size.width * 0.45 && card.maxX < size.width && card.height > 450 && card.maxY < size.height - 60)
+            let rest = ViewerFit(screen: size, top: 0, bottom: size.height).frame(ratio: 1.5)
+            let g = InfoGeometry(screen: size, safeTop: 24, rest: rest, ratio: 1.5, card: card)
+            precondition(g.infoFrame == card && g.photo == rest && g.page(1) == PageFit() && g.infoOffset(1) == .zero)
+            for p: CGFloat in [0, 0.4, 1] { precondition(abs(g.progress(infoOffset: g.infoOffset(p)) - p) < 0.001) }
+        }
         print("Passed info beside the photo checks")
     }
 

@@ -494,6 +494,12 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
         infoLayer.bounds = CGRect(origin: .zero, size: f.size)
         infoLayer.center = CGPoint(x: f.midX, y: f.midY)
         infoHost?.view.frame = infoLayer.bounds
+        let card = config.geometry.card != nil
+        infoLayer.layer.cornerRadius = card ? 26 : 0
+        infoLayer.layer.cornerCurve = .continuous
+        infoLayer.layer.borderWidth = card ? 0.5 : 0
+        infoLayer.layer.borderColor = UIColor(white: 1, alpha: 0.18).cgColor
+        infoLayer.clipsToBounds = card
     }
 
     private func affine(_ f: PageFit) -> CGAffineTransform {
@@ -505,6 +511,7 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
         pageLayer.transform = affine(beside ? pull : g.page(progress).then(pull))
         for p in pages.values { p.host.view.transform = pageTransform(p.index) }
         infoLayer.transform = CGAffineTransform(translationX: o.width, y: o.height)
+        if g.card != nil { infoLayer.alpha = min(1, max(0, progress)) }
     }
 
     /// The info is built while nothing moves, so the first swipe finds it ready.
@@ -540,7 +547,7 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
         mountInfo()
         placeInfo()
         infoLayer.isHidden = false
-        infoLayer.alpha = 1
+        infoLayer.alpha = config.geometry.card == nil ? 1 : min(1, max(0, progress))
         if !stage.infoMoving { stage.infoMoving = true }
     }
 

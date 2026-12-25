@@ -178,11 +178,20 @@ struct InfoGeometry: Equatable {
     let panel: CGFloat
     /// Width of the info beside the photo; nil: it lies below
     let side: CGFloat?
+    /// On an iPad the info floats over the photo as a card, and the photo stays as it is
+    let card: CGRect?
 
     /// - Parameter beside: room for the info at the right, with what the edge of the screen takes of it (nil: below the photo)
-    init(screen: CGSize, safeTop: CGFloat, rest: CGRect, ratio: CGFloat, beside edge: CGFloat? = nil) {
+    init(screen: CGSize, safeTop: CGFloat, rest: CGRect, ratio: CGFloat, beside edge: CGFloat? = nil, card: CGRect? = nil) {
         self.screen = screen
         self.rest = rest
+        self.card = card
+        if let card {
+            side = screen.width - card.minX
+            panel = 0
+            photo = rest
+            return
+        }
         if let edge {
             let w = Self.column(screen) + edge, room = max(1, screen.width - w)
             side = w
@@ -202,6 +211,16 @@ struct InfoGeometry: Equatable {
     /// The way the info goes = the way of the finger: its edge stays under it
     var travel: CGFloat { side == nil ? max(1, screen.height - panel) : 320 }
 
+    /// The card only moves a little while it fades in
+    private var slide: CGFloat? { card != nil ? 24 : side }
+
+    /// Where the card is: under the buttons at the right (measured in Photos on iPad)
+    static func card(in screen: CGSize, top: CGFloat, bottom: CGFloat, trailing: CGFloat) -> CGRect? {
+        guard screen.width >= 700, screen.height >= 600 else { return nil }
+        let w: CGFloat = 376, y = top + 100
+        return CGRect(x: screen.width - trailing - 18 - w, y: y, width: w, height: min(620, screen.height - y - max(bottom, 20) - 60))
+    }
+
     /// The column beside the photo, without the edge
     static func column(_ screen: CGSize) -> CGFloat { min(400, max(320, (screen.width * 0.34).rounded())) }
     /// Photo and info next to each other: the photo keeps at least half of the window
@@ -209,15 +228,16 @@ struct InfoGeometry: Equatable {
 
     /// The open info
     var infoFrame: CGRect {
+        if let card { return card }
         if let side { return CGRect(x: screen.width - side, y: 0, width: side, height: screen.height) }
         return CGRect(x: 0, y: panel, width: screen.width, height: max(0, screen.height - panel))
     }
     /// How far the info is away from there
     func infoOffset(_ p: CGFloat) -> CGSize {
-        if let side { return CGSize(width: (1 - p) * side, height: 0) }
+        if let slide { return CGSize(width: (1 - p) * slide, height: 0) }
         return CGSize(width: 0, height: panelOffset(p))
     }
-    func progress(infoOffset o: CGSize) -> CGFloat { side.map { 1 - o.width / $0 } ?? progress(panelOffset: o.height) }
+    func progress(infoOffset o: CGSize) -> CGFloat { slide.map { 1 - o.width / $0 } ?? progress(panelOffset: o.height) }
 
     func progress(from base: CGFloat, dragged dy: CGFloat) -> CGFloat {
         let p = base - dy / travel
@@ -231,7 +251,7 @@ struct InfoGeometry: Equatable {
     func progress(panelOffset y: CGFloat) -> CGFloat { 1 - y / travel }
 
     func page(_ p: CGFloat) -> PageFit {
-        guard p != 0, rest.width > 0 else { return PageFit() }
+        guard p != 0, card == nil, rest.width > 0 else { return PageFit() }
         let w = rest.width + (photo.width - rest.width) * p
         let mid = CGPoint(x: rest.midX + (photo.midX - rest.midX) * p, y: rest.midY + (photo.midY - rest.midY) * p)
         let s = w / rest.width
