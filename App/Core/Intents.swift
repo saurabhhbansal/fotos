@@ -10,8 +10,12 @@ struct SearchPhotosIntent: AppIntent {
     @Parameter(title: "Suchbegriff", requestValueDialog: "Wonach soll ich suchen?")
     var query: String
 
+    /// Siri may run this before the app has a window: the word waits here for it
+    @MainActor static var waiting: String?
+
     @MainActor
     func perform() async throws -> some IntentResult {
+        Self.waiting = query
         NotificationCenter.default.post(name: .openSearch, object: query)
         return .result()
     }

@@ -15,6 +15,11 @@ struct RootView: View {
     @Environment(\.scenePhase) private var phase
 
     @State private var optimize = OptimizeStorage.shared
+    /// Behind Collections and the sidebar
+    @State private var model = CollectionsModel()
+    @Environment(\.horizontalSizeClass) private var widthClass
+    @AppStorage("pinned") private var pinnedRaw = PinItem.defaults
+    @AppStorage("albumSort") private var albumSortRaw = AlbumSort.modified.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var systemTabBar: Visibility {
@@ -32,10 +37,10 @@ struct RootView: View {
     @State private var searchHandoff = false
 
     /// Our bar is only on screen while folded (Years/Months/All); at rest the Library shows the system tab bar.
-    private var ownBar: Bool { browsingLibrary && compact && !searchHandoff }
+    private var ownBar: Bool { browsingLibrary && compact && !searchHandoff && !app.freeScale }
 
     private func openSearch() {
-        guard browsingLibrary && compact else { app.showSearch = true; return }
+        guard browsingLibrary && compact && !app.freeScale else { app.showSearch = true; return }
         guard !searchHandoff else { return }
         searchHandoff = true
         Task { @MainActor in
@@ -60,7 +65,7 @@ struct RootView: View {
 
     /// The tab bar's selection: Search is a tab of its own, Library/Collections are the app's `tab`.
     private var rootTab: Binding<RootTab> {
-        Binding(get: { app.showSearch ? .search : (app.tab == .library ? .library : .collections) },
+        Binding(get: { app.showSearch ? .search : (app.tab == .library ? .library : app.side.map { .side($0) } ?? .collections) },
                 set: { v in
                     switch v {
                     case .search: openSearch()
@@ -68,9 +73,16 @@ struct RootView: View {
                         if app.tab == .library && !app.showSearch { app.goToNewest() }
                         selectBrowserTab(.library)
                     case .collections:
-                        if app.tab == .collections && !app.showSearch {
+                        if app.tab == .collections && app.side == nil && !app.showSearch {
                             NotificationCenter.default.post(name: .collectionsReselected, object: nil)
                         }
+                        app.side = nil
+                        selectBrowserTab(.collections)
+                    case .side(let key):
+                        if app.side == key && !app.showSearch {
+                            NotificationCenter.default.post(name: .collectionsReselected, object: key)
+                        }
+                        app.side = key
                         selectBrowserTab(.collections)
                     }
                 })
@@ -90,12 +102,14 @@ struct RootView: View {
         TabView(selection: rootTab) {
             SwiftUI.Tab(String(localized: "Mediathek"), systemImage: "photo.on.rectangle.angled", value: RootTab.library) {
                 LibraryView()
+                    .modifier(BesideSidebar { app.sideWidth = $0 })
                     .environment(\.zoomNamespace, zoom)
                     .toolbar(ownBar ? .hidden : systemTabBar, for: .tabBar)
             }
             .accessibilityIdentifier("tabs.library")
             SwiftUI.Tab(String(localized: "Sammlungen"), systemImage: "square.stack.fill", value: RootTab.collections) {
-                CollectionsView()
+                CollectionsView(model: model)
+                    .modifier(BesideSidebar { app.sideWidth = $0 })
                     .environment(\.zoomNamespace, zoom)
                     .toolbar(systemTabBar, for: .tabBar)
             }
@@ -104,6 +118,22 @@ struct RootView: View {
                 SearchView()
             }
             .accessibilityIdentifier("tabs.search")
+            if app.sidebar {
+                ForEach(sides, id: \.title) { s in sideSection(s.title, s.items) }
+            }
+        }
+        .tabViewStyle(.sidebarAdaptable)
+        .onChange(of: widthClass, initial: true) { _, w in
+            // iPhones have no sidebar, however wide they are held
+            app.sidebar = w == .regular && UIDevice.current.userInterfaceIdiom == .pad
+            // the page of the sidebar goes on in Collections when the window becomes narrow
+            if !app.sidebar, let key = app.side { app.pendingRoute = sideItem(key)?.route }
+        }
+        .modifier(BarsAtSide { app.barsAtSide = $0 })
+        .modifier(CollectionsFeed(model: model, on: app.sidebar))
+        // the open page is gone (album deleted, no longer pinned): on to Collections
+        .onChange(of: app.sidebar ? sides.flatMap(\.items).map(\.key) : []) { _, keys in
+            if let key = app.side, !keys.isEmpty, !keys.contains(key) { app.side = nil }
         }
         .tabViewSearchActivation(.searchTabSelection)
         .tabBarMinimizeBehavior(.never)
@@ -123,12 +153,12 @@ struct RootView: View {
         .overlay(alignment: .bottom) {
             if !app.showSearch && !app.hideTabBar {
                 if app.selecting {
-                    SelectionBar().frame(maxWidth: 600)
-                        .padding(.horizontal, 22).padding(.bottom, 4)
+                    SelectionBar().modifier(SelectionPlace())
+                        .padding(.leading, app.sidebar ? app.sideWidth : 0)
                         .transition(.blurReplace)
                 } else if app.tab == .library && optimize.showsCard && !showScale {
                     OptimizeCard().frame(maxWidth: 600)
-                        .padding(.bottom, 92)
+                        .padding(.bottom, 92).padding(.leading, app.sidebar ? app.sideWidth : 0)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
@@ -234,6 +264,7 @@ struct RootView: View {
             }
         }
         .onChange(of: app.tab) { app.endSelection() }
+        .onChange(of: app.side) { app.endSelection() }
         .onChange(of: perfScreen, initial: true) { _, s in PerfLog.setScreen(s) }
         .onChange(of: phase) { _, p in
             // before iOS takes the picture for the app switcher; stays until the app is in front again
@@ -281,6 +312,30 @@ struct RootView: View {
             MemoryPlayer(memory: m).preferredColorScheme(.dark).grown(from: MemoryZoom.source(m), in: zoom)
         }
     }
+
+    /// A heading of the sidebar with its pages. Only there: the tab bar at the top keeps Library, Collections and Search.
+    private func sideSection(_ title: String, _ items: [SideItem]) -> some TabContent<RootTab> {
+        TabSection(title) {
+            ForEach(items) { item in
+                SwiftUI.Tab(item.title, systemImage: item.icon, value: RootTab.side(item.key)) {
+                    SidePage(item: item, model: model)
+                        .environment(\.zoomNamespace, zoom)
+                        .toolbar(systemTabBar, for: .tabBar)
+                }
+                .accessibilityIdentifier("side.\(item.key.place).\(item.key.id)")
+            }
+        }
+        .tabPlacement(.sidebarOnly)
+    }
+
+    private var sides: [(title: String, items: [SideItem])] {
+        [("Pinned", SideItem.pinned(pinnedRaw, model)),
+         ("Albums", SideItem.albums((AlbumSort(rawValue: albumSortRaw) ?? .modified).apply(model.albums), shared: false, open: app.side)),
+         ("Shared Albums", SideItem.albums(AlbumSort.modified.apply(model.sharedAlbums), shared: true, open: app.side)),
+         ("Media Types", SideItem.categories("types", Category.mediaTypes)),
+         ("Utilities", SideItem.categories("others", Category.others))]
+    }
+    private func sideItem(_ key: SideItem.Key) -> SideItem? { sides.lazy.flatMap(\.items).first { $0.key == key } }
 
     /// Hidden photos that are still in Apple's Photos go on leaving it.
     private func resumeHiding() async {
@@ -374,7 +429,28 @@ extension Notification.Name {
 }
 
 
-enum RootTab: Hashable { case library, collections, search }
+/// Tells when iPhone Duo puts the system's bars at the side of the screen (closed, or open and turned).
+private struct BarsAtSide: ViewModifier {
+    let changed: (Bool) -> Void
+    func body(content: Content) -> some View {
+        #if canImport(MediaIntelligence)
+        if #available(iOS 27.1, *) { content.background { Reader(changed: changed) } } else { content }
+        #else
+        content
+        #endif
+    }
+
+    #if canImport(MediaIntelligence)
+    @available(iOS 27.1, *)
+    private struct Reader: View {
+        let changed: (Bool) -> Void
+        @Environment(\.toolbarVerticalEdge) private var edge
+        var body: some View { Color.clear.onChange(of: edge != nil, initial: true) { _, on in changed(on) } }
+    }
+    #endif
+}
+
+enum RootTab: Hashable { case library, collections, search, side(SideItem.Key) }
 
 /// The resting tabs belong to TabView. During the fold the Library half
 /// contracts to its icon and the Collections half widens into the native picker.
@@ -532,14 +608,17 @@ private struct ScaleFrame: PreferenceKey {
 /// Years · Months · All in the system's own glass: a tab bar with words for icons (`UITabBar`), the control Library and
 /// Collections sit in. Glass, the lens that follows the finger and its feel all come from iOS.
 /// The system always draws it 62 points high, 21 in from each side; it is laid out like that and scaled to the folded bar.
-private struct ScalePill: View {
+struct ScalePill: View {
     @Binding var scale: LibraryScale
     let size: CGSize
+    var font: CGFloat = 17
+    /// "All Photos" where there is room
+    var long = false
     @Environment(AppModel.self) private var app
 
     var body: some View {
         let k = size.height / ScaleTabBar.glass
-        ScaleTabBar(scale: scale, fontSize: 17 / k) { s in
+        ScaleTabBar(scale: scale, fontSize: font / k, long: long) { s in
             if s == scale { app.reselect(s) } else { scale = s }
         }
         .frame(width: size.width / k + 2 * ScaleTabBar.side, height: ScaleTabBar.height)
@@ -548,10 +627,36 @@ private struct ScalePill: View {
     }
 }
 
+/// Tells how far the page starts from the window's left edge (the sidebar of an iPad; 0 without one)
+private struct BesideSidebar: ViewModifier {
+    let tell: (CGFloat) -> Void
+    func body(content: Content) -> some View {
+        content.background {
+            Color.clear.onGeometryChange(for: CGFloat.self) { max(0, $0.frame(in: .global).minX) } action: { tell($0) }
+        }
+    }
+}
+
+/// The same control by itself over the photos, where the system's bars are elsewhere (iPad, iPhone Duo).
+struct FreeScale: View {
+    @Environment(AppModel.self) private var app
+    var body: some View {
+        @Bindable var app = app
+        // Photos on iPad: 400 × 44, 20 pt above the edge of the screen
+        if app.sidebar {
+            ScalePill(scale: $app.scale, size: CGSize(width: 400, height: 44), font: 15, long: true)
+                .padding(.bottom, max(0, 20 - AppWindow.safeBottom))
+        } else {
+            ScalePill(scale: $app.scale, size: CGSize(width: 270, height: 48)).padding(.bottom, 16)
+        }
+    }
+}
+
 private struct ScaleTabBar: UIViewRepresentable {
     static let glass: CGFloat = 62, side: CGFloat = 21, height: CGFloat = 83
     let scale: LibraryScale
     let fontSize: CGFloat
+    let long: Bool
     let choose: (LibraryScale) -> Void
 
     /// Takes touches only where its glass is: the rest of its frame lies over photos and the neighbouring buttons.
@@ -581,9 +686,12 @@ private struct ScaleTabBar: UIViewRepresentable {
         bar.tintColor = .label
         bar.delegate = context.coordinator
         bar.accessibilityIdentifier = "library.scale"
+        if long {      // three parts of the same width, not as narrow as their words
+            bar.itemPositioning = .centered; bar.itemSpacing = 0; bar.itemWidth = 400 / 3 * ScaleTabBar.glass / 44
+        }
         let font = UIFont.systemFont(ofSize: fontSize, weight: .medium)
         bar.items = LibraryScale.allCases.enumerated().map { n, s in
-            let word = L(s.rawValue)
+            let word = long && s == .all ? "All Photos" : L(s.rawValue)
             let item = UITabBarItem(title: nil, image: Self.picture(word, font), tag: n)
             item.accessibilityLabel = word
             item.accessibilityIdentifier = "scale.\(s)"

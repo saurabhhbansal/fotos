@@ -160,7 +160,7 @@ final class PhotoTiles {
 
     /// nil: scrolled away
     fileprivate func frame(_ id: String) -> CGRect? {
-        guard let f = frames[id], UIScreen.main.bounds.contains(CGPoint(x: f.midX, y: f.midY)) else { return nil }
+        guard let f = frames[id], AppWindow.bounds.contains(CGPoint(x: f.midX, y: f.midY)) else { return nil }
         return f
     }
 }

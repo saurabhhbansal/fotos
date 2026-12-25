@@ -260,7 +260,8 @@ struct PeopleScreen: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 8) {
                     ForEach(groups.all) { g in
-                        GroupCard(group: g, people: all ?? people, place: "groups").frame(width: min(UIScreen.main.bounds.width - 32, 369))
+                        GroupCard(group: g, people: all ?? people, place: "groups")
+                            .containerRelativeFrame(.horizontal) { w, _ in min(w, 369) }
                     }
                 }
                 .scrollTargetLayout()

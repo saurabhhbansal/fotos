@@ -86,9 +86,9 @@ struct EditToolPage: View {
     private var header: some View {
         ZStack {
             // like Photos: the name goes once something was done
-            Text(tool.title.uppercased()).font(.system(size: 17)).foregroundStyle(.secondary)
+            Text(tool.title.uppercased()).font(.system(size: 15)).foregroundStyle(.secondary)
                 .opacity(moved || made || !session.marks.isEmpty ? 0 : 1).animation(.easeInOut(duration: 0.2), value: moved || made || !session.marks.isEmpty)
-            HStack(spacing: 10) {
+            HStack(spacing: 2) {      // 12 pt between the circles
                 circle("xmark", "Close") { if made { discard = true } else { close() } }
                     .accessibilityIdentifier("editor.tool.close")
                     .confirmationDialog("Discard what you changed here?", isPresented: $discard, titleVisibility: .visible) {
@@ -108,7 +108,7 @@ struct EditToolPage: View {
                         .disabled(session.cleaning).accessibilityIdentifier("editor.clean.describe")
                     }
                     if made {
-                        Button { close() } label: { Image(systemName: "checkmark").font(.system(size: 18, weight: .semibold)).foregroundStyle(.black).frame(width: 32, height: 32) }
+                        Button { close() } label: { Image(systemName: "checkmark").font(BarSize.topSymbol).foregroundStyle(.black).frame(width: BarSize.inTop, height: BarSize.inTop) }
                             .buttonStyle(.glassProminent).buttonBorderShape(.circle).tint(.yellow)
                             .disabled(session.cleaning).accessibilityLabel("Done").accessibilityIdentifier("editor.tool.done")
                     }
@@ -117,10 +117,10 @@ struct EditToolPage: View {
                 }
             }
         }
-        .frame(height: 44).padding(.horizontal, 16)
+        .frame(height: 44).padding(.horizontal, 16 - BarSize.slack)
     }
     private func circle(_ icon: String, _ name: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: icon).font(.system(size: 18, weight: .medium)).frame(width: 32, height: 32) }
+        Button(action: action) { Image(systemName: icon).font(BarSize.topSymbol).frame(width: BarSize.inTop, height: BarSize.inTop) }
             .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel(name)
     }
 

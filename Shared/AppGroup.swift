@@ -12,10 +12,25 @@ enum AppGroup {
         let lists = [info["ALTAppGroups"]] + info.values.map { Optional($0) }
         var candidates: [String] = []
         for case let list as [String] in lists.compactMap({ $0 }) { candidates += list.filter { $0.hasPrefix(base) } }
-        candidates += [base]
+        candidates += [base] + profileGroups      // signed with somebody else's certificate the group has its name
         // die Gruppe nehmen, auf die diese Installation wirklich Zugriff hat (ohne Berechtigung liefert iOS nil)
         return candidates.first { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) != nil } ?? base
     }()
+    /// The groups in the profile this app was signed with (App Store and simulator builds have none). An extension without a
+    /// profile of its own looks at the app around it, so that app, widget and share menu meet in the same group.
+    private static var profileGroups: [String] {
+        let own = Bundle.main.bundleURL, app = own.pathExtension == "appex" ? own.deletingLastPathComponent().deletingLastPathComponent() : own
+        for place in [app, own] {
+            // the profile is a signed container around a property list
+            guard let d = try? Data(contentsOf: place.appendingPathComponent("embedded.mobileprovision")),
+                  let a = d.range(of: Data("<?xml".utf8)), let b = d.range(of: Data("</plist>".utf8), in: a.lowerBound..<d.endIndex),
+                  let plist = try? PropertyListSerialization.propertyList(from: d.subdata(in: a.lowerBound..<b.upperBound), format: nil) as? [String: Any],
+                  let rights = plist["Entitlements"] as? [String: Any],
+                  let groups = rights["com.apple.security.application-groups"] as? [String] else { continue }
+            return groups.filter { !$0.contains("*") }
+        }
+        return []
+    }
     /// Asked for once: another process answers, and the caller stands still until it does (seconds on a busy device).
     static let container: URL? = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: id)
 

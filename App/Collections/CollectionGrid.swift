@@ -55,7 +55,7 @@ struct AssetGridScreen: View {
         .overlay(alignment: .bottom) {
             // RootView's bar for the selection lives in the Library and Collections only
             if app.selecting && app.showSearch {
-                SelectionBar().frame(maxWidth: 600).padding(.horizontal, 22).padding(.bottom, 8)
+                SelectionBar().modifier(SelectionPlace())
             }
         }
         .navigationTitle(title)
@@ -69,6 +69,14 @@ struct AssetGridScreen: View {
         .onChange(of: app.zoomID) { _, id in
             guard openedHere, app.viewer != nil, app.zoomRect != nil, let i = list.firstIndex(where: { $0.id == id }) else { return }
             app.zoomRect = grid.frame(of: i, reveal: true)
+        }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+            guard openedHere, app.viewer != nil else { return }
+            Task {   // turned while a photo is open: its tile stands somewhere else now
+                try? await Task.sleep(for: .milliseconds(500))
+                guard openedHere, app.viewer != nil, app.zoomRect != nil, let i = list.firstIndex(where: { $0.id == app.zoomID }) else { return }
+                app.zoomRect = grid.frame(of: i, reveal: true)
+            }
         }
         .onChange(of: app.viewer == nil) { _, closed in if closed { openedHere = false } }
     }
@@ -92,7 +100,8 @@ struct AssetGridScreen: View {
                          header: AnyView(header(list, bar: bar)))
             // another order or filter: built anew, from the top
             .id("\(newestFirst)\(filter.rawValue)")
-            .ignoresSafeArea()
+            // beside a sidebar or a bar at the side the photos keep clear of it
+            .ignoresSafeArea(edges: app.freeScale ? .vertical : .all)
             .overlay {
                 if list.isEmpty {
                     Group {

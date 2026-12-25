@@ -69,7 +69,9 @@ struct EditorView: View {
     }
 
     /// iPhone on its side: the tools stand next to the photo instead of below it.
-    private var sideways: Bool { height == .compact }
+    /// The tools stand beside the photo: an iPhone on its side, or a wide window (iPad, open iPhone Duo)
+    private var sideways: Bool { height == .compact || (window.width >= 800 && window.width > window.height * 1.1) }
+    @State private var window = AppWindow.bounds.size
     /// Cancel and Done stand beside the camera, where the status bar was
     private var beside: Bool { !sideways && safe.top >= 44 }
 
@@ -97,6 +99,9 @@ struct EditorView: View {
                 }
                 .transition(.opacity)
             }
+        }
+        .background {
+            Color.clear.onGeometryChange(for: CGSize.self) { $0.size } action: { window = $0 }.ignoresSafeArea()
         }
         .statusBarHidden()
         .allowsHitTesting(!session.saving && open)
@@ -155,6 +160,8 @@ struct EditorView: View {
             layout {
                 stageArea
                 VStack(spacing: 0) {
+                    // beside the photo the name stands with what it names
+                    if sideways, height != .compact { ZStack { if let name { chip(name) } }.frame(height: 26).padding(.bottom, 16).opacity(customizing ? 0 : 1) }
                     controls.frame(minHeight: Self.pane, alignment: .top).transition(.opacity)
                     modeBar.opacity(scrubbing || customizing ? 0 : 1)
                 }
@@ -181,7 +188,7 @@ struct EditorView: View {
                         MiniPlayer(video: v, trim: session.state.video)
                             .frame(maxWidth: max(160, min(stage.width - 24, stage.height * ratio) - 28)).opacity(scrubbing ? 0 : 1)
                     }
-                    if let name { chip(name) }
+                    if let name, !sideways || height == .compact { chip(name) }
                 }
                 .padding(.bottom, mode == .crop ? 19 : mode == .styles ? 14 : 9)
                 .opacity(open ? 1 : 0)
@@ -312,7 +319,7 @@ struct EditorView: View {
 
     private var cancelButton: some View {
         Button { if session.changed { confirmDiscard = true } else { leave() } } label: {
-            Text("Cancel").font(.system(size: 15, weight: .semibold)).fixedSize()
+            Text("Cancel").font(.system(size: 14, weight: .bold)).fixedSize()
         }
         .buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.small)
         .accessibilityIdentifier("editor.cancel")
@@ -325,7 +332,8 @@ struct EditorView: View {
     @ViewBuilder private var doneButton: some View {
         let ready = session.changed && session.ready && !session.saving && !session.cleaning
         let button = Button { finish { try await session.save() } } label: {
-            Text("Done").font(.system(size: 15, weight: .semibold)).foregroundStyle(ready ? Color.black : .secondary).fixedSize()
+            Text("Done").font(.system(size: 14, weight: .bold)).foregroundStyle(ready ? Color.black : .secondary).fixedSize()
+                .frame(minWidth: 46)      // as wide as Cancel
         }
         .buttonBorderShape(.capsule).controlSize(.small).disabled(!ready)
         Group {
@@ -345,10 +353,10 @@ struct EditorView: View {
             tag(L(mode.rawValue).uppercased(), nil, on: portraitActive) { switchPortrait() }
                 .accessibilityLabel("Portrait").accessibilityIdentifier("editor.portrait")
         } else if mode != .crop {
-            Text(L(mode.rawValue).uppercased()).font(.system(size: 17)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+            Text(L(mode.rawValue).uppercased()).font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
                 .contentTransition(.opacity)
         } else if session.state.croppedOrTurned {
-            Button { Haptics.light(); aspect = .free; locked = nil; session.resetCrop() } label: { note("RESET", nil).foregroundStyle(.yellow) }
+            Button { Haptics.light(); aspect = .free; locked = nil; session.resetCrop() } label: { note("RESET", nil, on: true).foregroundStyle(Color.white) }
                 .buttonStyle(.plain).accessibilityLabel("Reset").accessibilityIdentifier("editor.reset")
         } else if !asset.isVideo {
             Button { level() } label: { note("AUTO", "viewfinder").foregroundStyle(.secondary) }
@@ -371,13 +379,13 @@ struct EditorView: View {
         .buttonStyle(.plain).disabled(!session.ready)
         .accessibilityValue(on ? "On" : "Off").accessibilityAddTraits(.isToggle)
     }
-    private func note(_ s: String, _ icon: String?) -> some View {
+    private func note(_ s: String, _ icon: String?, on: Bool = false) -> some View {
         HStack(spacing: 4) {
             if let icon { Image(systemName: icon).font(.system(size: 13)) }
-            Text(s).font(.system(size: 16))
+            Text(s).font(.system(size: 15))
         }
         .padding(.horizontal, 6).frame(height: 26)
-        .background(.regularMaterial, in: .rect(cornerRadius: 4))
+        .background(on ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(.regularMaterial), in: .rect(cornerRadius: 4))
         .frame(minHeight: 44).contentShape(.rect)
     }
 
@@ -405,7 +413,7 @@ struct EditorView: View {
         case .live:
             let off = session.state.liveMuted == true
             Button { Haptics.light(); session.state.liveMuted = off ? nil : true } label: {
-                Image(systemName: off ? "speaker.slash.fill" : "speaker.wave.2.fill").font(.system(size: 17, weight: .medium)).frame(width: 32, height: 32)
+                Image(systemName: off ? "speaker.slash.fill" : "speaker.wave.2.fill").font(BarSize.topSymbol).frame(width: BarSize.inTop, height: BarSize.inTop)
             }
             .buttonStyle(.glass).buttonBorderShape(.circle).disabled(!session.ready || session.state.liveOff == true)
             .accessibilityLabel(off ? "Sound Off" : "Sound On").accessibilityIdentifier("editor.live.sound")
@@ -467,14 +475,14 @@ struct EditorView: View {
         Button(action: action) { icon(name) }.buttonStyle(.plain).disabled(disabled).opacity(disabled ? 0.35 : 1)
     }
     private func icon(_ name: String) -> some View {
-        Image(systemName: name).font(.system(size: 19, weight: .medium)).frame(width: Self.bar, height: Self.bar).contentShape(.rect)
+        Image(systemName: name).font(BarSize.topSymbol).frame(width: Self.bar, height: Self.bar).contentShape(.rect)
     }
 
     /// The photo as it lies now: turned photos count with their new sides
     private var cropSize: CGSize { EditState.oriented(session.photoSize, session.state.angle) }
     private var fixedRatio: Double? {
         if let locked { return locked }
-        return aspect.ratio(cropSize, wide: aspectWide, screen: UIScreen.main.bounds.size).map { Double($0) }
+        return aspect.ratio(cropSize, wide: aspectWide, screen: AppWindow.bounds.size).map { Double($0) }
     }
     private func choose(_ a: AspectChoice, wide: Bool? = nil) {
         // a new ratio starts the way the photo lies
@@ -487,15 +495,15 @@ struct EditorView: View {
     /// Portrait or landscape, below it the ratios (Photos: buttons 31 pt, words 22 pt high)
     private var aspectPane: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) { orientation(wide: false); orientation(wide: true) }
+            HStack(spacing: -3) { orientation(wide: false); orientation(wide: true) }
                 .frame(height: AdjustDial.size)
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         ForEach(AspectChoice.allCases) { a in
                             Button { withAnimation(.snappy) { choose(a); proxy.scrollTo(a.id, anchor: .center) } } label: {
                                 Text(a.title(wide: a.turns && (aspect.turns ? aspectWide : cropSize.width > cropSize.height)).uppercased())
-                                    .font(.system(size: 15)).kerning(0.1).fixedSize()
+                                    .font(.system(size: 14)).kerning(0.1).fixedSize()
                                     .foregroundStyle(a == aspect ? Color.primary : .secondary)
                                     .padding(.horizontal, 8).frame(height: 22)
                                     .background(a == aspect ? Color.primary.opacity(0.22) : .clear, in: .capsule)
@@ -511,9 +519,13 @@ struct EditorView: View {
                 .scrollIndicators(.hidden)
                 .onAppear { proxy.scrollTo(aspect.id, anchor: .center) }
             }
-            .frame(height: 44).padding(.top, 8.5)
+            // the row fades at both ends, as in Photos
+            .mask { LinearGradient(stops: [.init(color: .clear, location: 0.04), .init(color: .black, location: 0.17),
+                                           .init(color: .black, location: 0.83), .init(color: .clear, location: 0.96)],
+                                   startPoint: .leading, endPoint: .trailing) }
+            .frame(height: 44).padding(.top, 10)
         }
-        .padding(.top, 18).padding(.bottom, 10)
+        .padding(.top, 15).padding(.bottom, 11.5)
     }
     private func orientation(wide: Bool) -> some View {
         let on = aspect.turns && aspectWide == wide
@@ -717,7 +729,7 @@ struct EditorView: View {
             Group {
                 if m == .styles { StylesGlyph(on: mode == m) }
                 else if m == .tools { ToolsGlyph().stroke(lineWidth: 1.5).frame(width: 21, height: 21) }
-                else { Image(systemName: Self.symbol(m, on: mode == m)).font(.system(size: 19)) }
+                else { Image(systemName: Self.symbol(m, on: mode == m)).font(.system(size: m == .video ? 22 : 19)) }
             }
             .offset(y: -7.4)
             Text(L(m.rawValue)).font(.system(size: 10, weight: .medium)).kerning(0.2).lineLimit(1).fixedSize().offset(y: 13.6)
@@ -889,7 +901,7 @@ enum EditorLook: String, CaseIterable, Identifiable {
         switch self {
         case .dark: .dark
         case .light: .light
-        case .system: AppTheme.saved.scheme ?? (UIScreen.main.traitCollection.userInterfaceStyle == .light ? .light : .dark)
+        case .system: AppTheme.saved.scheme ?? (AppWindow.systemStyle == .light ? .light : .dark)
         }
     }
 }
