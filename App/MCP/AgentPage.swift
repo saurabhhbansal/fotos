@@ -20,11 +20,6 @@ struct AgentPage: View {
             if !agents.requests.isEmpty { waiting }
             ways
             allowed
-            files
-            Section {
-                NavigationLink("Activity") { AgentActivityPage() }
-                    .accessibilityIdentifier("agents.activity")
-            }
         }
         .navigationTitle("AI Assistants")
         .navigationBarTitleDisplayMode(.inline)
@@ -36,22 +31,24 @@ struct AgentPage: View {
                 NavigationLink { AgentRequestPage(request: r) } label: { AgentRequestRow(request: r) }
             }
         } header: { Text("Waiting for You") } footer: {
-            Text("Assistants can only propose this. Nothing is removed until you confirm it.")
+            Text("Nothing is removed until you confirm it.")
         }
     }
 
     private var ways: some View {
         Section {
             NavigationLink { AgentLocalPage() } label: {
-                way("On This iPhone", "Works while this app is open, in the same Wi-Fi", agents.serverWanted)
+                way("On This iPhone", "While this app is open", agents.serverWanted)
             }
             .accessibilityIdentifier("agents.local")
             NavigationLink { AgentWorkerPage() } label: {
-                way("Your Own Cloudflare", agents.serverSignedOut ? "Drime has ended its access. Tap to allow it again." : "Also works while your iPhone is off", agents.link != nil)
+                way("Your Own Cloudflare", agents.serverSignedOut ? "Drime has ended its access. Tap to allow it again." : "Also while your iPhone is off", agents.link != nil)
             }
             .accessibilityIdentifier("agents.own")
-        } header: { Text("Connect") } footer: {
-            Text("Let an assistant such as Claude organise your library: search it, sort photos into albums, group people, find duplicates. Hidden and deleted photos are never visible to it. The assistant passes what it reads on to the company that runs it.")
+            NavigationLink("Activity") { AgentActivityPage() }
+                .accessibilityIdentifier("agents.activity")
+        } footer: {
+            Text("Hidden and deleted photos are never visible to an assistant. What it reads goes to the company that runs it.")
         }
     }
 
@@ -74,22 +71,12 @@ struct AgentPage: View {
                 .accessibilityIdentifier("agents.allowChanges")
             Toggle("Share People", isOn: $agents.sharePeople)
             Toggle("Share Locations", isOn: $agents.shareLocations)
-        } header: { Text("What Assistants May Do") } footer: {
-            Text("With Allow Changes they can organise your library: albums, favourites and captions, and with Share People also put a person’s photos together, merge, name and hide people. For that they see how alike faces are, as numbers from this iPhone. You can undo it under Activity. Deleting is only ever a proposal.")
-        }
-    }
-
-    private var files: some View {
-        @Bindable var agents = agents
-        return Section {
-            Toggle("Original Photos & Videos", isOn: $agents.shareOriginals)
+            Toggle("Share Originals", isOn: $agents.shareOriginals)
                 .accessibilityIdentifier("agents.shareOriginals")
-        } footer: { filesText }
-    }
-    private var filesText: Text {
-        let first = Text("Assistants can download the files themselves, for example to use them in a project. They cannot change or delete them. A download link works for 15 minutes, for anyone who has it.")
-        guard agents.link != nil else { return first }
-        return Text("\(first) Through your Cloudflare server, files always contain the place where they were taken.")
+        } header: { HeaderWithInfo(title: String(localized: "What Assistants May Do"), topic: .assistants) } footer: {
+            // must be read before it is switched on: the place goes along
+            if agents.shareOriginals, agents.link != nil { Text("Originals contain the place where they were taken.") }
+        }
     }
 }
 
@@ -141,13 +128,13 @@ struct AgentLocalPage: View {
                     .accessibilityIdentifier("agents.server")
                 if agents.serverWanted { status }
             } footer: {
-                Text("Works while this app is open and on screen, for a computer in the same Wi-Fi. Photos go straight from this iPhone to that computer. The connection is not encrypted, so only use it in a Wi-Fi you trust.")
+                Text("For a computer in the same Wi-Fi, while this app is on screen. Not encrypted: only use it in a Wi-Fi you trust.")
             }
             if agents.serverWanted {
                 setup
                 Section {
                     Button("New Key", role: .destructive) { confirmKey = true }
-                } footer: { Text("Assistants with the old key can no longer connect.") }
+                }
             }
         }
         .navigationTitle("On This iPhone")
@@ -155,7 +142,7 @@ struct AgentLocalPage: View {
         .confirmationDialog("Make a new key?", isPresented: $confirmKey, titleVisibility: .visible) {
             Button("New Key", role: .destructive) { agents.newServerKey(); Haptics.success() }
             Button("Cancel", role: .cancel) {}
-        }
+        } message: { Text("Assistants with the old key can no longer connect.") }
         .task(id: agents.serverWanted) {
             // the address changes with the Wi-Fi
             while !Task.isCancelled { address = AgentServer.wifiAddress(); try? await Task.sleep(for: .seconds(5)) }
@@ -187,7 +174,7 @@ struct AgentLocalPage: View {
             AgentCopyRow(title: "Access Key", value: agents.serverKey, secret: true)
             AgentCopyRow(title: "Command for Claude Code", value: command, secret: true)
         } header: { Text("Set Up on Your Computer") } footer: {
-            Text("The key opens your library to whoever has it. Treat it like a password. Keep this page open to stop the iPhone from locking.")
+            Text("Treat the key like a password. Keep this page open to stop the iPhone from locking.")
         }
     }
 }

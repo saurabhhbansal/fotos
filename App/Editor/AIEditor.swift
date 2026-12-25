@@ -14,6 +14,9 @@ final class AIEditor {
     #if DEBUG
     /// Tests: answers come from this iPhone (`AIClient`), nothing is sent.
     nonisolated static let sample = ProcessInfo.processInfo.environment["HR_TEST_AI"] == "sample"
+    /// … or: no key yet, and any key typed is fine (kept for this run only)
+    nonisolated static let anyKey = ProcessInfo.processInfo.environment["HR_TEST_AI"] == "key"
+    private var typedKey: String?
     #endif
 
     private init() {
@@ -27,11 +30,15 @@ final class AIEditor {
     var key: String? {
         #if DEBUG
         if Self.sample { return "sample-key-for-tests" }
+        if Self.anyKey { return typedKey }
         #endif
         return Keychain.get(Self.name(service))
     }
     /// true = kept
     func set(_ key: String?) -> Bool {
+        #if DEBUG
+        if Self.anyKey { typedKey = key; look(); return true }
+        #endif
         Keychain.set(key, for: Self.name(service))
         look()
         return hasKey == (key != nil)
@@ -52,6 +59,7 @@ enum AIClient {
 
     static func send(_ call: AICall) async throws -> (status: Int, data: Data) {
         #if DEBUG
+        if AIEditor.anyKey { try await Task.sleep(for: .seconds(1)); return (200, Data()) }
         if AIEditor.sample { return try await sample(call) }
         #endif
         guard let host = call.url.host, call.url.scheme == "https", AIService.allCases.contains(where: { $0.host == host }) else { throw URLError(.badURL) }
@@ -146,42 +154,29 @@ struct AIEditingRow: View {
     }
 }
 
-/// Which AI service edits photos, and the owner's key for it.
+/// Which AI service edits photos, and the owner's key for it: two rows, always. The key's row changes only inside, and only
+/// once the keyboard is gone: a row that disappears together with its text field leaves the keyboard's space empty.
 struct AIEditingPage: View {
     @State private var ai = AIEditor.shared
     @State private var typed = ""
     @State private var busy = false
     @State private var message: String?
     @State private var removing = false
+    @FocusState private var typing: Bool
 
     var body: some View {
         List {
             Section {
                 Picker("Service", selection: $ai.service) { ForEach(AIService.allCases) { Text($0.title).tag($0) } }
-                Picker("Quality", selection: $ai.quality) { ForEach(AIQuality.allCases) { Text($0.title).tag($0) } }
+                    .disabled(busy)
+                key
             } footer: {
-                Text("Clean Up in the editor removes things from your photos and makes changes you describe. \(ai.service.company) bills every edit to your own account there; High Quality costs more.")
-            }
-            Section {
-                if ai.hasKey {
-                    LabeledContent("API Key") { Label("Saved", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
-                    Button("Remove Key", role: .destructive) { removing = true }.accessibilityIdentifier("ai.remove")
-                } else {
-                    SecureField("API Key", text: $typed)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done).onSubmit(save)
-                        .accessibilityIdentifier("ai.key")
-                    Button { save() } label: { HStack { Text("Save Key"); if busy { Spacer(); LoadingIndicator(diameter: 20) } } }
-                        .disabled(busy || AIService.clean(typed) == nil).accessibilityIdentifier("ai.save")
-                    Link("Get a Key from \(ai.service.company)", destination: ai.service.keyPage)
-                }
-            } footer: {
-                Text("The key stays in the Keychain of this iPhone and is sent only to \(ai.service.company).\n\nFor every edit you start, \(ai.service.company) gets your words and the part of the photo around what you mark, or the whole photo if you mark nothing. Place, date and file name are not sent. The terms and privacy policy of \(ai.service.company) apply.")
+                Text("\(ai.service.company) gets the part of the photo you mark, or all of it if you mark nothing, and bills your account there. The key stays on this iPhone.")
             }
         }
         .navigationTitle("AI Editing")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: ai.service) { typed = "" }
-        .disabled(busy)
         .confirmationDialog("Remove the key from this iPhone?", isPresented: $removing, titleVisibility: .visible) {
             Button("Remove Key", role: .destructive) { _ = ai.set(nil) }
         } message: { Text("Photos you have already edited stay as they are.") }
@@ -190,13 +185,34 @@ struct AIEditingPage: View {
         } message: { Text(verbatim: message ?? "") }
     }
 
+    private var key: some View {
+        HStack(spacing: 12) {
+            if ai.hasKey {
+                Text("API Key")
+                Spacer()
+                Label("Saved", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                Button("Remove", role: .destructive) { removing = true }.accessibilityIdentifier("ai.remove")
+            } else {
+                SecureField("API Key", text: $typed)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done).onSubmit(save)
+                    .focused($typing).disabled(busy)
+                    .accessibilityIdentifier("ai.key")
+                if busy { LoadingIndicator(diameter: 20) }
+                else if AIService.clean(typed) != nil { Button("Save") { save() }.bold().accessibilityIdentifier("ai.save") }
+                else { Link("Get a Key", destination: ai.service.keyPage) }
+            }
+        }
+        .buttonStyle(.borderless)
+    }
+
     /// A key the service refuses is not kept. Whether it may edit pictures shows only with the first edit.
     private func save() {
         guard !busy, let key = AIService.clean(typed) else { return }
-        busy = true
+        busy = true; typing = false
         Task {
             defer { busy = false }
             let service = ai.service
+            try? await Task.sleep(for: .milliseconds(400))      // the keyboard is on its way out
             var note: String?
             do {
                 let r = try await AIClient.send(AIEdit.test(service, quality: ai.quality, key: key))

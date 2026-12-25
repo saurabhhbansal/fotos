@@ -102,6 +102,7 @@ final class FaceStore: @unchecked Sendable {
     private var seen: [String: Seen] = [:]
     func seen(_ asset: String) -> Seen? { lock.withLock { seen[asset] } }
     var seenAssets: Set<String> { lock.withLock { Set(seen.keys) } }
+    var faceAssets: Set<String> { lock.withLock { Set(byAsset.keys) } }
 
     /// The faces Apple found in these photos (none is an answer, too)
     func put(_ found: [(asset: String, seen: Seen, faces: [DetectedFace])]) {

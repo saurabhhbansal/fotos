@@ -53,17 +53,11 @@ struct AgentWorkerPage: View {
             Section {
                 AgentCopyRow(title: "Address", value: k.url)
                 AgentCopyRow(title: "Access Key", value: k.access, secret: true)
-            } header: { Text("For Your Assistant") } footer: {
-                Text("On claude.ai, add a custom connector with this address, choose API key as the sign-in and enter the key. It is then in the Claude app too. Other apps send the key as “Authorization: Bearer”.")
-            }
-            Section {
-                AgentCopyRow(title: "Address with Key", value: k.addressWithKey, secret: true)
-            } header: { Text("If an App Only Takes an Address") } footer: {
-                Text("Treat this address like a password: whoever has it can read your library.")
-            }
-            Section {
+                AgentCopyRow(title: "Both in One Address", value: k.addressWithKey, secret: true)
                 Button("New Key") { question = .rotate }
-            } footer: { Text("If the address or key got into the wrong hands. The old one stops at once.") }
+            } header: { Text("For Your Assistant") } footer: {
+                Text("On claude.ai, add a custom connector with this address and the key as API key. Treat the key like a password.")
+            }
             pictures
             if canAllow, ServerSignIn.available, l.signIn != true, !agents.serverSignedOut { change }
             if l.account != nil { ownServer }
@@ -104,7 +98,7 @@ struct AgentWorkerPage: View {
                 ForEach([500, 2000, 5000], id: \.self) { n in Text("Newest \(n.formatted())").tag(n) }
             }
         } footer: {
-            Text("So assistants can look at photos while your iPhone is off: about 40 KB each, in your Drime. The app updates the list a few times a day. Replaced pictures stay in Drime’s trash until you empty it.")
+            Text("So assistants can look at photos while your iPhone is off. About 40 KB each, in your Drime.")
         }
     }
 

@@ -263,7 +263,7 @@ final class Connectivity {
                     ClipCheck.shared.kick()
                     if !wasEligible, UIApplication.shared.applicationState == .active { BackupEngine.shared.runIfDue() }
                 }
-                else { OfflineSync.shared.stop(reason: c.networkWait) }
+                else { OfflineSync.shared.stop() }
             }
         }
         monitor.start(queue: .global(qos: .utility))
@@ -305,9 +305,9 @@ final class OfflineSync {
     var previewLimitGB = LargePreviews.limitGB ?? PreviewPolicy.defaultGB {
         didSet { UserDefaults.standard.set(previewLimitGB, forKey: LargePreviews.limitKey); tidy(now: true) }
     }
-    /// Large previews of photos only in Drime stay on the iPhone whatever their size, and can be downloaded in bulk.
+    /// Large previews of photos only in Drime stay on the iPhone whatever their size (chosen in an earlier version).
     var keepLarge = LargePreviews.keep {
-        didSet { UserDefaults.standard.set(keepLarge, forKey: LargePreviews.keepKey); cancelLarge(); tidy(now: true) }
+        didSet { UserDefaults.standard.set(keepLarge, forKey: LargePreviews.keepKey); tidy(now: true) }
     }
 
     @ObservationIgnored private var lastTidy = Date.distantPast
@@ -331,95 +331,7 @@ final class OfflineSync {
     private(set) var running = false
     private(set) var failedCount = 0
     private(set) var failedVideos = 0
-    var prioritise = UserDefaults.standard.bool(forKey: "offline.whileBrowsing") {
-        didSet { UserDefaults.standard.set(prioritise, forKey: "offline.whileBrowsing") }
-    }
-    @ObservationIgnored private var skippedLarge = Set<String>()
-    private(set) var largeProgress: String?
-    private(set) var fetchingLarge = false
-    /// Of this batch, once it is known how much there is
-    private(set) var largeFraction: Double?
-    @ObservationIgnored private var largeTask: Task<Void, Never>?
-    @ObservationIgnored private var largeID = UUID()
-
-    func cancelLarge() {
-        largeID = UUID()
-        largeTask?.cancel()
-        largeTask = nil
-        fetchingLarge = false
-        largeProgress = nil
-    }
-
-    // A bounded, user-initiated pass. Automatic sync never pulls every original.
-    func downloadLarge(limit: Int) {
-        guard limit > 0, enabled, keepLarge, !fetchingLarge, Connectivity.shared.previewNetworkOK,
-              let timeline, OfflineStore.shared.ready else { return }
-        largeID = UUID()
-        let token = largeID
-        fetchingLarge = true
-        largeFraction = nil
-        largeProgress = "Finding missing previews…"
-        largeTask = Task {
-            defer {
-                if token == largeID { fetchingLarge = false; largeTask = nil; refreshStats() }
-            }
-            await timeline.loadAll()
-            guard token == largeID else { return }
-            let assets = timeline.allLoaded
-            let skipped = skippedLarge
-            let ids = await Task.detached(priority: .utility) {
-                // Try new items before retrying the failures of an earlier batch.
-                let missing = assets.reversed().compactMap { asset -> String? in
-                    guard MediaSource.shared.item(asset.id)?.isLocal == false,
-                          !OfflineStore.shared.has(.preview, asset.id) else { return nil }
-                    return asset.id
-                }
-                return Array((missing.filter { !skipped.contains($0) } + missing.filter { skipped.contains($0) }).prefix(limit))
-            }.value
-            guard token == largeID else { return }
-            largeFraction = 0
-            LongWork.shared.begin(ids.count)
-            var next = 0, added = 0, finished = 0
-            var reason: String?
-            await withTaskGroup(of: String.self) { group in
-                while finished < ids.count {
-                    guard token == largeID, !Task.isCancelled else { group.cancelAll(); return }
-                    if let wait = Connectivity.shared.networkWait { reason = wait; group.cancelAll(); return }
-                    if freeSpace() < Self.minFree { reason = "Stopped to keep 10 GB free"; group.cancelAll(); return }
-                    let pause = !prioritise && Date() < busyUntil
-                    if pause && next == finished {
-                        largeProgress = "Paused while browsing"
-                        try? await Task.sleep(for: .milliseconds(250))
-                        continue
-                    }
-                    // Two downloads at most.
-                    while !pause && next < ids.count && next - finished < 2 {
-                        let id = ids[next]
-                        next += 1
-                        group.addTask(priority: .utility) {
-                            await ImageCache.shared.fetchToStore(id, .preview)
-                            return id
-                        }
-                    }
-                    largeProgress = "\(finished) of \(ids.count) processed · \(added) saved"
-                    guard let asset = await group.next(), token == largeID else { return }
-                    finished += 1
-                    largeFraction = Double(finished) / Double(max(ids.count, 1))
-                    if OfflineStore.shared.has(.preview, asset) {
-                        added += 1
-                        skippedLarge.remove(asset)
-                    } else { skippedLarge.insert(asset) }
-                }
-            }
-            guard token == largeID else { return }
-            largeProgress = reason ?? (ids.isEmpty ? "No missing large previews found" : "\(added) of \(ids.count) large previews saved")
-        }
-    }
     @ObservationIgnored private var runID = UUID()
-    func retry() {
-        failedCount = 0
-        kick()
-    }
     private(set) var note = ""
     /// Held back while the person scrolls, zooms or watches (the grid gets the connection and the CPU then)
     private(set) var yielding = false
@@ -441,15 +353,15 @@ final class OfflineSync {
     /// iPhone muss mindestens so viel frei behalten
     static let minFree: Int64 = 10 << 30
 
-    /// Counted among the items NOT on this iPhone (freed or only in Drime): photos in the iPhone's library are drawn
-    /// from Photos and need nothing stored, so they are not part of "x of y".
+    /// Counted among the items that need a preview: originals and compressed copies in Photos are drawn from there and
+    /// need nothing stored. The same rule as in `run` – what one counts and the other skips could never be finished.
     func refreshStats() {
         let s = OfflineStore.shared
         let all = timeline?.allLoaded ?? []
         if timeline?.version != seen || PhotoIndex.shared.version != seenIndex {
             seen = timeline?.version ?? -1
             seenIndex = PhotoIndex.shared.version
-            idSet = Set(all.lazy.filter { MediaSource.shared.item($0.id)?.isLocal == false }.map(\.id))
+            idSet = Set(all.lazy.filter { MediaSource.shared.item($0.id)?.needsPreview == true }.map(\.id))
         }
         thumbs = s.count(.thumbnail, among: idSet); previews = s.count(.preview, among: idSet)
         thumbBytes = s.bytes(.thumbnail); previewBytes = s.bytes(.preview)
@@ -473,12 +385,7 @@ final class OfflineSync {
             task = nil; running = false; preparing = false; yielding = false
         }
     }
-    func stop(reason: String? = nil) {
-        let interrupted = fetchingLarge
-        cancelLarge()
-        if interrupted, enabled {
-            largeProgress = (reason ?? "Download stopped") + ". Saved previews are kept. Start another batch to continue."
-        }
+    func stop() {
         runID = UUID()
         task?.cancel(); task = nil
         running = false; yielding = false; preparing = false; note = ""
@@ -508,7 +415,7 @@ final class OfflineSync {
         let todo = await Task.detached(priority: .utility) {
             all.reversed().compactMap { item -> String? in
                 // freed items with a compressed copy in Photos need nothing stored
-                guard let it = MediaSource.shared.item(item.id), !it.isLocal, it.standIn == nil,
+                guard MediaSource.shared.item(item.id)?.needsPreview == true,
                       !OfflineStore.shared.has(.thumbnail, item.id) else { return nil }
                 return item.id
             }
@@ -527,8 +434,8 @@ final class OfflineSync {
                 if finished % 32 == 0, freeSpace() < Self.minFree {
                     lowSpace = true; group.cancelAll(); return
                 }
-                yielding = !prioritise && Date() < busyUntil
-                let limit = prioritise ? 8 : 5
+                yielding = Date() < busyUntil
+                let limit = 5
                 while !yielding, next < todo.count, active < limit {
                     let asset = todo[next]; next += 1; active += 1
                     group.addTask(priority: .utility) {
