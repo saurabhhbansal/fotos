@@ -483,6 +483,20 @@ final class FaceStore: @unchecked Sendable {
         return p
     }
 
+    /// People that became part of somebody else, and people whose name was taken away: an older copy from Drime must not bring
+    /// them back.
+    private static let mergedKey = "analysis.mergedPeople", unnamedKey = "analysis.unnamedPeople"
+    private func note(_ key: String, _ ids: [String], _ on: Bool) {
+        guard self === Self.shared, !ids.isEmpty else { return }
+        var all = UserDefaults.standard.stringArray(forKey: key) ?? []
+        guard on || ids.contains(where: all.contains) else { return }
+        all.removeAll { ids.contains($0) }
+        if on { all += ids }
+        UserDefaults.standard.set(Array(all.suffix(3_000)), forKey: key)
+    }
+    func isMergedAway(_ id: String) -> Bool { person(id) == nil && (UserDefaults.standard.stringArray(forKey: Self.mergedKey) ?? []).contains(id) }
+    func isUnnamed(_ id: String) -> Bool { (UserDefaults.standard.stringArray(forKey: Self.unnamedKey) ?? []).contains(id) }
+
     func save(_ p: PersonRecord) {
         lock.withLock { people[p.id] = p; revision += 1 }
         write(person: p)
@@ -494,6 +508,7 @@ final class FaceStore: @unchecked Sendable {
         change(&p)
         // a name given by hand is no longer the automatic one
         if p.name != old.name, p.autoContact == old.autoContact { p.autoContact = nil }
+        if p.name.isEmpty != old.name.isEmpty { note(Self.unnamedKey, [id], p.name.isEmpty) }
         save(p)
     }
 
@@ -515,6 +530,7 @@ final class FaceStore: @unchecked Sendable {
                 if let c = named.autoContact { $0.autoContact = c }
             }
         }
+        note(Self.mergedKey, others.filter { $0 != target }, true)
         removePeople(others.filter { $0 != target })
     }
 
