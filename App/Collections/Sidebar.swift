@@ -20,11 +20,13 @@ struct SideItem: Identifiable {
     @MainActor static func pinned(_ raw: String, _ model: CollectionsModel) -> [SideItem] {
         PinItem.parse(raw).map { SideItem("pinned", $0.key, $0.title, $0.icon, $0.route(model)) }
     }
-    static func albums(_ list: [AlbumDTO], shared: Bool) -> [SideItem] {
+    static func albums(_ list: [AlbumDTO], shared: Bool, open: Key?) -> [SideItem] {
         let place = shared ? "shared" : "albums"
         let all = SideItem(place, "all", shared ? "All Shared Albums" : "All Albums", shared ? "person.2.crop.square.stack" : "square.stack",
                            shared ? .allSharedAlbums : .allAlbums)
-        return [all] + list.prefix(most).map {
+        // the open one stays, even when newer ones push it out of the list
+        let shown = list.prefix(most) + list.dropFirst(most).filter { open == Key(place: place, id: $0.id) }
+        return [all] + shown.map {
             SideItem(place, $0.id, $0.albumName, "rectangle.stack", .album(AlbumRef(id: $0.id, name: $0.albumName)))
         }
     }

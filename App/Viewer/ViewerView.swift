@@ -1107,6 +1107,8 @@ private struct InfoPanel: View {
     /// album, person or a list of photos opened from the info (in a sheet – the info itself is only half a screen)
     @State private var route: CollectionRoute?
     @FocusState private var editingCaption: Bool
+    /// Typed in, not saved yet
+    @State private var captionOpen = false
 
     /// Photos' cards: #1C1C1E
     fileprivate static let card = Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255)
@@ -1135,7 +1137,8 @@ private struct InfoPanel: View {
                     .focused($editingCaption)
                     .submitLabel(.done)
                     .disabled(PhotoIndex.shared.isShared(asset.id))   // shared albums are view-only
-                    .onChange(of: editingCaption) { _, f in if !f { saveCaption() } }
+                    .onChange(of: editingCaption) { _, f in if f { captionOpen = true } else { saveCaption() } }
+                    .onDisappear { if captionOpen { saveCaption() } }
                     .padding(.horizontal, 14).padding(.vertical, 13)
                     .background(Self.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 metaCard
@@ -1448,6 +1451,7 @@ private struct InfoPanel: View {
     }
 
     private func saveCaption() {
+        captionOpen = false
         let text = caption.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text != (dto?.exifInfo?.description ?? "") else { return }
         Task { try? await ImmichClient.shared.raw("assets/\(asset.id)", method: "PUT", body: ImmichClient.shared.json(["description": text])) }

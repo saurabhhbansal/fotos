@@ -202,7 +202,7 @@ struct CollectionsView: View {
         .modifier(CollectionsFeed(model: model, on: !app.sidebar))
         .onChange(of: path.count) { _, n in Log.note("collections: depth \(n)") }
         // Spotlight / Deep-Link: Album oder Person direkt öffnen
-        .onChange(of: app.pendingRoute) { _, r in
+        .onChange(of: app.pendingRoute, initial: true) { _, r in
             guard let r else { return }
             app.pendingRoute = nil
             if reordering { endReorder() }
