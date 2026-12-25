@@ -1,5 +1,5 @@
 // Fotos agents: lets an AI assistant work with the photo library that the app Fotos describes in Drime.
-// Runs in the user's own Cloudflare account. Contract: docs/mcp-format.md in https://github.com/saurabhhbansal/homeroll-drime
+// Runs in the user's own Cloudflare account. Contract: docs/mcp-format.md in https://github.com/saurabhhbansal/fotos
 //
 // This part only sorts requests, limits their size and passes files through; everything else is in the Durable Object.
 // Nothing is logged: addresses here can hold keys.

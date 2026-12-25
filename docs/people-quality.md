@@ -74,7 +74,7 @@ Previously, automatic merging could move a manually confirmed face or skip a fac
 
 The new guard checks **all** stored faces before absorbing a group, including those outside the current library. It keeps the group intact if a member was manually assigned, a member rejected the destination, or deleting the source ID would invalidate a rejection elsewhere. This conservative rule can leave more duplicates for manual review. It does not repair old records, reset people, change thresholds or trigger reanalysis.
 
-`VisionCheck/people.swift` exercises these conflicts and an ordinary successful merge with identical vectors. The old implementation failed the three correction checks. The updated code passed all 15 synthetic clustering and import checks in a temporary Linux Swift harness using in-memory SQLite and scalar substitutes for Accelerate. The [native macOS check](https://github.com/saurabhhbansal/homeroll-drime/actions/runs/48988103684) also passed using Accelerate, Vision and Core ML.
+`VisionCheck/people.swift` exercises these conflicts and an ordinary successful merge with identical vectors. The old implementation failed the three correction checks. The updated code passed all 15 synthetic clustering and import checks in a temporary Linux Swift harness using in-memory SQLite and scalar substitutes for Accelerate. The [native macOS check](https://github.com/saurabhhbansal/fotos/actions/runs/48988103684) also passed using Accelerate, Vision and Core ML.
 
 ## How to decide
 

@@ -19,7 +19,7 @@ jobs:
           - part: library
             tests: testAFirstStart testLibrary testOneBarAfterSelecting testPortraitLive testSwipesBack
           - part: collections
-            tests: testAFirstStart testCollections testSearch testHidingHundreds testAtRandom
+            tests: testAFirstStart testCollections testSearch testOpensAtNewest testHidingHundreds testAtRandom
           - part: editor
             tests: testAFirstStart testViewer testPhotoEditor testCustomizeAndBack testEditorTools testSavingEdits testTools testVideo
     env:
@@ -106,10 +106,11 @@ jobs:
           grep -E "error:|Test Case|\*\* TEST" stress.log | tail -60 || true
           echo "=====summary"; cat /tmp/hr-stress-shots/summary.txt || true
           xcrun simctl spawn "$UDID" log show --last 42m --style compact --predicate 'subsystem == "org.homeroll.drime"' > /tmp/hr-stress-shots/app-log.txt || true
+          xcrun simctl spawn "$UDID" log show --last 42m --info --style compact --predicate 'process == "FotosWidget"' > /tmp/hr-stress-shots/widget-log.txt || true
           cp stress.log /tmp/hr-stress-shots/ || true
           if ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i fotos; then
             head -90 ~/Library/Logs/DiagnosticReports/*Fotos*; cp ~/Library/Logs/DiagnosticReports/*Fotos* /tmp/hr-stress-shots/ || true
-            python3 scripts/crash-reports.py stress.log ~/Library/Logs/DiagnosticReports/*Fotos* || { echo "::error::The app crashed"; exit 1; }
+            python3 scripts/crash-reports.py stress.log /tmp/hr-stress-shots/widget-log.txt ~/Library/Logs/DiagnosticReports/*Fotos* || { echo "::error::The app crashed"; exit 1; }
           fi
           exit "$result"
       - name: Save evidence

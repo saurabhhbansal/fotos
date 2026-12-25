@@ -14,11 +14,11 @@ Requirements that were stated explicitly:
 - Battery-friendly background backup that is still fast.
 - Uploads organised like the existing Drime library; **never re-upload** what Drime's own app already uploaded
   (match by SHA-256 / name+size) – must also work for other people switching over.
-- Home-screen name **Photos**; the project is called **Fotos** (before: HomeRoll Drime). Since beta 9 project, scheme, targets, links
+- Home-screen name **Photos**; the project is called **Fotos** (before: HomeRoll Drime). Since 1.0 project, scheme, targets, links
   (`fotos://`) and new Workers (`fotos-agents`) say Fotos. **These keep "homeroll" because data and connections depend on them:** bundle IDs and
   what is derived from them (background tasks, the upload session, the log), app group, Keychain, the marks of saved edits, the assistants' file
   formats, header and `service`. The old URL scheme and old Workers are still accepted. The Drime folder is `Fotos` for new accounts; an existing
-  `HomeRoll Drime` stays in use (`AppFolder`) and may be renamed only once every version in use is beta 9 or later, because an older one would
+  `HomeRoll Drime` stays in use (`AppFolder`) and may be renamed only once every version in use is 1.0 or later, because an older one would
   make a second folder.
 - On-device intelligence (in this order): text/object search (Vision) ✅, People ✅, natural-language search
   (MobileCLIP) ✅. Clean Up: see below.
@@ -44,9 +44,8 @@ Requirements that were stated explicitly:
   was in front", and iOS' crash reports with their stack. Share Log makes one text file with the app's state on top. The addresses in a stack
   are read with the symbols of that release (`Fotos-symbols.zip`): `atos -arch arm64 -o … -l 0x0 <offset>`.
 - Releases: tag on `main`. *Build IPA* attaches `Fotos.ipa` to it (up to 2.0.11 the file was called `HomeRollDrime.ipa`).
-  Then run the *Website* workflow, which points the Download links at it.
-- **2.1.0 is in beta** (`v2.1.0-beta.3`, next is beta 4). The Cloudflare client is public since 23 Dec 2026 (`AgentConfig.cloudflareForEveryone`,
-  `CLOUDFLARE` in `site/site.js`). Before the final 2.1.0: rename the repository to `fotos`, the donation address.
+  Then update the website (`fotos-website`: `src/release.py`, deploy).
+- **1.0** is the first finished version. The betas before it were called 0.1.0, 2.0.x and 2.1.0 beta 1–8.
 
 ## Architecture (what was built)
 
@@ -146,7 +145,7 @@ Swift 5 language mode. `simctl privacy grant` doesn't give full photo access on 
 ## Continuing locally
 
 ```bash
-git clone https://github.com/saurabhhbansal/homeroll-drime && cd homeroll-drime
+git clone https://github.com/saurabhhbansal/fotos && cd fotos
 brew install xcodegen && scripts/face-model.sh && scripts/clip-model.sh   # models (Python 3.11 venvs)
 xcodegen generate && open Fotos.xcodeproj                                 # scheme "Fotos"
 ```
@@ -509,8 +508,7 @@ review at most 25 people can sign in; the access token has no such limit.
   name `Fotos`; response type `code`; grant type `authorization_code`; token authentication method `none`; scope `workers-scripts.admin`; redirect URLs
   `http://127.0.0.1:52741/oauth/callback`, `http://127.0.0.1:52742/oauth/callback`, `http://127.0.0.1:52743/oauth/callback` (exactly these: `Cloudflare.ports`). A new client works only for members
   of the account it was made in. For everybody it must be made public, which needs a logo, a website and a TXT record on that website's domain (not possible with github.io) and cannot be undone.
-  Website: `https://fotos.cc.cd` (GitHub Pages; its DNS is at Cloudflare and also holds the TXT records for Cloudflare and GitHub; the name is renewed yearly at DNSHE). `scripts/site-address.sh` fits the
-  pages to the address they are published at. Make the client public only after the owner has done the whole set-up on an iPhone.
+  The TXT records for it are in the zone `fotos.cc.cd`.
 - `OAuthSheet` is the sign-in sheet for Drime, for Cloudflare and for the server's own access to Drime.
 - **The server's own sign-in at Drime** (docs/mcp-format.md, 7): a second Drime client, `AgentConfig.registeredDrimeServerClientID` = `foto_86a06ef1c60a99d5`. Registered as "Fotos AI Assistants",
   desktop or mobile app (no secret), redirect `http://127.0.0.1/oauth/callback`, reach "The whole Drive" (originals lie outside the app's folder), scope `files.write` only. Empty = only a pasted token is
@@ -534,13 +532,9 @@ review at most 25 people can sign in; the access token has no such limit.
 - The tool list is a copy: change `Resources/agent-tools.json`, then copy it to `worker/src/`. `test/fixture` comes from the app's exporter
   (`check-mcp export worker/test/fixture`); `smoke.yml` fails when it is out of date, `worker.yml` runs the Worker's tests. Neither deploys.
 - Not tried: a real Cloudflare account, the deploy page, a real Drime (paging, `Range` at its storage, trashed files).
-- **`site/`**: the static website as published: start page (3D, `fotos.js`), `drime/` (what each Drime permission is for;
-  linked from Drime's app registrations), guide, privacy, terms. `fotos.js` is built from **`site-src/`** (`npm ci && npm run build`)
-  and committed. `site.yml` runs only by hand on `main`: it fits the links to the repository's name and points Download at the
-  newest release with an `.ipa` – **run it after every release**. Switches in `site/site.js`: `DONATE` (also in `AgentConfig`),
-  `CLOUDFLARE` (shows the guide for the own server and hides "coming with version 2.1"; set it with release 2.1).
-  The petals and colours in `glass.js` are measured in `AppIcon.png`. Apple's product bezels must not be used: their licence
-  covers App Store apps only.
+- **Website:** `https://fotos.saurabhbansal.dev`, in the owner's private repository `fotos-website` (a Cloudflare Worker `fotos-site` with static pages). It
+  holds the download (`/download/Fotos.ipa`, passed on from the newest release) and `source.json` for signer apps, written by `src/release.py` – **run it after every release**.
+  The first address, `fotos.cc.cd`, forwards there with all its pages; its DNS is at Cloudflare and the name is renewed yearly at DNSHE. The pictures in `docs/images` come from the website.
 - **Live Photo clips without their photo** (`ClipCheck`, `ClipsPage`): movies only in Drime that Apple marked as the motion of a Live Photo, with no photo to pair them with
   (left over from shared albums, for example). They are neither in the library nor under Videos, but on Backup & Offline → Drime → Live Photo Clips, where they can be deleted or shown as videos again.
   The answer per file is kept in `ItemExtra.motion`; no answer from Drime is never taken as a "no". Nothing is deleted on its own.

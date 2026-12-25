@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 /// The picture area of the editor. A view of its own: a new preview redraws only this, not all the controls.
 struct EditorStage: View {
@@ -114,12 +115,14 @@ final class EditZoomView: UIScrollView, UIScrollViewDelegate {
             if !marking { line = []; drawMarks() }
         }
     }
-    private let brush = UIPanGestureRecognizer(), hold = UILongPressGestureRecognizer()
+    private let brush = BrushRecognizer(), hold = UILongPressGestureRecognizer()
     private let marked = CAShapeLayer()
     private let glow = GlowLayer()
     private var marks: [CleanStroke] = [], offers: [CleanStroke] = [], working = false
     /// The line being drawn, in points of the picture
     private var line: [CGPoint] = []
+    /// Which time the finger came down for `line`
+    private var lineTouch = 0
     /// As wide as a fingertip on the screen, finer when zoomed in
     private var brushWidth: CGFloat { 30 / max(1, zoomScale) }
     private let mark = UIView()
@@ -241,25 +244,38 @@ final class EditZoomView: UIScrollView, UIScrollViewDelegate {
             marked.add(a, forKey: "work")
         } else if !working { marked.removeAnimation(forKey: "work") }
     }
-    @objc private func brushed(_ g: UIPanGestureRecognizer) {
+    @objc private func brushed(_ g: BrushRecognizer) {
         let b = picture.bounds, p = g.location(in: picture)
         guard b.width > 0, b.height > 0 else { return }
+        // After a short hang iOS may give a finger that was lifted and put down again as one movement: two marks, not a line between them
+        if g.state == .changed || g.state == .ended, g.touch != lineTouch {
+            finishLine()
+            lineTouch = g.touch; line = [g.start(in: picture)]
+            if g.state == .ended, hypot(p.x - line[0].x, p.y - line[0].y) < 10 / zoomScale {
+                line = []; Haptics.selection()
+                onThing(CGPoint(x: p.x / b.width, y: p.y / b.height), Double(brushWidth / b.width), seen)
+                return drawMarks()
+            }
+            if g.state == .ended { line.append(p) }
+        }
         switch g.state {
         case .began:
             let t = g.translation(in: picture)
             line = [CGPoint(x: p.x - t.x, y: p.y - t.y), p]      // where the finger came down
+            lineTouch = g.touch
         case .changed:
             if let l = line.last, hypot(l.x - p.x, l.y - p.y) < 1.5 / zoomScale { return }
             line.append(p)
-        case .ended:
-            let l = line, w = brushWidth
-            line = []
-            if l.contains(where: { b.insetBy(dx: -w / 2, dy: -w / 2).contains($0) }) {
-                onMark(l.map { CGPoint(x: $0.x / b.width, y: $0.y / b.height) }, Double(w / b.width), CleanStroke.closes(l, width: Double(w)), seen)
-            }
+        case .ended: finishLine()
         default: line = []
         }
         drawMarks()
+    }
+    private func finishLine() {
+        let b = picture.bounds, l = line, w = brushWidth
+        line = []
+        guard l.contains(where: { b.insetBy(dx: -w / 2, dy: -w / 2).contains($0) }) else { return }
+        onMark(l.map { CGPoint(x: $0.x / b.width, y: $0.y / b.height) }, Double(w / b.width), CleanStroke.closes(l, width: Double(w)), seen)
     }
 
     @objc private func tapped(_ g: UITapGestureRecognizer) {
@@ -272,6 +288,28 @@ final class EditZoomView: UIScrollView, UIScrollViewDelegate {
         mark.transform = CGAffineTransform(scaleX: 1.35, y: 1.35)
         UIView.animate(withDuration: 0.25) { self.mark.transform = .identity }
     }
+}
+
+/// Counts how often the finger came down, also when iOS gives a lift and the next touch as one movement.
+final class BrushRecognizer: UIPanGestureRecognizer {
+    private(set) var touch = 0
+    private var finger: ObjectIdentifier?, at = CGPoint.zero
+    func start(in v: UIView) -> CGPoint { v.convert(at, from: nil) }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        // a second finger beside the first is not a new start
+        if finger == nil, let t = touches.first { finger = ObjectIdentifier(t); at = t.location(in: nil); touch += 1 }
+        super.touchesBegan(touches, with: event)
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        if touches.contains(where: { ObjectIdentifier($0) == finger }) { finger = nil }
+        super.touchesEnded(touches, with: event)
+    }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        finger = nil
+        super.touchesCancelled(touches, with: event)
+    }
+    override func reset() { finger = nil; super.reset() }
 }
 
 /// The moving colours around what Clean Up suggests, like Apple Intelligence: a soft edge that travels, a breath of it inside.
