@@ -77,7 +77,9 @@ jobs:
           swiftc App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/AIEdit.swift scripts/check-ai.swift -o /tmp/check-ai && /tmp/check-ai
       - name: Check editor pictures
         run: |
-          swiftc -D RENDER App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/DialScale.swift App/Editor/AIEdit.swift App/Editor/AIPatches.swift App/Editor/EditRenderer.swift scripts/check-editor.swift -o /tmp/check-editor-pictures
+          # PencilKit now and then saves settings under the program's identifier and stops where there is none: hence the Info.plist
+          swiftc -D RENDER App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/DialScale.swift App/Editor/AIEdit.swift App/Editor/AIPatches.swift App/Editor/EditRenderer.swift scripts/check-editor.swift -o /tmp/check-editor-pictures \
+            -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker scripts/check-editor.plist
           /tmp/check-editor-pictures
           swiftc -D RENDER App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/AIEdit.swift App/Editor/AIPatches.swift scripts/check-ai.swift -o /tmp/check-ai-pictures
           /tmp/check-ai-pictures
@@ -89,6 +91,12 @@ jobs:
           # the Worker's tests read files made by this exporter (worker/test/fixture): are they still what it writes?
           /tmp/check-mcp export /tmp/fixture
           python3 -c "import json,os,sys;r=lambda d:{f:json.load(open(d+'/'+f)) for f in os.listdir(d)};sys.exit(0 if r('/tmp/fixture')==r('worker/test/fixture') else 'worker/test/fixture is out of date: run check-mcp export worker/test/fixture')"
+      - name: Why a check crashed
+        if: failure()
+        run: |
+          sleep 15
+          python3 scripts/crash-thread.py ~/Library/Logs/DiagnosticReports/check-*.ips || true
+
       - name: Generate project
         run: |
           brew install xcodegen

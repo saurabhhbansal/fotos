@@ -7,7 +7,7 @@ import UserNotifications
 ///
 /// iOS decides what runs in the background. What there is, best first:
 /// 1. A continued processing task (iOS 26): begun with the app in front, it goes on as long as it makes progress; iOS
-///    shows it as a Live Activity, where it can be stopped. A backup of many photos, hiding many, large previews.
+///    shows it as a Live Activity, where it can be stopped. A backup of many photos, hiding many.
 /// 2. Uploads handed to iOS (`BackgroundUploader`): sent when it suits the system, also with the app suspended.
 /// 3. Wake-ups at times iOS picks (`BackupEngine.registerBackgroundTask`): short ones by day, a long one at night.
 /// Where 1 is not to be had (a sideloading tool changed the bundle ID, or iOS is short of resources), the app shows a
@@ -140,7 +140,7 @@ final class LongWork {
         t.updateTitle(String(localized: "Paused"), subtitle: String(localized: "Goes on when you open the app"))
         if UIApplication.shared.applicationState != .active {
             note(.stopped)
-            BackupEngine.shared.cancel(); PrivateHide.stop(); OfflineSync.shared.cancelLarge()
+            BackupEngine.shared.cancel(); PrivateHide.stop()
             Notices.remind()
         } else if WorkStatus.current?.long == true {
             watch = Task { await follow() }   // on with the app's own Live Activity

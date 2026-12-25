@@ -75,7 +75,6 @@ struct AccountSheet: View {
                     AgentRow()
                     AIEditingRow()
                 }
-                AppearanceSection()
                 ViewOptionsSection()
                 Section {
                     Button {
@@ -94,10 +93,7 @@ struct AccountSheet: View {
                     // Abmelden löscht Offline-Vorschauen und Zwischenspeicher → vorher nachfragen
                     Button(String(localized: "Abmelden"), role: .destructive) { confirmSignOut = true }
                 } footer: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(String(localized: "\(timeline.totalCount.formatted()) Objekte auf deinem Server"))
-                        Text(verbatim: "Fotos \(AppInfo.version)")   // installierte Version (GitHub-Issue #12)
-                    }
+                    Text(verbatim: "Fotos \(AppInfo.version)")   // installierte Version (GitHub-Issue #12)
                 }
                 SupportSection()
             }

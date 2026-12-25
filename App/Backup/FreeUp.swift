@@ -474,8 +474,6 @@ struct FreeUpPage: View {
             Toggle(String(localized: "Favoriten auf dem iPhone behalten"), isOn: $keepFavorites)
         } header: {
             HeaderWithInfo(title: String(localized: "iPhone-Speicher"), topic: .storage)
-        } footer: {
-            Text("Which originals may leave this iPhone once Drime has them.")
         }
     }
 
@@ -490,8 +488,6 @@ struct FreeUpPage: View {
             }
         } header: {
             Text("Optimize Automatically")
-        } footer: {
-            Text("When Optimize offers the items it has checked in the background.")
         }
     }
 
@@ -522,8 +518,6 @@ struct FreeUpPage: View {
                             : String(localized: "\(n) Objekte vom iPhone gelöscht · \(ByteCountFormatter.string(fromByteCount: b, countStyle: .file)) frei"))
                     .font(.footnote).foregroundStyle(.secondary)
             }
-        } footer: {
-            Text("Looks for space you could free now. iOS asks before anything is removed.")
         }
     }
 
