@@ -137,7 +137,8 @@ final class WorkTests: XCTestCase {
         XCTAssertNotEqual(set("palette"), "100", "the palette can be dragged")
         shot("33e-styles-set")
         close.tap(); sleep(1)
-        XCTAssertTrue(customize.isHittable && app.buttons["editor.mode.crop"].isHittable)
+        for _ in 0..<20 where !(customize.isHittable && app.buttons["editor.mode.crop"].isHittable) { usleep(500_000) }      // a slow Mac takes its time
+        XCTAssertTrue(customize.isHittable && app.buttons["editor.mode.crop"].isHittable, "the strip and the tabs are back")
         customize.tap(); sleep(1)
         XCTAssertTrue(reset.isEnabled); reset.tap(); sleep(1)
         XCTAssertEqual(set("tone"), "0"); XCTAssertEqual(set("palette"), "100")
