@@ -700,7 +700,7 @@ final class SmokeTests: XCTestCase {
         // Sharing an album asks how; a new shared album opens its people page.
         // The first round on an iPhone set to German: the app stays English.
         let arguments = app.launchArguments
-        for page in ["choose", "linked", "new", "clips"] {
+        for page in ["choose", "linked", "new", "clips", "space"] {
             app.terminate()
             app.launchArguments = arguments + (page == "choose" ? ["-AppleLanguages", "(de)", "-AppleLocale", "de_DE"] : [])
             app.launchEnvironment["HR_ALBUM_SHARE"] = page
@@ -713,6 +713,14 @@ final class SmokeTests: XCTestCase {
                 XCTAssertTrue(app.textFields["E-mail address"].waitForExistence(timeout: 8), "after Create comes the page with the people")
                 XCTAssertEqual(app.activityIndicators.count, 0, "nothing may keep turning")
                 sleep(1); shot("11c-shared-album-made")
+            case "space":
+                // the plan as Drime sells it, the photos in it, everything else
+                let bar = app.descendants(matching: .any)["drime.storage"].firstMatch
+                XCTAssertTrue(bar.waitForExistence(timeout: 15), "the storage in Drime")
+                for part in ["240 GB of 5 TB used", "Photos  80 GB", "Other  160 GB"] {
+                    XCTAssertTrue(bar.label.replacingOccurrences(of: "\u{a0}", with: " ").contains(part), "\(part) in \(bar.label)")
+                }
+                sleep(1); shot("11e-drime-space")
             case "clips":
                 // the clip of a Live Photo without its photo: no video of the library, on a page of its own
                 XCTAssertTrue(app.staticTexts["Live Photo Clips"].firstMatch.waitForExistence(timeout: 15), "a clip should leave the library for its own page")
