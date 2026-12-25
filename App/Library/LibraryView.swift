@@ -29,6 +29,8 @@ struct LibraryView: View {
                 .toolbarTitleDisplayMode(.inline)
                 .toolbar { LibraryBar(caption: caption, app: app, shown: app.freeScale && current == .all) }
                 .toolbar(app.freeScale ? .visible : .hidden, for: .navigationBar)
+                // buttons, clock and battery are light on the dark fade over the photos
+                .toolbarColorScheme(app.sidebar && current == .all ? .dark : nil, for: .navigationBar)
                 .overlay(alignment: .bottom) {
                     if app.freeScale && !app.selecting { FreeScale().transition(.opacity) }
                 }
@@ -272,7 +274,7 @@ private struct LibraryBar: ToolbarContent {
     var body: some ToolbarContent {
         if shown {
             // white on the dark fade over the photos, also in light mode – as in Photos
-            ToolbarItem(placement: .topBarLeading) { LibraryTitle(caption: caption).fixedSize().environment(\.colorScheme, .dark) }
+            ToolbarItem(placement: .topBarLeading) { LibraryTitle(caption: caption).fixedSize().environment(\.colorScheme, .dark).offset(y: app.sidebar ? 9 : 0) }
                 .sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .topBarTrailing) {
                 Menu { LibraryMenu() } label: { Label("Sort and Filter", systemImage: "line.3.horizontal.decrease") }

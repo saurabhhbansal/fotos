@@ -73,10 +73,17 @@ final class GridCollectionView: UICollectionView {
     /// columns: the same offset would be thousands of photos away, so the photo in the middle stays there.
     private enum Stand { case top, end, item(Int) }
     private var stood: (width: CGFloat, stand: Stand)?
+    /// The photo that was kept in place at the last change of width, and where the grid came to stand for it. A small library
+    /// may end at an edge then: turned back without scrolling, it is still that photo.
+    private var kept: (item: Int, y: CGFloat)?
 
     private func remember() {
         guard bounds.width > 0, bounds.height > 0, let layout = collectionViewLayout as? GridLayout, contentSize.height > 0 else { return }
         let y = contentOffset.y, end = contentSize.height + contentInset.bottom - bounds.height
+        if let k = kept {
+            if !isTracking, !isDecelerating, abs(y - k.y) < 40 { stood = (bounds.width, .item(k.item)); return }
+            kept = nil
+        }
         if y <= 1 - contentInset.top { stood = (bounds.width, .top); return }
         if y >= end - 1 { stood = (bounds.width, .end); return }
         let middle = y + bounds.height / 2
@@ -87,12 +94,14 @@ final class GridCollectionView: UICollectionView {
     }
 
     override func layoutSubviews() {
+        var turned: Int?
         if let s = stood, bounds.width > 0, s.width != bounds.width, pending == nil {
             let n = numberOfItems(inSection: 0)
+            kept = nil
             switch s.stand {
             case .top: break   // the inset follows the header by itself
             case .end: if n > 0 { pending = (n - 1, .bottom) }
-            case .item(let i): if n > 0 { pending = (min(i, n - 1), .center) }
+            case .item(let i): if n > 0 { turned = min(i, n - 1); pending = (min(i, n - 1), .center) }
             }
         }
         super.layoutSubviews()
@@ -110,6 +119,7 @@ final class GridCollectionView: UICollectionView {
         pending = nil
         let pos: UICollectionView.ScrollPosition = anchor == .top ? .top : anchor == .bottom ? .bottom : .centeredVertically
         scrollToItem(at: IndexPath(item: min(index, n - 1), section: 0), at: pos, animated: false)
+        kept = turned.map { ($0, contentOffset.y) }
     }
 }
 

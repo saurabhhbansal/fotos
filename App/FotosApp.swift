@@ -148,6 +148,8 @@ final class AppModel {
     var side: SideItem.Key?
     /// The window is wide enough for the sidebar and the tab bar at the top (iPad)
     var sidebar = false
+    /// How much of the window's left side the sidebar takes: what lies over the whole window is centred beside it
+    var sideWidth: CGFloat = 0
     /// iPhone Duo puts its bars at the side of the screen in this position
     var barsAtSide = false
     /// The system's bars stay where they are; Years · Months · All is a control of its own over the photos

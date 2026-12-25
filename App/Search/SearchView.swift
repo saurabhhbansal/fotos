@@ -97,7 +97,9 @@ struct SearchView: View {
                 if !active && !selecting && !ideas.isEmpty { suggestionChips.padding(.bottom, 10) }
                 if selecting { selectionBar }
             }
-            .toolbar(.hidden, for: .navigationBar)
+            // beside a sidebar the system puts the search field into the navigation bar, on an iPhone into the tab bar
+            .toolbar(app.sidebar ? .visible : .hidden, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar(selecting ? .hidden : .visible, for: .tabBar)
             .navigationDestination(for: CollectionRoute.self) { r in CollectionDetail(route: r, model: model) }
         }
@@ -152,7 +154,7 @@ struct SearchView: View {
 
     private var start: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(String(localized: "Suchen")).font(.system(size: 34, weight: .bold)).padding(.horizontal, 16).padding(.top, 20)
+            Text(String(localized: "Suchen")).font(.system(size: 34, weight: .bold)).padding(.horizontal, 16).padding(.top, app.sidebar ? 4 : 20)
             if !recentItems.isEmpty { recents }
             if !focused { browseSuggestions }
         }
@@ -532,8 +534,7 @@ struct SearchView: View {
         .font(BarSize.symbol)
         .foregroundStyle(.primary)
         .buttonStyle(.plain)
-        .frame(maxWidth: 600)
-        .padding(.horizontal, BarSize.side - BarSize.slack).padding(.bottom, BarSize.below)
+        .modifier(SelectionPlace())
         .confirmationDialog("", isPresented: $confirmDelete) {
             Button(String(localized: "\(AssetActions.noun(chosen)) löschen"), role: .destructive) {
                 AssetActions.delete(Array(selected), app: app, timeline: timeline, done: endSelection)

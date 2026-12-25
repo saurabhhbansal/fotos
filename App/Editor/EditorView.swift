@@ -160,6 +160,8 @@ struct EditorView: View {
             layout {
                 stageArea
                 VStack(spacing: 0) {
+                    // beside the photo the name stands with what it names
+                    if sideways, height != .compact { ZStack { if let name { chip(name) } }.frame(height: 26).padding(.bottom, 16).opacity(customizing ? 0 : 1) }
                     controls.frame(minHeight: Self.pane, alignment: .top).transition(.opacity)
                     modeBar.opacity(scrubbing || customizing ? 0 : 1)
                 }
@@ -186,7 +188,7 @@ struct EditorView: View {
                         MiniPlayer(video: v, trim: session.state.video)
                             .frame(maxWidth: max(160, min(stage.width - 24, stage.height * ratio) - 28)).opacity(scrubbing ? 0 : 1)
                     }
-                    if let name { chip(name) }
+                    if let name, !sideways || height == .compact { chip(name) }
                 }
                 .padding(.bottom, mode == .crop ? 19 : mode == .styles ? 14 : 9)
                 .opacity(open ? 1 : 0)
