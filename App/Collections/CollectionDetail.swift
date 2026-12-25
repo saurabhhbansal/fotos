@@ -40,13 +40,22 @@ struct CollectionDetail: View {
         }
     }
 
+    /// The photos a route brings along itself: other ones are another page (Featured Photos in the sidebar)
+    private var fixed: [String] { if case .assets(_, let ids) = route { ids } else { [] } }
+
     private var grid: some View {
         AssetGridScreen(title: renamed ?? title, subtitle: subtitle, assets: loaded ?? known ?? [], loading: loaded == nil && known == nil,
                         total: total, symbol: symbol, menu: extraMenu,
                         onRemove: { id in withAnimation(.snappy) { loaded?.removeAll { $0.id == id } } })
-            .task {
-                guard loaded == nil else { return }
-                if case .person(let p) = route { await streamPerson(p.id) } else { loaded = await load() }
+            .task(id: fixed) {
+                switch route {
+                case .person(let p): if loaded == nil { await streamPerson(p.id) }
+                case .trip, .day: if loaded == nil { loaded = await load() }
+                default:
+                    // a page of the sidebar stays open behind the others: what came in meanwhile is added on the way back
+                    let now = await load()
+                    if !Task.isCancelled, now != loaded { loaded = now }
+                }
             }
             // deleted or hidden meanwhile (selection bar, viewer): gone here too; favourites and edits follow
             .onChange(of: PhotoIndex.shared.version) { _, _ in

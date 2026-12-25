@@ -297,7 +297,7 @@ struct FolderScreen: View {
         let title = store.title(path)
         if subs.isEmpty {
             AssetGridScreen(title: title, assets: assets ?? [], loading: assets == nil)
-                .task { if assets == nil { assets = await store.assets(path) } }
+                .task { let now = await store.assets(path); if !Task.isCancelled, now != assets { assets = now } }
         } else {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], spacing: 18) {

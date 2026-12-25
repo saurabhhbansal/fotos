@@ -304,6 +304,9 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
 
     // MARK: Paging
 
+    /// A caption being typed is saved when its field is left – before the photo changes.
+    func scrollViewWillBeginDragging(_ s: UIScrollView) { if stage.infoOpen { view.endEditing(true) } }
+
     func scrollViewDidScroll(_ s: UIScrollView) {
         guard !adjusting, paging, pageWidth > 0, !config.assets.isEmpty else { return }
         let i = min(config.assets.count - 1, max(0, Int((s.contentOffset.x / pageWidth).rounded())))
@@ -329,7 +332,9 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
         stillTask?.cancel()
         if flight == .opening { token += 1; flight = .none; black.alpha = 1; stage.landed = true }
         flying.layer.removeAllAnimations()
-        flying.frame = config.geometry.rest
+        if stage.infoOpen { view.endEditing(true) }
+        // beside the open info the photo is smaller
+        flying.frame = config.geometry.page(progress).apply(config.geometry.rest, in: laidOut)
         flying.isHidden = false
         pageLayer.alpha = 0
         if let img = Self.picture(id) { flying.image = img } else { flying.image = cache.placeholder(id) }
@@ -607,7 +612,8 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
         if flight != .none { return v.y > 0 || flight == .closing }
         guard !stage.closing, stage.landed else { return false }
         if stage.infoVisible {
-            guard inInfo(p) else { return true }
+            // beside the info a zoomed photo is moved, not the info
+            guard inInfo(p) else { return !(config.geometry.side != nil && ViewerZoom.zoomed) }
             if config.geometry.side != nil { return false }
             // in the info: pull it down like a sheet once it is scrolled to its top
             guard v.y > 0, let s = infoScroll() else { return false }

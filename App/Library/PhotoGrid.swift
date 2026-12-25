@@ -37,7 +37,9 @@ final class GridController {
     /// Rahmen der Kachel im Raster-Ausschnitt; liegt sie außerhalb, wird sie (ohne Animation) ins Bild geholt –
     /// wie Apple: nach dem Weiterwischen in der Einzelansicht zoomt das Foto an seinen Platz zurück.
     func frame(of index: Int, reveal: Bool) -> CGRect? {
-        guard let v = view, index < v.numberOfItems(inSection: 0),
+        guard let v = view else { return nil }
+        v.layoutIfNeeded()   // turned a moment ago: first the tiles of the new width
+        guard index < v.numberOfItems(inSection: 0),
               let f = v.collectionViewLayout.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame else { return nil }
         // a collection's header scrolls away with the photos: only the bar above it covers tiles
         let top = v.contentInset.top - v.headerHeight
@@ -66,8 +68,35 @@ final class GridCollectionView: UICollectionView {
     /// Nach jedem Anordnen: oberste Reihe neu bestimmen (Datum in der Überschrift). Beim ersten Sprung ans Ende kam
     /// das Scroll-Ereignis, bevor die Zellen standen → Überschrift zeigte nach dem Neustart das älteste Datum (#15).
     var onLayout: (() -> Void)?
+
+    /// Where the grid stood after the last layout. Another width (turned, unfolded, sidebar, window resized) means other
+    /// columns: the same offset would be thousands of photos away, so the photo in the middle stays there.
+    private enum Stand { case top, end, item(Int) }
+    private var stood: (width: CGFloat, stand: Stand)?
+
+    private func remember() {
+        guard bounds.width > 0, bounds.height > 0, let layout = collectionViewLayout as? GridLayout, contentSize.height > 0 else { return }
+        let y = contentOffset.y, end = contentSize.height + contentInset.bottom - bounds.height
+        if y <= 1 - contentInset.top { stood = (bounds.width, .top); return }
+        if y >= end - 1 { stood = (bounds.width, .end); return }
+        let middle = y + bounds.height / 2
+        guard let row = layout.items(in: CGRect(x: 0, y: middle, width: bounds.width, height: 1)) else { stood = (bounds.width, .end); return }
+        // still in the middle row: keep the photo, or it would drift with every step of a resize
+        if case .item(let i)? = stood?.stand, row.contains(i) { stood = (bounds.width, .item(i)); return }
+        stood = (bounds.width, .item((row.lowerBound + row.upperBound) / 2))
+    }
+
     override func layoutSubviews() {
+        if let s = stood, bounds.width > 0, s.width != bounds.width, pending == nil {
+            let n = numberOfItems(inSection: 0)
+            switch s.stand {
+            case .top: break   // the inset follows the header by itself
+            case .end: if n > 0 { pending = (n - 1, .bottom) }
+            case .item(let i): if n > 0 { pending = (min(i, n - 1), .center) }
+            }
+        }
         super.layoutSubviews()
+        defer { remember() }
         if let f = footer { f.frame = CGRect(x: 0, y: contentSize.height + 6, width: bounds.width, height: footerHeight) }
         if let h = header {
             let y = min(-headerHeight, contentOffset.y)

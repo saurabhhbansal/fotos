@@ -328,8 +328,8 @@ struct RootView: View {
 
     private var sides: [(title: String, items: [SideItem])] {
         [("Pinned", SideItem.pinned(pinnedRaw, model)),
-         ("Albums", SideItem.albums((AlbumSort(rawValue: albumSortRaw) ?? .modified).apply(model.albums), shared: false)),
-         ("Shared Albums", SideItem.albums(AlbumSort.modified.apply(model.sharedAlbums), shared: true)),
+         ("Albums", SideItem.albums((AlbumSort(rawValue: albumSortRaw) ?? .modified).apply(model.albums), shared: false, open: app.side)),
+         ("Shared Albums", SideItem.albums(AlbumSort.modified.apply(model.sharedAlbums), shared: true, open: app.side)),
          ("Media Types", SideItem.categories("types", Category.mediaTypes)),
          ("Utilities", SideItem.categories("others", Category.others))]
     }
