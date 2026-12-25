@@ -74,6 +74,7 @@ jobs:
           path: |
             build-ipa/Fotos.ipa
             build-ipa/Fotos.ipa.sha256
+            build-ipa/Fotos-symbols.zip
             build-ipa.log
           if-no-files-found: warn
       - name: Attach to release
@@ -81,5 +82,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --prerelease --title "Fotos $GITHUB_REF_NAME" --notes "Unsigned IPA – install with SideStore or AltStore."
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --prerelease --title "Fotos $GITHUB_REF_NAME" --notes "Unsigned IPA – see https://fotos.saurabhbansal.dev/setup/"
           gh release upload "$GITHUB_REF_NAME" build-ipa/Fotos.ipa build-ipa/Fotos.ipa.sha256 --clobber
+          [ ! -f build-ipa/Fotos-symbols.zip ] || gh release upload "$GITHUB_REF_NAME" build-ipa/Fotos-symbols.zip --clobber

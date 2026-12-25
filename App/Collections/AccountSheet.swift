@@ -30,6 +30,20 @@ struct AccountAvatar: View {
     }
 }
 
+/// A newer version is there: a small mark on the profile picture, like the count on an app
+struct UpdateMark: View {
+    @State private var update = UpdateCheck.shared
+    var body: some View {
+        if update.newer != nil {
+            Image(systemName: "arrow.down.circle.fill").font(.system(size: 18, weight: .bold))
+                .symbolRenderingMode(.palette).foregroundStyle(.white, .red)
+                .background(Circle().fill(Color(.systemBackground)).padding(-1.5))
+                .offset(x: 3, y: -3)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
 /// The picture chosen in the account sheet (small JPEG; only on this iPhone).
 enum AccountPhoto {
     static let key = "account.photo"
@@ -46,8 +60,9 @@ enum PhotoStorage {
 }
 
 /// Like the account sheet in Photos (tap on the avatar): large detent only, no title, a floating glass ✕, a header with
-/// the avatar, the name and "N Photos, M Videos". Below it one row per subject, each with how it stands; every setting has
-/// exactly one place, and an ⓘ where its name doesn't say enough.
+/// the avatar, the name and "N Photos, M Videos". The Drime account stands under the name. Below it one row per subject, each with
+/// how it stands; every setting has exactly one place, and an ⓘ where its name doesn't say enough. What is about the app itself
+/// is on a page of its own; Disconnect comes last.
 struct AccountSheet: View {
     let name: String
     /// Reloads Collections and the timeline
@@ -60,7 +75,17 @@ struct AccountSheet: View {
     @State private var drime = DrimeConnection.shared
     @State private var indexer = VisionIndexer.shared
     @State private var optimize = OptimizeStorage.shared
+    @State private var inbox = ShareInboxSender.shared
     @State private var photoItem: PhotosPickerItem?
+    @State private var refreshing = false
+
+    /// The signed-in Drime account
+    private var email: String? {
+        #if DEBUG && targetEnvironment(simulator)
+        if let e = ProcessInfo.processInfo.environment["HR_ACCOUNT_SAMPLE"] { return e }
+        #endif
+        return drime.connected || drime.needsReconnect ? DrimeAccountStore.account?.email : nil
+    }
 
     private var displayName: String { name.isEmpty ? app.userName : name }
 
@@ -71,6 +96,7 @@ struct AccountSheet: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
+                UpdateBanner()
                 Section {
                     NavigationLink { BackupPage() } label: { LabeledContent("Backup", value: engine.shortState) }
                         .accessibilityIdentifier("account.backup")
@@ -78,28 +104,15 @@ struct AccountSheet: View {
                         .accessibilityIdentifier("account.storage")
                     NavigationLink { SearchAnalysisPage() } label: { LabeledContent("Search & People", value: indexer.shortState) }
                         .accessibilityIdentifier("account.search")
-                    NavigationLink("Shared Albums") { SharedLibraryView() }
-                        .accessibilityIdentifier("account.shared")
                     AgentRow()
                 }
                 ViewOptionsSection()
                 Section {
-                    if drime.connected || drime.needsReconnect {
-                        NavigationLink("Drime Account") { DrimePage(refresh: refresh) }
-                            .accessibilityIdentifier("account.drime")
-                    }
-                    NavigationLink("What’s New") { WhatsNewPage() }
-                        .accessibilityIdentifier("account.news")
-                    HStack {
-                        ShareLink(item: PerfLog.url, preview: SharePreview("Performance Log")) { Text("Share Performance Log") }
-                            .buttonStyle(.borderless).accessibilityIdentifier("account.log")
-                        InfoButton(topic: .log)
-                        Spacer(minLength: 0)
-                    }
-                } footer: {
-                    Text(verbatim: "Fotos \(AppInfo.version)")   // installierte Version (GitHub-Issue #12)
+                    NavigationLink("About Fotos") { AboutPage() }.accessibilityIdentifier("account.about")
                 }
-                SupportSection()
+                if inbox.waiting > 0 { Section { LabeledContent("Shared Items Waiting", value: inbox.waiting.formatted()) } }
+                DrimeSignInSection()
+                if drime.connected || drime.needsReconnect || email != nil { DisconnectSection { dismiss() } }
             }
             .listStyle(.insetGrouped)
             .toolbar {
@@ -107,7 +120,7 @@ struct AccountSheet: View {
             }
         }
         .presentationDetents([.large])
-        .task { await engine.refreshPending(); indexer.refreshCounts() }
+        .task { inbox.count(); await engine.refreshPending(); indexer.refreshCounts() }
     }
 
     private var storage: String {
@@ -138,6 +151,7 @@ struct AccountSheet: View {
             }
             Text(displayName).font(.system(size: 28, weight: .bold)).lineLimit(1).minimumScaleFactor(0.6)
                 .padding(.top, 14)
+            if let email { account(email) }
             Group {
                 if index.ready {
                     let photos = index.counts.photos, videos = index.counts.videos
@@ -154,5 +168,60 @@ struct AccountSheet: View {
         .foregroundStyle(.primary)
         .frame(maxWidth: .infinity)
         .padding(.bottom, 8)
+    }
+
+    /// The Drime account, and beside it the button that looks for what is new there. The address stays in the middle.
+    private func account(_ email: String) -> some View {
+        HStack(spacing: 2) {
+            Color.clear.frame(width: 32, height: 1)
+            Text(verbatim: email).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+            Button {
+                guard !refreshing else { return }
+                Haptics.selection()
+                refreshing = true
+                Task { await refresh(); refreshing = false }
+            } label: {
+                Image(systemName: "arrow.clockwise").font(.system(size: 14, weight: .semibold))
+                    .symbolEffect(.rotate, options: .repeat(.continuous), isActive: refreshing)
+                    .frame(width: 32, height: 32).contentShape(.circle)
+            }
+            .buttonStyle(.borderless)
+            .padding(.vertical, -6)
+            .accessibilityLabel("Refresh Library").accessibilityIdentifier("account.refresh")
+        }
+        .padding(.top, 5).padding(.horizontal, 20)
+    }
+}
+
+/// The last thing in the menu
+private struct DisconnectSection: View {
+    let done: () -> Void
+    @Environment(AppModel.self) private var app
+    @Environment(TimelineStore.self) private var timeline
+    @State private var confirm = false
+
+    private var text: String {
+        let text = "Your files stay in Drime. Photos that are only in Drime disappear from this app until you connect again."
+        guard DrimeConnection.shared.signedIn else { return text }
+        return text + " This also ends the sign-in of this app on your other devices."
+    }
+
+    var body: some View {
+        Section {
+            Button("Disconnect Drime…", role: .destructive) { confirm = true }
+                .frame(maxWidth: .infinity)
+                .accessibilityIdentifier("drime.disconnect")
+                .confirmationDialog("Disconnect Drime?", isPresented: $confirm, titleVisibility: .visible) {
+                    Button("Disconnect", role: .destructive) {
+                        BackupEngine.shared.cancel()
+                        ImmichClient.shared.logout()
+                        DrimeLayout.shared.reset()
+                        done()
+                        DrimeConnection.shared.refresh()
+                    }
+                    Button("Disconnect and Erase Previews", role: .destructive) { BackupEngine.shared.cancel(); app.signOut(timeline) }
+                    Button("Cancel", role: .cancel) {}
+                } message: { Text(verbatim: text) }
+        }
     }
 }

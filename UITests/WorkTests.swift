@@ -104,6 +104,56 @@ final class WorkTests: XCTestCase {
         XCTAssertFalse(go.exists, "once per version")
     }
 
+    /// The very first start: what the app can do, then the question about the backup
+    @MainActor
+    func testWelcome() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-backup.consented", "NO", "-whatsnew.seen", "0"]
+        app.launchEnvironment = ["HR_WHATS_NEW": "1"]
+        app.launch()
+        let go = app.buttons["whatsnew.continue"]
+        XCTAssertTrue(go.waitForExistence(timeout: 40))
+        XCTAssertEqual(app.staticTexts["whatsnew.title"].label, "Welcome to Fotos")
+        sleep(1); shot("35-welcome"); app.swipeUp(); sleep(1); shot("35-welcome-end")
+        go.tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label ==[c] 'Not Now'")).firstMatch.waitForExistence(timeout: 12), "the backup asks after it")
+        sleep(1); shot("36-backup-asks")
+    }
+
+    /// The menu behind the profile picture: a newer version is said there and marked on the picture, the account under the name,
+    /// what is about the app on a page of its own, Disconnect at the very end
+    @MainActor
+    func testMenuAndUpdate() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication(), any = app.descendants(matching: .any)
+        app.launchArguments = ["-backup.consented", "YES"]
+        app.launchEnvironment = ["HR_NEWER": "v9.1", "HR_ACCOUNT_SAMPLE": "you@example.com"]
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["Collections"].waitForExistence(timeout: 40)); sleep(3)
+        app.tabBars.buttons["Collections"].tap()
+        let me = app.buttons["collections.account"]
+        XCTAssertTrue(me.waitForExistence(timeout: 12)); sleep(2)
+        XCTAssertEqual(me.label, "Account, update available")
+        shot("37-update-mark"); me.tap()
+        XCTAssertTrue(any["account.update"].firstMatch.waitForExistence(timeout: 8), "the newer version is said")
+        let mail = app.staticTexts["you@example.com"], again = app.buttons["account.refresh"]
+        XCTAssertTrue(mail.exists && again.isHittable)
+        XCTAssertEqual(mail.frame.midX, app.frame.midX, accuracy: 3, "the address stands in the middle")
+        XCTAssertEqual(mail.frame.midY, again.frame.midY, accuracy: 3)
+        sleep(1); shot("38-menu"); again.tap()
+        let about = any["account.about"].firstMatch, end = app.buttons["drime.disconnect"]
+        for _ in 0..<4 where !(end.exists && end.isHittable) { app.swipeUp() }
+        XCTAssertTrue(end.isHittable); sleep(1); shot("39-menu-end")
+        XCTAssertGreaterThan(end.frame.minY, about.frame.maxY, "Disconnect comes last")
+        about.tap()
+        XCTAssertTrue(any["account.log"].firstMatch.waitForExistence(timeout: 20), "the log is ready")
+        for id in ["settings.support", "about.star", "about.author", "account.news"] { XCTAssertTrue(any[id].firstMatch.exists, id) }
+        XCTAssertEqual(any["settings.support"].firstMatch.frame.midY, any["about.star"].firstMatch.frame.midY, accuracy: 2, "side by side")
+        sleep(1); shot("40-about")
+        any["account.news"].firstMatch.tap(); sleep(2); shot("41-news")
+    }
+
     /// A finger in the middle of it until that has an effect. iOS loses a touch now and then on a busy Mac: a second one is allowed.
     private func press(_ e: XCUIElement, _ worked: () -> Bool) -> Bool {
         for _ in 0..<2 { e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap(); if worked() { return true } }
