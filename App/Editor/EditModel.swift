@@ -115,6 +115,17 @@ final class EditSession {
     /// Live Photo: Standbilder des Videos (Auswahlleiste) und Länge
     private(set) var liveFrames: [UIImage] = []
     private(set) var liveDuration: Double = 0
+    /// Second of the live video the photo itself was taken at
+    private(set) var liveStill: Double = 0
+    /// A frame that is only looked at: it becomes the key photo with "Make Key Photo"
+    var peek: Double? { didSet { if peek != oldValue { setNeedsRender() } } }
+    var isLive: Bool { asset.isLivePhoto || Self.sample }
+    #if DEBUG
+    /// Tests: a photo with depth and motion, which the simulator does not have
+    static let sample = ProcessInfo.processInfo.environment["HR_EDIT_SAMPLE"] == "1"
+    #else
+    static let sample = false
+    #endif
     @ObservationIgnored private var liveFile: URL?
     @ObservationIgnored private var photoBase: CIImage?
     /// Second of the live video `base` shows now (nil = the photo)
@@ -232,6 +243,21 @@ final class EditSession {
     /// A Drime original is never downloaded just to look for one.
     private func loadDepth() async {
         guard asset.isImage else { return }
+        #if DEBUG
+        if Self.sample, let e = base?.extent {
+            // somebody in the middle, near; everything else far away
+            func spot(_ r: CGFloat) -> CIImage {
+                CIFilter(name: "CIRadialGradient", parameters: [kCIInputCenterKey: CIVector(x: 100, y: 100), "inputRadius0": r, "inputRadius1": r * 1.15,
+                                                               "inputColor0": CIColor.white, "inputColor1": CIColor.black])!.outputImage!.cropped(to: CGRect(x: 0, y: 0, width: 200, height: 200 * e.height / e.width))
+            }
+            var maps = DepthMaps(disparity: spot(45), matte: spot(45))
+            maps.faces = [DepthMaps.Face(box: CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.2), upright: true)]
+            maps.aperture = 2.8
+            disparity = maps
+            setNeedsRender()
+            return
+        }
+        #endif
         var data: Data?
         if let url = photoInput?.url { data = try? Data(contentsOf: url, options: .mappedIfSafe) }
         else if state.hasPortrait { data = try? await fullResolutionData() }     // a copy that already uses it
@@ -494,6 +520,12 @@ final class EditSession {
         state.focus = CGPoint(x: min(1, max(0, q.x)), y: min(1, max(0, q.y)))
     }
 
+    /// The frame around what is sharp, on the shown picture: where was tapped, else the face
+    var shownFocus: CGPoint? {
+        let face = disparity?.faces.max { $0.box.width * $0.box.height < $1.box.width * $1.box.height }?.box
+        return (state.focus ?? face.map { CGPoint(x: $0.midX, y: 1 - $0.midY) }).map(state.shown(photoSize).fromPhoto)
+    }
+
     // MARK: Clean Up
 
     /// Clean Up is on screen
@@ -670,6 +702,7 @@ final class EditSession {
 
     /// Another picture of the Live Photo: AI edits belonged to the one before.
     func setKeyFrame(_ t: Double?) {
+        peek = nil
         guard t != state.keyFrame else { return }
         var s = state
         if s.isExtended { s.resetGeometry() }       // the crop belonged to the canvas
@@ -683,11 +716,19 @@ final class EditSession {
     func loadLive() async {
         guard let f = await loadLiveFile(), liveFrames.isEmpty else { return }
         let av = AVURLAsset(url: f)
-        liveDuration = (try? await av.load(.duration).seconds) ?? 0
+        let length = (try? await av.load(.duration).seconds) ?? 0
+        liveStill = await LiveClip.stillTime(av) ?? length / 2
+        liveDuration = length
         liveFrames = await EditVideo.strip(av, duration: liveDuration, count: 14)
     }
     private func loadLiveFile() async -> URL? {
         if let liveFile { return liveFile }
+        #if DEBUG
+        if Self.sample, let v = PhotoIndex.shared.items.values.first(where: { $0.asset.isVideo }), let f = try? await MediaSource.shared.namedOriginal(v.asset.id, edited: true) {
+            liveFile = f.url
+            return f.url
+        }
+        #endif
         guard let v = asset.livePhotoVideoId else { return nil }
         var f: URL?
         if let photoInput, let a = MediaSource.shared.phAsset(asset.id) { f = await PhotoEdits.liveVideo(a, unedited: photoInput.state != nil) }
@@ -706,10 +747,14 @@ final class EditSession {
         return CIImage(cgImage: cg)
     }
 
+    /// The photo itself, not a frame next to it
+    func isStill(_ t: Double) -> Bool { abs(t - liveStill) < 0.02 }
+
     /// The key frame in the settings (also after undo) decides which picture is edited.
     private func showKeyFrame() async {
-        guard video == nil, state.keyFrame != shownKeyFrame else { return }
-        let want = state.keyFrame
+        var want = state.keyFrame
+        if let peek { want = isStill(peek) ? nil : peek }
+        guard video == nil, want != shownKeyFrame else { return }
         if let want {
             guard let img = await liveFrame(at: want, preview: true) else { return }
             base = img
@@ -794,10 +839,12 @@ final class EditSession {
     private func savePhoto(_ a: PHAsset, _ input: PhotoEdits.Input) async throws {
         let s = state, r = renderer
         // an AI edit is one picture, it can't be made for every frame of the motion
-        if a.mediaSubtypes.contains(.photoLive) && s.keyFrame == nil && !s.hasPatches {
+        if a.mediaSubtypes.contains(.photoLive) && s.liveOff != true && !s.hasPatches {
             if s.hasPortrait && disparity == nil { throw EditError.render }
             let maps = s.hasPortrait ? disparity : nil
-            try await PhotoEdits.saveLive(a, input, state: s) { r.apply($0, s, disparity: maps) }
+            // with another key photo it stays a Live Photo: that frame takes the place of the still picture
+            let key = s.keyFrame == nil ? nil : try await fullPicture(s).image
+            try await PhotoEdits.saveLive(a, input, state: s, key: key) { r.apply($0, s, disparity: maps) }
         } else {
             try await PhotoEdits.save(a, input, state: s, jpeg: try await finalJPEG())
         }

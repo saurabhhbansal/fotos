@@ -26,11 +26,18 @@ struct DepthMaps: @unchecked Sendable {
     let matte: CIImage?
     /// Found once by the editor (`EditSession`), never while rendering
     var faces: [Face] = []
+    /// The aperture the photo was taken with, as the Camera writes it next to the depth
+    var aperture: Double?
     init(disparity: CIImage, matte: CIImage?) { self.disparity = disparity; self.matte = matte }
     init?(data: Data) {
         guard let d = CIImage(data: data, options: [.auxiliaryDisparity: true, .applyOrientationProperty: true]) else { return nil }
         disparity = d
         matte = CIImage(data: data, options: [.auxiliaryPortraitEffectsMatte: true, .applyOrientationProperty: true])
+        if let src = CGImageSourceCreateWithData(data as CFData, nil),
+           let info = [kCGImageAuxiliaryDataTypeDisparity, kCGImageAuxiliaryDataTypeDepth].lazy.compactMap({ CGImageSourceCopyAuxiliaryDataInfoAtIndex(src, 0, $0) as? [CFString: Any] }).first,
+           let meta = info[kCGImageAuxiliaryDataInfoMetadata], CFGetTypeID(meta as CFTypeRef) == CGImageMetadataGetTypeID(),
+           let text = CGImageMetadataCopyStringValueWithPath(meta as! CGImageMetadata, nil, "depthBlurEffect:SimulatedAperture" as CFString) as String?,
+           let f = Double(text), f >= 1, f <= 32 { aperture = f }
     }
 }
 

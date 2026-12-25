@@ -103,6 +103,9 @@ final class EditVideo {
         guard duration > 0 else { return [] }
         let gen = AVAssetImageGenerator(asset: av)
         gen.appliesPreferredTrackTransform = true; gen.maximumSize = CGSize(width: 160, height: 160)
+        // near its own moment: without a limit a short clip shows its first frame again and again
+        let near = CMTime(seconds: duration / Double(n) / 2, preferredTimescale: 600)
+        gen.requestedTimeToleranceBefore = near; gen.requestedTimeToleranceAfter = near
         let times = (0..<n).map { CMTime(seconds: duration * (Double($0) + 0.5) / Double(n), preferredTimescale: 600) }
         var out: [UIImage] = []
         for await r in gen.images(for: times) { if let cg = try? r.image { out.append(UIImage(cgImage: cg)) } }
