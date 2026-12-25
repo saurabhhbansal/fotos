@@ -15,7 +15,7 @@ enum APIError: LocalizedError {
     }
 }
 
-/// HomeRoll's screens were written against a photo server. Here that "server" is the iPhone's Photos library plus
+/// The screens were written against a photo server. Here that "server" is the iPhone's Photos library plus
 /// Drime: requests are answered in-process by `LocalServer`, pixels come from `MediaSource`, backup goes to Drime.
 /// The method names and shapes are upstream's, so the interface code stays unchanged.
 final class ImmichClient: @unchecked Sendable {
@@ -44,7 +44,7 @@ final class ImmichClient: @unchecked Sendable {
 
     func url(_ path: String, query: [String: String] = [:]) throws -> URL {
         var c = URLComponents()
-        c.scheme = "homeroll"; c.host = "local"; c.path = "/" + path
+        c.scheme = "fotos"; c.host = "local"; c.path = "/" + path
         if !query.isEmpty { c.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) } }
         guard let u = c.url else { throw APIError.badURL }
         return u
@@ -314,7 +314,7 @@ final class ImmichClient: @unchecked Sendable {
     }
 
     func avAsset(_ url: URL) -> AVURLAsset {
-        if url.scheme == "homeroll", url.path.hasPrefix("/media/live-"),
+        if url.scheme == "fotos", url.path.hasPrefix("/media/live-"),
            let f = LiveFiles.cached(String(url.path.dropFirst(7))) { return AVURLAsset(url: f) }
         return AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": authHeaders])
     }
@@ -331,7 +331,7 @@ final class ImmichClient: @unchecked Sendable {
     func probe(_ url: URL) async -> String { url.host == "app.drime.cloud" ? "Drime" : "iPhone" }
 
     func data(_ url: URL) async throws -> Data {
-        guard url.scheme == "homeroll" else { throw APIError.badURL }
+        guard url.scheme == "fotos" else { throw APIError.badURL }
         guard url.path.hasPrefix("/media/") else {
             // other local addresses (person pictures, faces of a photo) are answered like requests
             let q = Dictionary((URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") },

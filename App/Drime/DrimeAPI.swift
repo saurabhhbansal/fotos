@@ -671,7 +671,7 @@ final class DrimeAPI: @unchecked Sendable {
     /// Single-request upload (< 5 MB): the multipart/form-data body is written to `body` so iOS can send it from a
     /// background session while the app is suspended.
     func directUploadRequest(_ u: Upload, body: URL) throws -> URLRequest {
-        let boundary = "homeroll-\(UUID().uuidString)"
+        let boundary = "fotos-\(UUID().uuidString)"
         FileManager.default.createFile(atPath: body.path, contents: nil)
         let out = try FileHandle(forWritingTo: body)
         defer { try? out.close() }

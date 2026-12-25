@@ -23,8 +23,8 @@ enum DrimeOAuth {
     static let callbackPath = "/oauth/callback"
     static func redirect(port: UInt16) -> String { "http://127.0.0.1:\(port)\(callbackPath)" }
     /// Where the sign-in page is sent at the end, so that it closes by itself. Carries nothing.
-    static let doneScheme = "homeroll"
-    static let doneURL = "homeroll://drime-connected"
+    static let doneScheme = "fotos"
+    static let doneURL = "fotos://drime-connected"
 
     /// Without these there is no backup.
     static let needed = ["files.write", "folders.write"]

@@ -39,6 +39,7 @@
 			<string>org.homeroll.drime</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
+				<string>fotos</string>
 				<string>homeroll</string>
 			</array>
 		</dict>

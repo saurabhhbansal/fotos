@@ -15,7 +15,7 @@ for path in sys.argv[2:]:
         d = json.loads(open(path, errors="replace").read().split("\n", 1)[1])
         images = d["usedImages"]
         thread = next(t for t in d["threads"] if t.get("triggered"))
-        ours = [f for f in thread["frames"] if images[f["imageIndex"]].get("name", "").startswith("HomeRoll")]
+        ours = [f for f in thread["frames"] if images[f["imageIndex"]].get("name", "").startswith("Fotos")]
         # "Terminate org.homeroll.drime:<pid>": XCTest found it running when it started the app again
         went_on = re.search(r"Terminate org\.homeroll\.drime:%d\b" % d["pid"], log) is not None
         harmless = name.startswith("ExcUserFault") and not ours and went_on

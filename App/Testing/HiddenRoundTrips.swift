@@ -430,7 +430,7 @@ extension HiddenSelfTest {
         func s(_ v: [UInt16]) -> Data { var d = Data(); for x in v { withUnsafeBytes(of: x.littleEndian) { d.append(contentsOf: $0) } }; return d }
         func l(_ v: [UInt32]) -> Data { var d = Data(); for x in v { withUnsafeBytes(of: x.littleEndian) { d.append(contentsOf: $0) } }; return d }
         func t(_ x: String) -> Data { Data(x.utf8) + Data([0]) }
-        let model = t("HomeRoll Test"), make = t("HomeRoll")
+        let model = t("Fotos Test"), make = t("Fotos")
         e += [(254, 4, 1, l([0])), (256, 4, 1, l([UInt32(W)])), (257, 4, 1, l([UInt32(H)])), (258, 3, 1, s([16])), (259, 3, 1, s([1])), (262, 3, 1, s([32803])),
               (271, 2, UInt32(make.count), make), (272, 2, UInt32(model.count), model), (273, 4, 1, l([0])), (274, 3, 1, s([1])), (277, 3, 1, s([1])),
               (278, 4, 1, l([UInt32(H)])), (279, 4, 1, l([UInt32(W * H * 2)])), (284, 3, 1, s([1])), (33421, 3, 2, s([2, 2])), (33422, 1, 4, Data([0, 1, 1, 2])),

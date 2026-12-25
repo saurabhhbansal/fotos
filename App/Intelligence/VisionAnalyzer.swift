@@ -11,7 +11,7 @@ struct ContentAnalysis: Codable, Sendable, Equatable {
     var labels: [String: Float] = [:]
     /// Text in the picture (Live Text), lines joined with newlines.
     var text: String = ""
-    /// Category tags without prefix ("Belege", "Dokumente", "Haustiere" …), the names HomeRoll's categories use.
+    /// Category tags without prefix ("Belege", "Dokumente", "Haustiere" …), the names the app's categories use.
     var categories: [String] = []
     /// Number of faces (People builds on this).
     var faces: Int = 0

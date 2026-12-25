@@ -5,7 +5,7 @@ import ImageIO
 import UIKit
 import UniformTypeIdentifiers
 
-/// Answers the requests HomeRoll's screens make to their photo server, from the iPhone's Photos library and Drime.
+/// Answers the requests the screens make to their photo server, from the iPhone's Photos library and Drime.
 /// The interface stays exactly as upstream wrote it; only what is behind `ImmichClient` changed.
 @MainActor
 final class LocalServer {

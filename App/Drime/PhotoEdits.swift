@@ -4,7 +4,7 @@ import CoreImage
 import UIKit
 
 /// Edits are saved into the Photos library like Apple's editor does: the rendered image replaces what is shown,
-/// the original stays underneath ("Revert to Original"), and HomeRoll's slider settings travel along as adjustment
+/// the original stays underneath ("Revert to Original"), and the app's slider settings travel along as adjustment
 /// data – so reopening the editor (also on another device with this app) continues from the same sliders.
 enum PhotoEdits {
     static let format = "org.homeroll.edit"

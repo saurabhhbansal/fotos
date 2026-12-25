@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Account sheet → shared library: the albums shared between people who use this app, through their Drime accounts
-/// (`App/Sharing`). Replaces HomeRoll's "Partner" screen, which needed several users on one Immich server.
+/// (`App/Sharing`). Replaces the "Partner" screen, which needed several users on one Immich server.
 struct SharedLibraryView: View {
     @State private var creating = false
     @State private var shared = SharedAlbums.shared

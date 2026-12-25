@@ -94,7 +94,7 @@ private struct BackupWidgetView: View {
             }
         }
         .containerBackground(.background, for: .widget)
-        .widgetURL(URL(string: "homeroll://backup/status"))
+        .widgetURL(URL(string: "fotos://backup/status"))
     }
 }
 
@@ -111,7 +111,7 @@ struct WorkLiveActivity: Widget {
                 }
             }
             .padding(16)
-            .widgetURL(URL(string: "homeroll://backup/status"))
+            .widgetURL(URL(string: "fotos://backup/status"))
         } dynamicIsland: { c in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
@@ -133,7 +133,7 @@ struct WorkLiveActivity: Widget {
             } minimal: {
                 Image(systemName: c.symbol).foregroundStyle(c.tint)
             }
-            .widgetURL(URL(string: "homeroll://backup/status"))
+            .widgetURL(URL(string: "fotos://backup/status"))
         }
     }
 }

@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 import UIKit
 
 /// iPhone-Suche (Spotlight) wie Fotos (REA: PXPhotoKitAssetSpotlightActionPerformer): Alben, benannte Personen und
-/// Rückblicke sind dort auffindbar; Tippen öffnet sie hier (homeroll://album|person|memory/<id>).
+/// Rückblicke sind dort auffindbar; Tippen öffnet sie hier (fotos://album|person|memory/<id>).
 /// Nur Namen und Titel, keine Fotos – die bleiben auf dem Server. Je Konto: beim Wechsel wird alles ersetzt.
 @MainActor
 enum SpotlightIndex {
@@ -51,7 +51,7 @@ enum SpotlightIndex {
     }
 
     private static func item(_ path: String, _ attr: CSSearchableItemAttributeSet) -> CSSearchableItem {
-        let i = CSSearchableItem(uniqueIdentifier: "homeroll://" + path, domainIdentifier: domain, attributeSet: attr)
+        let i = CSSearchableItem(uniqueIdentifier: "fotos://" + path, domainIdentifier: domain, attributeSet: attr)
         i.expirationDate = Date().addingTimeInterval(60 * 86_400)
         return i
     }

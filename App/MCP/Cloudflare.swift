@@ -104,9 +104,12 @@ enum Cloudflare {
         return (20...4_096).contains(t.utf8.count) && t.utf8.allSatisfy { $0 > 0x20 && $0 < 0x7F } ? t : nil
     }
 
-    static let name = "homeroll-agents"
-    /// Marks our servers in the user's account
-    static let tag = "homeroll-agents"
+    static let name = "fotos-agents"
+    /// Name and mark of the servers made up to 2.1.0 beta 8. They keep both, and with them their address.
+    static let before = "homeroll-agents"
+    /// Mark our servers in the user's account. An older version of the app looks for the second.
+    static let tags = [name, before]
+    static func isOurs(_ s: CloudflareAPI.Script) -> Bool { s.tags?.contains { tags.contains($0) } == true }
     static func isName(_ s: String) -> Bool {
         (1...63).contains(s.utf8.count) && s.utf8.allSatisfy { (0x61...0x7A).contains($0) || (0x30...0x39).contains($0) || $0 == 0x2D } && !s.hasPrefix("-") && !s.hasSuffix("-")
     }
@@ -199,7 +202,7 @@ struct CloudflareAPI: Sendable {
         var last: Error?
         for _ in 0..<3 {
             do {
-                let s: Subdomain = try await value("PUT", "accounts/\(try id(account))/workers/subdomain", json: ["subdomain": "hr-" + Cloudflare.letters(10)])
+                let s: Subdomain = try await value("PUT", "accounts/\(try id(account))/workers/subdomain", json: ["subdomain": "fotos-" + Cloudflare.letters(10)])
                 if let s = s.subdomain, Cloudflare.isName(s) { return s }
                 last = CloudflareFailure(text: "Cloudflare sent an unexpected reply.")
             } catch let e as CloudflareFailure where e.kind == .other { last = e }     // the name may be taken
@@ -225,7 +228,7 @@ struct CloudflareAPI: Sendable {
         ]
         bindings.append(u.secret.map { ["type": "secret_text", "name": "SETUP_SECRET", "text": $0] } ?? ["type": "inherit", "name": "SETUP_SECRET"])
         var m: [String: Any] = ["main_module": "index.js", "compatibility_date": code.about.compatibility_date, "bindings": bindings,
-                                "tags": [Cloudflare.tag], "observability": ["enabled": false]]
+                                "tags": Cloudflare.tags, "observability": ["enabled": false]]
         if let x = try migration(from: u.migrated, code.about.migrations) { m["migrations"] = x }
         return m
     }
@@ -249,7 +252,7 @@ struct CloudflareAPI: Sendable {
     func upload(_ u: Upload, _ code: AgentServerCode) async throws {
         guard Cloudflare.isName(u.script) else { throw CloudflareFailure(text: "This is not a name for a Worker.") }
         let meta = try JSONSerialization.data(withJSONObject: Self.metadata(u, code), options: [.sortedKeys])
-        let boundary = "homeroll-" + Cloudflare.letters(24)
+        let boundary = "fotos-" + Cloudflare.letters(24)
         let body = Cloudflare.multipart([("metadata", nil, "application/json", meta), ("index.js", "index.js", "application/javascript+module", code.file)], boundary: boundary)
         // strict: without the secret it kept, the upload fails instead of leaving a server nobody can set up
         let (status, d) = try await ask("PUT", "accounts/\(try id(u.account))/workers/scripts/\(u.script)\(u.secret == nil ? "?bindings_inherit=strict" : "")",
@@ -312,15 +315,18 @@ struct CloudflareInstaller: Sendable {
     /// Where the server goes. A Worker that is not ours is never touched: the server gets another name.
     func look(_ account: String, unfinished: AgentSetup? = nil) async throws -> Place {
         let all = try await api.scripts(account)
-        let ours = all.filter { $0.tags?.contains(Cloudflare.tag) == true }
-        if let s = ours.first(where: { $0.id == unfinished?.script }) ?? ours.first(where: { $0.id == Cloudflare.name }) ?? ours.min(by: { $0.id < $1.id }) {
+        let ours = all.filter(Cloudflare.isOurs)
+        if let s = ours.first(where: { $0.id == unfinished?.script }) ?? ours.first(where: { $0.id == Cloudflare.name })
+            ?? ours.first(where: { $0.id == Cloudflare.before }) ?? ours.min(by: { $0.id < $1.id }) {
             return Place(account: account, script: s.id, kind: .ours(s.migration_tag))
         }
-        guard let same = all.first(where: { $0.id == Cloudflare.name }) else { return Place(account: account, script: Cloudflare.name, kind: .new) }
         // without our mark: made by hand from the same code, or something else of that name
-        if let sub = try await api.subdomain(account), let u = Cloudflare.address(same.id, sub), await probe(u) {
-            return Place(account: account, script: same.id, kind: .ours(same.migration_tag))
+        for same in all where [Cloudflare.name, Cloudflare.before].contains(same.id) {
+            if let sub = try await api.subdomain(account), let u = Cloudflare.address(same.id, sub), await probe(u) {
+                return Place(account: account, script: same.id, kind: .ours(same.migration_tag))
+            }
         }
+        guard all.contains(where: { $0.id == Cloudflare.name }) else { return Place(account: account, script: Cloudflare.name, kind: .new) }
         var name: String
         repeat { name = Cloudflare.name + "-" + Cloudflare.letters(6) } while all.contains { $0.id == name }
         return Place(account: account, script: name, kind: .new)
@@ -370,7 +376,7 @@ struct CloudflareInstaller: Sendable {
         guard parts.count == 4, parts.suffix(2) == ["workers", "dev"] else { return .foreign }
         guard try await api.accounts().contains(where: { $0.id == account }) else { return .otherAccount }
         guard let s = try await api.scripts(account).first(where: { $0.id == parts[0] }) else { return .gone }
-        guard s.tags?.contains(Cloudflare.tag) == true, try await api.subdomain(account) == parts[1] else { return .foreign }
+        guard Cloudflare.isOurs(s), try await api.subdomain(account) == parts[1] else { return .foreign }
         return .here(Place(account: account, script: s.id, kind: .ours(s.migration_tag)))
     }
 }

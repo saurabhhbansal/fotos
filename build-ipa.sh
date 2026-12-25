@@ -30,7 +30,7 @@ fi
 echo "Signatur: $([ "$SIGN_ID" = "-" ] && echo ad-hoc || echo "$SIGN_ID")"
 xcodegen generate -q
 rm -rf build-ipa
-if ! xcodebuild -project HomeRollDrime.xcodeproj -scheme HomeRoll -configuration Release \
+if ! xcodebuild -project Fotos.xcodeproj -scheme Fotos -configuration Release \
   -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build-ipa \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
   OTHER_SWIFT_FLAGS="-file-prefix-map $PWD=." OTHER_CFLAGS="-ffile-prefix-map=$PWD=." \
@@ -40,14 +40,14 @@ if ! xcodebuild -project HomeRollDrime.xcodeproj -scheme HomeRoll -configuration
   echo "Volles Protokoll: $PWD/build-ipa.log"
   exit 1
 fi
-APP="build-ipa/Build/Products/Release-iphoneos/HomeRoll.app"
+APP="build-ipa/Build/Products/Release-iphoneos/Fotos.app"
 [ -d "$APP" ] || { echo "FEHLER: $APP nicht gefunden"; exit 1; }
 rm -rf Payload; mkdir Payload; cp -R "$APP" Payload/
 # Ad-hoc mit Berechtigungen signieren: Sideload-Werkzeuge lesen daraus die App-Gruppe (Widget + Teilen-Erweiterung)
-P=Payload/HomeRoll.app
+P=Payload/Fotos.app
 codesign -f -s "$SIGN_ID" --entitlements Widget/FotosWidget.entitlements "$P/PlugIns/FotosWidget.appex"
 codesign -f -s "$SIGN_ID" --entitlements Share/FotosShare.entitlements "$P/PlugIns/FotosShare.appex"
-codesign -f -s "$SIGN_ID" --entitlements App/HomeRoll.entitlements "$P"
+codesign -f -s "$SIGN_ID" --entitlements App/Fotos.entitlements "$P"
 # Keine Spuren des Bau-Rechners veröffentlichen (Baupfade enthalten sonst den Mac-Benutzernamen)
 if [ "$LOCAL_SIGN" = 0 ] && grep -raqF -e "$HOME/" Payload; then
   echo "FEHLER: Benutzername oder Home-Pfad in der App – aus einem neutralen Ordner bauen (z. B. git clone nach /tmp/build)."
