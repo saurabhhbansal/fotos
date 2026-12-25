@@ -32,6 +32,14 @@ struct FotosApp: App {
         #endif
     }
 
+    /// „Search in Photos“ said to Siri or run as a shortcut
+    private func searchAsked() {
+        guard let q = SearchPhotosIntent.waiting else { return }
+        SearchPhotosIntent.waiting = nil
+        app.pendingQuery = q
+        app.viewer = nil; app.showSearch = true
+    }
+
     @ViewBuilder private var start: some View {
         if app.loggedIn { RootView() } else { LoginView() }
     }
@@ -57,10 +65,8 @@ struct FotosApp: App {
                     NotificationCenter.default.post(name: .openFotosURL, object: url)
                 }
             }
-            .onReceive(NotificationCenter.default.publisher(for: .openSearch)) { n in
-                app.pendingQuery = n.object as? String
-                app.viewer = nil; app.showSearch = true
-            }
+            .onReceive(NotificationCenter.default.publisher(for: .openSearch)) { _ in searchAsked() }
+            .onAppear { searchAsked() }
         }
     }
 }

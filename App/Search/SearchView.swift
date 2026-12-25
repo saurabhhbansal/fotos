@@ -131,8 +131,11 @@ struct SearchView: View {
             countries = await co ?? []
             markers = (try? await ImmichClient.shared.mapMarkers()) ?? []
             await m
-            // Siri/Kurzbefehl „Fotos suchen“ hat einen Begriff mitgebracht
-            if let q = app.pendingQuery { query = q; app.pendingQuery = nil }
+        }
+        // Siri or a shortcut brought a word along: also when Search had been opened before, and without waiting for the lists above
+        .onChange(of: app.pendingQuery, initial: true) { _, q in
+            guard let q else { return }
+            tokens = []; query = q; app.pendingQuery = nil
         }
         // live suchen, sobald man kurz aufhört zu tippen
         .onChange(of: trimmed) { _, q in places.query(q) }
