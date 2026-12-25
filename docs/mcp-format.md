@@ -453,7 +453,7 @@ Code: `App/MCP/Cloudflare.swift` (rules, Foundation only), `AgentCloudflare.swif
 In memory only, at most 10 minutes while a question waits; sent only to `api.cloudflare.com` and `dash.cloudflare.com`, no redirects; revoked afterwards when it came from the sign-in.
 
 **What is uploaded.** `Resources/agent-server.js`, made by `npm run app-bundle` in `worker/`. Its `// about:` line has the build, the compatibility date, the migrations and a sum of the sources.
-`PUT …/workers/scripts/{name}` with `CONNECTION`, `SETUP_SECRET` (32 random bytes by the app), `SETUP_ID` (random per upload), `BUILD`, the tags `fotos-agents` and `homeroll-agents` (servers made before 2.1.0 beta 9 have the second only, and that name) and logs off.
+`PUT …/workers/scripts/{name}` with `CONNECTION`, `SETUP_SECRET` (32 random bytes by the app), `SETUP_ID` (random per upload), `BUILD`, the tags `fotos-agents` and `homeroll-agents` (servers made before 1.0 have the second only, and that name) and logs off.
 `migrations` go along only from the tag Cloudflare reports (`migration_tag`) onwards. Then `POST …/subdomain` opens the workers.dev address without previews. An account without
 a workers.dev subdomain gets a random one; an existing one is never changed.
 
