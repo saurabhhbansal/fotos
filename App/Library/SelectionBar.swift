@@ -24,8 +24,8 @@ struct SelectionToggle: View {
             if selecting {
                 Button(role: .close, action: toggle) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 17, weight: .semibold))
-                        .frame(width: 46, height: 46)
+                        .font(BarSize.topSymbol)
+                        .frame(width: BarSize.top, height: BarSize.top)
                         .contentShape(.circle)
                 }
                 .accessibilityLabel(String(localized: "Abbrechen"))
@@ -36,10 +36,10 @@ struct SelectionToggle: View {
             } else {
                 Button(action: toggle) {
                     Text(String(localized: "Auswählen"))
-                        .font(.body.weight(.semibold))
+                        .font(.system(size: 17, weight: .medium))
                         .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 16)
-                        .frame(height: 46)
+                        .frame(height: BarSize.top)
                         .contentShape(.capsule)
                 }
                 .accessibilityIdentifier("library.select")
@@ -61,35 +61,39 @@ struct SelectionBar: View {
     @State private var confirmDelete = false
 
     private var ids: [String] { Array(app.selected) }
+    /// Beside a sidebar the three stand close together in the middle, as high as Years · Months · All Photos (as in Photos)
+    private var inside: CGFloat { app.sidebar ? BarSize.inTop : BarSize.inBottom }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: app.sidebar ? 4 : 12) {
             ShareButton(ids: ids, options: { app.sheet = .shareOptions(ids) }) {
-                Image(systemName: "square.and.arrow.up").frame(width: 32, height: 32).contentShape(.rect)
+                Image(systemName: "square.and.arrow.up").frame(width: inside, height: inside).contentShape(.rect)
             }
             .accessibilityLabel("Share").accessibilityIdentifier("select.share")
             .disabled(ids.isEmpty)
             Group {
                 if app.selected.isEmpty {
                     Text(SelectionText.make(app.selected, timeline))
-                        .padding(.horizontal, 14).frame(minHeight: 46)
+                        .padding(.horizontal, 14).frame(minHeight: app.sidebar ? BarSize.top : BarSize.bottom)
                         .glassEffect(.regular, in: .capsule)
                 } else {
-                    Button(String(localized: "Show Selected (\(app.selected.count))")) {
+                    Button {
                         let selected = app.selected.compactMap { PhotoIndex.shared.anyItem($0)?.asset }
                             .filter { !$0.isHidden || app.privateUnlocked }
                             .sorted { $0.date < $1.date }
                         app.sheet = .selected(selected)
+                    } label: {
+                        Text(String(localized: "Show Selected (\(app.selected.count))")).frame(minHeight: inside)
                     }
                     .buttonBorderShape(.capsule)
                 }
             }
-            .font(.system(size: 17, weight: .semibold))
+            .font(.system(size: 15, weight: .semibold))
             .lineLimit(1).minimumScaleFactor(0.7)
-            .frame(maxWidth: .infinity)
+            .frame(minWidth: app.sidebar ? 152 : nil, maxWidth: app.sidebar ? nil : .infinity)
             .accessibilityIdentifier("library.selectionCount")
             Button { confirmDelete = true } label: {
-                Image(systemName: "trash").frame(width: 32, height: 32).contentShape(.rect)
+                Image(systemName: "trash").frame(width: inside, height: inside).contentShape(.rect)
             }
             .disabled(ids.isEmpty)
             .confirmationDialog("", isPresented: $confirmDelete) {
@@ -99,11 +103,20 @@ struct SelectionBar: View {
                 }
             } message: { Text(SelectionText.deleteMessage(ids)) }
         }
-        .font(.system(size: 21, weight: .medium))
+        .font(BarSize.symbol)
         .foregroundStyle(.primary)
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
-        .controlSize(.large)
+    }
+}
+
+/// Where the bar of a selection stands in its page
+struct SelectionPlace: ViewModifier {
+    @Environment(AppModel.self) private var app
+    func body(content: Content) -> some View {
+        content.frame(maxWidth: 600)
+            .padding(.horizontal, BarSize.side - BarSize.slack)
+            .padding(.bottom, app.sidebar ? max(0, 20 - AppWindow.safeBottom) : BarSize.below)
     }
 }
 
@@ -150,9 +163,10 @@ struct SelectionMenuButton: View {
                 withAnimation(.snappy) { app.endSelection() }
             }
         } label: {
-            Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(.primary).frame(width: 46, height: 46).contentShape(.rect)
+            Image(systemName: "ellipsis").font(BarSize.topSymbol)
+                .foregroundStyle(.primary).frame(width: BarSize.top, height: BarSize.top).contentShape(.rect)
         }
+        .tint(.primary)
         .disabled(assets.isEmpty)
     }
 }

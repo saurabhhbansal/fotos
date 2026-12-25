@@ -97,9 +97,11 @@ struct SearchView: View {
                 if !active && !selecting && !ideas.isEmpty { suggestionChips.padding(.bottom, 10) }
                 if selecting { selectionBar }
             }
-            .toolbar(.hidden, for: .navigationBar)
+            // beside a sidebar the system puts the search field into the navigation bar, on an iPhone into the tab bar
+            .toolbar(app.sidebar ? .visible : .hidden, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar(selecting ? .hidden : .visible, for: .tabBar)
-            .navigationDestination(for: CollectionRoute.self) { r in CollectionDetail(route: r, model: model) }
+            .navigationDestination(for: CollectionRoute.self) { r in CollectionDetail(route: r, model: model).surelySwipesBack() }
         }
         // the system's search field in the tab bar (Search tab), with tokens for people, places, categories …
         .searchable(text: $query, tokens: $tokens, isPresented: $searchPresented, placement: .automatic,
@@ -131,8 +133,11 @@ struct SearchView: View {
             countries = await co ?? []
             markers = (try? await ImmichClient.shared.mapMarkers()) ?? []
             await m
-            // Siri/Kurzbefehl „Fotos suchen“ hat einen Begriff mitgebracht
-            if let q = app.pendingQuery { query = q; app.pendingQuery = nil }
+        }
+        // Siri or a shortcut brought a word along: also when Search had been opened before, and without waiting for the lists above
+        .onChange(of: app.pendingQuery, initial: true) { _, q in
+            guard let q else { return }
+            tokens = []; query = q; app.pendingQuery = nil
         }
         // live suchen, sobald man kurz aufhört zu tippen
         .onChange(of: trimmed) { _, q in places.query(q) }
@@ -149,7 +154,7 @@ struct SearchView: View {
 
     private var start: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(String(localized: "Suchen")).font(.system(size: 34, weight: .bold)).padding(.horizontal, 16).padding(.top, 20)
+            Text(String(localized: "Suchen")).font(.system(size: 34, weight: .bold)).padding(.horizontal, 16).padding(.top, app.sidebar ? 4 : 20)
             if !recentItems.isEmpty { recents }
             if !focused { browseSuggestions }
         }
@@ -244,7 +249,7 @@ struct SearchView: View {
                     .accessibilityLabel(recentsExpanded ? String(localized: "Show Less") : String(localized: "Show More"))
                 }
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+            FitGrid(columns: 3, spacing: 8) {
                 ForEach(recentsExpanded ? items : Array(items.prefix(3)), id: \.self) { item in
                     recentCard(item, thumbs: thumbs)
                 }
@@ -490,7 +495,7 @@ struct SearchView: View {
     }
 
     private func grid(_ list: [Asset], all: [Asset]) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
+        FitGrid(columns: 3) {
             ForEach(list) { a in
                 Button {
                     if selecting { if selected.contains(a.id) { selected.remove(a.id) } else { selected.insert(a.id) } }
@@ -508,27 +513,28 @@ struct SearchView: View {
     private var selectionBar: some View {
         HStack(spacing: 12) {
             ShareButton(ids: Array(selected), options: { sheet = .shareOptions(Array(selected)) }) {
-                Image(systemName: "square.and.arrow.up").frame(width: 30, height: 30).contentShape(.rect)
+                Image(systemName: "square.and.arrow.up").frame(width: BarSize.inBottom, height: BarSize.inBottom).contentShape(.rect)
             }
             .accessibilityLabel("Share")
-            .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
+            .buttonStyle(.glass).buttonBorderShape(.circle)
             .disabled(selected.isEmpty)
             Menu {
                 AssetMenu(assets: chosen, style: .selection, present: { sheet = $0 }) { endSelection() }
             } label: {
                 Text(SelectionText.make(chosen, count: selected.count))
-                    .font(.system(size: 17, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity).frame(minHeight: 54)
+                    .font(.system(size: 15, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 14).frame(minHeight: BarSize.bottom)
             }
             .glassEffect(.regular.interactive(), in: .capsule)
+            .frame(maxWidth: .infinity)
             .disabled(selected.isEmpty)
-            Button { confirmDelete = true } label: { Image(systemName: "trash").frame(width: 30, height: 30) }
-                .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
+            Button { confirmDelete = true } label: { Image(systemName: "trash").frame(width: BarSize.inBottom, height: BarSize.inBottom) }
+                .buttonStyle(.glass).buttonBorderShape(.circle)
                 .disabled(selected.isEmpty)
         }
-        .font(.system(size: 20, weight: .medium))
+        .font(BarSize.symbol)
         .foregroundStyle(.primary)
         .buttonStyle(.plain)
-        .padding(.horizontal, 20).padding(.bottom, 6)
+        .modifier(SelectionPlace())
         .confirmationDialog("", isPresented: $confirmDelete) {
             Button(String(localized: "\(AssetActions.noun(chosen)) löschen"), role: .destructive) {
                 AssetActions.delete(Array(selected), app: app, timeline: timeline, done: endSelection)

@@ -23,13 +23,22 @@ struct FotosApp: App {
         BackgroundUploader.shared.reconnect()   // Ergebnisse von Übertragungen aus früheren Sitzungen abholen
         DrimeAPI.shared.allowsCellular = !(UserDefaults.standard.object(forKey: "backup.wifiOnly") as? Bool ?? true)
         PerfLog.start()
-        Diagnostics.shared.start()   // Hänger-/Absturzberichte von iOS (MetricKit)
+        // iOS' reports about freezes and crashes. Loading MetricKit took up to a second of the first start: not on the main thread
+        DispatchQueue.global(qos: .utility).async { Diagnostics.shared.start() }
         #if DEBUG
         // Simulator-Test „lokale Kopie bevorzugen“: simctl kann vollen Fotozugriff nicht setzen → Systemdialog
         if ProcessInfo.processInfo.environment["FOTOS_TEST_ASK_PHOTOS"] != nil { PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in } }
         // Simulator-Test „verwaiste Zwischenkopien“: Aufräumen ohne Backup-Lauf auslösen
         if ProcessInfo.processInfo.environment["FOTOS_TEST_SWEEP"] != nil { Task { await BackupEngine.sweepLeftovers() } }
         #endif
+    }
+
+    /// „Search in Photos“ said to Siri or run as a shortcut
+    private func searchAsked() {
+        guard let q = SearchPhotosIntent.waiting else { return }
+        SearchPhotosIntent.waiting = nil
+        app.pendingQuery = q
+        app.viewer = nil; app.showSearch = true
     }
 
     @ViewBuilder private var start: some View {
@@ -57,10 +66,8 @@ struct FotosApp: App {
                     NotificationCenter.default.post(name: .openFotosURL, object: url)
                 }
             }
-            .onReceive(NotificationCenter.default.publisher(for: .openSearch)) { n in
-                app.pendingQuery = n.object as? String
-                app.viewer = nil; app.showSearch = true
-            }
+            .onReceive(NotificationCenter.default.publisher(for: .openSearch)) { _ in searchAsked() }
+            .onAppear { searchAsked() }
         }
     }
 }
@@ -137,7 +144,17 @@ final class AppModel {
         }
         loggedIn = false
     }
-    var tab: Tab = .library
+    var tab: Tab = .library { didSet { if tab == .library { side = nil } } }
+    /// The page chosen in the sidebar of a wide iPad window; nil = Collections itself (or the Library)
+    var side: SideItem.Key?
+    /// The window is wide enough for the sidebar and the tab bar at the top (iPad)
+    var sidebar = false
+    /// How much of the window's left side the sidebar takes: what lies over the whole window is centred beside it
+    var sideWidth: CGFloat = 0
+    /// iPhone Duo puts its bars at the side of the screen in this position
+    var barsAtSide = false
+    /// The system's bars stay where they are; Years · Months · All is a control of its own over the photos
+    var freeScale: Bool { sidebar || barsAtSide }
     /// The settings sheet (Hidden offers it when the album can't be opened)
     var showSettings = false
     /// Erscheinungsbild: Automatisch (wie das iPhone), Hell oder Dunkel – bleibt gespeichert (Einstellungen)
@@ -152,7 +169,7 @@ final class AppModel {
     /// Suchbegriff aus Siri/Kurzbefehlen (wird von der Suche übernommen)
     var pendingQuery: String?
     /// Aus Spotlight/Link: diese Sammlung öffnen (CollectionsView übernimmt sie in den Navigationspfad)
-    var pendingRoute: CollectionRoute?
+    var pendingRoute: CollectionRoute? { didSet { if pendingRoute != nil { side = nil } } }
     var viewer: ViewerRequest?
     /// The open editor's light or dark; nil = no editor, the viewer is dark
     var editorScheme: ColorScheme?

@@ -446,7 +446,7 @@ Numbers, licences and limits: `docs/people-quality.md`. Photos' own People canno
 - **Never weaken**: no tool deletes; hidden, deleted and shared-album items do not exist for agents, also behind an old link; `AgentLibraryAdapter.exists`
   is the one check for that. Without "Share Locations" the app hands out no file with a place in it; when in doubt it refuses.
 - Every way to narrow what is shared calls `endLinks()` and an urgent export. A new switch has to do the same.
-- To supply: `AgentConfig.donate` (row "Support the Developer", hidden while empty).
+- `AgentConfig.donate`: the owner's Ko-fi page (row "Support the Developer"; hidden while empty). The website has the same in `site/site.js`.
 - Simulator: `HR_AGENTS_DEMO=1` puts a proposal and two entries into the history.
 - Not tried on a device: local-network prompt, Wi-Fi server, `CGImageDestinationCopyImageSource` without GPS for HEIC, video export for sharing, anything with Drime.
 
@@ -667,3 +667,27 @@ review at most 25 people can sign in; the access token has no such limit.
   (`LightWheel`, `ApertureDial` with a dot over the camera's own aperture, `DepthMaps.aperture`), the focus frame stays; Live has the sound button and the frame viewer (`LivePane`). A frame is only looked at (`EditSession.peek`)
   until "Make Key Photo". With another key photo it stays a Live Photo (`PhotoEdits.saveLive(key:)`: that frame is returned for the `.photo` frame). Not possible with PhotoKit: trimming the motion, so there are no yellow handles.
   `HR_EDIT_SAMPLE=1` gives any photo depth and motion in tests. Saving a real Live Photo with a new key photo has not been tried on a device yet.
+
+## 25 Dec 2026: iPad and iPhone Duo
+
+- **One codebase for iPhone, iPad and iPhone Duo** (owner's rule): no separate targets or copies of a page. A bug found on one of them is looked for on the others too.
+- **What decides**: size classes and the window (`AppWindow`), never the screen, an orientation or a layout per pose. `AppModel.sidebar` = regular width on an iPad; `AppModel.barsAtSide` =
+  iOS 27.1 puts the bars at the side (`toolbarVerticalEdge`); either one = `freeScale`: the system's bars stay on screen and Years · Months · All is a control of its own (`FreeScale`). Everywhere else
+  the Library keeps its folding bar (`LibraryScaleBar`) and its own header.
+- **Sidebar** (`App/Collections/Sidebar.swift`): sections of the `TabView` placed `.sidebarOnly`. The selection remembers place and ID, not the title. A window that becomes narrow carries the open page on into Collections.
+  `CollectionsFeed` fills the one `CollectionsModel`; with a sidebar the root view runs it, otherwise Collections.
+- **Library** sits in a `NavigationStack` for the system's bar; on other iPhones that bar is hidden. The grid keeps clear of sidebar and side bars, its tile rects are window coordinates.
+- **Another width means other columns**: `GridCollectionView.stood` remembers the photo in the middle (or the end) and goes back to it.
+- **Viewer**: iPad windows from 700 pt: all buttons in the top bar (`wideBar`), the info is a card over the photo (`InfoGeometry(card:)`), as in Photos on iPad. An open iPhone Duo in landscape: the info stands beside the photo (`InfoGeometry(beside:)`). Swiping goes on in both.
+- **Sizes of self-drawn bars**: `BarSize`, measured on Photos (iOS 26): 44 pt at the top, 48 pt at the bottom, 28 pt from the edges, symbols 21/22 pt medium. `.buttonStyle(.glass)` adds 7 pt around its label and 5 pt of empty room beside a circle. Typed captions are saved before the photo changes.
+- **Texts**: "iPhone" reads "iPad" there through the string catalog (`scripts/ipad-words.py`; run it after adding such a text, the smoke test checks it).
+- **Not seen on a real iPad or iPhone Duo yet.** Pictures of every page in every pose: branch `claude/test-devices` (never merged).
+
+## 25 Dec 2026: Search for serious bugs (backup, hide, free up, viewer, editor, analysis, assistants)
+
+- **Live Photos in halves**: a record counts as backed up only with picture and motion in Drime; missing motions are sent later. A file in Drime's trash is no backup.
+- **Background time**: the next run is asked for first; photos and short videos go first (`BackupRules.forShortTime`); analysis ends when iOS says so. The copy of the analysis in Drime is written at most once a day or after 100 photos.
+- **Photos never answers for ever**: `PhotosAnswer` / `OneAnswer` with a time limit; `MediaSource.write` can be cancelled and notices a standstill.
+- **Free Up Space** asks iOS in parts (`FreeUp.part`), so that a nearly full iPhone and a "Don't Allow" cost only one part.
+- **Editor**: Done without a change takes back only what this app had set; an edit made in Apple's Photos stays.
+- Looked at and left: resuming multipart uploads after a wake-up, reading the ledger off the main thread at launch.

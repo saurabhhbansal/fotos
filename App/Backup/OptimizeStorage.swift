@@ -244,7 +244,6 @@ struct OptimizeReviewPage: View {
     /// change under its own layout (nor get an ID twice).
     @State private var batch: Batch?
     @Environment(\.dismiss) private var dismiss
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 5)
     private static let shown = 60
 
     private struct Batch { let ids: [String]; let count: Int; let bytes: Int64 }
@@ -271,7 +270,7 @@ struct OptimizeReviewPage: View {
                 .font(.system(size: 34, weight: .bold)).monospacedDigit()
             Text(String(localized: "\(batch.count.formatted()) photos and videos are stored in Drime, checked byte for byte. They stay in your library as previews; opening, zooming, sharing or editing loads the original from Drime. iOS asks once more, and Recently Deleted keeps them for 30 days."))
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 24)
-            LazyVGrid(columns: columns, spacing: 2) {
+            FitGrid(columns: 5) {
                 ForEach(batch.ids, id: \.self) { id in
                     Color.clear.aspectRatio(1, contentMode: .fit).overlay { AssetThumb(id: id) }.clipped()
                 }

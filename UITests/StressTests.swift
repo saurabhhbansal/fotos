@@ -65,7 +65,8 @@ final class StressTests: XCTestCase {
     private func memory() -> Int { sleep(2); return report()?["memory"] as? Int ?? 0 }
 
     /// Still the same process, in front, and never blocked for long since the last look
-    private func check(_ what: String, line: UInt = #line) {
+    private func check(_ what: String, most limit: Int? = nil, line: UInt = #line) {
+        let limit = limit ?? self.limit
         if app.state != .runningForeground { shot("gone-\(what.prefix(20))") }
         XCTAssertEqual(app.state, .runningForeground, "\(what): the app is gone", line: line)
         guard let r = report() else { return XCTFail("\(what): no report", line: line) }
@@ -127,6 +128,29 @@ final class StressTests: XCTestCase {
         return app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY))
     }
     private var back: [XCUIElement] { [app.navigationBars.buttons["BackButton"], app.navigationBars.buttons.element(boundBy: 0)] }
+
+    // MARK: First start
+
+    /// Runs before the others in every group (the names are sorted). On a Mac fresh from the box iOS builds its shaders and reads its
+    /// libraries from the disk at the first use of everything, up to 25 s of it on the main thread, none of it the app's code: that hit
+    /// whichever test came first. So everything is opened once here. A crash or a freeze beyond 30 s still fails, and the time is noted.
+    func testAFirstStart() throws {
+        openEditor()
+        for mode in ["filter", "crop", "tools", "adjust"] { tapFirst([app.buttons["editor.mode.\(mode)"]], timeout: 8); sleep(2) }
+        if tapFirst([app.buttons["editor.mode.tools"]], timeout: 8) {
+            for t in ["clean", "extend", "reframe"] where tapFirst([app.buttons["editor.tool.\(t)"]], timeout: 8) {
+                sleep(2); tapFirst([app.buttons["editor.tool.close"]], timeout: 8); sleep(1)
+            }
+        }
+        check("first start: editor", most: 30_000)
+        launch()
+        XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 60)); sleep(2)
+        if tapFirst([tab("Collections")], timeout: 20) { sleep(3); drag((0.5, 0.7), (0.5, 0.3)); sleep(2) }
+        tapFirst([app.buttons["tabs.search"], tab("Search")]); tapFirst([app.buttons["Continue"]], timeout: 2)
+        let field = app.searchFields.firstMatch
+        if field.waitForExistence(timeout: 8) { field.tap(); field.typeText("a"); sleep(2) }
+        check("first start: library, collections, search", most: 30_000)
+    }
 
     // MARK: Library
 
@@ -655,6 +679,75 @@ final class StressTests: XCTestCase {
         for _ in 0..<12 { drag((0.5, 0.2), (0.5, 0.9)) }
         check("flinging through Collections")
         shot("collections-end")
+    }
+
+    /// Every swipe from the left edge goes back: twelve as iOS takes them, then six it is made to lose (the page closes itself).
+    func testSwipesBack() throws {
+        continueAfterFailure = true
+        for (deaf, rounds) in [(false, 12), (true, 6)] {
+            launch(["HR_TEST_TRASH": "sample", "HR_DEAF_SWIPE": deaf ? "1" : "0"], ["-pinned", "hidden,trash,recentlySaved,favorites"])
+            // The Library may open with its tabs folded into the time scale; its button unfolds them, as for a person.
+            if !tapFirst([tab("Collections")], timeout: 8) {
+                shot("tabs-folded-\(deaf)"); note("the tabs are folded after the start")
+                tapFirst([app.buttons["library.newest"]]); tapFirst([tab("Collections")], timeout: 10)
+            }
+            guard app.buttons["pin.hidden"].waitForExistence(timeout: 15) else { XCTFail("Collections did not open"); return }
+            sleep(3)
+            for i in 0..<rounds {
+                let hidden = i % 2 == 0, pin = app.buttons["pin.\(hidden ? "hidden" : "recentlySaved")"]
+                XCTAssertTrue(tapFirst([pin], timeout: 8), "round \(i): the tile")
+                // the page must be there first: a swipe before that belongs to Collections
+                XCTAssertTrue(back[0].waitForExistence(timeout: 15), "round \(i): the page")
+                if hidden {
+                    XCTAssertTrue(tapFirst([app.buttons["privateAlbum.unlock"]], timeout: 8), "round \(i): the lock")
+                    XCTAssertTrue(app.descendants(matching: .any)["hidden.status"].waitForExistence(timeout: 8))
+                }
+                sleep(2)
+                at(0, 0.5).press(forDuration: 0.05, thenDragTo: at(0.9, 0.5), withVelocity: 500, thenHoldForDuration: 0)
+                let gone = pin.waitForExistence(timeout: 6) && pin.isHittable
+                XCTAssertTrue(gone, "\(deaf ? "missed by iOS, " : "")round \(i): the swipe from the edge must go back")
+                if !gone { shot("swipe-\(deaf)-\(i)"); tapFirst(back) }
+                sleep(1)
+            }
+            check(deaf ? "swiping back, missed by iOS" : "swiping back")
+        }
+    }
+
+    /// Styles, Customize and back, again and again: a finger opens the panel, closes it, and Undo really takes something back.
+    /// By the place of the buttons, not by `isHittable`: once the panel has closed, XCTest goes on saying "not hittable" for up to
+    /// 20 s, while iOS itself finds the buttons there after a second, for touches and for VoiceOver (asked inside the app).
+    func testCustomizeAndBack() throws {
+        continueAfterFailure = true
+        openEditor(["HR_EDIT_SAMPLE": "1"])
+        guard tapFirst([app.buttons["editor.mode.styles"]], timeout: 15) else { return XCTFail("no Styles") }
+        sleep(1)
+        XCTAssertTrue(tapFirst([app.buttons["editor.style.vibrant"]])); sleep(1)
+        let customize = spot(app.buttons["editor.style.customize"]), undo = spot(app.buttons["editor.undo"]), photo = at(0.5, 0.44)
+        let close = app.buttons["editor.style.close"], redo = app.buttons["editor.redo"]
+        var lost = 0
+        // iOS loses a touch now and then on a busy Mac: a second one is allowed, and counted
+        func press(_ p: XCUICoordinate, _ worked: () -> Bool) -> Bool {
+            for n in 0..<2 { p.tap(); if worked() { lost += n; return true } }
+            return false
+        }
+        for i in 0..<15 {
+            guard press(customize, { close.waitForExistence(timeout: 5) }) else { shot("customize-\(i)"); XCTFail("round \(i): Customize does not open"); break }
+            sleep(1)
+            // sometimes something is set, sometimes it is closed at once
+            if i % 3 == 0 {
+                let field = app.descendants(matching: .any)["editor.style.pad"].firstMatch, middle = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                middle.press(forDuration: 0.05, thenDragTo: field.coordinate(withNormalizedOffset: CGVector(dx: some(0.1...0.3), dy: some(0.1...0.9)))); sleep(1)
+            }
+            guard press(photo, { close.waitForNonExistence(timeout: 5) }) else { shot("customize-\(i)"); XCTFail("round \(i): the panel does not close"); break }
+            sleep(1)
+            XCTAssertTrue(app.buttons["editor.mode.crop"].isHittable, "round \(i): the tabs are back")
+            guard i % 3 == 0 else { continue }
+            XCTAssertFalse(redo.isEnabled, "round \(i): something new was set")
+            XCTAssertTrue(press(undo) { let end = Date().addingTimeInterval(5); while !redo.isEnabled, Date() < end { usleep(200_000) }; return redo.isEnabled }, "round \(i): Undo takes it back")
+        }
+        note("customizing a style: \(lost) touches lost by iOS")
+        XCTAssertLessThan(lost, 5, "touches get lost far too often")
+        check("customizing a style")
     }
 
     /// Typed and deleted quickly

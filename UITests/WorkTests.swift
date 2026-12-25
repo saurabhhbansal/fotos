@@ -62,6 +62,12 @@ final class WorkTests: XCTestCase {
         XCTAssertFalse(go.exists, "once per version")
     }
 
+    /// A finger in the middle of it until that has an effect. iOS loses a touch now and then on a busy Mac: a second one is allowed.
+    private func press(_ e: XCUIElement, _ worked: () -> Bool) -> Bool {
+        for _ in 0..<2 { e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap(); if worked() { return true } }
+        return false
+    }
+
     /// The Portrait and the Live page of the editor, with depth and motion made up by the app
     @MainActor
     func testPortraitAndLive() throws {
@@ -136,13 +142,17 @@ final class WorkTests: XCTestCase {
         shot("33d-styles-palette-finger"); sleep(4)
         XCTAssertNotEqual(set("palette"), "100", "the palette can be dragged")
         shot("33e-styles-set")
-        close.tap(); sleep(1)
-        XCTAssertTrue(customize.isHittable && app.buttons["editor.mode.crop"].isHittable)
-        customize.tap(); sleep(1)
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 10) && customize.waitForExistence(timeout: 10), "the strip is back"); sleep(1)
+        XCTAssertTrue(app.buttons["editor.mode.crop"].isHittable, "the tabs are back")
+        // A finger on it, not `isHittable`: once the panel has closed, XCTest goes on saying "not hittable" for up to 20 s, while
+        // iOS itself finds the button there after a second, for touches and for VoiceOver (asked inside the app, 27 of 27 times).
+        XCTAssertTrue(press(customize) { reset.waitForExistence(timeout: 5) }, "Customize opens again")
         XCTAssertTrue(reset.isEnabled); reset.tap(); sleep(1)
         XCTAssertEqual(set("tone"), "0"); XCTAssertEqual(set("palette"), "100")
-        close.tap(); sleep(1)
-        app.buttons["editor.undo"].tap()
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 10)); sleep(1)
+        app.buttons["editor.undo"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.staticTexts["editor.undo.note"].waitForExistence(timeout: 3), "says what was taken back")
         shot("33f-styles-undo"); sleep(2)
         XCTAssertTrue(vibrant.isSelected)

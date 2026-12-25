@@ -814,7 +814,7 @@ enum HiddenSelfTest {
         // reading the library took a while: what was noted meanwhile stays
         let d = await photo()
         await backUp([d])
-        if var x = ledger.record(local: d) { x.verified = true; x.kept = true; ledger.save(x) }
+        if var x = ledger.record(local: d) { x.verified = true; x.kept = 1; ledger.save(x) }
         let was = ledger.record(local: d)
         try await list()
         expect(was != nil && ledger.record(local: d)?.kept == was?.kept && ledger.record(local: d)?.entryID == was?.entryID, "a listing leaves newer records alone")

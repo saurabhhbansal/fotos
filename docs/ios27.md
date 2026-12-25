@@ -34,5 +34,5 @@ There is no public interface to Apple's own Clean Up, Extend or Spatial Reframin
 - Private Cloud Compute: needs an entitlement Apple grants on request.
 - Core AI: only worth it for a new model; the present Core ML ones stay.
 - `PHSharedAlbumCreationViewController`: iCloud Shared Albums; the app shares through Drime.
-- iPhone Duo (hinge, reserved regions, vertical bars): the system's own bars adapt by themselves.
+- iPhone Duo's hinge and reserved regions: the system's own bars and containers adapt by themselves (see HANDOVER, iPad and iPhone Duo).
 - New bar controls (`toolbarMinimizationBehavior`, `visibilityPriority`, `ToolbarOverflowMenu`): only where Photos shows the same.

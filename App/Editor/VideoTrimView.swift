@@ -292,7 +292,7 @@ struct SoundButton: View {
         let off = session.state.video?.isMuted == true
         Button { Haptics.light(); session.trim { $0.muted = !$0.isMuted } } label: {
             Image(systemName: off || !video.hasAudio ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                .font(.system(size: 17, weight: .medium)).foregroundStyle(off ? Color.yellow : .primary).frame(width: 32, height: 32)
+                .font(BarSize.topSymbol).foregroundStyle(off ? Color.yellow : .primary).frame(width: BarSize.inTop, height: BarSize.inTop)
         }
         .buttonStyle(.glass).buttonBorderShape(.circle)
         .disabled(!video.hasAudio)
@@ -376,7 +376,7 @@ struct VideoControlsPane: View {
         VStack(spacing: 10) {
             HStack(spacing: 1) {
                 Button { video.toggle() } label: {
-                    Image(systemName: video.playing ? "pause.fill" : "play.fill").font(.system(size: 19)).foregroundStyle(.white)
+                    Image(systemName: video.playing ? "pause.fill" : "play.fill").font(.system(size: 22)).foregroundStyle(.white)
                         .frame(width: 47, height: 51).background(TrimBar.gray, in: .rect(topLeadingRadius: 5, bottomLeadingRadius: 5)).contentShape(.rect)
                 }
                 .buttonStyle(.plain)

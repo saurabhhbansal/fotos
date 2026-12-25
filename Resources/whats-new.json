@@ -2,10 +2,10 @@
   {
     "build": 8, "name": "Version 2.1 beta 8",
     "items": [
+      { "icon": "ipad.landscape.and.iphone", "title": "Made for iPad and iPhone Duo", "text": "A sidebar, more photos at once, and room for the whole picture. It follows as you turn or fold." },
       { "icon": "eraser.line.dashed", "title": "Clean Up on Your iPhone", "text": "Remove what’s in the way, without an AI key. Fotos suggests what could go." },
       { "icon": "camera.aperture", "title": "Portrait, Styles, and Live", "text": "Change the depth, the style, or the key photo, laid out like in Photos." },
-      { "icon": "person.2.crop.square.stack", "title": "People, Sorted Better", "text": "A face in every picture, one group per person, and suggestions for photos that are missing." },
-      { "icon": "person.crop.circle", "title": "A Simpler Menu", "text": "One place for each setting behind your profile picture. Tap the ⓘ to see what it does." }
+      { "icon": "person.2.crop.square.stack", "title": "People, Sorted Better", "text": "A face in every picture, one group per person, and suggestions for photos that are missing." }
     ]
   },
   {

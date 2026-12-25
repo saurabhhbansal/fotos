@@ -106,6 +106,7 @@ struct ViewerView: View {
 
     private var config: StageConfig {
         StageConfig(assets: assets, selection: selection, revisions: revisions, geometry: geometry,
+                    place: { geometry(of: $0) }, turns: Orientation.free(nil),
                     hasInfo: current.map(hasInfo) ?? false, locked: editing != nil, scrubbing: stripScrubbing, opening: from,
                     page: { page($0) }, info: { infoPanel }, tile: { tile },
                     onOpening: { opened() },
@@ -122,8 +123,21 @@ struct ViewerView: View {
         guard let a = current else {
             return InfoGeometry(screen: screen, safeTop: safeTop, rest: CGRect(origin: .zero, size: screen), ratio: 1)
         }
+        return geometry(of: a)
+    }
+    private func geometry(of a: Asset) -> InfoGeometry {
         let r = ratio(a)
-        return InfoGeometry(screen: screen, safeTop: safeTop, rest: fit(a).frame(ratio: r), ratio: r)
+        return InfoGeometry(screen: screen, safeTop: safeTop, rest: fit(a).frame(ratio: r), ratio: r, beside: beside ? safe.trailing : nil, card: infoCard)
+    }
+    /// A wide window (iPad, open iPhone Duo): the info stands beside the photo, and the bars stay
+    private var beside: Bool { infoCard == nil && InfoGeometry.fitsBeside(screen) }
+    /// iPad, as in Photos: every button in the bar at the top, the info as a card under its button, the photo across the window
+    private var infoCard: CGRect? {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return nil }
+        return InfoGeometry.card(in: screen, top: safe.top, bottom: safe.bottom, trailing: safe.trailing)
+    }
+    private func allOnTop(_ a: Asset) -> Bool {
+        infoCard != nil && !a.isLocalOnly && a.trashedAt == nil && !PhotoIndex.shared.isShared(a.id)
     }
 
     /// Frame of the tile to fly back to: only the grid that opened this viewer knows it
@@ -138,7 +152,9 @@ struct ViewerView: View {
     @ViewBuilder private var infoContent: some View {
         if let a = current {
             InfoPanel(asset: a, active: stage.infoOpen,
-                      lookUp: analysis.hasLookUp(a.id) ? { stage.setInfo(false); analysis.lookUp = true } : nil)
+                      lookUp: analysis.hasLookUp(a.id) ? { stage.setInfo(false); analysis.lookUp = true } : nil,
+                      edges: beside ? EdgeInsets(top: safe.top, leading: 0, bottom: safe.bottom, trailing: safe.trailing) : infoCard == nil ? nil : EdgeInsets(),
+                      close: infoCard == nil ? nil : { stage.setInfo(false) })
                 .id(a.id)
         }
     }
@@ -162,10 +178,10 @@ struct ViewerView: View {
 
     /// Top bar, filmstrip and toolbar; Photos cross-fades them in while the photo is still flying out of its tile
     private func chromeLayer(_ a: Asset) -> some View {
-        let open = stage.infoVisible
+        let open = stage.infoVisible && !beside && infoCard == nil
         return VStack(spacing: 0) {
             VStack(spacing: 8) {
-                topBar(a)
+                Group { if allOnTop(a) { wideBar(a) } else { topBar(a) } }
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { barTop = $0.minY; barHeight = $0.height }
                 pills(a)
             }
@@ -178,15 +194,15 @@ struct ViewerView: View {
             }
             VStack(spacing: 0) {
                 if assets.count > 1 || a.isVideo {
-                    // Photos: 30 pt high, 20 pt above the toolbar
+                    // Photos: 30 pt high, 19 pt above the toolbar; without one 28 pt above the edge of the screen
                     ScrubberStrip(assets: assets, selection: $selection) { on in
                         stripScrubbing = on
                         if !on { settled(selection) }
                     }
-                    .frame(height: 30).padding(.bottom, 20)
+                    .frame(height: 30).padding(.bottom, allOnTop(a) ? BarSize.below : 19)
                     .opacity(open ? 0 : 1).allowsHitTesting(!open)
                 }
-                bottomBar(a)
+                Group { if allOnTop(a) { Color.clear.frame(height: 0) } else { bottomBar(a) } }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { toolbarHeight = $0 }
             }
             .opacity(video.scrubbing ? 0 : 1)
@@ -195,6 +211,8 @@ struct ViewerView: View {
         .animation(.easeInOut(duration: 0.18), value: video.scrubbing)
         // one short fade when the info starts to move – glass that changes with every point of the finger stutters
         .animation(.easeOut(duration: 0.18), value: open)
+        .padding(.trailing, beside && stage.infoOpen ? InfoGeometry.column(screen) : 0)   // over the photo, not over its info
+        .animation(.smooth(duration: 0.32), value: stage.infoOpen)
         .ignoresSafeArea(.keyboard)   // the caption field in the info must not lift the toolbar
         .transition(.opacity)
     }
@@ -212,7 +230,7 @@ struct ViewerView: View {
             }
         }
         .padding(.horizontal, 28)
-        .padding(.bottom, bars ? max(76, safe.bottom + toolbarHeight) + 50 + VideoControls.height + 32 - safe.bottom : 28)
+        .padding(.bottom, bars ? max(76, safe.bottom + toolbarHeight) + 49 + VideoControls.height + 32 - safe.bottom : 28)
         .frame(maxWidth: .infinity)
         .opacity(stage.infoVisible || stage.dragging || stage.closing ? 0 : 1)
         .animation(.easeInOut(duration: 0.18), value: bars)
@@ -255,7 +273,7 @@ struct ViewerView: View {
     }
 
     private func fit(_ a: Asset) -> ViewerFit {
-        guard chrome, screen.height > screen.width else {
+        guard chrome, screen.height > screen.width, !allOnTop(a) else {
             return ViewerFit(screen: screen, top: 0, bottom: screen.height)
         }
         // Reserve the extra rows per page, so the next video is already fitted during a swipe.
@@ -265,7 +283,7 @@ struct ViewerView: View {
         // captured during presentation, to reserve space inside the full page.
         let top = max(safe.top, safeTop) + barHeight
         let actions = max(76, safe.bottom + toolbarHeight)
-        let strip: CGFloat = assets.count > 1 || a.isVideo ? 50 : 0
+        let strip: CGFloat = assets.count > 1 || a.isVideo ? 49 : 0
         return ViewerFit(screen: screen, top: top + live, bottom: screen.height - actions - strip - playback,
                          videoToolbarInset: a.isVideo ? actions : nil)
     }
@@ -299,48 +317,93 @@ struct ViewerView: View {
     private func topBar(_ a: Asset) -> some View {
         HStack(spacing: 6) {
             Button { stage.close() } label: {
-                Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(.white).frame(width: 32, height: 32).contentShape(.rect)
+                Image(systemName: "chevron.left").font(BarSize.topSymbol)
+                    .foregroundStyle(.white).frame(width: BarSize.inTop, height: BarSize.inTop).contentShape(.rect)
             }
             .buttonStyle(.glass).buttonBorderShape(.circle)   // the system glass button
             .accessibilityLabel(String(localized: "Back")).accessibilityIdentifier("viewer.back")
             Spacer(minLength: 0)
-            VStack(spacing: 1) {
-                if let city = a.city, !city.isEmpty {
-                    Text(city).font(.system(size: 17, weight: .semibold))
-                        .minimumScaleFactor(0.8)
-                    Text(Fmt.relativeDay(a.date, fallback: Fmt.dayMonthYear) + "  " + Fmt.time.string(from: a.date))
-                        .font(.system(size: 13)).minimumScaleFactor(0.8)
-                } else {
-                    ViewThatFits(in: .horizontal) {
-                        Text(Fmt.relativeDay(a.date))
-                        Text(Fmt.relativeDay(a.date, fallback: Fmt.dayMonthYear)).minimumScaleFactor(0.8)
-                    }
-                    .font(.system(size: 17, weight: .semibold))
-                    Text(Fmt.time.string(from: a.date)).font(.system(size: 13))
-                }
-            }
-            .lineLimit(1)
-            .foregroundStyle(.white)
-            .padding(.horizontal, 16)
-            .frame(minWidth: a.isVideo && video.routesAvailable ? nil : 160, minHeight: 44)
-            .glassEffect(.regular, in: .capsule)
+            title(a)
             Spacer(minLength: 0)
             if a.isVideo, video.routesAvailable {
                 AirPlayButton().frame(width: 44, height: 44).glassEffect(.regular.interactive(), in: .circle)
             }
             if !a.isLocalOnly {
-            Menu {
-                AssetMenu(assets: [a], style: .viewer, present: { sheet = $0 }, onDelete: { removeLocal(a) }, extra: AnyView(moreFor(a)))
-            } label: {
-                Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.white).frame(width: 32, height: 32).contentShape(.rect)
-            }
-            .buttonStyle(.glass).buttonBorderShape(.circle)
-            .accessibilityIdentifier("viewer.more")
+                moreMenu(a, CGSize(width: BarSize.inTop, height: BarSize.inTop))
+                    .buttonStyle(.glass).buttonBorderShape(.circle)
             }
         }
+        .padding(.horizontal, 16 - BarSize.slack)
+    }
+
+    private func moreMenu(_ a: Asset, _ size: CGSize) -> some View {
+        Menu {
+            AssetMenu(assets: [a], style: .viewer, present: { sheet = $0 }, onDelete: { removeLocal(a) }, extra: AnyView(moreFor(a)))
+        } label: {
+            Image(systemName: "ellipsis").font(BarSize.symbol)
+                .foregroundStyle(.white).frame(width: size.width, height: size.height).contentShape(.rect)
+        }
+        .accessibilityLabel(String(localized: "More"))
+        .accessibilityIdentifier("viewer.more")
+    }
+
+    /// Place or day, and the time
+    private func title(_ a: Asset) -> some View {
+        VStack(spacing: 1) {
+            if let city = a.city, !city.isEmpty {
+                Text(city).font(.system(size: 17, weight: .semibold))
+                    .minimumScaleFactor(0.8)
+                Text(Fmt.relativeDay(a.date, fallback: Fmt.dayMonthYear) + "  " + Fmt.time.string(from: a.date))
+                    .font(.system(size: 13)).minimumScaleFactor(0.8)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    Text(Fmt.relativeDay(a.date))
+                    Text(Fmt.relativeDay(a.date, fallback: Fmt.dayMonthYear)).minimumScaleFactor(0.8)
+                }
+                .font(.system(size: 17, weight: .semibold))
+                Text(Fmt.time.string(from: a.date)).font(.system(size: 13))
+            }
+        }
+        .lineLimit(1)
+        .foregroundStyle(.white)
         .padding(.horizontal, 16)
+        .frame(minWidth: a.isVideo && video.routesAvailable ? nil : 160, minHeight: 44)
+        .glassEffect(.regular, in: .capsule)
+    }
+
+    /// Photos on iPad: Back, Share and Favorite at the left, Edit, Info, Delete and More at the right
+    private func wideBar(_ a: Asset) -> some View {
+        let size = CGSize(width: 54, height: BarSize.top)
+        return ZStack {
+            title(a)
+            HStack(spacing: 12) {
+                HStack(spacing: 0) {
+                    Button { stage.close() } label: { Image(systemName: "chevron.left").frame(width: size.width, height: size.height).contentShape(.rect) }
+                        .accessibilityLabel(String(localized: "Back")).accessibilityIdentifier("viewer.back")
+                    ShareButton(ids: [a.id], options: { sheet = .shareOptions([a.id]) }) {
+                        Image(systemName: "square.and.arrow.up").frame(width: size.width, height: size.height).contentShape(.rect)
+                    }
+                    .accessibilityLabel(String(localized: "Teilen")).accessibilityIdentifier("viewer.share")
+                    favoriteButton(a, size)
+                }
+                .glassEffect(.regular.interactive(), in: .capsule)
+                Spacer(minLength: 0)
+                if a.isVideo, video.routesAvailable {
+                    AirPlayButton().frame(width: BarSize.top, height: BarSize.top).glassEffect(.regular.interactive(), in: .circle)
+                }
+                HStack(spacing: 0) {
+                    editButton(a, size)
+                    infoButton(a, size)
+                    trashButton(a, size)
+                    moreMenu(a, size)
+                }
+                .glassEffect(.regular.interactive(), in: .capsule)
+            }
+        }
+        .font(BarSize.topSymbol)
+        .foregroundStyle(.white)
+        .buttonStyle(.plain)
+        .padding(.horizontal, 10)
     }
 
     @ViewBuilder private func moreFor(_ a: Asset) -> some View {
@@ -391,7 +454,7 @@ struct ViewerView: View {
 
     private func shareButton(_ a: Asset) -> some View {
         ShareButton(ids: [a.id], options: { sheet = .shareOptions([a.id]) }) {
-            Image(systemName: "square.and.arrow.up").frame(width: 36, height: 36).contentShape(.rect)
+            Image(systemName: "square.and.arrow.up").frame(width: BarSize.inBottom, height: BarSize.inBottom).contentShape(.rect)
         }
         .buttonStyle(.glass).buttonBorderShape(.circle)
         .accessibilityLabel(String(localized: "Teilen"))
@@ -406,23 +469,23 @@ struct ViewerView: View {
                 shareButton(a)
                 Spacer()
                 Button { stage.setInfo(!stage.infoOpen) } label: {
-                    Image(systemName: stage.infoOpen ? "info.circle.fill" : "info.circle").frame(width: 36, height: 36)
+                    Image(systemName: stage.infoOpen ? "info.circle.fill" : "info.circle").frame(width: BarSize.inBottom, height: BarSize.inBottom)
                 }
                 .buttonStyle(.glass).buttonBorderShape(.capsule)
                 .accessibilityLabel(String(localized: "Info"))
                 Spacer()
                 Button { Task { await SharedItems.save([a.id], app: app) } } label: {
-                    Image(systemName: "square.and.arrow.down").frame(width: 36, height: 36).contentShape(.rect)
+                    Image(systemName: "square.and.arrow.down").frame(width: BarSize.inBottom, height: BarSize.inBottom).contentShape(.rect)
                 }
                 .buttonStyle(.glass).buttonBorderShape(.circle)
                 .accessibilityLabel(String(localized: "Save to Library"))
             }
-            .font(.system(size: 20, weight: .medium))
+            .font(BarSize.symbol)
             .foregroundStyle(.white)
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 28)
-        .padding(.bottom, -6)
+        .padding(.horizontal, BarSize.side - BarSize.slack)
+        .padding(.bottom, BarSize.below)
     }
 
     /// Noch nicht gesichert: Bearbeiten, Favorit usw. gehen erst, wenn das Foto auf dem Server ist
@@ -441,7 +504,7 @@ struct ViewerView: View {
         }
         .font(.system(size: 15, weight: .medium)).foregroundStyle(.white)
         .lineLimit(1).minimumScaleFactor(0.8)
-        .padding(.horizontal, 18).frame(minHeight: 46)
+        .padding(.horizontal, 18).frame(minHeight: BarSize.bottom)
         .glassEffect(.regular, in: .capsule)
         .padding(.bottom, 6)
     }
@@ -481,50 +544,67 @@ struct ViewerView: View {
             HStack(spacing: 12) {
                 shareButton(a)
                 Spacer()
-                HStack(spacing: 2) {
-                    // Tippfläche 44 × 52 (Apple: mindestens 44 pt), sonst traf man nur das 20-pt-Symbol
-                    Button { toggleFavorite(a) } label: {
-                        Image(systemName: a.isFavorite ? "heart.fill" : "heart").frame(width: 44, height: 48).contentShape(.rect)
-                    }
-                    Button { stage.setInfo(!stage.infoOpen) } label: {
-                        // wie Apple: Sterne am „i“, wenn sich etwas im Foto nachschlagen lässt; gefüllt, solange die Info offen ist
-                        Image(systemName: stage.infoOpen ? "info.circle.fill" : "info.circle")
-                            .overlay(alignment: .topTrailing) {
-                                if analysis.hasLookUp(a.id) {
-                                    Image(systemName: "sparkle").font(.system(size: 9, weight: .bold)).offset(x: 5, y: -4)
-                                }
-                            }
-                            .frame(width: 44, height: 48).contentShape(.rect)
-                    }
-                    .accessibilityLabel(analysis.hasLookUp(a.id) ? String(localized: "Info, Nachschlagen verfügbar") : String(localized: "Info"))
-                    Button { openEditor(a) } label: { Image(systemName: "slider.horizontal.3").frame(width: 44, height: 48).contentShape(.rect) }
-                        .accessibilityLabel(String(localized: "Bearbeiten"))
-                        .accessibilityIdentifier("viewer.edit")
+                // 54 pt from symbol to symbol, as in Photos
+                HStack(spacing: 0) {
+                    favoriteButton(a, CGSize(width: 54, height: BarSize.bottom))
+                    infoButton(a, CGSize(width: 54, height: BarSize.bottom))
+                    editButton(a, CGSize(width: 54, height: BarSize.bottom))
                 }
-                .padding(.horizontal, 12).frame(height: 48)
                 .glassEffect(.regular.interactive(), in: .capsule)
                 Spacer()
-                // on the iPhone iOS asks itself before deleting; items only in Drime get the popover from the button
-                Button(role: .destructive) {
-                    if MediaSource.shared.item(a.id)?.isLocal == true { trash(a) } else { confirmTrash = true }
-                } label: {
-                    Image(systemName: "trash").frame(width: 36, height: 36).contentShape(.rect)
-                }
-                .buttonStyle(.glass).buttonBorderShape(.circle)   // the system glass button
-                .confirmationDialog("", isPresented: $confirmTrash, titleVisibility: .hidden) {
-                    Button(a.isVideo ? String(localized: "Delete Video") : String(localized: "Delete Photo"), role: .destructive) { Haptics.medium(); trash(a) }
-                } message: {
-                    Text(a.isVideo ? String(localized: "This video will be moved to the Drime trash.")
-                                   : String(localized: "This photo will be moved to the Drime trash."))
-                }
+                trashButton(a, CGSize(width: BarSize.inBottom, height: BarSize.inBottom))
+                    .buttonStyle(.glass).buttonBorderShape(.circle)   // the system glass button
             }
-            .font(.system(size: 20, weight: .medium))
+            .font(BarSize.symbol)
             .foregroundStyle(.white)
             .buttonStyle(.plain)
         }
         // Photos: 48 pt controls 28 pt from the sides and from the screen's bottom edge
-        .padding(.horizontal, 28)
-        .padding(.bottom, -6)
+        .padding(.horizontal, BarSize.side - BarSize.slack)
+        .padding(.bottom, BarSize.below)
+    }
+
+    private func favoriteButton(_ a: Asset, _ size: CGSize) -> some View {
+        Button { toggleFavorite(a) } label: {
+            Image(systemName: a.isFavorite ? "heart.fill" : "heart").frame(width: size.width, height: size.height).contentShape(.rect)
+        }
+    }
+
+    private func infoButton(_ a: Asset, _ size: CGSize) -> some View {
+        Button { stage.setInfo(!stage.infoOpen) } label: {
+            // wie Apple: Sterne am „i“, wenn sich etwas im Foto nachschlagen lässt; gefüllt, solange die Info offen ist
+            Image(systemName: stage.infoOpen ? "info.circle.fill" : "info.circle")
+                .overlay(alignment: .topTrailing) {
+                    if analysis.hasLookUp(a.id) {
+                        Image(systemName: "sparkle").font(.system(size: 9, weight: .bold)).offset(x: 5, y: -4)
+                    }
+                }
+                .frame(width: size.width, height: size.height).contentShape(.rect)
+        }
+        .accessibilityLabel(analysis.hasLookUp(a.id) ? String(localized: "Info, Nachschlagen verfügbar") : String(localized: "Info"))
+    }
+
+    private func editButton(_ a: Asset, _ size: CGSize) -> some View {
+        Button { openEditor(a) } label: {
+            Image(systemName: "slider.horizontal.3").frame(width: size.width, height: size.height).contentShape(.rect)
+        }
+        .accessibilityLabel(String(localized: "Bearbeiten"))
+        .accessibilityIdentifier("viewer.edit")
+    }
+
+    private func trashButton(_ a: Asset, _ size: CGSize) -> some View {
+        // on the iPhone iOS asks itself before deleting; items only in Drime get the popover from the button
+        Button(role: .destructive) {
+            if MediaSource.shared.item(a.id)?.isLocal == true { trash(a) } else { confirmTrash = true }
+        } label: {
+            Image(systemName: "trash").foregroundStyle(.white).frame(width: size.width, height: size.height).contentShape(.rect)
+        }
+        .confirmationDialog("", isPresented: $confirmTrash, titleVisibility: .hidden) {
+            Button(a.isVideo ? String(localized: "Delete Video") : String(localized: "Delete Photo"), role: .destructive) { Haptics.medium(); trash(a) }
+        } message: {
+            Text(a.isVideo ? String(localized: "This video will be moved to the Drime trash.")
+                           : String(localized: "This photo will be moved to the Drime trash."))
+        }
     }
 
     private func toggleFavorite(_ a: Asset) {
@@ -1079,6 +1159,10 @@ private struct InfoPanel: View {
     let active: Bool
     /// nil = nichts zum Nachschlagen im Foto
     var lookUp: (() -> Void)? = nil
+    /// Beside the photo: what the edges of the screen take of it (nil: below the photo)
+    var edges: EdgeInsets? = nil
+    /// On an iPad the info is a card with a title of its own
+    var close: (() -> Void)? = nil
     /// The spring has come to rest: now the expensive cards
     @State private var full = false
     @Environment(AppModel.self) private var app
@@ -1096,6 +1180,9 @@ private struct InfoPanel: View {
     /// album, person or a list of photos opened from the info (in a sheet – the info itself is only half a screen)
     @State private var route: CollectionRoute?
     @FocusState private var editingCaption: Bool
+    /// Typed in, not saved yet
+    @State private var captionOpen = false
+    @State private var savedCaption: String?
 
     /// Photos' cards: #1C1C1E
     fileprivate static let card = Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255)
@@ -1103,6 +1190,17 @@ private struct InfoPanel: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                if let close {
+                    HStack {
+                        Text("Info").font(.system(size: 22, weight: .bold))
+                        Spacer()
+                        Button(role: .close, action: close) {
+                            Image(systemName: "xmark").font(.system(size: 19, weight: .medium)).frame(width: 44, height: 36, alignment: .trailing).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("info.close")
+                    }
+                }
                 if let lookUp {
                     Button(action: lookUp) {
                         HStack(spacing: 12) {
@@ -1124,7 +1222,12 @@ private struct InfoPanel: View {
                     .focused($editingCaption)
                     .submitLabel(.done)
                     .disabled(PhotoIndex.shared.isShared(asset.id))   // shared albums are view-only
-                    .onChange(of: editingCaption) { _, f in if !f { saveCaption() } }
+                    .onChange(of: editingCaption) { _, f in if f { captionOpen = true } else { saveCaption() } }
+                    .onDisappear { if captionOpen { saveCaption() } }
+                    // the app is left while typing: iOS may end it there
+                    .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                        if captionOpen { saveCaption(); captionOpen = true }
+                    }
                     .padding(.horizontal, 14).padding(.vertical, 13)
                     .background(Self.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 metaCard
@@ -1136,8 +1239,8 @@ private struct InfoPanel: View {
                 }
                 ForEach(albums.filter { sharedAlbums.contains($0.id) }) { AlbumActivityView(album: $0, assetId: asset.id) }
             }
-            .padding(.horizontal, 16).padding(.top, 16)
-            .padding(.bottom, 120)   // room for the toolbar that stays over the info
+            .padding(.horizontal, 16).padding(.top, 16 + (edges?.top ?? 0)).padding(.trailing, edges?.trailing ?? 0)
+            .padding(.bottom, edges.map { $0.bottom + 16 } ?? 120)   // room for the toolbar that stays over the info
         }
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.immediately)
@@ -1437,8 +1540,11 @@ private struct InfoPanel: View {
     }
 
     private func saveCaption() {
+        captionOpen = false
         let text = caption.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text != (dto?.exifInfo?.description ?? "") else { return }
+        // against what was saved last, not what was there when the info opened: else going back to the first text is lost
+        guard text != savedCaption ?? dto?.exifInfo?.description ?? "" else { return }
+        savedCaption = text
         Task { try? await ImmichClient.shared.raw("assets/\(asset.id)", method: "PUT", body: ImmichClient.shared.json(["description": text])) }
     }
 }

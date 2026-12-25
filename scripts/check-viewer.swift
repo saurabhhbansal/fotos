@@ -135,6 +135,7 @@ enum CheckViewer {
 
         checkSeeks()
         checkStage()
+        checkBeside()
         checkTilt()
 
         let progress = ShareProgress(total: 2)
@@ -185,6 +186,40 @@ enum CheckViewer {
         let new = c.want(3, exact: true)!
         precondition(new.ticket != old.ticket)
         print("Passed seek coalescing checks")
+    }
+
+    /// iPad and open iPhone Duo: the info stands beside the photo
+    static func checkBeside() {
+        for size in [CGSize(width: 375, height: 667), CGSize(width: 874, height: 402), CGSize(width: 1024, height: 1366), CGSize(width: 620, height: 1366)] {
+            precondition(!InfoGeometry.fitsBeside(size))
+        }
+        for size in [CGSize(width: 1180, height: 820), CGSize(width: 1366, height: 1024), CGSize(width: 1032, height: 752)] {
+            precondition(InfoGeometry.fitsBeside(size))
+            for ratio: CGFloat in [0.46, 0.75, 1, 4.0 / 3, 3] {
+                let rest = ViewerFit(screen: size, top: 0, bottom: size.height).frame(ratio: ratio)
+                let g = InfoGeometry(screen: size, safeTop: 24, rest: rest, ratio: ratio, beside: 20)
+                let shown = g.page(1).apply(rest, in: size)
+                precondition(g.page(0) == PageFit() && abs(shown.width - g.photo.width) < 0.01 && abs(shown.midX - g.photo.midX) < 0.01)
+                // whole and beside each other
+                precondition(shown.minX > -0.01 && shown.maxX < g.infoFrame.minX + 0.01 && shown.minY > -0.01 && shown.maxY < size.height + 0.01)
+                precondition(g.photo.width >= 1 && g.infoFrame.minX >= size.width / 2 - 21 && abs(g.infoFrame.maxX - size.width) < 0.01)
+                // closed: gone past the edge; a caught movement goes on from where it is
+                precondition(g.infoOffset(0).width == g.side && g.infoOffset(1) == .zero)
+                for p: CGFloat in [0, 0.4, 1] { precondition(abs(g.progress(infoOffset: g.infoOffset(p)) - p) < 0.001) }
+                precondition(g.opens(at: 0.6, velocity: 0) && !g.opens(at: 0.4, velocity: 0))
+            }
+        }
+        // iPad: the info floats as a card and the photo stays where it is
+        precondition(InfoGeometry.card(in: CGSize(width: 402, height: 874), top: 62, bottom: 34, trailing: 0) == nil)
+        for size in [CGSize(width: 744, height: 1133), CGSize(width: 1133, height: 744), CGSize(width: 1032, height: 1376), CGSize(width: 1376, height: 1032)] {
+            let card = InfoGeometry.card(in: size, top: 32, bottom: 20, trailing: 0)!
+            precondition(card.minX > size.width * 0.45 && card.maxX < size.width && card.height > 450 && card.maxY < size.height - 60)
+            let rest = ViewerFit(screen: size, top: 0, bottom: size.height).frame(ratio: 1.5)
+            let g = InfoGeometry(screen: size, safeTop: 24, rest: rest, ratio: 1.5, card: card)
+            precondition(g.infoFrame == card && g.photo == rest && g.page(1) == PageFit() && g.infoOffset(1) == .zero)
+            for p: CGFloat in [0, 0.4, 1] { precondition(abs(g.progress(infoOffset: g.infoOffset(p)) - p) < 0.001) }
+        }
+        print("Passed info beside the photo checks")
     }
 
     static func checkStage() {
