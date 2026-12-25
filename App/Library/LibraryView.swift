@@ -21,9 +21,23 @@ struct LibraryView: View {
 
     private var current: LibraryScale { shown ?? app.scale }
 
+    /// The stack is there for the system's own bar: beside the tab bar on iPad, at the side of an iPhone Duo. On other
+    /// iPhones it stays hidden and `LibraryHeader` draws the title.
     var body: some View {
+        NavigationStack {
+            layers
+                .toolbarTitleDisplayMode(.inline)
+                .toolbar { LibraryBar(caption: caption, app: app, shown: app.freeScale && current == .all) }
+                .toolbar(app.freeScale ? .visible : .hidden, for: .navigationBar)
+                .overlay(alignment: .bottom) {
+                    if app.freeScale && !app.selecting { FreeScale().transition(.opacity) }
+                }
+        }
+    }
+
+    private var layers: some View {
         let current = self.current
-        ZStack(alignment: .top) {
+        return ZStack(alignment: .top) {
             ScaleBackdrop(id: current == .years ? yearsBackdrop : monthsBackdrop)
                 .opacity(current == .all ? 0 : 1)
             // Das Raster bleibt bestehen und wird nur ausgeblendet: es jedes Mal neu aufzubauen (80 000 Kacheln) ließ
@@ -50,7 +64,10 @@ struct LibraryView: View {
             }
             // Photos shows no header over Months and Years; leaving "All" it is gone in ≈ 50 ms
             if current == .all {
-                LibraryHeader(caption: caption)
+                Group {
+                    if app.freeScale { Color.clear.frame(height: 30).background(alignment: .top) { TopBlur() } }
+                    else { LibraryHeader(caption: caption) }
+                }
                     .transition(AnyTransition.asymmetric(insertion: AnyTransition.opacity.animation(.easeOut(duration: 0.2)),
                                                          removal: AnyTransition.opacity.animation(.linear(duration: 0.05))))
             }
@@ -203,23 +220,14 @@ private struct GridCapsule: View {
 struct LibraryHeader: View {
     let caption: GridCaption
     @Environment(AppModel.self) private var app
-    @Environment(TimelineStore.self) private var timeline
 
     var body: some View {
-        @Bindable var app = app
         HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(String(localized: "Mediathek"))
-                    .font(.system(size: 34, weight: .bold))
-                LibrarySubtitle(caption: caption)
-            }
-            .lineLimit(1).minimumScaleFactor(0.7)
-            .foregroundStyle(.primary)
-            .shadow(color: Color.appBackground.opacity(0.35), radius: 6)
+            LibraryTitle(caption: caption)
             Spacer()
             HStack(spacing: 12) {
                 HStack(spacing: 0) {
-                    Menu { libraryMenu } label: {
+                    Menu { LibraryMenu() } label: {
                         Image(systemName: "line.3.horizontal.decrease")
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(app.libraryCustomized ? Color.blue : Color.primary)
@@ -238,9 +246,59 @@ struct LibraryHeader: View {
         .padding(.bottom, 30)
         .background(alignment: .top) { TopBlur() }
     }
+}
 
-    /// Photos' own menu (iOS 26): Added | Captured, the filters, View Options. Settings and Sign Out are behind the avatar.
-    @ViewBuilder private var libraryMenu: some View {
+private struct LibraryTitle: View {
+    let caption: GridCaption
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(String(localized: "Mediathek"))
+                .font(.system(size: 34, weight: .bold))
+            LibrarySubtitle(caption: caption)
+        }
+        .lineLimit(1).minimumScaleFactor(0.7)
+        .foregroundStyle(.primary)
+        .shadow(color: Color.appBackground.opacity(0.35), radius: 6)
+    }
+}
+
+/// The Library's buttons in the system's bar
+private struct LibraryBar: ToolbarContent {
+    let caption: GridCaption
+    let app: AppModel
+    let shown: Bool
+
+    var body: some ToolbarContent {
+        if shown {
+            ToolbarItem(placement: .topBarLeading) { LibraryTitle(caption: caption).fixedSize() }
+                .sharedBackgroundVisibility(.hidden)
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu { LibraryMenu() } label: { Label("Sort and Filter", systemImage: "line.3.horizontal.decrease") }
+                    .tint(app.libraryCustomized ? Color.blue : Color.primary)
+            }
+            if app.selecting {
+                ToolbarItem(placement: .topBarTrailing) { SelectionMenuButton() }
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .close) { withAnimation(.smooth(duration: 0.32)) { app.endSelection() } }
+                        .accessibilityLabel("Cancel").accessibilityIdentifier("library.cancel")
+                }
+            } else {
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Select") { Haptics.selection(); withAnimation(.smooth(duration: 0.32)) { app.selecting = true } }
+                        .accessibilityIdentifier("library.select")
+                }
+            }
+        }
+    }
+}
+
+/// Photos' own menu (iOS 26): Added | Captured, the filters, View Options. Settings and Sign Out are behind the avatar.
+private struct LibraryMenu: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
         @Bindable var app = app
         ControlGroup {
             Toggle("Added", systemImage: "clock", isOn: Binding(get: { app.sortByAdded }, set: { _ in app.sortByAdded = true }))
@@ -380,13 +438,15 @@ struct AllGrid: View {
     @State private var grid = GridController()
     /// Rahmen der Kachel, aus der die Einzelansicht aufzoomt (und in die sie beim Schließen zurückzoomt)
     @State private var zoomRect: CGRect?
+    /// What the system's bars cover (iPad, iPhone Duo)
+    @State private var insets = EdgeInsets()
     @Environment(\.zoomNamespace) private var zoomNS
 
     var body: some View {
         let items = cells
         let app = self.app, timeline = self.timeline, query = self.query, caption = self.caption
         PhotoGrid(items: items, columns: app.columns,
-                  topInset: 120, bottomInset: 95, controller: grid,
+                  topInset: app.freeScale ? insets.top + 8 : 120, bottomInset: app.freeScale ? insets.bottom + 76 : 95, controller: grid,
                   fit: app.aspectGrid, selection: app.selecting ? app.selected : nil, highlight: highlight,
                   hiddenID: app.viewer != nil ? app.zoomID : nil, me: app.userID,
                   onTop: { i in
@@ -449,7 +509,9 @@ struct AllGrid: View {
                   // Apple shows no footer; ours only when the backup needs a tap (paused, failed)
                   footer: app.libraryCustomized || !LibraryFooter.needsAttention ? nil
                       : AnyView(LibraryFooter(refresh: timeline.totalCount) { app.showBackup = true }))
-            .ignoresSafeArea()
+            // beside a sidebar or a bar at the side the photos keep clear of it
+            .ignoresSafeArea(edges: app.freeScale ? .vertical : .all)
+            .background { Color.clear.onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { insets = $0 } }
             .overlay {
                 // Quelle des Zoom-Übergangs: unsichtbar über der Kachel (UIKit-Kacheln können selbst keine sein)
                 ZStack(alignment: .topLeading) {

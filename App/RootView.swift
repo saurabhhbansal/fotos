@@ -584,7 +584,7 @@ private struct ScaleFrame: PreferenceKey {
 /// Years · Months · All in the system's own glass: a tab bar with words for icons (`UITabBar`), the control Library and
 /// Collections sit in. Glass, the lens that follows the finger and its feel all come from iOS.
 /// The system always draws it 62 points high, 21 in from each side; it is laid out like that and scaled to the folded bar.
-private struct ScalePill: View {
+struct ScalePill: View {
     @Binding var scale: LibraryScale
     let size: CGSize
     @Environment(AppModel.self) private var app
@@ -597,6 +597,16 @@ private struct ScalePill: View {
         .frame(width: size.width / k + 2 * ScaleTabBar.side, height: ScaleTabBar.height)
         .scaleEffect(k, anchor: .top)
         .frame(width: size.width, height: size.height, alignment: .top)
+    }
+}
+
+/// The same control by itself over the photos, where the system's bars are elsewhere (iPad, iPhone Duo).
+struct FreeScale: View {
+    @Environment(AppModel.self) private var app
+    var body: some View {
+        @Bindable var app = app
+        ScalePill(scale: $app.scale, size: CGSize(width: 270, height: 48))
+            .padding(.bottom, 16)
     }
 }
 
