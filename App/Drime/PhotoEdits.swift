@@ -136,7 +136,13 @@ enum PhotoEdits {
     }
 
     /// Edited at all (here or in Apple's Photos)?
-    static func hasEdits(_ a: PHAsset) -> Bool {
-        PHAssetResource.assetResources(for: a).contains { $0.type == .fullSizePhoto || $0.type == .fullSizeVideo || $0.type == .adjustmentData }
+    static func hasEdits(_ a: PHAsset) async -> Bool {
+        await resources(a).contains { $0.type == .fullSizePhoto || $0.type == .fullSizeVideo || $0.type == .adjustmentData }
+    }
+
+    /// The files of a photo. Never asked on the main thread: PhotoKit answers only when the library has finished what
+    /// it is doing, which froze the editor for seconds while photos were being analysed.
+    static func resources(_ a: PHAsset) async -> [PHAssetResource] {
+        await Task.detached(priority: .userInitiated) { PHAssetResource.assetResources(for: a) }.value
     }
 }

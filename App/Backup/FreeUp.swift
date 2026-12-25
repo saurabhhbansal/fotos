@@ -234,7 +234,7 @@ final class FreeUp {
     /// nil: at least one of them is not there.
     /// `hiding`: the other files are proven by Hide (`PhotoParts.proven`).
     private static func verify(_ a: PHAsset, _ r: BackupRecord, hiding: Bool = false) async throws -> [FileProof]? {
-        let res = PHAssetResource.assetResources(for: a)
+        let res = await PhotoEdits.resources(a)
         let video = a.mediaType == .video
         guard hiding || complete(a, res), let main = res.first(where: { $0.type == (video ? .video : .photo) }) else { return nil }
         var files: [(PHAssetResource, Int64?)] = [(main, r.entryID)]

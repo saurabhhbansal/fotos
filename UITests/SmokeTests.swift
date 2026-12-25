@@ -58,6 +58,19 @@ final class SmokeTests: XCTestCase {
         return (v.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / 512).squareRoot()
     }
 
+    /// The screen in 12 × 26 greys: enough to tell the Home Screen from the app
+    private func glance() -> [UInt8] {
+        var grey = [UInt8](repeating: 0, count: 12 * 26)
+        guard let image = XCUIScreen.main.screenshot().image.cgImage else { return grey }
+        grey.withUnsafeMutableBytes { p in
+            let c = CGContext(data: p.baseAddress, width: 12, height: 26, bitsPerComponent: 8, bytesPerRow: 12,
+                              space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+            c?.interpolationQuality = .medium
+            c?.draw(image, in: CGRect(x: 0, y: 0, width: 12, height: 26))
+        }
+        return grey
+    }
+
     private func note(_ line: String) {
         summary.append(line)
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
@@ -169,12 +182,16 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(waitingTile.waitForNonExistence(timeout: 20), "A visible tile has no picture")
         XCUIDevice.shared.press(.home)
         sleep(3)
+        let home = glance()
         // the workflow watches how long this takes and records what the app does if it is stuck
         FileManager.default.createFile(atPath: "\(dir)/returning", contents: nil)
         let left = Date()
         app.activate()
         try? FileManager.default.removeItem(atPath: "\(dir)/returning")
         note(String(format: "back from the Home Screen after %.1f s", Date().timeIntervalSince(left)))
+        // On a slow Mac the app says it is there while the Home Screen still covers it: a tap would go nowhere.
+        for _ in 0..<60 where zip(home, glance()).map({ abs(Int($0) - Int($1)) }).reduce(0, +) < home.count * 12 { usleep(500_000) }
+        note(String(format: "and seen after %.1f s", Date().timeIntervalSince(left)))
         XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(waitingTile.waitForNonExistence(timeout: 10), "A visible tile has no picture after returning")
         shot("2c-returned")
