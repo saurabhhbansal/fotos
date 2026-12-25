@@ -1,8 +1,8 @@
 // Fotos agents: the server for AI assistants, in the user's own Cloudflare account.
 // Free software under the GNU General Public License, version 3 only, without any warranty: https://www.gnu.org/licenses/gpl-3.0
-// Source: https://github.com/saurabhhbansal/homeroll-drime/tree/main/worker
+// Source: https://github.com/saurabhhbansal/fotos/tree/main/worker
 // Made by worker/scripts/app-bundle.mjs from worker/src. Do not edit it here.
-// about: {"build":"c8355054dfcb","compatibility_date":"2026-12-01","migrations":[{"tag":"v1","new_sqlite_classes":["Connection"]}],"sources":"db7bf39723d61fc2"}
+// about: {"build":"c8355054dfcb","compatibility_date":"2026-12-01","migrations":[{"tag":"v1","new_sqlite_classes":["Connection"]}],"sources":"40096c424c9c135b"}
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
