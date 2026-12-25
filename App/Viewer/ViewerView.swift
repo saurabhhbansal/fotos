@@ -1109,6 +1109,7 @@ private struct InfoPanel: View {
     @FocusState private var editingCaption: Bool
     /// Typed in, not saved yet
     @State private var captionOpen = false
+    @State private var savedCaption: String?
 
     /// Photos' cards: #1C1C1E
     fileprivate static let card = Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255)
@@ -1139,6 +1140,10 @@ private struct InfoPanel: View {
                     .disabled(PhotoIndex.shared.isShared(asset.id))   // shared albums are view-only
                     .onChange(of: editingCaption) { _, f in if f { captionOpen = true } else { saveCaption() } }
                     .onDisappear { if captionOpen { saveCaption() } }
+                    // the app is left while typing: iOS may end it there
+                    .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                        if captionOpen { saveCaption(); captionOpen = true }
+                    }
                     .padding(.horizontal, 14).padding(.vertical, 13)
                     .background(Self.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 metaCard
@@ -1453,7 +1458,9 @@ private struct InfoPanel: View {
     private func saveCaption() {
         captionOpen = false
         let text = caption.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text != (dto?.exifInfo?.description ?? "") else { return }
+        // against what was saved last, not what was there when the info opened: else going back to the first text is lost
+        guard text != savedCaption ?? dto?.exifInfo?.description ?? "" else { return }
+        savedCaption = text
         Task { try? await ImmichClient.shared.raw("assets/\(asset.id)", method: "PUT", body: ImmichClient.shared.json(["description": text])) }
     }
 }
