@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://fotos.saurabhbansal.dev/"><img src="docs/images/hero.webp" width="100%" alt="Fotos: Keep every photo. Free your iPhone. Three iPhones with the months, the library and the collections."></a>
+  <a href="https://fotos.saurabhbansal.dev/"><img src="docs/images/hero.webp" width="100%" alt="Fotos. Keep every photo. Free your iPhone. Three iPhones with the months, the library and the collections."></a>
 </p>
 
 <h1 align="center">Fotos</h1>
