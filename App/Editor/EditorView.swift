@@ -354,7 +354,7 @@ struct EditorView: View {
             Text(L(mode.rawValue).uppercased()).font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
                 .contentTransition(.opacity)
         } else if session.state.croppedOrTurned {
-            Button { Haptics.light(); aspect = .free; locked = nil; session.resetCrop() } label: { note("RESET", nil).foregroundStyle(.yellow) }
+            Button { Haptics.light(); aspect = .free; locked = nil; session.resetCrop() } label: { note("RESET", nil, on: true).foregroundStyle(Color.white) }
                 .buttonStyle(.plain).accessibilityLabel("Reset").accessibilityIdentifier("editor.reset")
         } else if !asset.isVideo {
             Button { level() } label: { note("AUTO", "viewfinder").foregroundStyle(.secondary) }
@@ -377,13 +377,13 @@ struct EditorView: View {
         .buttonStyle(.plain).disabled(!session.ready)
         .accessibilityValue(on ? "On" : "Off").accessibilityAddTraits(.isToggle)
     }
-    private func note(_ s: String, _ icon: String?) -> some View {
+    private func note(_ s: String, _ icon: String?, on: Bool = false) -> some View {
         HStack(spacing: 4) {
             if let icon { Image(systemName: icon).font(.system(size: 13)) }
             Text(s).font(.system(size: 15))
         }
         .padding(.horizontal, 6).frame(height: 26)
-        .background(.regularMaterial, in: .rect(cornerRadius: 4))
+        .background(on ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(.regularMaterial), in: .rect(cornerRadius: 4))
         .frame(minHeight: 44).contentShape(.rect)
     }
 
@@ -411,7 +411,7 @@ struct EditorView: View {
         case .live:
             let off = session.state.liveMuted == true
             Button { Haptics.light(); session.state.liveMuted = off ? nil : true } label: {
-                Image(systemName: off ? "speaker.slash.fill" : "speaker.wave.2.fill").font(.system(size: 18, weight: .medium)).frame(width: BarSize.inTop, height: BarSize.inTop)
+                Image(systemName: off ? "speaker.slash.fill" : "speaker.wave.2.fill").font(BarSize.topSymbol).frame(width: BarSize.inTop, height: BarSize.inTop)
             }
             .buttonStyle(.glass).buttonBorderShape(.circle).disabled(!session.ready || session.state.liveOff == true)
             .accessibilityLabel(off ? "Sound Off" : "Sound On").accessibilityIdentifier("editor.live.sound")
@@ -493,15 +493,15 @@ struct EditorView: View {
     /// Portrait or landscape, below it the ratios (Photos: buttons 31 pt, words 22 pt high)
     private var aspectPane: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) { orientation(wide: false); orientation(wide: true) }
+            HStack(spacing: -3) { orientation(wide: false); orientation(wide: true) }
                 .frame(height: AdjustDial.size)
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         ForEach(AspectChoice.allCases) { a in
                             Button { withAnimation(.snappy) { choose(a); proxy.scrollTo(a.id, anchor: .center) } } label: {
                                 Text(a.title(wide: a.turns && (aspect.turns ? aspectWide : cropSize.width > cropSize.height)).uppercased())
-                                    .font(.system(size: 15)).kerning(0.1).fixedSize()
+                                    .font(.system(size: 14)).kerning(0.1).fixedSize()
                                     .foregroundStyle(a == aspect ? Color.primary : .secondary)
                                     .padding(.horizontal, 8).frame(height: 22)
                                     .background(a == aspect ? Color.primary.opacity(0.22) : .clear, in: .capsule)
@@ -517,9 +517,13 @@ struct EditorView: View {
                 .scrollIndicators(.hidden)
                 .onAppear { proxy.scrollTo(aspect.id, anchor: .center) }
             }
-            .frame(height: 44).padding(.top, 8.5)
+            // the row fades at both ends, as in Photos
+            .mask { LinearGradient(stops: [.init(color: .clear, location: 0.04), .init(color: .black, location: 0.17),
+                                           .init(color: .black, location: 0.83), .init(color: .clear, location: 0.96)],
+                                   startPoint: .leading, endPoint: .trailing) }
+            .frame(height: 44).padding(.top, 10)
         }
-        .padding(.top, 18).padding(.bottom, 10)
+        .padding(.top, 15).padding(.bottom, 11.5)
     }
     private func orientation(wide: Bool) -> some View {
         let on = aspect.turns && aspectWide == wide
@@ -723,7 +727,7 @@ struct EditorView: View {
             Group {
                 if m == .styles { StylesGlyph(on: mode == m) }
                 else if m == .tools { ToolsGlyph().stroke(lineWidth: 1.5).frame(width: 21, height: 21) }
-                else { Image(systemName: Self.symbol(m, on: mode == m)).font(.system(size: 19)) }
+                else { Image(systemName: Self.symbol(m, on: mode == m)).font(.system(size: m == .video ? 22 : 19)) }
             }
             .offset(y: -7.4)
             Text(L(m.rawValue)).font(.system(size: 10, weight: .medium)).kerning(0.2).lineLimit(1).fixedSize().offset(y: 13.6)
