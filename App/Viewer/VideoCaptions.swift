@@ -13,6 +13,8 @@ final class VideoCaptions {
     private(set) var languages: [Locale] = []
     private var id = ""
     private var lines: [String: [Line]] = [:]
+    /// Heard to the end (the lines of an interrupted one are there already, but not all)
+    @ObservationIgnored private var finished: Set<String> = []
     /// "Preparing Captions…" or why there are none
     private var message: String?
     @ObservationIgnored private var work: Task<Void, Never>?
@@ -39,6 +41,12 @@ final class VideoCaptions {
         if on { start() }
     }
 
+    /// The video was edited: its words are at other times now
+    func forget(_ id: String) {
+        lines = lines.filter { !$0.key.hasPrefix(id + "|") }; finished = finished.filter { !$0.hasPrefix(id + "|") }
+        if id == self.id { work?.cancel(); message = nil; self.id = "" }
+    }
+
     /// t: seconds of the video itself
     func text(at t: Double, of id: String) -> String? {
         guard on, id == self.id else { return nil }
@@ -58,7 +66,8 @@ final class VideoCaptions {
 
     private func start() {
         work?.cancel()
-        guard lines[key] == nil else { return }
+        guard !finished.contains(key) else { return }
+        lines[key] = nil        // half of them, from the last time it was interrupted
         message = "Preparing Captions…"
         let key = key, id = id, language = language
         work = Task {
@@ -70,7 +79,7 @@ final class VideoCaptions {
                     if !all.isEmpty { self.message = nil }
                 }
                 guard !Task.isCancelled, self.key == key else { return }
-                lines[key] = all
+                lines[key] = all; finished.insert(key)
                 message = all.isEmpty ? "No speech was found in this video." : nil
             } catch {
                 guard !Task.isCancelled, self.key == key else { return }
