@@ -407,7 +407,7 @@ the addresses of Drime are fixed in the Worker.
 **2. A token by hand.** The user makes a token just for this: **Restricted, Files: Write, everything else No Access**. It reaches all files in the user's Drime, and the app says so. It goes from the
 app to the user's Worker once (`/api/connect`) and is not kept on the iPhone.
 
-Agent folder: `Fotos/AI Assistants/` (`HomeRoll Drime/AI Assistants/` where the app's folder is from before 2.1.0 beta 9), made by the app. It lies outside "Camera uploads" (backup, storage totals and the hidden list never see it) and beside `Shared/`.
+Agent folder: `Fotos/AI Assistants/` (`HomeRoll Drime/AI Assistants/` where the app's folder is from before 1.0), made by the app. It lies outside "Camera uploads" (backup, storage totals and the hidden list never see it) and beside `Shared/`.
 The Worker writes only into `agent-changes/` in that folder.
 
 **Storage in the Worker.** The access key is `hrk_<id>_<secret>` (id 16, secret 43 characters base64url, both random).
@@ -493,5 +493,5 @@ A donation to the developer is separate from all this: it unlocks nothing.
 4. (Settled) Cloudflare's free plan allows a Worker 10 ms of CPU per request, too little to unpack shards. Reading, unpacking and searching happen in a SQLite-backed Durable Object
    (free plan, 30 s of CPU by default); the Worker itself only checks keys and routes. It keeps catalog data in memory only.
 5. Does the storage address accept `Range`? The app's video player relies on it; not tried from a Worker.
-6. The address for donations: to be supplied. The link of the Deploy button is `https://deploy.workers.cloudflare.com/?url=https://github.com/saurabhhbansal/homeroll-drime/tree/main/worker`;
+6. The address for donations: to be supplied. The link of the Deploy button is `https://deploy.workers.cloudflare.com/?url=https://github.com/saurabhhbansal/fotos/tree/main/worker`;
    it needs this repository to be public and `worker/` to be on `main`.

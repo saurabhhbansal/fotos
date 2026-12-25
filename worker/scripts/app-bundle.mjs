@@ -34,7 +34,7 @@ const about = {
 };
 const file = `// Fotos agents: the server for AI assistants, in the user's own Cloudflare account.
 // Free software under the GNU General Public License, version 3 only, without any warranty: https://www.gnu.org/licenses/gpl-3.0
-// Source: https://github.com/saurabhhbansal/homeroll-drime/tree/main/worker
+// Source: https://github.com/saurabhhbansal/fotos/tree/main/worker
 // Made by worker/scripts/app-bundle.mjs from worker/src. Do not edit it here.
 // about: ${JSON.stringify(about)}
 ${code}`;

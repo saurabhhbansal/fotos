@@ -1,12 +1,12 @@
 # Fotos agents
 
-A small server for [Fotos](https://github.com/saurabhhbansal/homeroll-drime). It lets an AI assistant, such as Claude, work with
+A small server for [Fotos](https://github.com/saurabhhbansal/fotos). It lets an AI assistant, such as Claude, work with
 your photo library, also while the iPhone is off. It runs in **your own** Cloudflare account; nobody else runs anything for you.
 
 The easy way is in the app: **AI Assistants → Your Own Cloudflare**. It makes the server in your account for you, from `Resources/agent-server.js`, which is
 this folder as one file. The way below gives you a copy of the source code that you can change.
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/saurabhhbansal/homeroll-drime/tree/main/worker)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/saurabhhbansal/fotos/tree/main/worker)
 
 ## Set up by hand
 
@@ -51,7 +51,7 @@ npm run app-bundle    # after every change here: writes Resources/agent-server.j
 npm run measure -- <folder>
 ```
 
-The contract with the app is [docs/mcp-format.md](https://github.com/saurabhhbansal/homeroll-drime/blob/main/docs/mcp-format.md).
+The contract with the app is [docs/mcp-format.md](https://github.com/saurabhhbansal/fotos/blob/main/docs/mcp-format.md).
 `test/fixture` is written by the app's own exporter: `check-mcp export worker/test/fixture` (see `scripts/check-mcp.swift`).
 
 Licence: GPL-3.0, like the app.

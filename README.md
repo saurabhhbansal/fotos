@@ -1,84 +1,111 @@
-<p align="center"><img src="docs/icon.png" width="128" alt="The Fotos icon: a green flower"></p>
+<p align="center">
+  <a href="https://fotos.saurabhbansal.dev/"><img src="docs/images/hero.webp" width="100%" alt="Fotos: Keep every photo. Free your iPhone. Three iPhones with the months, the library and the collections."></a>
+</p>
 
 <h1 align="center">Fotos</h1>
 
-**The look and feel of Apple's Photos app, with [Drime](https://drime.cloud) as the cloud instead of iCloud. And one thing more: AI assistants can work with your photos through MCP.**
-
-Fotos is a free, open-source app for iPhone and iPad. It shows your whole photo library in one timeline, backs up the originals to your own Drime storage, and can free up space on the iPhone. On the Home Screen it is called **Photos**.
-
-[Website](https://fotos.saurabhbansal.dev/) · [Set-up guide](https://fotos.saurabhbansal.dev/setup/) · [Privacy](https://fotos.saurabhbansal.dev/privacy/) · [Download](../../releases)
-
 <p align="center">
-  <img src="docs/screenshots/1-library.png" width="160" alt="Library">
-  <img src="docs/screenshots/4-years.png" width="160" alt="Years">
-  <img src="docs/screenshots/2-viewer.png" width="160" alt="Viewer">
-  <img src="docs/screenshots/3-editor.png" width="160" alt="Editor">
+  The photo library you know from your iPhone and iPad, with <a href="https://drime.cloud">Drime</a> as its cloud.<br>
+  Free and open source.
 </p>
 
-## What it does
+<p align="center">
+  <a href="https://github.com/saurabhhbansal/fotos/releases/latest"><img src="https://img.shields.io/github/v/release/saurabhhbansal/fotos?label=version&color=147a30" alt="Newest version"></a>
+  <img src="https://img.shields.io/badge/iOS%20%C2%B7%20iPadOS-26%20and%20above-147a30" alt="iOS and iPadOS 26 and above">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-147a30" alt="License: GPL-3.0"></a>
+</p>
 
-| | |
-| --- | --- |
-| **Library** | Photos on the iPhone and photos that are only in Drime, together in one timeline, each shown once. Years, Months and All, pinch to zoom, memories, albums, people. |
-| **Backup** | Full-size originals, Live Photos with their motion, and edits next to the original. What Drime already has is recognised and not uploaded again. |
-| **Free Up Space** | Like *Optimize iPhone Storage*: Drime first proves that it holds exactly the same file, then iOS asks you, and a small copy stays that opens offline. |
-| **Editing** | Light, filters, crop and markup. Non-destructive: *Revert to Original* works, in Apple's Photos too. |
-| **AI editing** | *Clean Up* in the editor suggests what is in the way and removes what you mark, on the iPhone itself. With your own key from Google or OpenAI it also changes what you describe, extends and reframes photos. |
-| **Search and people** | Things, scenes, text in pictures and faces are recognised on the iPhone itself. |
-| **Hidden and shared albums** | Hidden photos stay behind Face ID and leave Apple's Photos. Albums can be shared with other Drime users. |
-| **AI assistants (MCP)** | See below. |
+<p align="center">
+  <b><a href="https://fotos.saurabhbansal.dev/setup/">Get Fotos</a></b> &nbsp;·&nbsp;
+  <a href="https://fotos.saurabhbansal.dev/">Website</a> &nbsp;·&nbsp;
+  <a href="https://fotos.saurabhbansal.dev/privacy/">Privacy</a> &nbsp;·&nbsp;
+  <a href="docs/how-it-works.md">How it works</a> &nbsp;·&nbsp;
+  <a href="https://fotos.saurabhbansal.dev/donate/">Donate</a>
+</p>
 
-More about each: [How Fotos works](docs/how-it-works.md).
+## Features
 
-> **If you use iCloud Photos** with *Optimize iPhone Storage*, switch to *Download and Keep Originals* (Settings → Photos) before you use Free Up Space. Otherwise iOS may also offload the small copies, and freed photos then need a connection to show.
+| | | | |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/images/backup.webp" width="190" alt="The library while photos are backed up"> | <img src="docs/images/storage.webp" width="190" alt="iPhone Storage with free space (a replica with example numbers)"> | <img src="docs/images/hidden.webp" width="190" alt="The Hidden album"> | <img src="docs/images/shared.webp" width="190" alt="A shared album"> |
+| **Backups** | **Optimize Storage** | **Hidden Photos** | **Shared Albums** |
+| <img src="docs/images/search.webp" width="190" alt="Search with results for dog"> | <img src="docs/images/editor.webp" width="190" alt="The editor with the crop tool"> | <img src="docs/images/viewer.webp" width="190" alt="A photo, full screen"> | <img src="docs/images/info.webp" width="190" alt="Details of a photo"> |
+| **Search** | **Editor** | **Viewer** | **Info** |
 
-## AI assistants (MCP)
+- **One library.** Photos on your device and photos that are only in Drime appear together, each shown once. With Years, Months and All, collections, memories and albums.
+- **Backups.** Photos and videos go to your own Drime in full quality, also in the background. Live Photos and edits stay complete, and nothing is uploaded twice.
+- **Optimize Storage.** Fotos first makes sure that Drime holds exactly the same file. Then it asks you, removes the original and keeps a small copy, so the photo still shows up in Apple Photos and in other apps.
+- **Hidden Photos.** They leave Apple Photos and open only with Face ID.
+- **Shared Albums.** Share an album with people who use Drime, or send a link.
+- **Search and People.** Things, scenes, text and faces are recognized on your device.
+- **Editing.** Adjust, filters, styles, crop, markup and video tools. *Clean Up* removes what’s in the way, right on your device. You can always go back to the original.
+- **Fotos MCP.** Connect your AI assistant and let it find, sort and use your photos. [More below](#connect-your-ai-assistant).
 
-Fotos has its own [MCP](https://modelcontextprotocol.io) server, so an assistant such as Claude can work with your library: *"Find the pictures from 14 August and use the best three on this website."* It can search, look at pictures, make and fill albums, write captions, find duplicates and, if you allow it, use the real photos and videos in a project.
-
-| | On this iPhone | Your own Cloudflare |
-| --- | --- | --- |
-| Works | while the app is open, in the same Wi-Fi | also while the iPhone is off |
-| You need | a computer with, for example, Claude Code | a free Cloudflare account |
-
-- **Off until you switch it on.** Changes, people, locations and original files each have their own switch.
-- **It cannot delete anything.** It can only propose; you decide in the app.
-- **It never sees** hidden, recently deleted or shared-album photos.
-- **Nothing runs through the developer.** There is no server in between.
-
-Full description: [AI assistants](docs/mcp.md).
+<p align="center"><img src="docs/images/devices.webp" width="760" alt="Fotos on an iPad, an unfolded iPhone Duo and an iPhone"></p>
 
 ## Install
 
-1. Download the `.ipa` file from the latest [release](../../releases).
-2. Install it with [SideStore](https://sidestore.io) or [AltStore](https://altstore.io). Requires iOS 26.
-3. Open **Photos**, allow access to your photos and connect your Drime account. The [set-up guide](https://fotos.saurabhbansal.dev/setup/) shows each step.
+Fotos isn’t in the App Store. A signer app installs it on your iPhone or iPad.
 
-> The AI assistants and *Sign in with Drime* come with version 2.1, which is in beta now ([releases](../../releases)). Version 2.0 connects with a Drime access token: Drime → **Settings → Developers → Create token** ([direct link](https://app.drime.cloud/account-settings#developers)), with read and write access to files and folders. It is kept in the iPhone's Keychain.
+- **New to this?** The [guide](https://fotos.saurabhbansal.dev/setup/) takes you through it, one step at a time.
+- **Have a signer app?** Add this source, or download `Fotos.ipa` from the [newest release](https://github.com/saurabhhbansal/fotos/releases/latest):
 
-## Build
+  ```
+  https://fotos.saurabhbansal.dev/source.json
+  ```
+
+On your Home Screen the app is called **Photos**. Open it, allow access to your photos and sign in with your Drime account.
+
+> [!IMPORTANT]
+> Do you use iCloud Photos with *Optimize iPhone Storage*? Choose *Download and Keep Originals* in Settings → Photos before you free up space with Fotos.
+
+## Connect your AI assistant
+
+Fotos has its own [MCP](https://modelcontextprotocol.io) server. ChatGPT, Claude, Gemini and other assistants that support MCP can work with your library: *“Find my pictures from 14 August and use the best three on this website.”*
+
+| | On your iPhone or iPad | Your own Cloudflare |
+| --- | --- | --- |
+| **Works** | in the same Wi-Fi, while the app is open | anywhere, also while your iPhone is off |
+| **You need** | an assistant on your computer | a free Cloudflare account |
+
+- It’s off until you turn it on. Changes, people, locations and originals each have their own switch.
+- It can’t delete anything. It suggests, and you decide in the app.
+- It never sees hidden, recently deleted or shared photos.
+
+Everything about it: [AI assistants](docs/mcp.md) · [Format for developers](docs/mcp-format.md)
+
+## Privacy
+
+Fotos collects nothing, and there is no server of the developer in between. Your photos go straight from your device to your own Drime account. [Privacy Policy](https://fotos.saurabhbansal.dev/privacy/)
+
+## Build it yourself
+
+You need a Mac with Xcode 26 or later.
 
 ```sh
 brew install xcodegen
-./build-ipa.sh            # the unsigned .ipa is then in build-ipa/
+git clone https://github.com/saurabhhbansal/fotos && cd fotos
+./build-ipa.sh            # the unsigned app is then in build-ipa/
 ```
 
-Or run `xcodegen generate`, open the project in Xcode and use the `Fotos` scheme. The on-device models are not in the repository; the scripts `scripts/*-model.sh` fetch and convert them. Without them the app builds, but People and sentence search stay off. Every push builds an unsigned `.ipa` in GitHub Actions; pushing a `v*` tag attaches it to a release.
+To work on it, run `xcodegen generate` and open the project with the scheme `Fotos`. The recognition models are not in the repository. `scripts/*-model.sh` fetch and convert them; without them the app builds, but People and searching with whole sentences stay off.
 
-```
-App/                Interface; App/API/ImmichClient.swift is the way to the data
-App/Drime/          Drime API, backup records, library catalog, media, PhotoKit actions and edits
-App/Intelligence/   On-device analysis: labels, text, faces, people, sentence search
-Share/              "Save to Drime" share extension
-Widget/             Memories and featured photo widgets
-worker/             The MCP server for your own Cloudflare account
-site/               The website, as published; site-src/ is its moving part
-```
+| Folder | |
+| --- | --- |
+| `App/` | The app. `Drime/` holds backup, catalog and the Drime API, `Intelligence/` the recognition, `MCP/` the server for assistants |
+| `Share/`, `Widget/` | *Save to Drime* in the share sheet, widgets and Live Activity |
+| `worker/` | The MCP server for your own Cloudflare account |
+| `UITests/`, `scripts/` | Tests and checks that run on every push |
+| `docs/` | [How it works](docs/how-it-works.md), [testing](docs/simulator-checks.md) and studies |
 
-Automated and device checks: [simulator walkthrough](docs/simulator-checks.md). State and architecture: [HANDOVER.md](HANDOVER.md).
+Found a problem? In the app, open **About Fotos** and share the log, then [open an issue](https://github.com/saurabhhbansal/fotos/issues) or write to [hello@saurabhbansal.dev](mailto:hello@saurabhbansal.dev). The log holds no photos, names or keys.
 
 ## Credits and license
 
-Fotos began as a fork of [HomeRoll](https://github.com/silentprovider423/HomeRoll), a client for Immich in the style of Apple's Photos, and builds on its grid, transitions, viewer, editor and memories. The app's internal ID still says HomeRoll, so that existing installations keep their data.
+Made by [Saurabh Bansal](https://github.com/saurabhhbansal).
 
-[GPL-3.0](LICENSE), like HomeRoll. Models: [GhostFaceNetV1](https://github.com/HamadYA/GhostFaceNets) (© 2022 HamadYA, MIT), SFace (OpenCV Zoo, Apache-2.0), MobileCLIP (Apple, Apple Sample Code License), Depth Anything V2 Small (Apache-2.0, Core ML version by Apple), [LaMa](https://github.com/advimman/lama) (Samsung, Apache-2.0), CLIP tokenizer merges (OpenAI, MIT). Not affiliated with Apple, Immich or Drime.
+Fotos was inspired by [HomeRoll](https://github.com/silentprovider423/HomeRoll) by silentprovider423 and uses parts of its code. Both are free software under the [GPL-3.0](LICENSE).
+
+Models: [GhostFaceNetV1](https://github.com/HamadYA/GhostFaceNets) (© 2022 HamadYA, MIT), SFace (OpenCV Zoo, Apache-2.0), MobileCLIP (Apple, Apple Sample Code License), Depth Anything V2 Small (Apache-2.0, Core ML version by Apple), [LaMa](https://github.com/advimman/lama) (Samsung, Apache-2.0), CLIP tokenizer merges (OpenAI, MIT). The photos in the pictures come from [Unsplash](https://unsplash.com); the photographers are named [here](https://fotos.saurabhbansal.dev/terms/#credits).
+
+Fotos is independent and not affiliated with Apple, Drime, Immich or any of the assistants named here. iPhone and iPad are trademarks of Apple Inc.

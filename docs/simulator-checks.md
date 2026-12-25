@@ -1,6 +1,6 @@
 # Photos regression walkthrough
 
-Every branch push runs [Simulator smoke test](https://github.com/saurabhhbansal/homeroll-drime/actions/workflows/smoke.yml) on a fresh iOS 26 iPhone simulator. To repeat a run, choose **Run workflow** on GitHub or run the following from a checkout with GitHub CLI.
+Every branch push runs [Simulator smoke test](https://github.com/saurabhhbansal/fotos/actions/workflows/smoke.yml) on a fresh iOS 26 iPhone simulator. To repeat a run, choose **Run workflow** on GitHub or run the following from a checkout with GitHub CLI.
 
 ```sh
 gh workflow run smoke.yml --ref "$(git branch --show-current)"
