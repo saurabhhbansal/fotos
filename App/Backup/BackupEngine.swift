@@ -95,7 +95,7 @@ final class BackupEngine {
         UIDevice.current.isBatteryMonitoringEnabled = true
         let plugged = UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full
         // hiding many photos: iOS asks for them only while the app is in front
-        let on = (running && plugged || PrivateHide.Progress.shared.running) && UIApplication.shared.applicationState == .active
+        let on = (running && plugged || PrivateHide.Progress.shared.running || FreeUp.shared.removing) && UIApplication.shared.applicationState == .active
         if UIApplication.shared.isIdleTimerDisabled != on { UIApplication.shared.isIdleTimerDisabled = on }
     }
 
@@ -121,12 +121,19 @@ final class BackupEngine {
 
     /// Short wake-up (~30 s): hand new small photos to the background session; they finish without the app.
     private func handleRefresh(_ t: BGTask) {
+        schedule()   // first: the next wake-up must not hang on this one ending well
+        let end = TaskEnd(t)
         if connected, !paused { Task { await ShareInboxSender.shared.send() } }
-        t.expirationHandler = { Task { @MainActor in if !LongWork.inFrontOrGranted { BackupEngine.shared.cancel() } } }
+        t.expirationHandler = { Task { @MainActor in
+            if !LongWork.inFrontOrGranted { BackupEngine.shared.cancel() }
+            end.now(false)
+        } }
         let began = Date(), before = awayTotal
         Task {
             let agents = Task { await AgentCenter.refresh(seconds: 22) }   // changes AI assistants left in Drime
             if !paused, !running, !ProcessInfo.processInfo.isLowPowerModeEnabled {
+                hurried = true
+                defer { hurried = false }
                 start()
                 let deadline = Date().addingTimeInterval(22)
                 // `task`, not `running`: the run begins a moment after `start` (this cancelled it before it did anything)
@@ -136,13 +143,24 @@ final class BackupEngine {
             await agents.value
             BackgroundHistory.shared.add(.refresh, saved: awayTotal - before + handedOff, seconds: Int(Date().timeIntervalSince(began)))
             WorkStatus.publish()
-            t.setTaskCompleted(success: true)
-            schedule()
+            end.now(true)
         }
     }
 
+    /// Tells iOS once that a background task is over.
+    @MainActor private final class TaskEnd {
+        private var task: BGTask?
+        init(_ t: BGTask) { task = t }
+        func now(_ ok: Bool) { task?.setTaskCompleted(success: ok); task = nil }
+    }
+    /// A wake-up of half a minute: long videos would only be started over and over
+    @ObservationIgnored private var hurried = false
+
     /// Long run (minutes) when iOS decides: usually at night, on Wi-Fi, on the charger.
     private func handle(_ t: BGTask) {
+        schedule()   // first: the next night must not hang on this one ending well
+        let end = TaskEnd(t)
+        LongWork.night = true
         let began = Date(), before = awayTotal
         let work = Task {
             if !paused, !ProcessInfo.processInfo.isLowPowerModeEnabled {
@@ -155,13 +173,15 @@ final class BackupEngine {
             if !Task.isCancelled { await OfflineSync.shared.runAndWait() }
             BackgroundHistory.shared.add(.night, saved: awayTotal - before + handedOff, seconds: Int(Date().timeIntervalSince(began)))
             WorkStatus.publish()
-            t.setTaskCompleted(success: phase == .done)
-            schedule()
+            LongWork.night = false
+            end.now(phase == .done)
         }
         t.expirationHandler = { Task { @MainActor in
+            LongWork.night = false
             if !LongWork.inFrontOrGranted {
                 BackupEngine.shared.cancel(); OfflineSync.shared.stop(); PrivateHide.stop(); work.cancel()
             }
+            end.now(false)
         } }
     }
 
@@ -235,13 +255,17 @@ final class BackupEngine {
     func start() {
         guard !running, !paused, connected, task == nil, !blocked else { return }
         task = Task {
-            defer { task = nil }
+            defer {
+                task = nil
+                // Resume or Back Up Now was tapped while a stopped run was still ending
+                if rerun, UIApplication.shared.applicationState == .active { rerun = false; start() }
+            }
             guard !Task.isCancelled else { return }
             // Keep going for a while when the app goes to the background; what is not finished comes next time.
             var bg = UIBackgroundTaskIdentifier.invalid
             bg = UIApplication.shared.beginBackgroundTask(withName: "backup") {
                 // iOS gave it more time than these seconds (`LongWork`)
-                if LongWork.shared.granted { UIApplication.shared.endBackgroundTask(bg); bg = .invalid; return }
+                if LongWork.shared.granted || LongWork.night { UIApplication.shared.endBackgroundTask(bg); bg = .invalid; return }
                 LongWork.shared.outOfTime()
                 BackupEngine.shared.cancel()
             }
@@ -251,7 +275,7 @@ final class BackupEngine {
                 if case .failed = phase { Haptics.warning() }
                 else if phase == .done { if failed > 0 { Haptics.warning() } else { Haptics.success() } }
             }
-            asked = false
+            if !rerun { asked = false }
             if bg != .invalid { UIApplication.shared.endBackgroundTask(bg); bg = .invalid }
         }
     }
@@ -339,7 +363,10 @@ final class BackupEngine {
             : await BackgroundUploader.shared.activeLocalIDs()
         background = inFlight.count
         let issues = BackupIssues.shared.all, now = Date()
-        let list = plan.items.filter { !inFlight.contains($0.lid) && (everything || issues[$0.lid]?.due(now) ?? true) }
+        let due = plan.items.filter { !inFlight.contains($0.lid) && (everything || issues[$0.lid]?.due(now) ?? true) }
+        // In the background the time may end at any moment: photos first and short videos before long ones. One long video
+        // at the front was started anew on every wake-up, and nothing behind it was ever sent.
+        let list = LongWork.inFront ? due : BackupRules.forShortTime(due, hurried: hurried, seconds: \.seconds)
         total = list.count
         if total > 0 { phase = .uploading; LongWork.shared.begin(total) }
         var next = 0
@@ -386,8 +413,19 @@ final class BackupEngine {
     // MARK: What is left
 
     private func makePlan() async -> BackupPlan {
-        await BackupPlan.make(records: Ledger.shared.records, standIns: Ledger.shared.markedCopies.union(Ledger.shared.standIns.keys),
-                              cutoff: fullLibrary ? nil : importCutoff, plain: plain)
+        // Counted as backed up by an earlier version although only the picture of the Live Photo is in Drime
+        let cloud = Ledger.shared.cloud
+        var halves = Set<String>()
+        for r in Ledger.shared.records.values where r.alternateOnly == true && !r.freed && r.liveEntryID == nil {
+            if let v = r.alternates?.compactMap({ cloud[$0] }).first(where: \.isVideo) {
+                guard cloud[r.entryID]?.isVideo == false else { continue }
+                var x = r
+                x.liveEntryID = v.entryID; x.liveEntryHash = v.hash; x.alternates = r.alternates?.filter { $0 != v.entryID }
+                Ledger.shared.save(x)
+            } else { halves.insert(r.localID) }
+        }
+        return await BackupPlan.make(records: Ledger.shared.records, standIns: Ledger.shared.markedCopies.union(Ledger.shared.standIns.keys),
+                              halves: halves, cutoff: fullLibrary ? nil : importCutoff, plain: plain)
     }
 
     private func apply(_ plan: BackupPlan) async {
@@ -469,24 +507,29 @@ final class BackupEngine {
     /// The record says "backed up", but Drime could not prove its file: sent again unless Drime still has these bytes.
     func backUpAgain(_ a: PHAsset) async -> Bool {
         await openLayout()
-        let old = Ledger.shared.record(local: a.localIdentifier)
         if uploading[a.localIdentifier] == nil { uploading[a.localIdentifier] = 0 }
         defer { uploading[a.localIdentifier] = nil }
         do {
-            _ = try await backup(a, PHAssetResource.assetResources(for: a), handOffAllowed: false)
-            if let old, var r = Ledger.shared.record(local: a.localIdentifier) {
-                // the photo's other forms in Drime stay part of it (they would show as items of their own)
-                r.files = old.files; r.frames = old.frames
-                let others = Set(old.entries).subtracting(r.entries)
-                if !others.isEmpty { r.alternates = others.sorted() }
-                Ledger.shared.save(r)
-            }
+            _ = try await again(a, PHAssetResource.assetResources(for: a))
             return true
         } catch {
             HideWatch.shared.failed(a.localIdentifier, error)
             Log.note("backup again: not backed up – \(error.localizedDescription)")
             return false
         }
+    }
+
+    private func again(_ a: PHAsset, _ res: [PHAssetResource]) async throws -> Bool {
+        let old = Ledger.shared.record(local: a.localIdentifier)
+        let isNew = try await backup(a, res, handOffAllowed: false)
+        if let old, var r = Ledger.shared.record(local: a.localIdentifier) {
+            // the photo's other forms in Drime stay part of it (they would show as items of their own)
+            r.files = old.files; r.frames = old.frames
+            let others = Set(old.entries).subtracting(r.entries)
+            if !others.isEmpty { r.alternates = others.sorted() }
+            Ledger.shared.save(r)
+        }
+        return isNew
     }
 
     /// Hide: uploads the files of a photo that the backup leaves out, and all files of the other frames of its burst.
@@ -560,7 +603,7 @@ final class BackupEngine {
     private func backupOne(_ p: BackupPlan.Item) async -> Bool {
         let a = PHAsset.fetchAssets(withLocalIdentifiers: [p.lid], options: PhotoIndex.fetchOptions(hidden: true)).firstObject
         // deleted since the plan was made, or recorded meanwhile (a background upload arrived)
-        guard let a, !currentVersionBackedUp(a) else { settled(p.lid); finished += 1; return false }
+        guard let a, p.half || !currentVersionBackedUp(a) else { settled(p.lid); finished += 1; return false }
         let res = PHAssetResource.assetResources(for: a)
         let name = res.first?.originalFilename ?? ""
         // a freed item's compressed copy (Photos may report it before the ledger knows it, or after a reinstall)
@@ -570,7 +613,7 @@ final class BackupEngine {
         LocalPending.shared.progressChanged(p.lid)
         defer { uploading[p.lid] = nil; LocalPending.shared.progressChanged(p.lid) }
         do {
-            let isNew = try await (p.edited ? backupEdit(a, res) : backup(a, res))
+            let isNew = try await (p.half ? again(a, res) : p.edited ? backupEdit(a, res) : backup(a, res))
             if isNew { uploaded += 1; countAway() } else { duplicates += 1 }
             failuresInARow = 0
             settled(p.lid)
@@ -620,7 +663,7 @@ final class BackupEngine {
                 ?? res.first(where: { r in UTType(r.uniformTypeIdentifier).map { $0.conforms(to: .image) || $0.conforms(to: .movie) } ?? false })
         else { throw BackupError.noOriginal }
         let network = importCutoff.map { (a.creationDate ?? .distantPast) >= $0 } ?? true
-        let lid = a.localIdentifier
+        let lid = a.localIdentifier, account = DrimeAccountStore.account?.id
         let before = PhotoParts.predecessor(of: a)
         let assetID = Ledger.shared.record(local: lid)?.assetID ?? before?.assetID ?? PhotoIndex.assetID(forLocal: lid)
         let taken = a.creationDate ?? a.modificationDate ?? Date()
@@ -642,6 +685,8 @@ final class BackupEngine {
             edited = try await send(full, of: a, folder: folder, network: true, kind: "edited", assetID: assetID,
                                     name: Self.editedName(main.originalFilename, full.originalFilename))
         }
+        // disconnected meanwhile, or another account: nothing about it may get into that one's ledger
+        guard DrimeAccountStore.account?.id == account else { throw BackgroundUploader.TakenBack() }
         var r = BackupRecord(localID: lid, assetID: assetID, modified: (a.modificationDate ?? taken).timeIntervalSince1970,
                              entryID: photo.entry.id, entryHash: photo.entry.hash, sha256: photo.sha256, size: photo.size,
                              name: photo.entry.name)
@@ -677,7 +722,11 @@ final class BackupEngine {
         let main = res.first { $0.type == (a.mediaType == .video ? .video : .photo) }
         let sent = try await send(full, of: a, folder: folder, network: true, kind: "edited", assetID: r.assetID,
                                   name: Self.editedName(main?.originalFilename ?? r.name, full.originalFilename))
-        if let old = r.editedEntryID, old != sent.entry.id { try? await DrimeAPI.shared.trash([old]) }
+        // (a duplicate made in Photos shares the file: then it stays)
+        if let old = r.editedEntryID, old != sent.entry.id,
+           !Ledger.shared.records.values.contains(where: { $0.localID != r.localID && $0.entries.contains(old) }) {
+            try? await DrimeAPI.shared.trash([old])
+        }
         r.editedEntryID = sent.entry.id; r.editedEntryHash = sent.entry.hash; r.editedModified = mod; r.modified = mod
         r.sent = (r.sent ?? []).filter { $0.entry == r.entryID || $0.entry == r.liveEntryID } + [FileProof(entry: sent.entry.id, sha: sent.sha256)]
         Ledger.shared.save(r)
@@ -715,7 +764,7 @@ final class BackupEngine {
             return (h, s, BackupEngine.contentIdentifier(file))
         }.value
         let api = DrimeAPI.shared
-        if let e = try await api.existing(sha256: sha), !trashed.contains(e.id) {
+        if let e = try await api.existing(sha256: sha), !trashed.contains(e.id), try await !liesInTrash(e.id) {
             return Sent(entry: e, sha256: sha, size: size, isNew: false, verified: e.fileHash == sha, contentID: cid)
         }
         let type = UTType(res.uniformTypeIdentifier)
@@ -757,30 +806,21 @@ final class BackupEngine {
         return Sent(entry: entry, sha256: sha, size: size, isNew: true, verified: false, contentID: cid)
     }
 
+    /// Drime may name a file that lies in its trash (deleted here, then recovered in Photos): that is no backup, it goes away
+    /// for good. What is in the listing is not in the trash; only for anything else the trash is read.
+    private func liesInTrash(_ entry: Int64) async throws -> Bool {
+        if Ledger.shared.cloud[entry] != nil { return false }
+        if let t = trash, Date().timeIntervalSince(t.read) < 120 { return t.ids.contains(entry) }
+        let ids = Set(try await DrimeAPI.shared.trashedMedia(all: true).map(\.id))
+        trash = (Date(), ids)
+        return ids.contains(entry)
+    }
+    @ObservationIgnored private var trash: (read: Date, ids: Set<Int64>)?
+
     /// Copies a file out of Photos. PhotoKit offers no time limit and sometimes never answers for originals in iCloud –
     /// one such item kept a run (and every run after it) waiting. Nothing arriving for 5 minutes counts as failed.
     nonisolated static func export(_ res: PHAssetResource, to file: URL, network: Bool, stall: TimeInterval = 300, moved: (@Sendable () -> Void)? = nil) async throws {
-        let wait = ExportWait()
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
-                wait.begin(c)
-                Task.detached(priority: .utility) {
-                    do {
-                        try await MediaSource.write(res, to: file, network: network) { _ in wait.moved(); moved?() }
-                        wait.end(nil)
-                    } catch { wait.end(error) }
-                }
-                Task.detached(priority: .utility) {
-                    var size = 0
-                    while !wait.ended {
-                        try? await Task.sleep(for: .seconds(10))
-                        let now = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0
-                        if now != size { size = now; wait.moved(); moved?() }
-                        if wait.idle > stall { wait.end(BackupError.stalled) }
-                    }
-                }
-            }
-        } onCancel: { wait.end(CancellationError()) }
+        try await MediaSource.write(res, to: file, network: network, stall: stall, progress: { _ in moved?() }, moved: moved)
     }
 
     /// The bytes of a file in Photos, piece by piece. Ends when nothing has come for `stall` seconds, and cancels the request then.
@@ -936,6 +976,7 @@ final class BackupEngine {
     /// Name + exact byte size, like Drime's app recognises its own uploads – no file reads, no uploads.
     /// The hash is still checked against Drime before "Free Up Space" removes anything.
     private func matchByNameAndSize(_ items: [CloudItem]) async {
+        let account = DrimeAccountStore.account?.id
         let known = Set(Ledger.shared.records.keys).union(Ledger.shared.standIns.keys).union(Ledger.shared.markedCopies)
         let found = await Task.detached(priority: .utility) { () -> [(record: BackupRecord, burst: Bool)] in
             var byKey: [String: CloudItem] = [:]
@@ -968,7 +1009,20 @@ final class BackupEngine {
             }
             return out
         }.value
-        for f in found { if f.burst { PhotoParts.save(new: f.record) } else { Ledger.shared.save(f.record) } }
+        // Reading the library took a while: what was recorded meanwhile (hidden, freed, uploaded) is newer than this
+        await inPortions(found, of: account) { f in
+            guard Ledger.shared.record(local: f.record.localID) == nil else { return }
+            if f.burst { PhotoParts.save(new: f.record) } else { Ledger.shared.save(f.record) }
+        }
+    }
+
+    /// Thousands of records: a few hundred at a time as one write, and the app stays usable in between.
+    private func inPortions<T>(_ list: [T], of account: Int64?, _ save: (T) -> Void) async {
+        for start in stride(from: 0, to: list.count, by: 200) {
+            guard DrimeAccountStore.account?.id == account else { return }
+            Ledger.shared.together { list[start..<min(list.count, start + 200)].forEach(save) }
+            await Task.yield()
+        }
     }
 
     /// The compressed copies Free Up Space left in Photos ("… (Drime preview)") that no record knows – after a
@@ -983,7 +1037,7 @@ final class BackupEngine {
         let claimed = Ledger.shared.claimedEntries
         let loose = items.filter { !claimed.contains($0.entryID) && $0.captured != nil }
         guard !loose.isEmpty else { return }
-        let records = Ledger.shared.records
+        let account = DrimeAccountStore.account?.id
         let found = await Task.detached(priority: .utility) { () -> [String: [Int64]] in
             var byStem: [String: [CloudItem]] = [:]
             for c in loose { byStem[Self.stem(c.name), default: []].append(c) }
@@ -1008,16 +1062,23 @@ final class BackupEngine {
         }.value
         guard !found.isEmpty else { return }
         var claimedNow = 0, alternateOnly = 0
-        for (lid, ids) in found {
-            if var r = records[lid] ?? Ledger.shared.record(local: lid) {
+        let byID = Dictionary(loose.map { ($0.entryID, $0) }, uniquingKeysWith: { a, _ in a })
+        await inPortions(Array(found), of: account) { lid, ids in
+            // the record as it is now: reading the library took a while
+            if var r = Ledger.shared.record(local: lid) {
                 r.alternates = Array(Set((r.alternates ?? []) + ids)); Ledger.shared.save(r); claimedNow += ids.count
-            } else if let c = items.first(where: { $0.entryID == ids[0] }),
-                      let a = PHAsset.fetchAssets(withLocalIdentifiers: [lid], options: PhotoIndex.fetchOptions(hidden: true)).firstObject {
+            } else if let a = PHAsset.fetchAssets(withLocalIdentifiers: [lid], options: PhotoIndex.fetchOptions(hidden: true)).firstObject {
+                let live = a.mediaSubtypes.contains(.photoLive) && a.mediaType == .image
+                let forms = ids.compactMap { byID[$0] }
+                // A Live Photo of which only one half is in Drime is not backed up: it is sent like a new one
+                guard let c = forms.first(where: { $0.isVideo == (a.mediaType == .video) }),
+                      let motion = live ? forms.first(where: \.isVideo) : c else { return }
                 // Drime has this photo only in another form: count it as backed up, don't upload the original again
                 var r = BackupRecord(localID: lid, assetID: PhotoIndex.assetID(forLocal: lid),
                                      modified: (a.modificationDate ?? a.creationDate ?? Date()).timeIntervalSince1970,
                                      entryID: c.entryID, entryHash: c.hash, sha256: nil, size: c.size, name: c.name)
-                r.alternates = Array(ids.dropFirst()); r.alternateOnly = true
+                if live { r.liveEntryID = motion.entryID; r.liveEntryHash = motion.hash }
+                r.alternates = ids.filter { $0 != r.entryID && $0 != r.liveEntryID }; r.alternateOnly = true
                 PhotoParts.save(new: r); claimedNow += ids.count; alternateOnly += 1
             }
         }
@@ -1189,7 +1250,7 @@ final class DrimeLayout {
 
     /// A name not yet taken in the folder (Drime would otherwise store a new version of the other file).
     func available(_ name: String, size: Int64, in folder: Folder) -> String {
-        let taken = Set(Ledger.shared.cloud.values.filter { $0.parentID == folder.entry.id }.map { $0.name.lowercased() })
+        let taken = Ledger.shared.names(in: folder.entry.id)
         guard taken.contains(name.lowercased()) else { return name }
         let stem = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
         for i in 1...999 {

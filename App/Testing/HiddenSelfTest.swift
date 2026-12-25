@@ -565,6 +565,16 @@ enum HiddenSelfTest {
         expect(shown(i) && inPhotos(copy), "shown once, with its copy")
         let r = await hide([i])
         expect(r.removed == 1 && !inPhotos(copy) && hidden(i), "hidden later: its copy leaves Photos, too: \(r)")
+
+        // more than one part: iOS asks for each, and every one of them is freed
+        let many = [await photo(), await photo(), await photo()], part = FreeUp.part
+        await backUp(many)
+        for lid in many { if let x = asset(lid) { _ = await FreeUp.shared.prepare(x, storePreviews: false) } }
+        FreeUp.part = 2
+        let all = await FreeUp.shared.remove(many.compactMap(asset))
+        FreeUp.part = part
+        expect(all == 3 && FreeUp.shared.left.isEmpty && many.allSatisfy { !inPhotos($0) }, "in two parts: \(all)")
+        expect(many.allSatisfy { ledger.record(local: $0)?.standIn != nil }, "each with its compressed copy")
         await freedBefore()
     }
 
@@ -800,6 +810,25 @@ enum HiddenSelfTest {
         ledger.save(only)
         let s = await hide([j])
         expect(s.removed == 1 && ledger.record(asset: j).flatMap { drime.file($0.entryID)?.data } == original, "the original is sent, then removed: \(s)")
+
+        // reading the library took a while: what was noted meanwhile stays
+        let d = await photo()
+        await backUp([d])
+        if var x = ledger.record(local: d) { x.verified = true; x.kept = true; ledger.save(x) }
+        let was = ledger.record(local: d)
+        try await list()
+        expect(was != nil && ledger.record(local: d)?.kept == was?.kept && ledger.record(local: d)?.entryID == was?.entryID, "a listing leaves newer records alone")
+
+        // deleted in Drime, still in Photos: its file in the trash is no backup
+        if let r = ledger.record(local: d) {
+            drime.change(r.entryID) { $0.trashed = true }
+            drime.findsTrashed = true
+            ledger.remove(local: d); ledger.removeCloud([r.entryID])
+            await backUp([d])
+            let now = ledger.record(local: d).flatMap { drime.file($0.entryID) }
+            expect(now != nil && now?.trashed == false, "sent again, not found in the trash")
+            drime.findsTrashed = false
+        }
 
         // two compressed copies in Photos
         let c = await photo(), k = id(c)

@@ -3,7 +3,13 @@ import Photos
 
 /// What the next backup run has to do – the one source for the run itself and for every "not backed up" count.
 struct BackupPlan: Sendable {
-    struct Item: Sendable, Hashable { let lid: String; let video: Bool; let edited: Bool }
+    struct Item: Sendable, Hashable {
+        let lid: String; let video: Bool; let edited: Bool
+        /// Length of a video
+        var seconds: Double = 0
+        /// A Live Photo of which only the picture is in Drime
+        var half = false
+    }
     /// To upload, newest first
     var items: [Item] = []
     /// Changed in Photos without a new picture (favorite, album, reverted edit): only noted in the ledger
@@ -14,11 +20,11 @@ struct BackupPlan: Sendable {
     var plain: Set<String> = []
 
     /// Reads the library off the main thread. `plain`: from the plan before.
-    static func make(records: [String: BackupRecord], standIns: Set<String>, cutoff: Date?, plain: Set<String>) async -> BackupPlan {
-        await Task.detached(priority: .utility) { build(records: records, standIns: standIns, cutoff: cutoff, plain: plain) }.value
+    static func make(records: [String: BackupRecord], standIns: Set<String>, halves: Set<String> = [], cutoff: Date?, plain: Set<String>) async -> BackupPlan {
+        await Task.detached(priority: .utility) { build(records: records, standIns: standIns, halves: halves, cutoff: cutoff, plain: plain) }.value
     }
 
-    private static func build(records: [String: BackupRecord], standIns: Set<String>, cutoff: Date?, plain: Set<String>) -> BackupPlan {
+    private static func build(records: [String: BackupRecord], standIns: Set<String>, halves: Set<String>, cutoff: Date?, plain: Set<String>) -> BackupPlan {
         let o = PhotoIndex.fetchOptions(hidden: true)
         o.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         if let cutoff {
@@ -33,6 +39,9 @@ struct BackupPlan: Sendable {
                                         freed: r?.freed ?? false, compressedCopy: standIns.contains(lid),
                                         // other people's photos (a library fetch has none; belt and braces)
                                         sharedAlbum: a.sourceType.contains(.typeCloudShared))
+            if halves.contains(lid), a.mediaType == .image, a.mediaSubtypes.contains(.photoLive), !standIns.contains(lid) {
+                plan.items.append(Item(lid: lid, video: false, edited: false, half: true)); return
+            }
             guard need != .nothing else { return }
             let video = a.mediaType == .video
             autoreleasepool {
@@ -44,13 +53,13 @@ struct BackupPlan: Sendable {
                         plan.copies += 1; return
                     }
                     plan.plain.insert(lid)
-                    plan.items.append(Item(lid: lid, video: video, edited: false))
+                    plan.items.append(Item(lid: lid, video: video, edited: false, seconds: a.duration))
                 case .changed:
                     let types = Set(PHAssetResource.assetResources(for: a).map(\.type))
                     switch BackupRules.afterChange(hasOriginal: types.contains(video ? .video : .photo),
                                                    hasRendition: types.contains(video ? .fullSizeVideo : .fullSizePhoto)) {
                     case .noteOnly: plan.noted.append((lid, a.modificationDate?.timeIntervalSince1970 ?? 0))
-                    case .upload: plan.items.append(Item(lid: lid, video: video, edited: true))
+                    case .upload: plan.items.append(Item(lid: lid, video: video, edited: true, seconds: a.duration))
                     }
                 }
             }

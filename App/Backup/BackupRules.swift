@@ -21,6 +21,15 @@ enum BackupRules {
         return .changed
     }
 
+    /// The order for a run that may be ended at any moment: photos as they are (newest first), then videos, short ones
+    /// first. `hurried` (half a minute): nothing longer than a minute.
+    static func forShortTime<T>(_ list: [T], hurried: Bool, seconds: (T) -> Double) -> [T] {
+        let timed = list.map { (item: $0, seconds: seconds($0)) }
+        let videos = timed.enumerated().filter { $0.element.seconds > 0 && (!hurried || $0.element.seconds <= 60) }
+            .sorted { ($0.element.seconds, $0.offset) < ($1.element.seconds, $1.offset) }
+        return timed.filter { $0.seconds <= 0 }.map(\.item) + videos.map(\.element.item)
+    }
+
     enum Change: Equatable { case upload, noteOnly }
     /// Photos moves the modification date for favorites, albums, places and its own analysis too: without a rendered
     /// edit there is nothing to upload. A file list without the original is not trusted (Photos could not read it now).

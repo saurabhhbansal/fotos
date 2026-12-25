@@ -88,6 +88,7 @@ final class OptimizeStorage {
     /// Verifies the next candidates in Drime. Their previews are only made when they are removed (`FreeUp.remove`):
     /// until then the originals are here, and previews of thousands of waiting items would take the space to be freed.
     /// `limit` keeps a run short on battery.
+    @ObservationIgnored private var failed: Set<String> = []
     func prepare(limit: Int) async {
         guard auto, !preparing, DrimeAPI.shared.token != nil else { return }
         preparing = true
@@ -97,12 +98,13 @@ final class OptimizeStorage {
         let qualifying = Set(plan.assets.map(\.localIdentifier))
         var list = ready.filter { qualifying.contains($0) && Ledger.shared.record(local: $0)?.verified == true }
         let have = Set(list)
-        var done = 0
-        for a in plan.assets where !have.contains(a.localIdentifier) {
-            if done >= limit || Task.isCancelled { break }
-            if await FreeUp.shared.prepare(a, storePreviews: false) { list.append(a.localIdentifier) }
-            done += 1
-        }
+        // those that failed before come last, or they would use up the limit of every run
+        let open = plan.assets.filter { !have.contains($0.localIdentifier) }
+        let turn = Array((open.filter { !failed.contains($0.localIdentifier) } + open.filter { failed.contains($0.localIdentifier) }).prefix(limit))
+        let ok = await FreeUp.shared.proven(turn) { _ in }
+        list += ok.map(\.localIdentifier)
+        if !Task.isCancelled { failed.formUnion(turn.map(\.localIdentifier)) }
+        failed.subtract(ok.map(\.localIdentifier))
         let set = Set(list)
         let assets = plan.assets.filter { set.contains($0.localIdentifier) }
         ready = assets.map(\.localIdentifier)
@@ -147,7 +149,13 @@ final class OptimizeStorage {
         }
         let removed = await FreeUp.shared.remove(assets, estimate: readyBytes)
         if removed > 0 {
+            // not all of them ("Don't Allow" at a later part): the rest stays ready
+            let left = Set(FreeUp.shared.left), still = assets.filter { left.contains($0.localIdentifier) }
             clear()
+            if !still.isEmpty {
+                ready = still.map(\.localIdentifier)
+                readyBytes = await Task.detached(priority: .utility) { still.reduce(Int64(0)) { $0 + FreeUp.size(of: $1) } }.value
+            }
             UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["optimize-ready"])
         }
     }

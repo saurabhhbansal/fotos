@@ -33,8 +33,10 @@ enum PhotoEdits {
         let o = PHContentEditingInputRequestOptions()
         o.isNetworkAccessAllowed = true
         o.canHandleAdjustmentData = { state($0, format, version) != nil }
-        return await withCheckedContinuation { c in
-            a.requestContentEditingInput(with: o) { input, _ in c.resume(returning: input) }
+        return await PhotosAnswer<PHContentEditingInput>.to(quiet: 90) { w in
+            o.progressHandler = { _, _ in w.moved() }
+            let id = a.requestContentEditingInput(with: o) { input, _ in w.give(input) }
+            return { a.cancelContentEditingInputRequest(id) }
         }
     }
 
