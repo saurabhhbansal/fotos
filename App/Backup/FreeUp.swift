@@ -51,12 +51,7 @@ final class FreeUp {
 
     func delete(_ plan: Plan) async {
         phase = .checking
-        var verified: [PHAsset] = []
-        for (i, a) in plan.assets.enumerated() {
-            progress = String(localized: "Verifying in Drime … \(i + 1) of \(plan.assets.count)")
-            guard !Task.isCancelled else { break }
-            if await prepare(a, storePreviews: false) { verified.append(a) }
-        }
+        let verified = await proven(plan.assets) { self.progress = String(localized: "Verifying in Drime … \($0) of \(plan.assets.count)") }
         progress = ""
         await remove(verified, estimate: plan.bytes * Int64(verified.count) / Int64(max(1, plan.assets.count)))
     }
@@ -70,13 +65,33 @@ final class FreeUp {
         await prove(a, storePreviews: storePreviews, trashed: trashed) == .proven
     }
 
+    /// Those of them Drime proves it holds, in their order; four at a time (each mostly waits for Drime).
+    func proven(_ assets: [PHAsset], _ step: @escaping @MainActor (Int) -> Void) async -> [PHAsset] {
+        struct One: @unchecked Sendable { let a: PHAsset }
+        var ok = Set<String>(), done = 0, next = 0
+        await withTaskGroup(of: String?.self) { g in
+            func start() {
+                guard next < assets.count, !Task.isCancelled else { return }
+                let one = One(a: assets[next]); next += 1
+                g.addTask { await FreeUp.shared.prepare(one.a, storePreviews: false) ? one.a.localIdentifier : nil }
+            }
+            for _ in 0..<4 { start() }
+            while let lid = await g.next() {
+                done += 1; step(done)
+                if let lid { ok.insert(lid) }
+                start()
+            }
+        }
+        return assets.filter { ok.contains($0.localIdentifier) }
+    }
+
     /// `missing`: Drime does not have these bytes. `unknown`: it could not be asked now, or the file could not be read.
     enum Proof { case proven, missing, unknown }
 
     /// `listed`: what Drime has listed a moment ago (entry → SHA-256). Saves one request per photo proven before.
     /// Notes in `HideWatch` what it is doing and, if it fails, why.
     func prove(_ a: PHAsset, storePreviews: Bool = true, trashed: Set<Int64>? = nil, listed: [Int64: String] = [:]) async -> Proof {
-        guard var r = Ledger.shared.record(local: a.localIdentifier), !r.freed, !Ledger.shared.isStandIn(a.localIdentifier) else {
+        guard let r = Ledger.shared.record(local: a.localIdentifier), !r.freed, !Ledger.shared.isStandIn(a.localIdentifier) else {
             HideWatch.shared.failed(a.localIdentifier, .record); return .unknown
         }
         let lid = a.localIdentifier, watch = HideWatch.shared
@@ -101,8 +116,12 @@ final class FreeUp {
                     watch.failed(lid, .missing)
                     return .missing
                 }
-                r.verified = true; r.proven = proofs
-                Ledger.shared.save(r)
+                // The check takes a while: only the proof is noted, on the record as it is now
+                guard var now = Ledger.shared.record(local: lid), !now.freed, [now.entryID, now.liveEntryID, now.editedEntryID] == files else {
+                    watch.failed(lid, .record); return .unknown
+                }
+                now.verified = true; now.proven = proofs
+                Ledger.shared.save(now)
             }
             return await shown()
         } catch {
@@ -113,7 +132,7 @@ final class FreeUp {
     }
 
     /// A batch is on its way out of Photos: its previews must not be tidied up now.
-    private(set) var removing = false
+    private(set) var removing = false { didSet { BackupEngine.shared.keepAwake() } }      // iOS asks only while the app is in front
 
     /// Which of these Drime still holds. The proof can be days old (Optimize collects items in the background), so it is
     /// asked again right before the removal. nil: Drime can't be reached.
@@ -145,30 +164,65 @@ final class FreeUp {
         return assets.filter { held.contains($0.localIdentifier) }
     }
 
-    /// iOS asks once for the whole batch ("Allow … to delete N photos?"); then the items are marked as freed.
+    /// What the last removal did not get to ("Don't Allow", Drime out of reach): localIdentifiers
+    @ObservationIgnored private(set) var left: [String] = []
+    /// So many at a time. The compressed copies are made before iOS asks, so thousands at once would need much space on an
+    /// iPhone that has none, and be lost when the app is closed before the end.
+    static var part = 500
+
+    /// iOS asks once for each part ("Allow … to delete N photos?"); then its items are marked as freed.
     @discardableResult
     func remove(_ chosen: [PHAsset], estimate: Int64 = 0) async -> Int {
+        left = []
         guard !chosen.isEmpty else { phase = .done(0, 0); return 0 }
         phase = .checking
         removing = true
-        defer { removing = false }
-        guard let assets = await stillInDrime(chosen) else {
-            phase = .failed(String(localized: "Drime can’t be reached. Nothing was removed.")); return 0
+        defer { removing = false; progress = "" }
+        var rest = chosen, gone = 0, bytes: Int64 = 0, end = Ending.done
+        while !rest.isEmpty, end == .done, !Task.isCancelled {
+            let r = await removePart(Array(rest.prefix(Self.part)), before: chosen.count - rest.count, of: chosen.count)
+            gone += r.gone; bytes += r.bytes; end = r.end
+            if r.end == .done { rest.removeFirst(r.seen) }
+            if r.seen == 0 { break }
         }
-        guard !assets.isEmpty else { phase = .done(0, 0); return 0 }
+        left = rest.map(\.localIdentifier)
+        if gone > 0 {
+            PhotoIndex.shared.rebuild()
+            phase = .done(gone, rest.isEmpty ? max(bytes, estimate) : bytes)
+            Haptics.success()
+        } else {
+            switch end {
+            case .done: phase = .done(0, 0); Haptics.warning()
+            case .declined: phase = .idle   // "Don't Allow" in iOS' prompt ends here too
+            case .offline: phase = .failed(String(localized: "Drime can’t be reached. Nothing was removed."))
+            }
+        }
+        return gone
+    }
+    private enum Ending { case done, declined, offline }
+
+    /// `seen`: how many of them were dealt with – fewer than given where the copies would have taken too much space.
+    private func removePart(_ chosen: [PHAsset], before: Int, of total: Int) async -> (gone: Int, bytes: Int64, seen: Int, end: Ending) {
+        guard let held = await stillInDrime(chosen) else { return (0, 0, 0, .offline) }
+        let there = Set(held.map(\.localIdentifier))
         var snapshots: [String: ItemSnapshot] = [:]
         // The compressed copies that stay in Photos in the originals' place (made now, added after iOS' prompt).
         // Nothing is removed without one, nor without its previews in the app – a fallback for the moment between
         // the deletion and the copy's arrival in Photos, dropped right after.
-        var copies: [StandIn.Prepared] = []
-        for (i, a) in assets.enumerated() {
-            guard !Task.isCancelled else { break }
-            if Ledger.shared.isStandIn(a.localIdentifier) { continue }   // stays, like everything without a new copy
-            progress = String(localized: "Making previews … \(i + 1) of \(assets.count)")
+        var copies: [StandIn.Prepared] = [], space: Int64 = 0, seen = 0
+        let room = max(300_000_000, ShareService.freeSpace / 4)
+        for a in chosen {
+            guard !Task.isCancelled, space < room else { break }
+            seen += 1
+            guard there.contains(a.localIdentifier), !Ledger.shared.isStandIn(a.localIdentifier) else { continue }   // stays, like everything without a new copy
+            progress = String(localized: "Making previews … \(before + seen) of \(total)")
             guard let r = Ledger.shared.record(local: a.localIdentifier), await keepPreviews(a) == nil else { continue }
             let s = Self.snapshot(a, r)
             snapshots[a.localIdentifier] = s
-            if let p = await StandIn.prepare(a, name: s.filename, albums: s.albums) { copies.append(p) }
+            if let p = await StandIn.prepare(a, name: s.filename, albums: s.albums) {
+                copies.append(p)
+                space += Int64((try? p.file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            }
         }
         progress = ""
         let made = Set(copies.map(\.localID))
@@ -182,29 +236,33 @@ final class FreeUp {
         let leaving = Set(going.map(\.localIdentifier))
         for p in copies where !leaving.contains(p.localID) { try? FileManager.default.removeItem(at: p.file) }
         copies.removeAll { !leaving.contains($0.localID) }
-        dropLeftovers(assets.filter { !leaving.contains($0.localIdentifier) })
-        guard !going.isEmpty else { phase = .done(0, 0); Haptics.warning(); return 0 }
+        dropLeftovers(chosen.prefix(seen).filter { there.contains($0.localIdentifier) && !leaving.contains($0.localIdentifier) })
+        guard !going.isEmpty else { return (0, 0, seen, .done) }
         do {
             try await Self.deleteFromLibrary(going)
         } catch {
             for p in copies { try? FileManager.default.removeItem(at: p.file) }
             dropLeftovers(going)
-            phase = .idle   // "Don't Allow" in iOS' prompt ends here too
-            return 0
+            return (0, 0, seen, .declined)
         }
         // First of all: they are gone from Photos and shown from Drime now. (Ended by iOS while the copies are added,
         // the app would otherwise know nothing of these items any more; the offline sync makes missing copies later.)
         var bytes: Int64 = 0
-        for a in going {
-            guard var r = Ledger.shared.record(local: a.localIdentifier) else { continue }
-            // Once Photos no longer owns this item, its hidden flag must survive in our catalog.
-            if a.isHidden || Ledger.shared.isHidden(r) { Ledger.shared.setHidden(r.assetID, true) }
-            r.freed = true
-            r.kept = nil
-            r.snapshot = snapshots[a.localIdentifier]
-            Ledger.shared.save(r)
-            bytes += r.size
+        Ledger.shared.together {
+            for a in going {
+                guard var r = Ledger.shared.record(local: a.localIdentifier) else { continue }
+                // Once Photos no longer owns this item, its hidden flag must survive in our catalog.
+                if a.isHidden || Ledger.shared.isHidden(r) { Ledger.shared.setHidden(r.assetID, true) }
+                r.freed = true
+                r.kept = nil
+                r.snapshot = snapshots[a.localIdentifier]
+                Ledger.shared.save(r)
+                bytes += r.size
+            }
         }
+        // hidden while iOS was asking: a copy would show it in Photos
+        for p in copies where Ledger.shared.record(local: p.localID).map({ Ledger.shared.isHidden($0) }) ?? true { try? FileManager.default.removeItem(at: p.file) }
+        copies.removeAll { p in Ledger.shared.record(local: p.localID).map { Ledger.shared.isHidden($0) } ?? true }
         // In small batches, each recorded at once: an unknown copy would show as a second photo.
         for start in stride(from: 0, to: copies.count, by: 25) {
             let added = await StandIn.add(Array(copies[start..<min(copies.count, start + 25)]))
@@ -216,10 +274,7 @@ final class FreeUp {
                 bytes -= made.size
             }
         }
-        PhotoIndex.shared.rebuild()
-        phase = .done(going.count, max(bytes, estimate))
-        Haptics.success()
-        return going.count
+        return (going.count, bytes, seen, .done)
     }
 
     /// Items that stay on the iPhone after all: iOS draws them from the original, a large preview would be a leftover.
@@ -551,11 +606,11 @@ enum VideoCopies {
         o.version = .current
         o.deliveryMode = .mediumQualityFormat
         o.isNetworkAccessAllowed = false
-        final class Box: @unchecked Sendable { let av: AVAsset?; init(_ av: AVAsset?) { self.av = av } }
-        let box: Box = await withCheckedContinuation { c in
-            PHImageManager.default().requestAVAsset(forVideo: a, options: o) { av, _, _ in c.resume(returning: Box(av)) }
+        let video = await PhotosAnswer<AVAsset>.to(quiet: 10) { w in
+            let id = PHImageManager.default().requestAVAsset(forVideo: a, options: o) { av, _, _ in w.give(av) }
+            return { PHImageManager.default().cancelImageRequest(id) }
         }
-        guard let av = box.av, let session = AVAssetExportSession(asset: av, presetName: AVAssetExportPreset960x540) else { return false }
+        guard let av = video, let session = AVAssetExportSession(asset: av, presetName: AVAssetExportPreset960x540) else { return false }
         let tmp = dir.appendingPathComponent("\(id)-\(UUID().uuidString).mp4")
         do {
             try await session.export(to: tmp, as: .mp4)

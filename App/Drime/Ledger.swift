@@ -250,18 +250,30 @@ final class Ledger {
         for id in cloud.keys where new[id] == nil { delete("DELETE FROM cloud WHERE entry_id = ?", int: id) }
         for (id, c) in new where cloud[id] != c { write("INSERT OR REPLACE INTO cloud VALUES (?, ?)", id, c) }
         exec("COMMIT")
-        cloud = new
+        cloud = new; folderNames = [:]
         revision += 1
     }
 
+    /// Names in a folder in small letters, kept: an upload asks for them, and going through the whole listing each time took long.
+    func names(in folder: Int64) -> Set<String> {
+        if let n = folderNames[folder] { return n }
+        let n = Set(cloud.values.filter { $0.parentID == folder }.map { $0.name.lowercased() })
+        folderNames[folder] = n
+        return n
+    }
+    private var folderNames: [Int64: Set<String>] = [:]
+
     func addCloud(_ c: CloudItem) {
         guard cloud[c.entryID] != c else { return }
+        if let old = cloud[c.entryID], old.parentID != c.parentID || old.name != c.name { folderNames = [:] }
+        else if let p = c.parentID { folderNames[p]?.insert(c.name.lowercased()) }
         cloud[c.entryID] = c
         write("INSERT OR REPLACE INTO cloud VALUES (?, ?)", c.entryID, c)
         revision += 1
     }
 
     func removeCloud(_ ids: [Int64]) {
+        folderNames = [:]
         for id in ids where cloud.removeValue(forKey: id) != nil { delete("DELETE FROM cloud WHERE entry_id = ?", int: id) }
         revision += 1
     }
@@ -314,7 +326,7 @@ final class Ledger {
     /// Disconnect: forget everything about the Drime account.
     func reset() {
         exec("DELETE FROM backup; DELETE FROM cloud;")
-        records = [:]; byAsset = [:]; cloud = [:]; standIns = [:]
+        records = [:]; byAsset = [:]; cloud = [:]; standIns = [:]; folderNames = [:]
         HiddenSync.reset()   // read Drime's hidden list again
         revision += 1
     }

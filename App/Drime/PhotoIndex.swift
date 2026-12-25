@@ -181,7 +181,9 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             let current = ledger.revision == revision
             // what the build found out about the copies goes into the ledger, unless a record changed meanwhile
             var linked = 0
-            for x in built.repairs where ledger.record(local: x.after.localID) == x.before { ledger.save(x.after); linked += 1 }
+            ledger.together {
+                for x in built.repairs where ledger.record(local: x.after.localID) == x.before { ledger.save(x.after); linked += 1 }
+            }
             if linked > 0 { Log.note("compressed copies: \(linked) records linked") }
             self.builtLedger = current ? ledger.revision : revision
             self.ready = true

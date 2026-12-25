@@ -199,6 +199,15 @@ final class ImageLoader: @unchecked Sendable {
         limit(j, run, seconds: network ? 45 : 6)
     }
 
+    /// The next source is asked: the clock of the one before must not end it.
+    private func again(_ j: Job, _ run: Int) -> Int? {
+        lock.withLock {
+            guard current(j, run) else { return nil }
+            j.run += 1; j.request = nil
+            return j.run
+        }
+    }
+
     private func answered(_ j: Job, _ run: Int, _ a: PHAsset, _ img: UIImage?, soft: Bool, network: Bool) {
         let state = lock.withLock { () -> (live: Bool, urgent: Bool, soft: UIImage?) in
             let live = current(j, run)
@@ -218,10 +227,12 @@ final class ImageLoader: @unchecked Sendable {
             return                                                   // the sharp one is still to come
         } else if !network, j.size == .thumbnail {
             // nothing usable on the iPhone (iCloud Photos keeps only the tiniest version): ask iCloud
+            guard let run = again(j, run) else { return }
             issue.async { self.askPhotos(j, run, a, network: true) }
         } else if MediaSource.shared.item(j.id)?.isLocal != false {
             finish(j, run, j.size == .thumbnail ? state.soft : nil)
         } else {
+            guard let run = again(j, run) else { return }
             ask(j, run)                                              // a freed item whose copy is not readable: preview or Drime
         }
     }
