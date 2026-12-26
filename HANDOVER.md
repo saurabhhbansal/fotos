@@ -701,3 +701,15 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Free Up Space** asks iOS in parts (`FreeUp.part`), so that a nearly full iPhone and a "Don't Allow" cost only one part.
 - **Editor**: Done without a change takes back only what this app had set; an edit made in Apple's Photos stays.
 - Looked at and left: resuming multipart uploads after a wake-up, reading the ledger off the main thread at launch.
+
+## Backup folder (26 Dec 2026, `App/Backup/BackupPlace.swift`, `FolderPicker.swift`, `App/Drime/BackupLocation.swift`)
+
+- **Where**: `Camera uploads/<device>` as before, or any folder chosen in Backup or before the first backup (level by level, or a typed path).
+  A device folder in "Camera uploads" is still `backup.deviceFolder`; anything else is kept by Drime's ID (`backup.location`), so renaming or moving it is
+  harmless. Deleted: the backup stops and says so, nothing goes elsewhere. Not offered: the app's own folder, folders of other people, the top of the Drive.
+- **Sorting** (`backup.folders`): by album (as before), by month (`2026/09`, Drime's "Organize by month") or none, for new files only. A first
+  backup into a folder with year folders goes on by month.
+- **Listing**: "Camera uploads" and every folder ever used, any depth and layout. The list is also in Drime (`drime-photos-folders.json`) for other devices and
+  reinstalls. A device with an older version lists "Camera uploads" only. The hidden list stays in "Camera uploads". `CloudItem.folder` is a path from the top of the Drive for files elsewhere.
+- **Not seen**: backups in a team workspace of Drime (its app can do that); this app uses the personal one.
+- Tests: `scripts/check-location.swift`, `HiddenSelfTest.otherFolder`.
