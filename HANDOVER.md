@@ -384,6 +384,13 @@ Sections below that say "Backup & Offline" mean these pages.
 - `AIEdit.swift` (Foundation only: services, models, which part is sent, requests, answers, error texts; `scripts/check-ai.swift`),
   `AIPatches.swift` (masks, putting the answer into the photo; same check with `-D RENDER` on a Mac), `AIEditor.swift` (key in the
   Keychain `ai.key.*`, UserDefaults `ai.service`/`ai.quality`, network, settings page under Account → AI Editing).
+- **A cleaned part is part of the photo.** All effects run over it (`EditRenderer.patched` comes first), so what stands out is the filling itself: `AIPicture.toned` carries the light
+  of the photo over from the rim (the model fills wider than the marks, there both show the same), `grain`/`grained` give it the photo's grain, and patches made on the iPhone are in Display P3.
+  `AIPatch.removed` (nothing was put in its place): `EditRenderer.depth` also takes the thing out of the depth map, the matte and the faces, so aperture, focus and light no longer see it.
+  Older edits have none of these fields and keep their look. Order with Extend/Reframe: Clean Up, Portrait, canvas.
+- **Auto** (`AutoTone`, `EditRenderer.autoValues`): kind of light first (night, high-key, sunset, haze), then only what is wrong; Apple's `autoAdjustmentFilters` has a say in shadows, vibrance
+  and skin. Always for the photo without what was cleaned up. The checks job saves `auto-…` (before, Apple's, ours) to look at.
+- **Another key photo** switches Portrait off (its depth belongs to the photo itself), it is back with the photo.
 - The answer becomes `EditState.patches` (area, strokes) plus a JPEG in `Application Support/Drime/ai-edits/`, laid over the unedited
   photo before everything else (`EditRenderer.patched`), only inside the marks. Such edits are written with format version "2"
   (`PhotoEdits.patchedVersion`). If a file is missing (new iPhone) the settings do not count as ours: the finished photo is edited

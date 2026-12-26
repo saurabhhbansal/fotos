@@ -32,13 +32,13 @@ enum EditClipboard {
     }
 
     /// Übertragbare Teile in `s` übernehmen; Auto rechnet für das Zielbild neu.
-    static func apply(_ c: EditState, to s: inout EditState, autoValues: () -> [Adjust: Double]) {
+    static func apply(_ c: EditState, to s: inout EditState, autoValues: [Adjust: Double]) {
         s.values = c.values; s.auto = c.auto; s.autoStrength = c.autoStrength; s.disabled = c.disabled
         s.filter = c.filter; s.filterAmount = c.filterAmount
         s.style = c.style; s.styleTone = c.styleTone; s.styleColor = c.styleColor; s.stylePalette = c.stylePalette
         s.styleTexture = c.styleTexture; s.styleGrain = c.styleGrain
         s.curves = c.curves; s.levels = c.levels; s.selective = c.selective
-        s.autoValues = c.auto ? autoValues() : [:]
+        s.autoValues = c.auto ? autoValues : [:]
     }
 
     /// Einsetzen auf mehrere Fotos: jedes wird wie im Editor gerechnet und als bearbeitete Fassung gestapelt.
@@ -51,8 +51,8 @@ enum EditClipboard {
             app.busy = photos.count == 1 ? String(localized: "Bearbeitungen werden eingesetzt …") : String(localized: "Bearbeitungen einsetzen … \(i + 1) von \(photos.count)")
             let session = EditSession(asset: a)
             await session.load(show: false)
-            guard session.error == nil, let base = session.base else { continue }
-            EditClipboard.apply(clip, to: &session.state) { session.renderer.autoValues(for: base) }
+            guard session.error == nil, session.base != nil else { continue }
+            EditClipboard.apply(clip, to: &session.state, autoValues: clip.auto ? await session.suggestAuto() : [:])
             if (try? await session.save()) != nil { done += 1 }
         }
         app.busy = nil
@@ -363,6 +363,10 @@ final class EditSession {
         guard let base else { return }
         var s = state
         if marking { s.perspV = 0; s.perspH = 0 }       // what is marked must be where the finger is
+        if shownKeyFrame != s.keyFrame {                // another frame is only looked at: what was cleaned up and its depth belong to the photo
+            if s.isExtended { s.resetGeometry() }
+            s.patches = nil; s.portraitOff = true
+        }
         let r = renderer, d = disparity, edge: CGFloat = interacting ? 1100 : 1600
         let key = s.geometryOnly
         if stage?.key != key || stage?.edge != edge || stage?.revision != baseRevision || stage?.depth != (d != nil) {
@@ -439,11 +443,15 @@ final class EditSession {
         }
         thumbKey = s
     }
+    @ObservationIgnored private var styleThumbOf: (patches: [AIPatch]?, revision: Int)?
     func renderStyleThumb() async {
-        guard let base, styleThumb == nil else { return }
+        guard let base, styleThumb == nil || styleThumbOf?.patches != state.patches || styleThumbOf?.revision != baseRevision else { return }
         var look = EditState(); look.style = .mutedBW
-        let r = renderer, small = r.prepare(base, EditState(), edge: 180), grey = look
-        if let cg = await EditWork.run({ r.cgImage(r.finish(small, grey)) }) { styleThumb = UIImage(cgImage: cg) }
+        var plain = EditState(); plain.patches = state.patches
+        let r = renderer, now = plain, grey = look, revision = baseRevision
+        if let cg = await EditWork.run({ r.cgImage(r.finish(r.prepare(base, now, edge: 180), grey)) }) {
+            styleThumb = UIImage(cgImage: cg); styleThumbOf = (now.patches, revision)
+        }
     }
     func choose(_ st: PhotoStyle) {
         guard st != state.style else { return }
@@ -470,32 +478,47 @@ final class EditSession {
 
     // MARK: Auto
 
-    private func suggestAuto() async -> [Adjust: Double] {
+    /// For the photo as it is now: without what Clean Up took away
+    func suggestAuto() async -> [Adjust: Double] {
         guard let base else { return [:] }
-        let r = renderer
-        return await EditWork.run { r.autoValues(for: base) }
+        let r = renderer, s = state, d = disparity
+        return await EditWork.run { r.autoValues(for: r.patched(base, s, d)) }
     }
+    /// What the suggestion in the settings was made for (nil = saved earlier)
+    @ObservationIgnored private var autoFor: (patches: [AIPatch]?, keyFrame: Double?)?
 
-    /// Auto an/aus. Beim ersten Einschalten werden die Vorschläge fürs Bild berechnet (64 px, wenige Millisekunden).
+    /// Auto on or off, at once. The suggestion follows a moment later (it looks for faces) and belongs to the same undo step.
     func toggleAuto() {
-        if !state.auto, state.autoValues.isEmpty, let base { state.autoValues = renderer.autoValues(for: base) }
         state.auto.toggle()
+        guard state.auto, autoFor == nil || autoFor?.patches != state.patches || autoFor?.keyFrame != state.keyFrame else { return }
+        let of = (patches: state.patches, keyFrame: state.keyFrame)
+        Task {
+            let v = await suggestAuto()
+            guard state.auto, state.patches == of.patches, state.keyFrame == of.keyFrame else { return }
+            let done = history.committed == state
+            autoFor = of
+            state.autoValues = v
+            if done { history.amend(state) }
+        }
     }
 
     /// false = nothing to correct in this photo
     func setRedEye(_ on: Bool) async -> Bool {
         guard on else { state.redEye = nil; return true }
         guard let base else { return false }
-        let r = renderer
-        guard await EditWork.run({ r.withoutRedEyes(base) != nil }) else { return false }
+        let r = renderer, s = state, d = disparity
+        guard await EditWork.run({ r.withoutRedEyes(r.patched(base, s, d)) != nil }) else { return false }
         state.redEye = true
         return true
     }
 
     func paste(_ clip: EditState) {
-        var s = state
-        EditClipboard.apply(clip, to: &s) { base.map { renderer.autoValues(for: $0) } ?? [:] }
-        state = s
+        Task {
+            let auto = clip.auto ? await suggestAuto() : [:]
+            var s = state
+            EditClipboard.apply(clip, to: &s, autoValues: auto)
+            state = s
+        }
     }
 
     // MARK: Crop
@@ -526,7 +549,7 @@ final class EditSession {
 
     /// Automatisch begradigen wie Apple (_suggestedStraightenAngle): Horizont mit Vision erkennen.
     func suggestedStraighten() async -> Double? {
-        guard let base, let cg = await small(renderer.patched(base, state), 1024) else { return nil }
+        guard let base, let cg = await small(renderer.patched(base, state, disparity), 1024) else { return nil }
         let flipped = state.mirrored
         return await VisionWork.run(.userInitiated) {
             let req = VNDetectHorizonRequest()
@@ -545,7 +568,7 @@ final class EditSession {
 
     /// The frame around what is sharp, on the shown picture: where was tapped, else the face
     var shownFocus: CGPoint? {
-        let face = disparity?.faces.max { $0.box.width * $0.box.height < $1.box.width * $1.box.height }?.box
+        let face = disparity.map { renderer.depth($0, state) }?.faces.max { $0.box.width * $0.box.height < $1.box.width * $1.box.height }?.box
         return (state.focus ?? face.map { CGPoint(x: $0.midX, y: 1 - $0.midY) }).map(state.shown(photoSize).fromPhoto)
     }
 
@@ -618,7 +641,7 @@ final class EditSession {
     /// A part of the unedited photo (with earlier AI edits), for Vision
     private func look(at part: CGRect) async -> CGImage? {
         guard let base else { return nil }
-        let img = renderer.patched(base, state), e = img.extent
+        let img = renderer.patched(base, state, disparity), e = img.extent
         let r = CGRect(x: e.minX + part.minX * e.width, y: e.minY + (1 - part.maxY) * e.height, width: part.width * e.width, height: part.height * e.height).integral.intersection(e)
         return await small(img.cropped(to: r).transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY)), 1024)
     }
@@ -661,11 +684,11 @@ final class EditSession {
         defer { if run == cleanRun { cleaning = false } }
         let time = BackgroundTime.begin("ai edit")
         defer { time.end() }
-        let s = state, strokes = marks, r = renderer
+        let s = state, strokes = marks, r = renderer, d = disparity
         var new: [AIPatch] = []
         if here {
             guard let model = CleanModel.shared else { throw EditError.render }
-            var photo = r.patched(try await fullPicture(s).image, s)
+            var photo = r.patched(try await fullPicture(s).image, s, d)
             // one after the other: what is filled already belongs to the surroundings of the next
             for group in CleanStroke.groups(strokes, in: photo.extent.size) {
                 let now = photo
@@ -680,13 +703,15 @@ final class EditSession {
         } else {
             guard let key = ai.key else { throw AIFailure(kind: .key, text: "Add your key first.") }
             let full = try await fullPicture(s).image
-            let job = try await EditWork.run { Result { try AIPicture.job(r.patched(full, s), strokes: strokes, text: wish, service: service, quality: quality, key: key, context: r.context) } }.get()
+            let job = try await EditWork.run { Result { try AIPicture.job(r.patched(full, s, d), strokes: strokes, text: wish, service: service, quality: quality, key: key, context: r.context) } }.get()
             let picture = try await AIClient.picture(service, job)
             try Task.checkCancellation()
             let patch = try await EditWork.run { Result { try AIPicture.patch(picture, job, context: r.context) } }.get()
             made.insert(patch.id); new = [patch]
             try Task.checkCancellation()
         }
+        // with a wish something else may stand there now: that keeps the depth it had
+        if here || wish.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { for i in new.indices { new[i].removed = true } }
         state.patches = (state.patches ?? []) + new
         suggestions.removeAll { strokes.contains($0) }
         await drawn()       // the marks go when the new picture is there, not before
@@ -709,9 +734,9 @@ final class EditSession {
         defer { if run == cleanRun { cleaning = false } }
         let time = BackgroundTime.begin("ai edit")
         defer { time.end() }
-        let s = state, r = renderer, canvas = AICanvas(draft)
+        let s = state, r = renderer, d = disparity, canvas = AICanvas(draft)
         let full = try await fullPicture(s).image
-        let job = try await EditWork.run { Result { try AIPicture.job(r.patched(full, s), canvas: canvas, service: service, quality: quality, key: key, context: r.context) } }.get()
+        let job = try await EditWork.run { Result { try AIPicture.job(s.isExtended ? r.patched(full, s, d) : r.portrait(r.patched(full, s), s, d), canvas: canvas, service: service, quality: quality, key: key, context: r.context) } }.get()
         try Task.checkCancellation()
         let picture = try await AIClient.picture(service, job)
         try Task.checkCancellation()
@@ -728,6 +753,7 @@ final class EditSession {
     }
     private func keepPatches() { kept = Set((state.patches ?? []).map(\.id)) }
 
+    @ObservationIgnored private var portraitRests = false
     /// Another picture of the Live Photo: AI edits belonged to the one before.
     func setKeyFrame(_ t: Double?) {
         peek = nil
@@ -735,6 +761,9 @@ final class EditSession {
         var s = state
         if s.isExtended { s.resetGeometry() }       // the crop belonged to the canvas
         s.keyFrame = t; s.patches = nil
+        // The depth was measured for the photo itself. On another moment it blurs the wrong places: Portrait goes off, and is back with the photo
+        if t != nil, s.hasPortrait { s.portraitOff = true; portraitRests = true }
+        else if t == nil, portraitRests { s.portraitOff = false; portraitRests = false }
         state = s
     }
 

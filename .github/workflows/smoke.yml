@@ -72,7 +72,10 @@ jobs:
           # PencilKit now and then saves settings under the program's identifier and stops where there is none: hence the Info.plist
           swiftc -D RENDER App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/DialScale.swift App/Editor/AIEdit.swift App/Editor/AIPatches.swift App/Editor/EditRenderer.swift scripts/check-editor.swift -o /tmp/check-editor-pictures \
             -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker scripts/check-editor.plist
-          /tmp/check-editor-pictures
+          # what Auto makes of real photos, to look at: before, Apple's own enhancement, ours
+          mkdir -p /tmp/auto
+          for f in lena messi5 fruits home building butterfly aero1; do curl -fsSL --retry 3 -o /tmp/auto/$f.jpg https://raw.githubusercontent.com/opencv/opencv/4.x/samples/data/$f.jpg || true; done
+          AUTO_SAMPLES=/tmp/auto /tmp/check-editor-pictures
           swiftc -D RENDER App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/AIEdit.swift App/Editor/MagicBrush.swift App/Editor/AIPatches.swift scripts/check-ai.swift -o /tmp/check-ai-pictures
           /tmp/check-ai-pictures
           swiftc -parse-as-library App/Viewer/HDRPhoto.swift scripts/check-hdr.swift -o /tmp/check-hdr && /tmp/check-hdr
@@ -94,6 +97,14 @@ jobs:
         run: |
           swiftc App/Drime/RemoteFile.swift App/Drime/DrimeAPI.swift App/Drime/OAuthCore.swift scripts/check-stream.swift -parse-as-library -o /tmp/check-stream
           /tmp/check-stream
+      - name: Save Auto's pictures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: auto-${{ github.run_number }}
+          path: /tmp/auto/auto-*.jpg
+          if-no-files-found: ignore
+          retention-days: 14
 
   build:
     needs: needed

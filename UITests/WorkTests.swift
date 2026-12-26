@@ -259,6 +259,8 @@ final class WorkTests: XCTestCase {
         XCTAssertEqual(frames.value as? String, "Original", "the pictures of the motion are there")
         shot("31-live")
         XCTAssertFalse(key.exists, "nothing else chosen yet")
+        let gap = live.frame.minY - frames.frame.maxY
+        XCTAssertTrue(gap > 0 && gap < 60, "the frames stand just above the tabs: \(gap)")
         frames.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).tap(); sleep(2)
         XCTAssertTrue(key.waitForExistence(timeout: 5), "another frame can become the key photo")
         shot("31a-live-frame")
