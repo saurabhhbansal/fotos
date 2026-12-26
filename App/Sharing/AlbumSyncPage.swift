@@ -101,7 +101,8 @@ struct AlbumSyncPage: View {
 
     private func load() {
         guard index.ready else { return }
-        let fresh = sync.rows(id), first = !loaded
+        // (right after the start the album can still be on its way: an empty page is no choice of the owner)
+        let fresh = sync.rows(id), first = rows.isEmpty
         title = index.sharedAlbum(id)?.title ?? sync.album(id)?.title ?? title
         if first { selected = sync.selected(id, fresh) }
         else {
