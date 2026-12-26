@@ -316,7 +316,7 @@ enum Pixels {
     static func light(_ c: (r: Double, g: Double, b: Double)) -> Double { (c.r + c.g + c.b) / 3 }
     static func colour(_ c: (r: Double, g: Double, b: Double)) -> Double { max(c.r, c.g, c.b) - min(c.r, c.g, c.b) }
 
-    static func run() { hdr(); cleaned(); auto(); sliders(); filters(); geometry(); older(); drawing(); chaos() }
+    static func run() { samples(); hdr(); cleaned(); auto(); sliders(); filters(); geometry(); older(); drawing(); chaos() }
 
     /// Any edits in any order, really drawn: the size that was promised, and no empty spot in it.
     static func chaos() {
@@ -467,18 +467,22 @@ enum Pixels {
         for (name, t) in [("cold", (0.85, 1.0, 1.25)), ("warm", (1.2, 1.0, 0.85)), ("green", (0.88, 1.1, 0.88))] {
             let i = ramp(0.1, 0.85, t), (o, v) = with(i), a = colour(at(i, 0.5, 0.5)), b = colour(at(o, 0.5, 0.5))
             print("Auto, \(name):", a, "→", b, v)
-            check(b < a, "less of a cast: \(name)")
+            check(b < a * 0.8, "less of a cast: \(name)")
         }
         let fine = ramp(0.02, 0.98), (f, fv) = with(fine)
         print("Auto, fine:", mean(fine), "→", mean(f), fv)
         check(abs(mean(f) - mean(fine)) < 0.04 && span(f) > span(fine) - 0.08, "a good one stays")
-        // Samples to look at: before, Apple's enhancement as it is, ours
+    }
+
+    /// Samples to look at: before, Apple's enhancement as it is, ours. First, so that they are there when a check fails.
+    static func samples() {
         guard let dir = ProcessInfo.processInfo.environment["AUTO_SAMPLES"], let files = try? FileManager.default.contentsOfDirectory(at: URL(filePath: dir), includingPropertiesForKeys: nil) else { return }
         for url in files.sorted(by: { $0.path < $1.path }) where ["jpg", "png"].contains(url.pathExtension) && !url.lastPathComponent.hasPrefix("auto-") {
             guard let i = CIImage(contentsOf: url) else { continue }
             var apple = i
             for f in i.autoAdjustmentFilters(options: [.enhance: true, .redEye: false]) { f.setValue(apple, forKey: kCIInputImageKey); apple = f.outputImage ?? apple }
-            let (o, v) = with(i), w = i.extent.width
+            var s = EditState(); s.auto = true; s.autoValues = r.autoValues(for: i)
+            let o = r.apply(i, s), v = s.autoValues, w = i.extent.width
             print("Auto,", url.lastPathComponent, v.map { "\($0.key) \($0.value)" }.sorted())
             let sheet = o.transformed(by: CGAffineTransform(translationX: 2 * w, y: 0)).composited(over: apple.cropped(to: i.extent).transformed(by: CGAffineTransform(translationX: w, y: 0))).composited(over: i)
             let k = min(1, 1500 / (3 * w))

@@ -147,12 +147,14 @@ enum AutoTone {
         } else if red.count > 30 {
             let sure = smooth(0.08, 0.3, Double(red.count) / all) * smooth(1.7, 0.7, pct(cast, 0.8) - pct(cast, 0.2)) * (1 - glow) * (1 - 0.7 * night)
             let a = pct(red, 0.5), c = pct(blue, 0.5)
-            out[.warmth] = clamp(-beyond(a - c, 0.15) * 0.6 * sure / max(0.3, colour.warmth), -0.25, 0.25)
-            out[.tint] = clamp(-beyond((a + c) / 2, 0.05) * 0.5 * sure / max(0.15, colour.tint), -0.2, 0.2)
+            out[.warmth] = clamp(-beyond(a - c, 0.15) * 0.6 * sure / max(0.3, colour.warmth), -0.4, 0.4)
+            out[.tint] = clamp(-beyond((a + c) / 2, 0.05) * 0.5 * sure / max(0.15, colour.tint), -0.4, 0.4)
         }
         var vibrance = clamp((0.22 - chroma) * 1.1, 0, 0.22)
         if vibrance > 0, let a = apple.vibrance, a > 0 { vibrance = (vibrance + clamp(a, 0, 0.3)) / 2 }
-        out[.vibrance] = vibrance * (1 - 0.5 * smooth(0.1, 0.4, skin)) * (1 - 0.7 * night) * smooth(0.02, 0.06, chroma)      // black and white stays that
+        // stronger colours would bring a cast back that was just taken out
+        let taken = max(abs(out[.warmth] ?? 0), abs(out[.tint] ?? 0))
+        out[.vibrance] = vibrance * (1 - smooth(0.03, 0.15, taken)) * (1 - 0.5 * smooth(0.1, 0.4, skin)) * (1 - 0.7 * night) * smooth(0.02, 0.06, chroma)      // black and white stays that
         return out.compactMapValues { v in let r = (v * 100).rounded() / 100; return abs(r) < 0.03 ? nil : r }
     }
 }
