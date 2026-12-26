@@ -350,7 +350,10 @@ Sections below that say "Backup & Offline" mean these pages.
   2.0.11, drawn with `savedGeometry` until Crop is opened. `colorVersion == nil` = warmth/tint were the wrong way round; their
   sign is changed while decoding so the photo keeps its look. Videos: "2" = all settings; "1" only noted a cut and opens
   as rendered. Adjustment data we cannot decode is not claimed as ours, so an earlier edit is never lost.
-- **Limits**: an edited HDR photo is saved as SDR (Display P3), a filtered video as Rec. 709; only cut or muted videos are copied
+- **HDR photos** (`HDREdit`): the editor calculates with, and shows, the ordinary picture. On saving, `HDRShine` (how much brighter the original is, from its gain map) goes through the same
+  Clean Up, Portrait, turns and crop and is written as the new file's gain map; ink does not glow. Live Photos: the still picture Photos rendered is replaced by one with HDR (`liveStill`), and if
+  Photos refuses it, its own is saved. SDR still: another key frame, High-Key Light Mono. `check-editor.swift` `hdr()` (macOS), `HiddenSelfTest.hdrLive`.
+- **Limits**: a filtered video is saved as Rec. 709; only cut or muted videos are copied
   without encoding. A new Live Photo key frame saves a still. Photographic Styles saved earlier that used warmth/tint look
   different when saved again.
 

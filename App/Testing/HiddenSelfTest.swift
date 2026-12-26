@@ -163,6 +163,7 @@ enum HiddenSelfTest {
             await many()
             await noAnswer()
             hdr()
+            await hdrLive()
             await missingInDrime()
             await unreachable()
             await interrupted()
@@ -310,6 +311,30 @@ enum HiddenSelfTest {
             expect(img?.width == min(width, 4096), "\(width) px: read in the size of the screen (\(img?.width ?? 0))")
             expect(OriginalImages.decode(d, hdr: false)?.isHighDynamicRange == false, "\(width) px: not when it isn't wanted")
         }
+    }
+
+    /// An edited Live Photo keeps the brightness of its still picture and its motion. The simulator cannot read a gain map, so the shine is given.
+    static func hdrLive() async {
+        begin("HDR Live Photo")
+        let motion = UUID().uuidString, d = day(), k = count
+        let clip = await movie(motion) ?? Data(), data = jpeg(k, maker: ["17": motion])
+        guard let lid = await make([[(.photo, data, "HDR_\(k).JPG"), (.pairedVideo, clip, "HDR_\(k).MOV")]], date: d).first, let a = asset(lid),
+              let input = await PhotoEdits.input(a), let base = CIImage(data: data, options: [.applyOrientationProperty: true]) else { expect(false, "a Live Photo is made"); return }
+        var s = EditState(); s.values[.exposure] = 0.2
+        let r = EditRenderer(), look = s, shine = HDRShine(map: HDRShine.picture([1, 0, 1, 0], 2, 2), peak: 3)
+        do {
+            try await PhotoEdits.saveLive(a, input, state: s, still: { r.liveStill($0, base, look, disparity: nil, original: data, shine: shine) }) { r.apply($0, look) }
+        } catch { expect(false, "saved: \((error as NSError).domain) \((error as NSError).code)"); return }
+        guard let now = asset(lid) else { expect(false, "still there"); return }
+        let res = PHAssetResource.assetResources(for: now)
+        expect(now.mediaSubtypes.contains(.photoLive) && res.contains { $0.type == .fullSizePairedVideo }, "still a Live Photo, with edited motion")
+        guard let f = res.first(where: { $0.type == .fullSizePhoto }) else { expect(false, "the edited still picture"); return }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("hdr-\(UUID().uuidString).jpg")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try? await PHAssetResourceManager.default().writeData(for: f, toFile: url, options: nil)
+        expect(CGImageSourceCreateWithURL(url as CFURL, nil).map(HDRPhoto.hasGainMap) == true, "it is an HDR photo")
+        let again = await PhotoEdits.input(now)
+        expect(again?.state == s, "opens with its settings")
     }
 
     /// One check that never ends holds up nobody, and what was proven once is not asked about one by one again

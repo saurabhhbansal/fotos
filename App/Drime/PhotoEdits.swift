@@ -88,7 +88,8 @@ enum PhotoEdits {
 
     /// Writes a Live Photo edit: every frame of the motion gets the same look, so it stays a Live Photo.
     /// `key`: another picture for the still one (a frame of the motion, chosen as key photo).
-    static func saveLive(_ a: PHAsset, _ input: Input, state: EditState, key: CIImage? = nil, render: @escaping @Sendable (CIImage) -> CIImage) async throws {
+    /// `still`: gets the still picture as Photos made it and may return a better one (HDR). If Photos doesn't take that, its own is saved.
+    static func saveLive(_ a: PHAsset, _ input: Input, state: EditState, key: CIImage? = nil, still: @escaping @Sendable (Data) -> Data? = { _ in nil }, render: @escaping @Sendable (CIImage) -> CIImage) async throws {
         guard let ctx = PHLivePhotoEditingContext(livePhotoEditingInput: input.input) else { throw APIError.badURL }
         ctx.frameProcessor = { frame, _ in
             guard frame.type == .photo, let key else { return render(frame.image) }
@@ -106,6 +107,16 @@ enum PhotoEdits {
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
             ctx.saveLivePhoto(to: output, options: nil) { ok, error in
                 if ok { c.resume() } else { c.resume(throwing: error ?? APIError.badURL) }
+            }
+        }
+        let url = output.renderedContentURL
+        if let made = try? Data(contentsOf: url), let better = await EditWork.run({ still(made) }), (try? better.write(to: url, options: .atomic)) != nil {
+            do {
+                try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest(for: a).contentEditingOutput = output }
+                return
+            } catch {
+                if declined(error) { throw error }
+                try made.write(to: url, options: .atomic)
             }
         }
         try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest(for: a).contentEditingOutput = output }

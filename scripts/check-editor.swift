@@ -9,7 +9,7 @@ import PencilKit
 
 // The editor's maths, without a simulator:
 //   swiftc App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/DialScale.swift scripts/check-editor.swift
-// On a Mac add App/Editor/{EditRenderer,AIEdit,AIPatches}.swift and -D RENDER: then every slider's direction, the crop and the pictures
+// On a Mac add App/Editor/{EditRenderer,HDREdit,AIEdit,AIPatches}.swift, App/Viewer/HDRPhoto.swift and -D RENDER: then every slider's direction, the crop and the pictures
 // of edits saved by earlier versions are checked in real pixels too.
 
 #if !canImport(Darwin)
@@ -316,7 +316,7 @@ enum Pixels {
     static func light(_ c: (r: Double, g: Double, b: Double)) -> Double { (c.r + c.g + c.b) / 3 }
     static func colour(_ c: (r: Double, g: Double, b: Double)) -> Double { max(c.r, c.g, c.b) - min(c.r, c.g, c.b) }
 
-    static func run() { cleaned(); auto(); sliders(); filters(); geometry(); older(); drawing(); chaos() }
+    static func run() { hdr(); cleaned(); auto(); sliders(); filters(); geometry(); older(); drawing(); chaos() }
 
     /// Any edits in any order, really drawn: the size that was promised, and no empty spot in it.
     static func chaos() {
@@ -336,6 +336,70 @@ enum Pixels {
                 check(light(at(g, px, py, 1)) > 0.95, "seed \(seed): empty at \(x)/\(y): \(at(g, px, py, 1)), \(s.crop) \(s.straighten) \(s.perspV) \(s.perspH)")
             }
         }
+    }
+
+    /// An edited HDR photo stays one: bright where the original was, through colour, crop, turns and Clean Up.
+    static func hdr() {
+        AIPatchStore.folder = FileManager.default.temporaryDirectory.appending(path: "check-hdr-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: AIPatchStore.folder) }
+        let e = CGRect(x: 0, y: 0, width: 1200, height: 800), p3 = CGColorSpace(name: CGColorSpace.displayP3)!, linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
+        // grey; a bright window at the top left, a lamp at the bottom right
+        let window = CGRect(x: 0, y: 500, width: 300, height: 300), lamp = CGRect(x: 850, y: 150, width: 100, height: 100)
+        func scene(_ v: Double) -> CIImage {
+            let c = CIImage(color: CIColor(red: v, green: v, blue: v, colorSpace: linear)!)
+            return c.cropped(to: window).composited(over: c.cropped(to: lamp)).composited(over: fill((0.5, 0.5, 0.5), e))
+        }
+        let about: [AnyHashable: Any] = [kCGImagePropertyExifDictionary as String: [kCGImagePropertyExifDateTimeOriginal as String: "2024:05:06 07:08:09"]]
+        let data = r.context.jpegRepresentation(of: scene(1).settingProperties(about), colorSpace: p3, options: [.hdrImage: scene(4)])!
+        let photo = CIImage(data: data, options: [.applyOrientationProperty: true])!
+        guard let shine = HDRShine(data, context: r.context) else { return check(false, "the brightness is read") }
+        check(abs(shine.peak - 3) < 0.4, "four times as bright as white: \(shine.peak)")
+        /// Linear light of the file read as HDR, from the top left
+        func lit(_ d: Data?, _ x: Double, _ y: Double) -> Double {
+            guard let d, let i = CIImage(data: d, options: [.applyOrientationProperty: true, .expandToHDR: true]) else { return -1 }
+            var px = [Float](repeating: 0, count: 4)
+            let q = CGRect(x: (i.extent.width * x).rounded(), y: (i.extent.height * (1 - y)).rounded(), width: 1, height: 1)
+            r.context.render(i, toBitmap: &px, rowBytes: 16, bounds: q, format: .RGBAf, colorSpace: linear)
+            return Double(px[1])
+        }
+        func isHDR(_ d: Data?) -> Bool { d.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }.map(HDRPhoto.hasGainMap) == true }
+        func save(_ s: EditState, _ m: DepthMaps? = nil) -> Data? { r.file(photo, s, disparity: m, original: data) }
+        var s = EditState(); s.values[.warmth] = 0.1
+        let warm = save(s)
+        check(isHDR(warm) && lit(warm, 0.1, 0.15) > 3, "still HDR after an edit: \(lit(warm, 0.1, 0.15))")
+        check(lit(warm, 0.5, 0.5) < 0.35, "the rest as before: \(lit(warm, 0.5, 0.5))")
+        let taken = warm.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
+        check((taken?[kCGImagePropertyExifDictionary] as? [CFString: Any])?[kCGImagePropertyExifDateTimeOriginal] as? String == "2024:05:06 07:08:09", "with its date")
+        // the ordinary picture inside is the one that was saved until now
+        let flat = warm.flatMap { CIImage(data: $0) }, was = r.apply(photo, s)
+        for x in [0.1, 0.5, 0.75] { check(abs(light(at(flat!, x, 0.2)) - light(at(was, x, 0.2))) < 0.015, "the ordinary picture is unchanged at \(x)") }
+        s.angle = 90; s.mirrored = true
+        let turned = save(s)      // top left, turned clockwise = top right, mirrored = top left again
+        check(turned.flatMap { CIImage(data: $0) }?.extent.size == CGSize(width: 800, height: 1200) && lit(turned, 0.15, 0.1) > 3 && lit(turned, 0.85, 0.1) < 0.5, "turned along")
+        s = EditState(); s.crop = CGRect(x: 0.5, y: 0.5, width: 0.5, height: 0.5)
+        check(lit(save(s), 0.5, 0.5) > 3 && lit(save(s), 0.1, 0.15) < 0.5, "cropped along: \(lit(save(s), 0.5, 0.5))")
+        // the lamp is taken away: its place is grey, and does not glow
+        let c = [CGPoint(x: 0.69, y: 0.66), .init(x: 0.81, y: 0.66), .init(x: 0.81, y: 0.84), .init(x: 0.69, y: 0.84)]
+        let grey = r.context.jpegRepresentation(of: fill((0.5, 0.5, 0.5), e), colorSpace: p3)!
+        let gone = AIPatch(id: try! AIPatchStore.save(grey), area: EditState.unit, strokes: [CleanStroke(points: c, width: 0.01, filled: true)], removed: true)
+        s = EditState(); s.patches = [gone]
+        let clean = save(s)
+        check(lit(clean, 0.75, 0.75) < 0.35 && lit(clean, 0.1, 0.15) > 3, "what was taken away does not glow: \(lit(clean, 0.75, 0.75))")
+        // on a larger canvas the window stays where it was put
+        var wide = EditState(); wide.crop = CGRect(x: -0.25, y: 0, width: 1.5, height: 1)
+        s.patches = [gone, AIPatch(id: gone.id, area: EditState.unit, strokes: [], canvas: AICanvas(wide))]
+        let more = save(s)
+        check(lit(more, (0.25 + 0.1) / 1.5, 0.15) > 3 && lit(more, 0.6, 0.5) < 0.5, "after Extend: \(lit(more, 0.35 / 1.5, 0.15))")
+        // black stage: nothing glows behind the person
+        let k = CGAffineTransform(scaleX: 0.25, y: 0.25), body = fill((1, 1, 1), CGRect(x: 500, y: 100, width: 200, height: 500).applying(k)).composited(over: fill((0, 0, 0), e.applying(k)))
+        s = EditState(); s.light = .stage
+        let stage = save(s, DepthMaps(disparity: body, matte: body))
+        check(lit(stage, 0.1, 0.15) < 0.1, "dark on the stage: \(lit(stage, 0.1, 0.15))")
+        // an ordinary photo is saved as before, and so is another moment of a Live Photo
+        let plain = r.context.jpegRepresentation(of: scene(1), colorSpace: p3)!
+        check(!isHDR(r.file(photo, EditState(), disparity: nil, original: plain)), "an ordinary photo stays one")
+        s = EditState(); s.keyFrame = 0.5
+        check(!isHDR(save(s)), "another frame has no brightness of its own")
     }
 
     /// Clean Up took something away in front: Portrait must not see it any more, and Extend must not bring it out of the blur.

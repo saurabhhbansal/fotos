@@ -880,7 +880,7 @@ final class EditSession {
         let (full, data) = try await fullPicture(s)
         if s.hasPortrait && disparity == nil || !AIPatchStore.has(s.patches) { throw EditError.render }
         let depth = s.hasPortrait ? disparity : nil
-        let jpeg: Data? = await EditWork.run { r.jpeg(r.apply(full, s, disparity: depth), originalData: data) }
+        let jpeg: Data? = await EditWork.run { r.file(full, s, disparity: depth, original: data) }
         guard let jpeg else { throw EditError.render }
         return jpeg
     }
@@ -904,8 +904,9 @@ final class EditSession {
             if s.hasPortrait && disparity == nil { throw EditError.render }
             let maps = s.hasPortrait ? disparity : nil
             // with another key photo it stays a Live Photo: that frame takes the place of the still picture
-            let key = s.keyFrame == nil ? nil : try await fullPicture(s).image
-            try await PhotoEdits.saveLive(a, input, state: s, key: key) { r.apply($0, s, disparity: maps) }
+            let full = try await fullPicture(s)
+            try await PhotoEdits.saveLive(a, input, state: s, key: s.keyFrame == nil ? nil : full.image,
+                                          still: { r.liveStill($0, full.image, s, disparity: maps, original: full.data) }) { r.apply($0, s, disparity: maps) }
         } else {
             try await PhotoEdits.save(a, input, state: s, jpeg: try await finalJPEG())
         }

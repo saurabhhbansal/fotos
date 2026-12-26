@@ -509,7 +509,7 @@ final class EditRenderer: @unchecked Sendable {
     }
 
     /// Markierungen (PencilKit) über das Bild legen. Drawn on another crop, they move along with the photo.
-    private func markup(_ img: CIImage, data: Data, canvas: CGSize, _ s: EditState, photo: CGSize) -> CIImage {
+    func markup(_ img: CIImage, data: Data, canvas: CGSize, _ s: EditState, photo: CGSize) -> CIImage {
         guard let drawing = try? PKDrawing(data: data), canvas.width > 0, canvas.height > 0 else { return img }
         let e = img.extent
         // size of the picture the drawing was made on, at this scale
@@ -771,7 +771,7 @@ final class EditRenderer: @unchecked Sendable {
     }
 
     /// Endfassung als JPEG, Metadaten (Datum, Ort, Kamera) vom Original übernommen.
-    func jpeg(_ img: CIImage, originalData: Data) -> Data? {
+    func jpeg(_ img: CIImage, originalData: Data, shine: HDRShine? = nil) -> Data? {
         guard let cg = cgImage(img) else { return nil }
         var props: [CFString: Any] = [:]
         if let src = CGImageSourceCreateWithData(originalData as CFData, nil),
@@ -783,6 +783,14 @@ final class EditRenderer: @unchecked Sendable {
             props[kCGImagePropertyExifDictionary] = exif
         }
         props[kCGImagePropertyPixelWidth] = cg.width; props[kCGImagePropertyPixelHeight] = cg.height
+        if let shine {
+            var p = props
+            // Apple's older way of noting the brightness, for the gain map of the original: this file gets its own
+            if var maker = p[kCGImagePropertyMakerAppleDictionary] as? [String: Any] { maker["33"] = nil; maker["48"] = nil; p[kCGImagePropertyMakerAppleDictionary] = maker }
+            let flat = CIImage(cgImage: cg), named = Dictionary(uniqueKeysWithValues: p.map { ($0.key as String as AnyHashable, $0.value) })
+            if let d = context.jpegRepresentation(of: flat.settingProperties(named), colorSpace: Self.space, options: [
+                .hdrImage: Self.bright(flat, shine), CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.92]) { return d }
+        }
         props[kCGImageDestinationLossyCompressionQuality] = 0.92
         let out = NSMutableData()
         guard let dst = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
