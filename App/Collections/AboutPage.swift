@@ -23,7 +23,7 @@ struct AboutPage: View {
                     Spacer(minLength: 0)
                 }
                 if let u = AgentConfig.url(AppInfo.author) {
-                    Link(destination: u) { LabeledContent("Developer") { Text(verbatim: "Saurabh Bansal") } }
+                    Link(destination: u) { LabeledContent("Developer") { Text(verbatim: "Saurabh Bansal").foregroundStyle(Color.secondary) } }
                         .foregroundStyle(Color.primary)
                         .accessibilityIdentifier("about.author")
                 }
