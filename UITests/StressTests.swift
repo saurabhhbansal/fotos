@@ -98,8 +98,12 @@ final class StressTests: XCTestCase {
     /// Repeated taps in a text field wait for iOS' own keyboard, which no app can shorten: in hangs.txt, but not counted.
     /// Only when nothing of the app called it. The share sheet asks iCloud Drive about the files when it opens, which the
     /// simulator answers after seconds the first time: not counted either.
+    /// Nor is the simulator's compiler for the graphics of iOS itself: only if the main thread was there each time it was looked at, and nothing of the app called it.
     private func waitsForIOS(_ hang: [String: Any]) -> Bool {
-        (hang["stacks"] as? [[String]] ?? []).contains { stack in
+        func ofApp(_ l: String) -> Bool { l.hasPrefix("Fotos.debug.dylib") && !l.contains("FotosApp") && !l.contains("Fotos0A3App") && !l.contains("__debug_main") }
+        let main = (hang["stacks"] as? [[String]] ?? []).filter { $0.first != "another thread" }
+        if !main.isEmpty, main.allSatisfy({ s in s.contains { $0.contains("MTLCompiler") } && !s.contains(where: ofApp) }) { return true }
+        return (hang["stacks"] as? [[String]] ?? []).contains { stack in
             if stack.contains(where: { $0.contains("_UIActivityHelperActivityItemsIncludeICloudDriveURL") }) { return true }
             guard let k = stack.firstIndex(where: { $0.contains("-[UIKeyboardTaskQueue ") }) else { return false }
             return !stack[k...].contains { $0.hasPrefix("Fotos.debug.dylib") && !$0.contains("FotosApp") && !$0.contains("__debug_main") }
@@ -140,7 +144,7 @@ final class StressTests: XCTestCase {
     /// libraries from the disk at the first use of everything, up to 25 s of it on the main thread, none of it the app's code: that hit
     /// whichever test came first. So everything is opened once here. A crash or a freeze beyond 30 s still fails, and the time is noted.
     func testAFirstStart() throws {
-        openEditor()
+        openEditor(slow: 120)
         for mode in ["filter", "crop", "tools", "adjust"] { tapFirst([app.buttons["editor.mode.\(mode)"]], timeout: 8); sleep(2) }
         if tapFirst([app.buttons["editor.mode.tools"]], timeout: 8) {
             for t in ["clean", "extend", "reframe"] where tapFirst([app.buttons["editor.tool.\(t)"]], timeout: 8) {
@@ -327,20 +331,23 @@ final class StressTests: XCTestCase {
     // MARK: Editor
 
     /// A photo open in the editor, nothing changed yet
-    private func openEditor(_ more: [String: String] = [:]) {
+    private func openEditor(_ more: [String: String] = [:], slow: TimeInterval = 30) {
         launch(more)
         XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 60)); sleep(3)
         at(0.5, 0.32).tap()
         XCTAssertTrue(app.buttons["viewer.edit"].waitForExistence(timeout: 12)); sleep(1)
-        intoEditor()
+        intoEditor(slow: slow)
     }
     /// Touches Edit until the editor is there. iOS drops a touch that begins while the main thread is blocked, as it is for seconds
     /// when a fresh simulator loads a library for the first time: one more is allowed, and noted.
-    private func intoEditor(line: UInt = #line) {
+    private func intoEditor(slow: TimeInterval = 30, line: UInt = #line) {
         let edit = app.buttons["viewer.edit"], open = app.buttons["editor.cancel"]
         edit.tap()
         if !open.waitForExistence(timeout: 15), edit.exists, edit.isHittable { note("the first touch on Edit was lost"); edit.tap() }
-        XCTAssertTrue(app.images["editor.ready"].waitForExistence(timeout: 30), "the editor shows the photo", line: line); sleep(1)
+        let ready = app.images["editor.ready"], begin = Date()
+        // Slow or stuck? The very first picture on a fresh simulator compiles all of Core Image while the Mac is still busy starting it.
+        if !ready.waitForExistence(timeout: 30), slow > 30, ready.waitForExistence(timeout: slow - 30) { note("the first picture in the editor took \(Int(Date().timeIntervalSince(begin))) s") }
+        XCTAssertTrue(ready.exists, "the editor shows the photo", line: line); sleep(1)
     }
 
     func testPhotoEditor() throws {
