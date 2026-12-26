@@ -257,19 +257,17 @@ final class RestoreOriginals {
         LongWork.shared.begin(max(LongWork.enough, left))
         var failed: [String] = [], skipped = 0, inRow = 0
         await withTaskGroup(of: (Item, Bool).self) { g in
-            var next = 0, busy: Int64 = 0
-            func start() {
-                while next < list.count, !Task.isCancelled, !unreachable {
+            var next = 0, underway = 0, busy: Int64 = 0
+            while true {
+                while underway < Self.parallel, next < list.count, !Task.isCancelled, !unreachable {
                     let i = list[next]; next += 1
                     // one that is too large does not hold up the smaller ones behind it
                     guard Rules.fits(i.size, free: ShareService.freeSpace, onTheWay: busy, keep: keepGB) else { skipped += 1; continue }
-                    busy += i.size
+                    busy += i.size; underway += 1
                     g.addTask { (i, await RestoreOriginals.shared.restore(i)) }
-                    return
                 }
-            }
-            for _ in 0..<Self.parallel { start() }
-            while let (i, ok) = await g.next() {
+                guard let (i, ok) = await g.next() else { break }
+                underway -= 1
                 busy -= i.size
                 if ok {
                     inRow = 0
@@ -281,7 +279,6 @@ final class RestoreOriginals {
                     // several in a row: is it them, or is Drime out of reach?
                     if inRow % 5 == 0, (try? await DrimeAPI.shared.me()) == nil { unreachable = true }
                 }
-                start()
             }
         }
         for id in state.albums where !Task.isCancelled && !unreachable {
