@@ -30,12 +30,23 @@ enum PhotoEdits {
     /// Only what we can really read counts as ours: otherwise Photos would hand out the unedited original and
     /// the earlier edit would silently be lost with the next save.
     private static func request(_ a: PHAsset, format: String, version: String) async -> PHContentEditingInput? {
-        let o = PHContentEditingInputRequestOptions()
-        o.isNetworkAccessAllowed = true
-        o.canHandleAdjustmentData = { state($0, format, version) != nil }
-        return await PhotosAnswer<PHContentEditingInput>.to(quiet: 90) { w in
-            o.progressHandler = { _, _ in w.moved() }
-            let id = a.requestContentEditingInput(with: o) { input, _ in w.give(input) }
+        await PhotosAnswer<PHContentEditingInput>.to(quiet: 90) { w in
+            @Sendable func ask() -> PHContentEditingInputRequestID {
+                let o = PHContentEditingInputRequestOptions()
+                o.isNetworkAccessAllowed = true
+                o.canHandleAdjustmentData = { state($0, format, version) != nil }
+                o.progressHandler = { _, _ in w.moved() }
+                return a.requestContentEditingInput(with: o) { input, _ in w.give(input) }
+            }
+            let id = ask()
+            // Photos now and then never answers the first question after a start (seen on fresh simulators: the editor stood there for
+            // 90 s and then saved a copy). Asked once more, it does; whichever answer comes first counts.
+            Task.detached {
+                for _ in 0..<20 {
+                    try? await Task.sleep(for: .seconds(1))
+                    if w.silent(for: 8) { _ = ask(); return }
+                }
+            }
             return { a.cancelContentEditingInputRequest(id) }
         }
     }

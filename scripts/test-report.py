@@ -41,7 +41,7 @@ def tests(log):
     out, errors = {}, []
     for line in log.splitlines():
         if re.search(r"Test Case '-\[\S+ \w+\]' started", line): errors = []
-        elif m := re.search(r"([\w-]+\.swift:\d+): error: -\[\S+ \w+\] : (.*)", line): errors.append(f"{m[1]}: {m[2]}")
+        elif m := re.search(r"([\w-]+\.swift:\d+|<unknown>:0): error: -\[\S+ \w+\] : (.*)", line): errors.append(f"{m[1]}: {m[2]}")
         elif m := re.search(r"Test Case '-\[\S+ (\w+)\]' (passed|failed) \(([\d.]+)", line):
             out.setdefault(m[1], []).append((m[2] == "passed", float(m[3]), errors)); errors = []
     return out
