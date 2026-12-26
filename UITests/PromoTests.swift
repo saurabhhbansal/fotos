@@ -240,6 +240,26 @@ final class PromoTests: XCTestCase {
         back()
     }
 
+    /// Deleting and getting it back, with nothing before it
+    @MainActor func testDelete() throws {
+        begin(); prepare(); shot("before")
+        press(newest(3)); sleep(5); shot("open")
+        film("delete") {
+            sleep(1)
+            if !tap([app.buttons["viewer.trash"], app.buttons["Delete"], app.buttons["trash"]], "Delete", 5) { at(0.885, 0.925).tap() }
+            sleep(2); shot("asked")
+            tap([app.buttons["Delete Photo"], app.sheets.buttons.firstMatch], "Delete Photo", 5)
+            waitDelete(); sleep(2)
+        }
+        closeViewer(); shot("after"); tap(collections, "Collections"); sleep(4); shot("collections")
+        film("trash") {
+            sleep(1); tap([app.buttons["pin.trash"]], "Recently Deleted"); sleep(6); shot("trash-list")
+            tap([app.buttons.matching(identifier: "trash.item").firstMatch], "the deleted photo"); sleep(3); shot("trash-photo")
+            tap([app.buttons.matching(NSPredicate(format: "identifier == 'trash.restore' OR label == 'Recover'")).firstMatch], "Recover"); sleep(2); shot("trash-ask")
+            tap([app.buttons["trash.confirm"], app.buttons["Recover to Drime"], app.buttons["Recover Photo"]], "Recover to Drime", 5); sleep(3)
+        }
+    }
+
     @MainActor func testShare() throws {
         begin()
         // the pages of sharing an album, with the app's own example behind them
