@@ -11,12 +11,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { test: testStart, first: "", system: "27-3" }
-          - { test: testAlbums, first: "", system: "27-3" }
-          - { test: testSmart, first: "", system: "27-3" }
+          - { test: testStart, first: "", system: "26" }
+          - { test: testAlbums, first: "", system: "26" }
+          - { test: testShare, first: "", system: "26" }
           - { test: testSmart, first: "", system: "26" }
-          - { test: testEdit, first: "124 360 1062", system: "27-3" }
-          - { test: testMenu, first: "", system: "27-3" }
+          - { test: testEdit, first: "124 360 1062", system: "26" }
+          - { test: testHome, first: "", system: "26" }
     runs-on: ${{ matrix.system == '26' && 'macos-26' || 'xcode-27' }}
     timeout-minutes: 75
     env:

@@ -238,6 +238,10 @@ final class PromoTests: XCTestCase {
         tap(collections, "Collections"); sleep(2); app.swipeDown(velocity: .fast); sleep(1)
         film("hidden") { sleep(1); if tap([app.buttons["pin.hidden"]], "Hidden") { sleep(6) } }
         back()
+    }
+
+    @MainActor func testShare() throws {
+        begin()
         // the pages of sharing an album, with the app's own example behind them
         for page in ["choose", "linked", "new"] {
             app.terminate(); app.launchEnvironment = ["HR_ALBUM_SHARE": page, "HR_SHOW_TOUCHES": "1", "HR_SITE_SHOTS": "1"]; app.launch()
@@ -284,14 +288,14 @@ final class PromoTests: XCTestCase {
         tap([app.buttons["Close"], app.buttons["Cancel"], app.buttons["close"]], "close the search", 4); sleep(1)
         tap(collections, "Collections"); sleep(3); shot("smart-collections")
         if tap([app.buttons["pin.map"]], "Map") { sleep(8); shot("map-first"); back() }
-        film("map") { tap([app.buttons["pin.map"]], "Map"); sleep(5); drag((0.4, 0.5), (0.65, 0.55), 500); sleep(2) }
-        back()
-        film("duplicates") { tap([app.buttons["pin.duplicates"]], "Duplicates"); sleep(4) }
+        film("map") { tap([app.buttons["pin.map"]], "Map"); sleep(3); app.pinch(withScale: 0.12, velocity: -2.2); sleep(3); drag((0.35, 0.5), (0.75, 0.55), 500); sleep(4) }
         back()
         film("receipts") { tap([app.buttons["pin.receipts"]], "Receipts"); sleep(4) }
         back()
         film("pets") { tap([app.buttons["pin.pets"]], "Pets"); sleep(4) }
         back(); for _ in 0..<2 { app.swipeDown(velocity: .fast) }; sleep(1)
+        for _ in 0..<40 where app.staticTexts["No Memories"].exists { sleep(1) }
+        shot("memories-row")
         if tap([app.buttons["section.memories"]], "Memories") {
             sleep(3)
             film("memories") {
@@ -299,19 +303,24 @@ final class PromoTests: XCTestCase {
                 tap([app.buttons["memories.card"]], "a memory"); sleep(11); at(0.5, 0.4).tap(); sleep(3)
             }
             shot("memory-player")
-            tap([app.buttons["Close"], app.buttons["xmark"], app.buttons["Schließen"]], "close the memory", 4); sleep(1); back()
+            tap([app.buttons["Close"], app.buttons["xmark"], app.buttons["Schließen"]], "close the memory", 4); sleep(2)
+            film("memorycreate") {
+                tap([app.navigationBars.buttons["Create"], app.buttons["Create"]], "Create"); sleep(2)
+                let f = app.textFields.firstMatch, v = app.textViews.firstMatch, e = f.exists ? f : v
+                if e.waitForExistence(timeout: 4) { e.tap(); for c in "Mountains" { e.typeText(String(c)) } }
+                sleep(1); tap([app.navigationBars.buttons["Create"].firstMatch, app.buttons.matching(identifier: "Create").element(boundBy: 1)], "Create it"); sleep(9)
+            }
+            shot("memory-own"); at(0.5, 0.4).tap(); sleep(1)
+            tap([app.buttons["Close"], app.buttons["xmark"]], "close the own memory", 4); sleep(1); back()
         }
         for _ in 0..<7 where !(app.buttons["section.people"].exists && app.buttons["section.people"].frame.midY < app.frame.height * 0.6 && app.buttons["section.people"].frame.midY > 100) { drag((0.5, 0.7), (0.5, 0.5), 600); sleep(1) }
         film("people") {
             tap([app.buttons["section.people"]], "People"); sleep(2)
             tap([app.buttons["people.tile"], app.buttons["Unnamed"]], "a person"); sleep(3)
             tap([app.buttons["collection.more"], app.buttons["More"]], "More", 4); sleep(1)
-            if tap(button("Add Name"), "Add Name", 4) { sleep(1); let f = app.textFields.firstMatch; if f.waitForExistence(timeout: 3) { f.typeText("Mia"); sleep(1); tap([app.buttons["Done"], app.buttons["Save"], app.buttons["OK"], app.alerts.buttons.element(boundBy: 1)], "Done", 4) }; sleep(3) }
+            if tap(button("Add Name"), "Add Name", 4) { sleep(1); let f = app.textFields.firstMatch; if f.waitForExistence(timeout: 3) { f.typeText("Mia"); sleep(1); tap([app.buttons["Save"]], "Save", 4) }; sleep(3) }
         }
         back(); back(); shot("smart-end")
-        for _ in 0..<7 where !(app.buttons["section.trips"].exists && app.buttons["section.trips"].frame.midY < app.frame.height * 0.6) { drag((0.5, 0.7), (0.5, 0.45), 600); sleep(1) }
-        film("trips") { tap([app.buttons["section.trips"]], "Trips"); sleep(2); drag((0.5, 0.7), (0.5, 0.4), 700); sleep(2) }
-        back()
         film("reorder") {
             for _ in 0..<7 where !(app.buttons["Reorder"].exists && app.buttons["Reorder"].isHittable) { drag((0.5, 0.75), (0.5, 0.25), 1300); usleep(500_000) }
             tap([app.buttons["Reorder"]], "Reorder"); sleep(3)
@@ -330,43 +339,36 @@ final class PromoTests: XCTestCase {
         closeViewer()
     }
     @MainActor func testEdit() throws {
-        begin("hidden,trash,recentlySaved,favorites", ["HR_EDIT_LINGER": "0.6"]); analysed(240)
-        if edit(newest(1)) {        // the flower
-            film("editor", "dark") {
-                tap([app.buttons["Exposure"]], "Exposure"); usleep(400_000); drag((0.5, 0.865), (0.3, 0.865), 220); usleep(500_000)
-                tap([app.buttons["editor.mode.filter"]], "Filters"); usleep(700_000); tap([app.buttons["Vivid Warm"], app.buttons["Vivid"]], "Vivid"); usleep(900_000)
-                tap([app.buttons["editor.mode.crop"]], "Crop"); usleep(900_000); drag((0.5, 0.80), (0.4, 0.80), 160); usleep(800_000)
-            }
-            leaveEditor()
-        }
+        begin("hidden,trash,recentlySaved,favorites", ["HR_EDIT_LINGER": "0.6"]); analysed(90)
         if edit(newest(0)) {        // the red boat
             tap([app.buttons["editor.mode.tools"]], "Tools"); sleep(1)
             film("cleanup", "dark") {
                 usleep(700_000); tap([app.buttons["editor.tool.clean"]], "Clean Up"); sleep(3)
                 let p = app.images["editor.ready"].firstMatch
                 func on(_ x: Double, _ y: Double) -> XCUICoordinate { p.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
-                on(0.10, 0.62).press(forDuration: 0.05, thenDragTo: on(0.35, 0.68), withVelocity: 180, thenHoldForDuration: 0.1); usleep(500_000)
-                on(0.33, 0.62).press(forDuration: 0.05, thenDragTo: on(0.12, 0.58), withVelocity: 180, thenHoldForDuration: 0.1); usleep(900_000)
-                tap([app.buttons["editor.clean.go"]], "remove")
+                for (a, b) in [((0.10, 0.52), (0.29, 0.51)), ((0.36, 0.60), (0.09, 0.58)), ((0.11, 0.66), (0.36, 0.69))] {
+                    on(a.0, a.1).press(forDuration: 0.05, thenDragTo: on(b.0, b.1), withVelocity: 240, thenHoldForDuration: 0.05); usleep(200_000)
+                }
+                sleep(1); tap([app.buttons["editor.clean.go"]], "remove")
                 let keep = app.buttons["editor.tool.done"], ends = Date().addingTimeInterval(90)
                 while !(keep.exists && keep.isEnabled && !app.buttons["editor.clean.go"].exists), Date() < ends { usleep(300_000) }
                 sleep(2)
             }
-            tap([app.buttons["editor.tool.close"]], "close the tool", 4); sleep(1); leaveEditor()
         }
-        press(newest(2)); sleep(3)      // the pug: a scene with depth, markup
-        film("spatial", "dark") {
-            tap([app.buttons["viewer.spatial"]], "Spatial"); sleep(7)
-        }
-        tap([app.buttons["viewer.spatial"]], "Spatial off", 3); sleep(1)
-        if tap([app.buttons["viewer.edit"]], "Edit"), app.images["editor.ready"].waitForExistence(timeout: 30) {
-            sleep(1)
+        app.terminate(); app.launch(); sleep(7)
+        press(newest(2)); sleep(4); shot("pug")
+        film("spatial", "dark") { tap([app.buttons["viewer.spatial"]], "Spatial"); sleep(9) }
+        app.terminate(); app.launch(); sleep(7)
+        if edit(newest(3)) {
             film("markup", "dark") {
-                tap([app.buttons["editor.markup"]], "Markup"); sleep(2)
-                drag((0.3, 0.30), (0.7, 0.30), 500); drag((0.7, 0.30), (0.68, 0.45), 500); usleep(600_000)
+                tap([app.buttons["editor.markup"]], "Markup"); sleep(3)
+                drag((0.3, 0.42), (0.7, 0.42), 500); drag((0.7, 0.42), (0.62, 0.38), 400); drag((0.7, 0.42), (0.62, 0.46), 400); sleep(1)
             }
-            tap([app.buttons["markup.done"]], "Done"); sleep(1); leaveEditor()
-        } else { closeViewer() }
+        }
+    }
+
+    @MainActor func testEditOld() throws {
+        begin()
         // Portrait and Styles, with depth made up by the app
         app.terminate(); app.launchEnvironment["HR_EDIT_SAMPLE"] = "1"; app.launch(); sleep(6)
         if edit(newest(2)) {
@@ -437,22 +439,39 @@ final class PromoTests: XCTestCase {
             springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.028)).press(forDuration: 1.2); sleep(4)
         }
         springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap(); sleep(2)
-        // widgets on the Home Screen
-        XCUIDevice.shared.press(.home); sleep(1)
-        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72)).press(forDuration: 2.2); sleep(2); shotBoard("home-edit")
-        if tap([springboard.buttons["Edit"]], "Edit", 4) {
-            sleep(1); shotBoard("home-edit-menu")
-            if tap([springboard.buttons["Add Widget"]], "Add Widget", 4) {
-                sleep(3); shotBoard("home-gallery")
-                let f = springboard.searchFields.firstMatch
-                if f.waitForExistence(timeout: 5) { f.tap(); f.typeText("Photos"); sleep(3); shotBoard("home-gallery-search") }
-                let cells = springboard.staticTexts.matching(NSPredicate(format: "label == 'Photos'")).allElementsBoundByIndex
-                note("Photos in the gallery: \(cells.count)")
-                for (i, c) in cells.enumerated().reversed() where c.exists && c.isHittable {
-                    c.tap(); sleep(3); shotBoard("home-widget-\(i)")
-                    if tap([springboard.buttons["Add Widget"], springboard.buttons[" Add Widget"]], "Add this widget", 4) { sleep(2); break }
-                }
-                tap([springboard.buttons["Done"]], "Done", 4); sleep(4); shotBoard("home-widget")
+    }
+
+    /// Our widgets on the Home Screen, and what an assistant proposes
+    @MainActor func testHome() throws {
+        begin(); prepare(); analysed(240)
+        tap(collections, "Collections"); sleep(3)
+        for _ in 0..<60 where app.staticTexts["No Memories"].exists { sleep(1) }
+        sleep(15)
+        XCUIDevice.shared.press(.home); sleep(2)
+        func add(_ page: Int, _ n: String) {
+            springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.76)).press(forDuration: 2.2); sleep(2)
+            guard tap([springboard.buttons["Edit"]], "Edit", 4) else { return }
+            sleep(1); guard tap([springboard.buttons["Add Widget"]], "Add Widget", 4) else { return }
+            sleep(3); let f = springboard.searchFields.firstMatch
+            if f.waitForExistence(timeout: 5) { f.tap(); f.typeText("Photos"); sleep(3) }
+            shotBoard("gallery-\(n)")
+            springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.291)).tap(); sleep(3)
+            for _ in 0..<page { springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.6)).press(forDuration: 0.05, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.6))); sleep(1) }
+            shotBoard("widget-\(n)")
+            tap([springboard.buttons["Add Widget"], springboard.buttons[" Add Widget"], springboard.buttons.matching(NSPredicate(format: "label CONTAINS 'Add Widget'")).firstMatch], "Add this widget", 4); sleep(2)
+            tap([springboard.buttons["Done"]], "Done", 4); sleep(3)
+        }
+        add(1, "medium"); shotBoard("home-1")
+        film("widgets") { add(4, "more") }
+        sleep(20); shotBoard("home-2")
+        film("home") { sleep(1); springboard.swipeLeft(); sleep(1); springboard.swipeRight(); sleep(2) }
+        app.terminate(); app.launchEnvironment["HR_AGENTS_DEMO"] = "1"; app.launch(); sleep(8)
+        tap(collections, "Collections"); sleep(2)
+        if tap([app.buttons["Account"], app.buttons["collections.account"]], "Account"), tap([any["account.agents"]], "AI") {
+            sleep(1)
+            film("proposal") {
+                sleep(1); tap([any["agents.activity"]], "Activity"); sleep(2)
+                tap([any["agents.request"]], "the proposal"); sleep(4)
             }
         }
     }
