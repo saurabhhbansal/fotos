@@ -147,11 +147,14 @@ enum AutoTone {
         } else if red.count > 30 {
             let sure = smooth(0.08, 0.3, Double(red.count) / all) * smooth(1.7, 0.7, pct(cast, 0.8) - pct(cast, 0.2)) * (1 - glow) * (1 - 0.7 * night)
             let a = pct(red, 0.5), c = pct(blue, 0.5)
-            // Coloured light colours everything. A yellow wall under white clouds is a yellow wall: no more than the most neutral quarter
-            // of the brighter greys shows.
+            // Coloured light colours everything. A yellow wall under white or bluish clouds is a yellow wall: only as much counts
+            // as nine in ten of the brighter greys show in that direction.
             let middle = pct(greys.map(\.light).sorted(), 0.5), upper = greys.filter { $0.light >= middle }
-            let warmth = min(abs(a - c), pct(upper.map { abs($0.warm) }.sorted(), 0.25)) * (a < c ? -1 : 1)
-            let green = min(abs(a + c) / 2, pct(upper.map { abs($0.green) }.sorted(), 0.25)) * (a + c < 0 ? -1 : 1)
+            func shared(_ v: [Double], _ typical: Double) -> Double {
+                let way: Double = typical < 0 ? -1 : 1
+                return way * min(abs(typical), max(0, pct(v.map { $0 * way }.sorted(), 0.1)))
+            }
+            let warmth = shared(upper.map(\.warm), a - c), green = shared(upper.map(\.green), (a + c) / 2)
             out[.warmth] = clamp(-beyond(warmth, 0.15) * 0.6 * sure / max(0.3, colour.warmth), -0.4, 0.4)
             out[.tint] = clamp(-beyond(green, 0.05) * 0.5 * sure / max(0.15, colour.tint), -0.4, 0.4)
         }
