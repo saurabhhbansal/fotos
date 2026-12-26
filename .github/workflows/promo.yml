@@ -1,0 +1,90 @@
+name: Films for the promo video
+on:
+  push:
+    branches: ["claude/sleepy-mayer-x0316w"]
+permissions:
+  contents: read
+jobs:
+  film:
+    name: ${{ matrix.test }}-${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { test: testStart, first: "", system: "27-3" }
+          - { test: testAlbums, first: "", system: "27-3" }
+          - { test: testSmart, first: "", system: "27-3" }
+          - { test: testSmart, first: "", system: "26" }
+          - { test: testEdit, first: "124 360 1062", system: "27-3" }
+          - { test: testMenu, first: "", system: "27-3" }
+    runs-on: ${{ matrix.system == '26' && 'macos-26' || 'xcode-27' }}
+    timeout-minutes: 75
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.system == '26' && '26.4.1' || '27.3' }}.app/Contents/Developer
+      DEVICE: ${{ matrix.system == '26' && 'iPhone 17 Pro' || 'iPhone 18 Pro' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: The photos and the system, side by side
+        run: |
+          pip install -q pillow piexif imageio-ffmpeg; mkdir media
+          python3 scripts/site-media.py media ${{ matrix.first }} & photos=$!
+          if [ "${{ matrix.system }}" != 26 ]; then
+            xcodebuild -downloadPlatform iOS > runtime.log 2>&1 || tail -c 400 runtime.log
+            xcrun simctl list devices available -j | jq -e '[.devices | to_entries[] | select(.key | test("iOS-27-3")) | .value[] | select(.name == env.DEVICE)] | length > 0' || \
+              xcrun simctl create "$DEVICE" "$DEVICE" com.apple.CoreSimulator.SimRuntime.iOS-27-3
+          fi
+          wait $photos; ls media | wc -l
+      - uses: actions/cache@v4
+        with:
+          path: |
+            App/Models/FaceIdentity.mlpackage
+            App/Models/FaceEmbedding.mlpackage
+          key: face-model-${{ hashFiles('scripts/face-model.py', 'scripts/face-model.sh') }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            App/Models/CLIPImage.mlpackage
+            App/Models/CLIPText.mlpackage
+          key: clip-model-${{ hashFiles('scripts/clip-model.py', 'scripts/clip-model.sh') }}
+      - uses: actions/cache@v4
+        with:
+          path: App/Models/CleanUp.mlpackage
+          key: inpaint-model-${{ hashFiles('scripts/inpaint-model.py', 'scripts/inpaint-model.sh') }}
+      - uses: actions/cache@v4
+        with:
+          path: App/Models/DepthAnything.mlpackage
+          key: depth-model-${{ hashFiles('scripts/depth-model.py', 'scripts/depth-model.sh') }}
+      - name: Models that are not in the cache
+        run: |
+          scripts/inpaint-model.sh || true; scripts/depth-model.sh || true; scripts/clip-model.sh || true; scripts/face-model.sh || true
+      - name: Boot it
+        run: |
+          brew install xcodegen; xcodegen generate -q
+          UDID=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | test("iOS-${{ matrix.system }}")) | .value[] | select(.name == env.DEVICE)] | last | .udid')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID" || true; xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl status_bar "$UDID" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState discharging --batteryLevel 100
+          ls media/* | xargs -n 6 xcrun simctl addmedia "$UDID"; rm -rf media
+      - name: Build
+        run: |
+          xcodebuild -project Fotos.xcodeproj -scheme Fotos -configuration Debug -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO \
+            build-for-testing > compile.log 2>&1 || { grep -E 'error:|BUILD FAILED' compile.log | sort -u | tail -60; exit 1; }
+      - name: Film
+        timeout-minutes: 45
+        run: |
+          rm -rf /tmp/hr-shots /tmp/hr-site; mkdir -p /tmp/hr-shots /tmp/hr-site
+          python3 scripts/site-films.py "$UDID" > /tmp/hr-site/films.txt 2>&1 &
+          xcodebuild -project Fotos.xcodeproj -scheme Fotos -configuration Debug -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO \
+            -only-testing:FotosUITests/PromoTests/${{ matrix.test }} test-without-building > simulator.log 2>&1 || true
+          tail -30 simulator.log; cat /tmp/hr-shots/notes.txt || true; cp simulator.log /tmp/hr-site/*.txt /tmp/hr-shots/ || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: promo-${{ matrix.test }}-${{ matrix.system }}
+          path: /tmp/hr-shots/
+          retention-days: 7

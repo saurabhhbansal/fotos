@@ -351,6 +351,11 @@ struct LockGate<Content: View>: View {
             app.privateUnlocked = true
             return
         }
+        if SiteShots.active {
+            asking = true; await FaceFilm.play(); asking = false
+            app.privateUnlocked = true
+            return
+        }
         #endif
         asking = true; defer { asking = false }
         let ctx = LAContext()

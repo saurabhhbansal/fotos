@@ -415,6 +415,20 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
                                       title: c.localizedTitle ?? "", members: members,
                                       start: c.startDate ?? first, end: c.endDate ?? last))
         }
+        #if DEBUG && targetEnvironment(simulator)
+        if SiteShots.active {
+            PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumRegular, options: nil).enumerateObjects { c, _, _ in
+                guard c.localizedTitle == SiteShots.family else { return }
+                var members: [String] = []
+                PHAsset.fetchAssets(in: c, options: nil).enumerateObjects { a, _, _ in
+                    let id = "sitefamily-" + assetID(forLocal: a.localIdentifier)
+                    items[id] = localItem(a, id: id, record: nil, tags: []); assets[a.localIdentifier] = a; members.append(id)
+                }
+                albums.append(SharedAlbum(id: "album-" + assetID(forLocal: c.localIdentifier), localID: c.localIdentifier, title: SiteShots.family,
+                                          members: members, start: members.first.flatMap { items[$0]?.taken }, end: members.last.flatMap { items[$0]?.taken }))
+            }
+        }
+        #endif
         return (items, albums, SharedAssets(assets))
     }
 

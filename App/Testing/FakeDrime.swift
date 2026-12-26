@@ -11,12 +11,22 @@ final class FakeDrime: @unchecked Sendable {
 
     struct File {
         var id: Int64, name: String, parent: Int64?, folder = false, data = Data(), mime = "", modified: Int64 = 0, trashed = false
-        var sha: String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+        // (kept: big photos are asked for again and again)
+        nonisolated(unsafe) static var sums: [String: String] = [:]
+        static let sumLock = NSLock()
+        var sha: String {
+            let k = "\(id)-\(data.count)"
+            if let s = Self.sumLock.withLock({ Self.sums[k] }) { return s }
+            let s = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            Self.sumLock.withLock { Self.sums[k] = s }
+            return s
+        }
         var key: String { "f\(id)" }
         var type: String { folder ? "folder" : mime.hasPrefix("image/") ? "image" : mime.hasPrefix("video/") ? "video" : "text" }
         var json: [String: Any] {
             var j: [String: Any] = ["id": id, "name": name, "type": type, "hash": key, "file_size": data.count]
             if let parent { j["parent_id"] = parent }
+            if folder, parent != nil, !SiteShots.guests.isEmpty { j["users"] = SiteShots.users }
             if !folder { j["file_hash"] = sha; j["mime"] = mime; j["client_last_modified"] = modified }
             return j
         }
@@ -68,8 +78,13 @@ final class FakeDrime: @unchecked Sendable {
     /// Deleted for good, as after emptying the trash
     func purge(_ id: Int64) { lock.withLock { all[id] = nil } }
     @discardableResult
-    func add(_ name: String, _ data: Data, mime: String, in parent: Int64?, folder: Bool = false, modified: Int64? = nil) -> File {
-        lock.withLock {
+    func add(_ name: String, _ given: Data, mime: String, in parent: Int64?, folder: Bool = false, modified: Int64? = nil) -> File {
+        var data = given
+        if given.count > 3_000_000 {      // on disk: a big library must not fill the memory
+            let u = FileManager.default.temporaryDirectory.appendingPathComponent("drime-" + UUID().uuidString)
+            if (try? given.write(to: u)) != nil, let d = try? Data(contentsOf: u, options: .alwaysMapped) { data = d }
+        }
+        return lock.withLock {
             next += 1
             let f = File(id: next, name: name, parent: parent, folder: folder, data: data, mime: mime,
                          modified: modified ?? Int64(Date().timeIntervalSince1970 * 1000))
@@ -81,7 +96,7 @@ final class FakeDrime: @unchecked Sendable {
     // MARK: HTTP
 
     private func receive(_ c: NWConnection, _ so: Data) {
-        c.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] d, _, end, error in
+        c.receive(minimumIncompleteLength: 1, maximumLength: 8 << 20) { [weak self] d, _, end, error in
             guard let self else { return }
             var got = so
             if let d { got.append(d) }
@@ -148,6 +163,11 @@ final class FakeDrime: @unchecked Sendable {
         if parts.last == "verify-integrity", let id = parts.dropLast().last.flatMap({ Int64($0) }), tooLarge.contains(id) { return (504, Data()) }
 
         switch (method, path) {
+        case ("GET", "user/space-usage"): return ok(["used": 6_300_000_000 + files.reduce(0) { $0 + $1.data.count }, "available": 21_474_836_480])
+        case ("POST", "file-entries/duplicate"):
+            let to = (b["destinationId"] as? NSNumber)?.int64Value
+            let made = ids.compactMap { file($0) }.map { add($0.name, $0.data, mime: $0.mime, in: to, modified: $0.modified) }
+            return ok(["status": "success", "entries": made.map(\.json)])
         case ("GET", "users/me"): return ok(["user": ["id": 1, "email": "test@example.invalid"]])
         case ("GET", "drive/file-entries"):
             let list = files.filter { f in
@@ -173,6 +193,7 @@ final class FakeDrime: @unchecked Sendable {
             for id in ids { change(id) { $0.trashed = false } }
             return ok(["status": "success"])
         case ("POST", "uploads"):
+            if SiteShots.active, SiteShots.slow { Thread.sleep(forTimeInterval: 1.1) }
             guard let f = upload(type, body) else { return (422, Data("{\"message\":\"bad upload\"}".utf8)) }
             return ok(["fileEntry": f.json])
         default: break
@@ -185,6 +206,10 @@ final class FakeDrime: @unchecked Sendable {
             guard let f = file(id) else { return missing }
             switch parts[2] {
             case "model": return ok(["fileEntry": f.json])
+            case "share":
+                let mail = (b["emails"] as? [String])?.first ?? ""
+                SiteShots.guests.append(mail)
+                return ok(["status": "success", "users": SiteShots.users])
             case "metadata": return ok(["status": "success"])
             case "verify-integrity": return ok(["verified": f.sha == b["sha256"] as? String, "serverHash": f.sha])
             default: break
