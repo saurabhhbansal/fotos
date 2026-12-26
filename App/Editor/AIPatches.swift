@@ -325,21 +325,27 @@ enum AIPicture {
             let x = (r.minX + r.width * CGFloat(mx) / CGFloat(m)).rounded(), y = (photo.extent.height - r.minY - r.height * CGFloat(my) / CGFloat(m)).rounded()
             var px = [Float](repeating: 0, count: n * n * 4)
             context.render(photo.clampedToExtent(), toBitmap: &px, rowBytes: n * 16, bounds: CGRect(x: x - CGFloat(n / 2), y: y - CGFloat(n / 2), width: CGFloat(n), height: CGFloat(n)), format: .RGBAf, colorSpace: sRGB)
-            let l = (0..<(n * n)).map { Double(0.2126 * px[$0 * 4] + 0.7152 * px[$0 * 4 + 1] + 0.0722 * px[$0 * 4 + 2]) }
+            let l = (0..<(n * n)).map { (i: Int) -> Double in
+                let red = 0.2126 * px[i * 4], green = 0.7152 * px[i * 4 + 1], blue = 0.0722 * px[i * 4 + 2]
+                return Double(red + green + blue)
+            }
             let mean = l.reduce(0, +) / Double(l.count)
             guard mean > 0.04, mean < 0.96 else { continue }
             // Immerkær: edges and slopes cancel out, only the grain is left
             var sum = 0.0
             for y in 1..<(n - 1) { for x in 1..<(n - 1) {
                 let i = y * n + x
-                sum += abs(l[i - n - 1] - 2 * l[i - n] + l[i - n + 1] - 2 * l[i - 1] + 4 * l[i] - 2 * l[i + 1] + l[i + n - 1] - 2 * l[i + n] + l[i + n + 1])
+                func row(_ k: Int) -> Double { let side = l[k - 1] + l[k + 1]; return side - 2 * l[k] }
+                sum += abs(row(i - n) - 2 * row(i) + row(i + n))
             } }
-            found.append(((Double.pi / 2).squareRoot() * sum / Double(6 * (n - 2) * (n - 2)), mean))
+            let count = Double(6 * (n - 2) * (n - 2))
+            found.append((noise: 1.2533 * sum / count, light: mean))
         } }
         guard found.count > 3 else { return nil }
         let even = found.sorted { $0.noise < $1.noise }[found.count / 4]
         guard even.noise > 0.0025 else { return nil }
-        return ((min(0.02, even.noise) / (2 * max(0.08, even.light * (1 - even.light)))) * 10_000).rounded() / 10_000
+        let room = max(0.08, even.light * (1 - even.light)), strength = min(0.02, even.noise) / (2 * room)
+        return (strength * 10_000).rounded() / 10_000
     }
 
     /// The made up part is perfectly smooth. Next to a photo with grain that shows as soon as anything sharpens or adds contrast.

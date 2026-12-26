@@ -25,11 +25,17 @@ struct HDRShine: @unchecked Sendable {
             let small = i.transformed(by: CGAffineTransform(translationX: -i.extent.minX, y: -i.extent.minY)).clampedToExtent()
                 .transformed(by: CGAffineTransform(scaleX: all.width / i.extent.width, y: all.height / i.extent.height), highQualityDownsample: true)
             context.render(small, toBitmap: &px, rowBytes: w * 16, bounds: all, format: .RGBAf, colorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB))
-            return (0..<(w * h)).map { max(0, 0.2126 * px[$0 * 4] + 0.7152 * px[$0 * 4 + 1] + 0.0722 * px[$0 * 4 + 2]) }
+            return (0..<(w * h)).map { (i: Int) -> Float in
+                let red = 0.2126 * px[i * 4], green = 0.7152 * px[i * 4 + 1], blue = 0.0722 * px[i * 4 + 2]
+                return max(0, red + green + blue)
+            }
         }
         let a = light(plain), b = light(bright)
         // the small number keeps the noise of black parts from counting
-        var v = zip(a, b).map { min(15, max(0, ($1 + 0.01) / ($0 + 0.01) - 1)) }
+        var v = zip(a, b).map { (p: Float, q: Float) -> Float in
+            let more = (q + 0.01) / (p + 0.01) - 1
+            return min(15, max(0, more))
+        }
         guard let top = v.max(), top > 0.05 else { return nil }
         for i in v.indices { v[i] /= top }
         map = Self.picture(v, w, h); peak = Double(top)
