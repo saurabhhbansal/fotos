@@ -83,7 +83,7 @@ enum AutoTone {
         let n = w * h
         guard n > 16, px.count >= n * 4 else { return [:] }
         var lum = [Double](), mean = 0.0, weights = 0.0, dark = 0.0, bright = 0.0, warm = 0.0, skin = 0.0, chroma = 0.0, lit = 0.0
-        var red = [Double](), blue = [Double](), cast = [Double]()
+        var red = [Double](), blue = [Double](), cast = [Double](), greys: [(light: Double, warm: Double, green: Double)] = []
         lum.reserveCapacity(n)
         for y in 0..<h { for x in 0..<w {
             let i = (y * w + x) * 4, r = Double(px[i]) / 255, g = Double(px[i + 1]) / 255, b = Double(px[i + 2]) / 255
@@ -100,7 +100,7 @@ enum AutoTone {
             if hue < 42 || hue > 350, s > 0.14, s < 0.62, l > 0.22, l < 0.92 { skin += 1 }
             if s < 0.42, l > 0.18, l < 0.92, mx < 0.97 {
                 let a = log2(linear(r) / linear(g)), c = log2(linear(b) / linear(g))
-                red.append(a); blue.append(c); cast.append(a - c)
+                red.append(a); blue.append(c); cast.append(a - c); greys.append((l, a - c, (a + c) / 2))
             }
         } }
         let all = Double(n)
@@ -147,8 +147,13 @@ enum AutoTone {
         } else if red.count > 30 {
             let sure = smooth(0.08, 0.3, Double(red.count) / all) * smooth(1.7, 0.7, pct(cast, 0.8) - pct(cast, 0.2)) * (1 - glow) * (1 - 0.7 * night)
             let a = pct(red, 0.5), c = pct(blue, 0.5)
-            out[.warmth] = clamp(-beyond(a - c, 0.15) * 0.6 * sure / max(0.3, colour.warmth), -0.4, 0.4)
-            out[.tint] = clamp(-beyond((a + c) / 2, 0.05) * 0.5 * sure / max(0.15, colour.tint), -0.4, 0.4)
+            // Coloured light colours everything. A yellow wall under white clouds is a yellow wall: no more than the most neutral quarter
+            // of the brighter greys shows.
+            let middle = pct(greys.map(\.light).sorted(), 0.5), upper = greys.filter { $0.light >= middle }
+            let warmth = min(abs(a - c), pct(upper.map { abs($0.warm) }.sorted(), 0.25)) * (a < c ? -1 : 1)
+            let green = min(abs(a + c) / 2, pct(upper.map { abs($0.green) }.sorted(), 0.25)) * (a + c < 0 ? -1 : 1)
+            out[.warmth] = clamp(-beyond(warmth, 0.15) * 0.6 * sure / max(0.3, colour.warmth), -0.4, 0.4)
+            out[.tint] = clamp(-beyond(green, 0.05) * 0.5 * sure / max(0.15, colour.tint), -0.4, 0.4)
         }
         var vibrance = clamp((0.22 - chroma) * 1.1, 0, 0.22)
         if vibrance > 0, let a = apple.vibrance, a > 0 { vibrance = (vibrance + clamp(a, 0, 0.3)) / 2 }

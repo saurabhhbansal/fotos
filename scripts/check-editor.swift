@@ -170,6 +170,8 @@ enum CheckEditor {
         func cast(_ r: Double, _ g: Double, _ b: Double) -> [Adjust: Double] { photo { x, _ in let v = L(0.1 + 0.75 * x); return (E(v * r), E(v * g), E(v * b)) } }
         check((cast(0.85, 1, 1.25)[.warmth] ?? 0) > 0.05 && (cast(1.2, 1, 0.85)[.warmth] ?? 0) < -0.05, "cold light gets warmer, warm light colder")
         check((cast(0.88, 1.1, 0.88)[.tint] ?? 0) > 0.05 && cast(1, 1, 1)[.warmth] == nil, "green goes; without a cast nothing \(cast(0.88, 1.1, 0.88))")
+        let wall = photo { x, y in x < 0.35 ? (0.8, 0.8, 0.8) : (0.85 - 0.3 * y, 0.78 - 0.3 * y, 0.6 - 0.2 * y) }
+        check(abs(wall[.warmth] ?? 0) < 0.05, "a yellow wall under white clouds stays yellow \(wall)")
         let sunset = photo { _, y in y < 0.6 ? (0.35 + 0.55 * y, 0.12 + 0.4 * y, 0.1) : (0.08, 0.05, 0.04) }
         check(sunset[.warmth] == nil && (sunset[.exposure] ?? 0) < 0.5, "a sunset stays warm \(sunset)")
         check(photo { x, _ in (x, x, x) }[.vibrance] == nil, "no colour in black and white")
