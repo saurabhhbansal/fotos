@@ -15,8 +15,9 @@ struct RestoreState: Codable, Equatable, Sendable {
     var albums: [String] = []
     var done = 0
     var doneBytes: Int64 = 0
-    /// Small copies (localIdentifiers) whose original is back, waiting for iOS' question
+    /// Small copies (localIdentifiers) whose original is back, waiting to be removed with the button
     var copies: [String] = []
+    var copyBytes: Int64?
     /// Files in Drime whose photo went into Apple's Hidden album. Apps can't see in there: without this they would come
     /// again with every restore, and Hide would take out again what is visible to it.
     var hidden: [Int64] = []
@@ -63,14 +64,5 @@ enum RestoreRules {
     /// A photo is on the iPhone twice for a moment: the file from Drime, and what Photos makes of it.
     static func fits(_ size: Int64, free: Int64, onTheWay: Int64, keep: Int) -> Bool {
         free - 2 * onTheWay - 2 * size >= Int64(keep) * gigabyte
-    }
-
-    /// iOS asks before anything leaves Photos, so small copies go together: soon after the first originals are there, then
-    /// every few minutes, and whatever is left at the end. The restore does not wait for the answer.
-    static func ask(copies: Int, since last: TimeInterval?, ended: Bool, declined: Bool) -> Bool {
-        guard copies > 0, !declined else { return false }
-        if ended { return true }
-        guard copies >= 20 else { return false }
-        return last.map { $0 >= 300 } ?? true
     }
 }

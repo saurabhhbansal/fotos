@@ -7,7 +7,8 @@ import UIKit
 ///
 /// - Nothing is deleted in Drime.
 /// - An original counts once the file from Drime had the right bytes, Photos took it, and Photos hands out the same bytes.
-///   Only then its small copy may go. iOS asks before that, so they go in groups (`RestoreRules.ask`).
+///   Only then its small copy may go. iOS asks before that, so they are collected (`state.copies`) and the owner removes
+///   them together with a button, as often as they like.
 /// - Hidden photos go into Apple's Hidden album in the same step in which they are made: they are never seen in the library.
 ///   Apps can't read in there, so for them iOS' word that they were saved has to do.
 /// - What is left to do is read from the library each time, so a restore can stop at any moment. While it runs the backup
@@ -34,9 +35,9 @@ final class RestoreOriginals {
     /// So many don't fit, with the space that is to stay free
     private(set) var tooLarge = 0
     private(set) var unreachable = false
-    private(set) var askingForCopies = false
-    @ObservationIgnored private var declined = false
-    @ObservationIgnored private var lastAsked: Date?
+    private(set) var removingCopies = false
+    /// Small copies removed since the start of the app: until Recently Deleted is emptied they use their space
+    private(set) var removedCopies = 0
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var again: Task<Void, Never>?
     private(set) var running = false
@@ -158,8 +159,8 @@ final class RestoreOriginals {
     func start(devices: Set<String>, albums: Set<String>) {
         guard !running else { return }
         let before = state
-        state = RestoreState(active: true, devices: devices.sorted(), albums: albums.sorted(), copies: before.copies, hidden: before.hidden, made: before.made)
-        declined = false; lastAsked = nil; tooLarge = 0
+        state = RestoreState(active: true, devices: devices.sorted(), albums: albums.sorted(), copies: before.copies, copyBytes: before.copyBytes, hidden: before.hidden, made: before.made)
+        tooLarge = 0
         save()
         // else it would take the originals away again a few days later
         OptimizeStorage.shared.auto = false
@@ -167,7 +168,7 @@ final class RestoreOriginals {
         BackupEngine.shared.schedule()
     }
     func pause() { state.paused = true; save(); stop() }
-    func resume() { state.paused = false; declined = false; save(); kick() }
+    func resume() { state.paused = false; save(); kick() }
     /// Ends it for good. What is back stays.
     func end() {
         stop()
@@ -241,7 +242,6 @@ final class RestoreOriginals {
     /// The app is in front again
     func appeared() {
         kick()
-        if state.active { Task { await askForCopies(ended: !running) } }
     }
 
     // MARK: The run
@@ -276,7 +276,6 @@ final class RestoreOriginals {
                     left -= 1; leftBytes -= i.size
                     state.done += 1; state.doneBytes += i.size
                     save()
-                    Task { await askForCopies(ended: false) }
                 } else if !Task.isCancelled {
                     failed.append(i.id); inRow += 1
                     // several in a row: is it them, or is Drime out of reach?
@@ -303,7 +302,6 @@ final class RestoreOriginals {
             try? FileManager.default.removeItem(at: Self.parts)
         }
         save()
-        await askForCopies(ended: true)
     }
 
     /// One original back into Photos. true: it is there, and its bytes are those Drime has.
@@ -322,7 +320,10 @@ final class RestoreOriginals {
             return false
         }
         let copies = Set([it.standIn, r.standIn].compactMap { $0 } + it.copies).subtracting(state.copies)
-        state.copies += copies.sorted()
+        if !copies.isEmpty {
+            state.copies += copies.sorted()
+            state.copyBytes = (state.copyBytes ?? 0) + copies.compactMap(PhotoParts.photo).reduce(0) { $0 + FreeUp.size(of: $1) }
+        }
         return true
     }
 
@@ -375,27 +376,28 @@ final class RestoreOriginals {
 
     // MARK: Small copies
 
-    /// Those whose original is back, with one question of iOS. The run goes on meanwhile. `asked`: by a tap.
-    func askForCopies(ended: Bool, asked: Bool = false) async {
-        if asked { declined = false }
-        guard !askingForCopies, UIApplication.shared.applicationState == .active,
-              Rules.ask(copies: state.copies.count, since: lastAsked.map { Date().timeIntervalSince($0) }, ended: ended || asked, declined: declined) else { return }
-        askingForCopies = true
-        defer { askingForCopies = false }
-        let lids = state.copies
+    /// Those whose original is back, all that are ready now, with one question of iOS. By a tap; the run goes on meanwhile.
+    /// They go to Apple's Recently Deleted, which only the owner can empty: until then their space is not free.
+    func removeCopies() async {
+        let lids = state.copies, size = state.copyBytes ?? 0
+        guard !removingCopies, !lids.isEmpty else { return }
+        removingCopies = true
+        defer { removingCopies = false }
+        // the original left again since then (Free Up Space): the copy stands for it once more
+        let needed = Set(Ledger.shared.records.values.filter(\.freed).compactMap(\.standIn))
         var going: [PHAsset] = []
-        PHAsset.fetchAssets(withLocalIdentifiers: lids, options: PhotoIndex.fetchOptions(hidden: true)).enumerateObjects { a, _, _ in
+        PHAsset.fetchAssets(withLocalIdentifiers: lids.filter { !needed.contains($0) }, options: PhotoIndex.fetchOptions(hidden: true)).enumerateObjects { a, _, _ in
             // edited in Photos since: that is somebody's work, and only there
             let edited = PHAssetResource.assetResources(for: a).contains { $0.type == .adjustmentData || $0.type == .fullSizePhoto || $0.type == .fullSizeVideo }
             if !edited { going.append(a) }
         }
-        do {
-            if !going.isEmpty { try await FreeUp.deleteFromLibrary(going) }
-            state.copies.removeAll(where: Set(lids).contains)
-            save()
-            PhotoIndex.shared.rebuild()
-        } catch { declined = true }
-        lastAsked = Date()
+        do { if !going.isEmpty { try await FreeUp.deleteFromLibrary(going) } } catch { return }   // "Don't Allow": they stay on the list
+        state.copies.removeAll(where: Set(lids).contains)
+        state.copyBytes = state.copies.isEmpty ? 0 : max(0, (state.copyBytes ?? 0) - size)
+        removedCopies += going.count
+        save()
+        PhotoIndex.shared.rebuild()
+        kick()
     }
 
     // MARK: Shared albums that are gone from iCloud

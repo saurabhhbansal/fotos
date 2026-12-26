@@ -729,7 +729,8 @@ review at most 25 people can sign in; the access token has no such limit.
   (ticked by default), 10 GB stay free (5 at least), Wi-Fi and charger as in the backup, nothing is deleted in Drime.
 - **One photo's way back** is that of Save to Device (`PrivateHide.bring`). An original counts when the file from Drime had the right checksum and Photos
   hands out the same bytes. Bursts and Apple's Hidden album can't be compared; there iOS' word counts.
-- **Small copies** can't leave one by one, because iOS asks each time: after the first 20, at most every 5 minutes, and at the end. The restore goes on meanwhile.
+- **Small copies** can't leave one by one, because iOS asks each time. They are collected (`restore.json`) and the owner removes all that are ready with a button,
+  as often as they like, also while the restore runs (the owner's decision). They land in Apple's Recently Deleted, which no app can empty: the page says so, because only that frees the space.
   A small copy edited in Photos stays.
 - **Hidden photos** are made hidden in the same step. A locked Hidden album is out of reach of apps, so `restore.json` remembers them: they would
   come again with every restore, and Hide would take them out again.

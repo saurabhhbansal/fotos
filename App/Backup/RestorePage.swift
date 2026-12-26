@@ -24,9 +24,9 @@ struct RestorePage: View {
                 result
                 if let overview { choice(overview) } else { Section { HStack { Text("Checking …"); Spacer(); LoadingIndicator(diameter: 22) } } }
             }
+            if !restore.state.copies.isEmpty || restore.removedCopies > 0 { copies }
             settings
             if !restore.active, overview != nil { begin }
-            if !restore.state.copies.isEmpty { copies }
         }
         .navigationTitle("Restore Originals")
         .navigationBarTitleDisplayMode(.inline)
@@ -109,7 +109,7 @@ struct RestorePage: View {
         }
     }
     private var notice: String {
-        var s = "The originals come back from Drime to Apple’s Photos, and the small copies leave. iOS asks you before it removes them.\n\n"
+        var s = "The originals come back from Drime to Apple’s Photos, checked one by one. Their small copies are collected for you to remove with a button, whenever you want the space.\n\n"
         s += "Hidden photos go into Apple’s Hidden album.\n\n"
         s += "Backup and other work rest meanwhile, and Optimize Storage is turned off. Nothing is deleted in Drime.\n\n"
         s += "Names of people and the order inside albums can’t be restored. With iCloud Photos on, the originals also use your iCloud storage."
@@ -136,7 +136,7 @@ struct RestorePage: View {
                 } message: { Text("What is back stays in Photos. The rest stays in Drime, and you can start again at any time.") }
         } footer: {
             if restore.tooLarge > 0, !restore.running {
-                Text("\(items(restore.tooLarge)) don’t fit. Free up space or choose a smaller amount under Keep Free, then come back to the app.")
+                Text("\(items(restore.tooLarge)) don’t fit. Remove the small copies and empty Recently Deleted in Apple’s Photos, or choose a smaller amount under Keep Free, then come back to the app.")
             } else {
                 Text("Fastest with the app open and the iPhone charging. It goes on where it stopped.")
             }
@@ -150,13 +150,24 @@ struct RestorePage: View {
         return restore.tooLarge > 0 ? "Not Enough Space" : "Waiting"
     }
 
+    /// Like the review under Storage: collected here until the owner takes them away, as often as they like
     private var copies: some View {
         Section {
-            Button { Task { await restore.askForCopies(ended: true, asked: true) } } label: {
-                Text(verbatim: "Remove \(restore.state.copies.count.formatted()) Small \(restore.state.copies.count == 1 ? "Copy" : "Copies")")
+            if !restore.state.copies.isEmpty {
+                LabeledContent("Ready to Remove", value: "\(items(restore.state.copies.count)), \(size(restore.state.copyBytes ?? 0))")
+                Button { Task { await restore.removeCopies() } } label: { Text("Remove Small Copies…") }
+                    .disabled(restore.removingCopies)
+                    .accessibilityIdentifier("restore.copies")
             }
-            .disabled(restore.askingForCopies)
-        } footer: { Text("Their originals are back. Until the small copies are removed, Apple’s Photos shows both.") }
+            if restore.removedCopies > 0 {
+                Label { Text("Now empty Recently Deleted in Apple’s Photos. Until then the removed copies still use space.") } icon: {
+                    Image(systemName: "trash").foregroundStyle(.orange)
+                }
+                .accessibilityIdentifier("restore.recentlyDeleted")
+            }
+        } header: { Text("Small Copies") } footer: {
+            Text("Their originals are back, so Apple’s Photos shows both until you remove the copies. iOS moves them to Recently Deleted for up to 30 days. Only you can empty it: that frees the space, and deletes everything else in there too.")
+        }
     }
 
     // MARK: After

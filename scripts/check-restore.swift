@@ -27,13 +27,6 @@ import Foundation
         check(R.fits(gb, free: 12 * gb, onTheWay: 0, keep: 10) && !R.fits(gb + 1, free: 12 * gb, onTheWay: 0, keep: 10), "twice the size while it is made")
         check(!R.fits(gb, free: 12 * gb, onTheWay: 1, keep: 10), "those on the way count")
 
-        // iOS' question
-        check(!R.ask(copies: 0, since: nil, ended: true, declined: false), "nothing to ask")
-        check(R.ask(copies: 1, since: 1, ended: true, declined: false), "at the end for a single one")
-        check(!R.ask(copies: 19, since: nil, ended: false, declined: false) && R.ask(copies: 20, since: nil, ended: false, declined: false), "together")
-        check(!R.ask(copies: 500, since: 299, ended: false, declined: false) && R.ask(copies: 500, since: 300, ended: false, declined: false), "not over and over")
-        check(!R.ask(copies: 500, since: nil, ended: true, declined: true), "not after Don't Allow")
-
         // what is kept
         var s = RestoreState(active: true, devices: ["Old"], copies: ["a"], hidden: [7])
         s.made["x"] = .init(lid: "l", done: [1, 2]); s.finished = Date(timeIntervalSince1970: 5)

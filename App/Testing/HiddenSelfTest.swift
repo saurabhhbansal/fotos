@@ -731,7 +731,7 @@ enum HiddenSelfTest {
         let files = kept
         /// Until it has come to an end, one way or another
         func wait(_ seconds: Int = 90) async {
-            for _ in 0..<(seconds * 4) where restore.running || restore.askingForCopies || (restore.active && !restore.state.paused && restore.tooLarge == 0) { try? await Task.sleep(for: .milliseconds(250)) }
+            for _ in 0..<(seconds * 4) where restore.running || (restore.active && !restore.state.paused && restore.tooLarge == 0) { try? await Task.sleep(for: .milliseconds(250)) }
             await active(); await index.linkCopies()
         }
 
@@ -751,7 +751,16 @@ enum HiddenSelfTest {
             let same = await original(lid) == before[k]
             expect(inPhotos(lid) && shown(i) && same && !before[k].isEmpty, "the very same original")
         }
-        expect(!copies.contains(where: inPhotos) && restore.state.copies.isEmpty, "the small copies are gone")
+        expect(copies.allSatisfy { inPhotos($0) && restore.state.copies.contains($0) } && (restore.state.copyBytes ?? 0) > 0, "the small copies are collected, nobody was asked")
+        decline()
+        await restore.removeCopies()
+        await active()
+        expect(copies.allSatisfy(restore.state.copies.contains), "not allowed: they stay on the list")
+        answer = "Delete"; write()
+        await restore.removeCopies()
+        await active(); await index.linkCopies()
+        expect(!copies.contains(where: inPhotos) && restore.state.copies.isEmpty && restore.state.copyBytes == 0, "removed with the button")
+        expect(ids.allSatisfy { shown($0) && index.item($0)?.localID.map(inPhotos) == true }, "the originals stay")
         expect(hidden(hid) && !shown(hid), "the hidden one is still hidden here")
         expect(restore.concealed(ledger.record(asset: hid)?.entryID ?? index.item(hid)?.entryID), "and went into Apple's Hidden album")
         expect(!shown(other) || index.item(other)?.isLocal == false, "the other device's photo was not asked for")
