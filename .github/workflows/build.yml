@@ -1,0 +1,87 @@
+name: Build IPA
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ipa:
+    # Xcode 27: what iOS 27 brings (Apple's face grouping) is only in its SDK. The app still runs from iOS 26.0 on.
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Face model cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            App/Models/FaceIdentity.mlpackage
+            App/Models/FaceEmbedding.mlpackage
+          key: face-model-${{ hashFiles('scripts/face-model.py', 'scripts/face-model.sh') }}
+      - name: MobileCLIP cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            App/Models/CLIPImage.mlpackage
+            App/Models/CLIPText.mlpackage
+          key: clip-model-${{ hashFiles('scripts/clip-model.py', 'scripts/clip-model.sh') }}
+      - name: Clean Up model cache
+        uses: actions/cache@v4
+        with:
+          path: App/Models/CleanUp.mlpackage
+          key: inpaint-model-${{ hashFiles('scripts/inpaint-model.py', 'scripts/inpaint-model.sh') }}
+      - name: LaMa (Clean Up on the iPhone)
+        run: scripts/inpaint-model.sh || echo "::warning::Clean Up model not built – Clean Up needs a key in this build"
+      - name: Depth model cache
+        uses: actions/cache@v4
+        with:
+          path: App/Models/DepthAnything.mlpackage
+          key: depth-model-${{ hashFiles('scripts/depth-model.py', 'scripts/depth-model.sh') }}
+      - name: Depth Anything V2 Small (Apple's Core ML version)
+        run: scripts/depth-model.sh || echo "::warning::depth model not fetched – spatial scenes only know subject and ground in this build"
+      - name: MobileCLIP (Apple, Core ML)
+        run: scripts/clip-model.sh || echo "::warning::MobileCLIP not fetched – natural-language search stays off in this build"
+      - name: Face model (SFace → Core ML)
+        run: scripts/face-model.sh || echo "::warning::face model not built – People stays off in this build"
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build unsigned IPA
+        run: |
+          xcodebuild -version
+          ./build-ipa.sh
+          shasum -a 256 build-ipa/Fotos.ipa | tee build-ipa/Fotos.ipa.sha256
+      - name: Warnings in the Drime layer
+        if: always()
+        run: |
+          grep -E "warning:" build-ipa.log | grep -E "App/(Drime|Backup|API|Login|Intelligence)/|LocalCopy|RemoteImage|PhotoGrid|GridScrubber|EditModel|VideoTrim|TimelineStore|RootView" \
+            | sed -E "s|^.*/(App/)|\1|" | sort -u | head -150 || true
+      - name: Show build errors
+        if: failure()
+        run: grep -E "error:" -A3 build-ipa.log | head -200 || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: Fotos-${{ github.run_number }}
+          path: |
+            build-ipa/Fotos.ipa
+            build-ipa/Fotos.ipa.sha256
+            build-ipa/Fotos-symbols.zip
+            build-ipa.log
+          if-no-files-found: warn
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --prerelease --title "Fotos $GITHUB_REF_NAME" --notes "Unsigned IPA – see https://fotos.saurabhbansal.dev/setup/"
+          gh release upload "$GITHUB_REF_NAME" build-ipa/Fotos.ipa build-ipa/Fotos.ipa.sha256 --clobber
+          [ ! -f build-ipa/Fotos-symbols.zip ] || gh release upload "$GITHUB_REF_NAME" build-ipa/Fotos-symbols.zip --clobber

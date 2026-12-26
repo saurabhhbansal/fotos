@@ -164,16 +164,12 @@ final class DrimeAPI: @unchecked Sendable {
     static let shared = DrimeAPI()
     static let base: URL = {
         #if DEBUG && targetEnvironment(simulator)
-        if HiddenSelfTest.active || SiteShots.active { return FakeDrime.base }
+        if HiddenSelfTest.active { return FakeDrime.base }
         #endif
         return URL(string: "https://app.drime.cloud/api/v1/")!
     }()
     /// Files from 5 MB use multipart uploads (uploads guide); smaller ones a single request.
-    #if DEBUG && targetEnvironment(simulator)
-    static var multipartCutoff: Int64 { SiteShots.active ? 200 << 20 : 5 << 20 }
-    #else
     static let multipartCutoff: Int64 = 5 * 1024 * 1024
-    #endif
 
     private let lock = NSLock()
     /// The personal access token (read from the Keychain once), or the one given to `useToken`

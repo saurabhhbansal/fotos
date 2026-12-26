@@ -37,12 +37,7 @@ enum Albums {
     static func collections() -> [PHAssetCollection] {
         var out: [PHAssetCollection] = []
         for sub in subtypes {
-            PHAssetCollection.fetchAssetCollections(with: .album, subtype: sub, options: nil).enumerateObjects { c, _, _ in
-                #if DEBUG && targetEnvironment(simulator)
-                if SiteShots.active, c.localizedTitle == SiteShots.family { return }
-                #endif
-                out.append(c)
-            }
+            PHAssetCollection.fetchAssetCollections(with: .album, subtype: sub, options: nil).enumerateObjects { c, _, _ in out.append(c) }
         }
         return out
     }

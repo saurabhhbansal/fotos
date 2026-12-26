@@ -90,15 +90,6 @@ final class OptimizeStorage {
     /// `limit` keeps a run short on battery.
     @ObservationIgnored private var failed: Set<String> = []
     func prepare(limit: Int) async {
-        #if DEBUG && targetEnvironment(simulator)
-        if StorageFilm.on {            // the film: example values, nothing is removed
-            try? await Task.sleep(for: .milliseconds(1100))
-            var lids: [String] = []
-            PHAsset.fetchAssets(with: PhotoIndex.fetchOptions(hidden: false)).enumerateObjects { a, _, _ in lids.append(a.localIdentifier) }
-            withAnimation { ready = lids + (lids.count..<StorageFilm.count).map { "example-\($0)" }; readyBytes = StorageFilm.bytes }
-            return
-        }
-        #endif
         guard auto, !preparing, DrimeAPI.shared.token != nil else { return }
         preparing = true
         defer { preparing = false }
@@ -144,9 +135,6 @@ final class OptimizeStorage {
     /// Review → iOS' prompt. Everything is checked again right before (still unchanged, still in Drime).
     func freeUp() async {
         reviewing = false
-        #if DEBUG && targetEnvironment(simulator)
-        if StorageFilm.on { clear(); return }
-        #endif
         let ids = ready
         guard !ids.isEmpty else { return }
         var assets: [PHAsset] = []

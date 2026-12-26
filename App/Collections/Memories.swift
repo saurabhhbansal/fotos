@@ -84,9 +84,6 @@ enum SensitiveFilter {
     static func ids() async -> Set<String> {
         let account = DrimeAPI.shared.accountSession.uuidString   // a sign-in's token changes every hour
         if let cache, cache.0 == account { return cache.1 }
-        #if DEBUG && targetEnvironment(simulator)
-        if SiteShots.active { return [] }          // the small library of the films: a search finds a little of everything
-        #endif
         let api = ImmichClient.shared
         var out = Set<String>()
         for t in terms {

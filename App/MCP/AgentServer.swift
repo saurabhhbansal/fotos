@@ -28,9 +28,6 @@ final class AgentServer: @unchecked Sendable {
             let p = NWParameters.tcp
             p.allowLocalEndpointReuse = true
             p.acceptLocalOnly = true
-            #if DEBUG && targetEnvironment(simulator)
-            if SiteShots.active { p.acceptLocalOnly = false }
-            #endif
             p.includePeerToPeer = false
             #if !targetEnvironment(simulator)
             p.requiredInterfaceType = .wifi

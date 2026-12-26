@@ -13,7 +13,6 @@ struct FotosApp: App {
         SharedAlbums.install()   // before any backup: copies in shared albums never count as a backup
         #if DEBUG && targetEnvironment(simulator)
         HiddenSelfTest.begin()
-        SiteShots.begin()
         StressReport.begin()
         #endif
         FaceStore.onMerge = { others, target in Task { @MainActor in PeopleGroups.shared.merged(others, into: target) } }

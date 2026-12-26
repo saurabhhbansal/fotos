@@ -33,11 +33,7 @@ struct BackupPage: View {
             if !connected { connect }
             backup
             background
-            #if DEBUG && targetEnvironment(simulator)
-            if !SiteShots.active, refresh != .available || lowPower || work.works == false { heldBack }
-            #else
             if refresh != .available || lowPower || work.works == false { heldBack }
-            #endif
             if alone {
                 Section {
                     NavigationLink("Storage") { StoragePage() }
@@ -199,9 +195,6 @@ struct StoragePage: View {
         })
     }
     private var previewState: String? {
-        #if DEBUG && targetEnvironment(simulator)
-        if StorageFilm.on { return "Up to date · 1.24 GB" }
-        #endif
         let bytes = sync.thumbBytes + sync.previewBytes, left = max(0, sync.total - sync.thumbs)
         let size = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
         if !sync.enabled { return bytes > 0 ? "\(size) kept" : nil }
@@ -386,11 +379,7 @@ private struct DrimeStorageRow: View {
     var body: some View {
         Group {
             if let u = usage, u.total > 0 {
-                #if DEBUG && targetEnvironment(simulator)
-                if StorageFilm.on { DrimeSpaceBar(photos: 186_400_000_000, used: 204_900_000_000, total: 2_000_000_000_000) } else { DrimeSpaceBar(photos: index.counts.drimeBytes, used: u.used, total: u.total) }
-                #else
                 DrimeSpaceBar(photos: index.counts.drimeBytes, used: u.used, total: u.total)
-                #endif
             } else {
                 LabeledContent("Photos in Drime", value: PhotoStorage.text(index.counts))
                     .task(id: allowed) { if allowed { usage = try? await DrimeAPI.shared.usage() } }
