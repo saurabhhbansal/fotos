@@ -260,6 +260,7 @@ struct RootView: View {
             if let d = ProcessInfo.processInfo.environment["FOTOS_BACKUP_DEMO"] { BackupEngine.shared.demo(d) }
             #endif
         }
+        .onReceive(NotificationCenter.default.publisher(for: .drimeAccountChanged)) { _ in Task { await followAccount() } }
         // Photos or Drime changed (new photo, edit, backup, freed items) → the timeline picks up what differs
         .onChange(of: index.version) {
             AlbumSync.shared.kick()
@@ -364,6 +365,15 @@ struct RootView: View {
          ("Utilities", SideItem.categories("others", Category.others))]
     }
     private func sideItem(_ key: SideItem.Key) -> SideItem? { sides.lazy.flatMap(\.items).first { $0.key == key } }
+
+    /// Signed in or disconnected while the app is open: what is kept per account (timeline, album folders, memories) follows now,
+    /// not with the next start.
+    private func followAccount() async {
+        guard let me = try? await ImmichClient.shared.me() else { return }
+        await timeline.setUser(me.id)
+        guard timeline.account == me.id else { return }   // changed again meanwhile, that call does it
+        app.userID = me.id; app.userName = me.name
+    }
 
     /// Hidden photos that are still in Apple's Photos go on leaving it.
     private func resumeHiding() async {

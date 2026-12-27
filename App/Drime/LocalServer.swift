@@ -151,7 +151,6 @@ final class LocalServer {
         }
     }
 
-    private var cachedOwner: String { (me["id"] as? String) ?? "" }
     private var me: [String: Any] {
         if let a = DrimeAccountStore.account { return ["id": "drime-\(a.id)", "name": a.displayName ?? a.email, "email": a.email] }
         return ["id": "iphone", "name": UIDevice.current.name, "email": ""]
@@ -308,10 +307,11 @@ final class LocalServer {
     // MARK: Rows
 
     /// GET /timeline/bucket: column layout (Immich v3) – every field an array, index i = item i.
+    /// No `ownerId` here or in `dto`: everything in this library is the user's own. With one, the photos looked like somebody
+    /// else's (the sharing icon on every tile) whenever the account changed while the app was open, as on the first sign-in.
     private func columns(_ ids: [String]) -> [String: Any] {
         let list = ids.compactMap { index.items[$0] }
         let f = Self.utc
-        let owner = me["id"] ?? ""
         return [
             "id": list.map(\.asset.id),
             "isImage": list.map(\.asset.isImage),
@@ -326,8 +326,7 @@ final class LocalServer {
             "latitude": list.map { Self.located($0) ? $0.latitude! as Any : NSNull() },
             "longitude": list.map { Self.located($0) ? $0.longitude! as Any : NSNull() },
             "thumbhash": list.map(\.token),
-            "createdAt": list.map { f.string(from: $0.taken) },
-            "ownerId": list.map { _ in owner }
+            "createdAt": list.map { f.string(from: $0.taken) }
         ]
     }
 
@@ -348,7 +347,6 @@ final class LocalServer {
     /// Asset in the server's JSON shape (lists: no file access).
     func dto(_ it: CatalogItem) -> [String: Any] {
         let f = Self.utc
-        let owner = cachedOwner
         var exif: [String: Any] = [:]
         if it.width > 0 { exif["exifImageWidth"] = it.width; exif["exifImageHeight"] = it.height }
         if let la = it.latitude, let lo = it.longitude { exif["latitude"] = la; exif["longitude"] = lo }
@@ -362,7 +360,7 @@ final class LocalServer {
             "localDateTime": f.string(from: it.asset.date) + ".000Z", "fileCreatedAt": f.string(from: it.taken) + ".000Z",
             "createdAt": f.string(from: it.taken) + ".000Z", "updatedAt": f.string(from: it.taken) + ".000Z",
             "thumbhash": it.token, "visibility": it.asset.isHidden ? "archive" : "timeline", "isTrashed": false,
-            "exifInfo": exif, "ownerId": owner,
+            "exifInfo": exif,
             "people": FaceStore.shared.people(in: it.asset.id, counts: personCounts).filter { !$0.hidden }.map(personJSON)
         ]
         if it.width > 0 { d["width"] = it.width; d["height"] = it.height }

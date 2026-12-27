@@ -129,7 +129,13 @@ final class DrimeConnection {
         DrimeLayout.shared.reset()
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["drime-reconnect"])
         refresh()
+        NotificationCenter.default.post(name: .drimeAccountChanged, object: nil)
         BackupEngine.shared.schedule()
         Task { await ShareInboxSender.shared.send() }
     }
+}
+
+extension Notification.Name {
+    /// Signed in or disconnected, on the main thread
+    static let drimeAccountChanged = Notification.Name("drimeAccountChanged")
 }
