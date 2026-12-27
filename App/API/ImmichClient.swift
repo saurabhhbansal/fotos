@@ -34,9 +34,26 @@ final class ImmichClient: @unchecked Sendable {
         DrimeAPI.shared.setToken(nil)   // ends a sign-in at Drime too
         DrimeAccountStore.account = nil
         Task { @MainActor in
+            AlbumShare.shared.stop()   // its copies and link were meant for this account
             BackupEngine.shared.cancel()
+            BackupPlace.shared.accountChanged()
             AgentCenter.signedOut()
+            Self.clearTraces()
             Ledger.shared.reset(); BackupIssues.shared.reset(); SharedAlbums.shared.forget(); RestoreOriginals.shared.forget(); AlbumSync.shared.forget(); PhotoIndex.shared.rebuild()
+            NotificationCenter.default.post(name: .drimeAccountChanged, object: nil)
+        }
+    }
+
+    /// What shows the account's photos and names outside the library: widgets, the iPhone's search, folder covers. The same for
+    /// both ways to disconnect; only the previews are a choice (`AppModel.signOut`).
+    @MainActor private static func clearTraces() {
+        DrimeLayout.shared.reset()
+        WidgetFeeder.clear(); SpotlightIndex.clear(); FolderStore.shared.reset()
+        DrimeConnection.shared.refresh()   // takes the token from the share extension, too
+        Task {
+            // waits for the library without the account's photos
+            await FolderStore.shared.load()
+            MemoryCenter.shared.removeUnavailable()
         }
     }
 
@@ -365,8 +382,4 @@ enum LiveFiles {
             .appendingPathComponent("live").appendingPathComponent("\(it.asset.id)-\(it.token.dropFirst()).mov")
         return FileManager.default.fileExists(atPath: f.path) ? f : nil
     }
-}
-
-extension Notification.Name {
-    static let sessionExpired = Notification.Name("sessionExpired")
 }

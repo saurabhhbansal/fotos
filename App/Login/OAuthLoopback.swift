@@ -13,6 +13,8 @@ final class OAuthLoopback: @unchecked Sendable {
     private var listener: NWListener?
     private var ready = false
     private var port: UInt16 = 0
+    /// Whoever waits for `listener` to be ready
+    private var waiting: CheckedContinuation<Void, Error>?
 
     init(state: String, found: @escaping @Sendable (OAuthCallback) -> Void) {
         gate = OAuthGate(state: state)
@@ -25,12 +27,12 @@ final class OAuthLoopback: @unchecked Sendable {
     func open(ports: [UInt16]? = nil) async throws -> UInt16 {
         var last: Error = URLError(.cannotConnectToHost)
         for p in ports ?? (0..<12).map({ _ in UInt16.random(in: 49_152...65_000) }) {
-            do { try await listen(p, again: false); return p } catch { last = error }
+            do { try await listen(p, again: false); return p } catch let e as CancellationError { throw e } catch { last = error }
         }
         throw last
     }
 
-    /// After iOS suspended the app: on the same port, because the page already knows it.
+    /// After iOS suspended the app: on the same port, because the page already knows it. `CancellationError`: closed again meanwhile.
     func reopen() async throws {
         let p = queue.sync { port }
         guard p != 0, !isOpen else { return }
@@ -50,6 +52,13 @@ final class OAuthLoopback: @unchecked Sendable {
         listener?.stateUpdateHandler = nil
         listener?.cancel()
         listener = nil; ready = false
+        answer(.failure(CancellationError()))   // nobody else would: the handler is gone
+    }
+
+    private func answer(_ r: Result<Void, Error>) {
+        let c = waiting
+        waiting = nil
+        c?.resume(with: r)
     }
 
     private func listen(_ number: UInt16, again: Bool) async throws {
@@ -63,18 +72,18 @@ final class OAuthLoopback: @unchecked Sendable {
                 self.shut()
                 self.listener = l
                 self.port = number
-                var waiting: CheckedContinuation<Void, Error>? = c
+                self.waiting = c
                 l.newConnectionHandler = { conn in self.serve(conn) }
                 l.stateUpdateHandler = { [weak l] s in
+                    guard let l, self.listener === l else { return }   // replaced by another one, which has its own caller
                     switch s {
                     case .ready:
                         self.ready = true
-                        waiting?.resume(); waiting = nil
+                        self.answer(.success(()))
                     case .failed(let e), .waiting(let e):
-                        if self.listener === l { self.shut() } else { l?.cancel() }
-                        waiting?.resume(throwing: e); waiting = nil
-                    case .cancelled:
-                        waiting?.resume(throwing: CancellationError()); waiting = nil
+                        self.answer(.failure(e))
+                        self.shut()
+                    case .cancelled: self.shut()
                     default: break
                     }
                 }

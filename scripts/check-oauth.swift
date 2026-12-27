@@ -377,6 +377,18 @@ final class Clock: @unchecked Sendable { var now = Date(timeIntervalSince1970: 1
         expect(twice == 200 && box.lock.withLock { box.all } == [.code("c")], "listener: one result")
         loop.close()
         do { _ = try await get("/oauth/callback?code=c&state=s"); expect(false, "listener: gone") } catch {}
+        // closed while it is starting: whoever waits hears of it (this check would hang otherwise)
+        for _ in 0..<50 {
+            let l = OAuthLoopback(state: "s") { _ in }
+            let opening = Task { try await l.open() }
+            await Task.yield()
+            l.close()
+            switch await opening.result {
+            case .success: break   // it was ready before, or not begun yet
+            case .failure(let e): expect(e is CancellationError, "listener: closed while starting")
+            }
+            l.close()
+        }
     }
     #endif
 }

@@ -362,6 +362,19 @@ private struct AlbumContextMenu: ViewModifier {
     }
 }
 
+/// Lists kept on this device for each account (album folders, smart albums).
+enum AccountLists {
+    /// An account that has none yet takes over what was made here before signing in ("iphone", or nobody known yet):
+    /// it is about the albums of this device. The old list stays where it is.
+    static func data(_ name: String, _ account: String) -> Data? {
+        let d = UserDefaults.standard
+        if let own = d.data(forKey: "\(name).\(account)") { return own }
+        guard account.hasPrefix("drime-"), let before = d.data(forKey: "\(name).iphone") ?? d.data(forKey: "\(name).") else { return nil }
+        d.set(before, forKey: "\(name).\(account)")
+        return before
+    }
+}
+
 /// Tippen auf „Alben >“: alle Alben groß mit Anzahl, Sortierung und „Neues Album“.
 /// Album-Ordner wie in Fotos (REA: PXPhotoKitCollectionListCreateCollection / Move / MoveOut / Rename / Delete).
 /// Immich kennt keine Ordner (Alben haben kein Eltern-Feld) → die Einteilung lebt auf diesem Gerät, je Konto;
@@ -377,7 +390,7 @@ final class AlbumFolders {
     func use(_ account: String) {
         guard account != self.account else { return }
         self.account = account
-        folders = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([Folder].self, from: $0) } ?? []
+        folders = AccountLists.data("albumFolders", account).flatMap { try? JSONDecoder().decode([Folder].self, from: $0) } ?? []
     }
     private func save() { UserDefaults.standard.set(try? JSONEncoder().encode(folders), forKey: key) }
 

@@ -529,8 +529,11 @@ review at most 25 people can sign in; the access token has no such limit.
   (`ShareInbox`), and `ShareInboxSender` sends it when the app opens or iOS wakes it. Files for another account stay there.
 - **Accounts** (`DrimeConnection.signIn`): same `users/me` id → everything is kept, the access token leaves the Keychain last. Another
   account → refused, "Disconnect first". That path never calls `logout` or `Ledger.reset`.
+- **The account changes while the app is open**: signing in and disconnecting post `.drimeAccountChanged`; `AppModel.followAccount` then moves
+  `app.userID` and the timeline along. The app's own answers (`LocalServer`) name no owner: a photo with another owner's ID gets the sharing icon.
 - **Disconnect** revokes the refresh token (kept as `oauth-revocation` until Drime heard it). Drime then ends the sign-in on all
   devices of that account that use this app. After a refused sign-in only the new access token is revoked, for that reason.
+  Both buttons clean up in `ImmichClient.logout`; Erase Previews (`AppModel.signOut`) also removes what is stored of the pictures.
 - Check: `scripts/check-oauth.swift` (fake server; on a Mac also the real listener).
 - Check on a device: the whole sign-in, also with a password manager and with Safari's "Not Secure Connection Warning" on; a night
   of background uploads; sharing from another app after an hour; a video paused for over an hour; Disconnect.

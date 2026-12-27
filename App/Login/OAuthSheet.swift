@@ -73,7 +73,8 @@ final class OAuthSheet: NSObject, ASWebAuthenticationPresentationContextProvidin
                     guard let self, let loop = self.loop else { return }
                     self.time?.end()
                     self.time = BackgroundTime.begin("sign-in") { [weak self] in self?.loop?.close() }
-                    Task { do { try await loop.reopen() } catch { lost() } }
+                    // closed again before it was ready (left once more): the next return opens it
+                    Task { do { try await loop.reopen() } catch is CancellationError {} catch { lost() } }
                 }
             }
         ]

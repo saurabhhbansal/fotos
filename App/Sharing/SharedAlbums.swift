@@ -506,7 +506,8 @@ final class SharedAlbums {
         // in the trash nobody else reaches it; take the access away first where Drime said who has it
         // (as far as it goes: an invitation nobody has answered yet can't be taken back one by one)
         if a.peopleKnown == true { try? await stopSharing(id) }
-        if a.link != nil { try? await api.removeLink(of: a.folderID) }
+        // also one made on the web or before a reinstall, which this device may not know of
+        try? await api.removeLink(of: a.folderID)
         try await api.trash([a.folderID])
         albums.removeAll { $0.id == id }
         publish()
