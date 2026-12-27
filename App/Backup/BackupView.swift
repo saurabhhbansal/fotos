@@ -169,8 +169,11 @@ struct StoragePage: View {
 
     private var onPhone: some View {
         @Bindable var optimize = optimize
+        let restoring = RestoreOriginals.shared.active
         return Section("This iPhone") {
-            InfoToggle(title: "Optimize iPhone Storage", topic: .optimize, id: "optimize.auto", isOn: $optimize.auto)
+            // (on again, it would take away what is being restored)
+            InfoToggle(title: "Optimize iPhone Storage", topic: .optimize, detail: restoring ? "Off while originals are being restored" : nil,
+                       id: "optimize.auto", locked: restoring && !optimize.auto, isOn: $optimize.auto)
             if optimize.auto, !optimize.ready.isEmpty {
                 NavigationLink { OptimizeReviewPage() } label: {
                     LabeledContent("Review \(optimize.ready.count) Items",
