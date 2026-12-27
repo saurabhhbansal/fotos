@@ -94,6 +94,18 @@ struct CollectionsFeed: ViewModifier {
                 AlbumFolders.shared.use(app.userID)
                 SmartAlbums.shared.use(app.userID)
             }
+            // signed in or disconnected while the app is open
+            .onChange(of: app.userID) { old, new in
+                AlbumFolders.shared.use(new)
+                SmartAlbums.shared.use(new)
+                guard on, !old.isEmpty else { return }   // the start itself: the task above
+                Task {
+                    await model.load()
+                    await timeline.loadAll()
+                    await memories.rebuild(timeline: timeline, server: model.memories)
+                    SpotlightIndex.update(albums: model.albums, people: model.people, memories: memories.items, account: app.userID)
+                }
+            }
             .task(id: Turn(on: on, version: timeline.version)) { if on { await model.rebuildDerived(timeline) } }
             .onChange(of: PhotoIndex.shared.version) {
                 guard on else { return }

@@ -132,6 +132,11 @@ final class DrimeConnection {
         NotificationCenter.default.post(name: .drimeAccountChanged, object: nil)
         BackupEngine.shared.schedule()
         Task { await ShareInboxSender.shared.send() }
+        // what a start of the app would do for this account
+        BackupEngine.shared.runIfDue()   // waits for the first question about the backup
+        AlbumSync.shared.kick()
+        TrashStore.shared.prefetch()
+        Task { await SharedAlbums.shared.refresh(force: true) }
     }
 }
 
