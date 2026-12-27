@@ -126,7 +126,7 @@ final class VideoCaptions {
                 } else { await analyzer.cancelAndFinishNow() }
                 try await reader.value
             } catch { reader.cancel(); await analyzer.cancelAndFinishNow(); throw error }
-        } onCancel: { Task { await analyzer.cancelAndFinishNow() } }
+        } onCancel: { reader.cancel(); Task { await analyzer.cancelAndFinishNow() } }
     }
 
     /// Only the sound, as a small file. A video that lies only in Drime is loaded for it.
@@ -150,7 +150,7 @@ final class VideoCaptions {
         }
         guard !comp.tracks.isEmpty, let ex = AVAssetExportSession(asset: comp, presetName: AVAssetExportPresetAppleM4A) else { throw Trouble.noSound }
         let out = FileManager.default.temporaryDirectory.appendingPathComponent("captions-\(UUID().uuidString).m4a")
-        try await ex.export(to: out, as: .m4a)
+        do { try await ex.export(to: out, as: .m4a) } catch { try? FileManager.default.removeItem(at: out); throw error }
         return out
     }
 }

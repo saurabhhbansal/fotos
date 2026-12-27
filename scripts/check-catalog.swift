@@ -153,6 +153,8 @@ enum CheckCatalog {
         expect(R.isLiveClip(head: none, tail: movie(2.9, [id, still])), "clip")
         expect(R.isLiveClip(head: movie(1.5, [still]), tail: none), "index at the start")
         expect(R.isLiveClip(head: none, tail: movie(2.9, [id], long: true)), "long header")
+        expect(R.isLiveClip(head: Data(id.utf8), tail: movie(2.9, [])), "mark and length in different parts")
+        expect(!R.isLiveClip(head: Data(id.utf8), tail: movie(40, [])), "long video, mark in the other part")
         expect(!R.isLiveClip(head: none, tail: movie(2.9, ["com.apple.quicktime.make"])), "short video")
         expect(!R.isLiveClip(head: none, tail: movie(40, [id])), "long video")
         expect(!R.isLiveClip(head: none, tail: movie(0, [id])), "no length")

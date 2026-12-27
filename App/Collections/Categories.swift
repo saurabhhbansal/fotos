@@ -146,12 +146,7 @@ enum CategoryLoader {
         case .duplicates, .map, .largeVideos: return []
         default:
             guard let tag = c.tag, let id = await tagID(tag) else { return [] }
-            var out = await s(["tagIds": ["any": [id]]])
-            if c == .livePhotos {   // Live Photos kennt die Zeitleiste auch ohne Tag
-                let have = Set(out.map(\.id))
-                out += timeline.allLoaded.filter { $0.isLivePhoto && !have.contains($0.id) }
-            }
-            return out
+            return await s(["tagIds": ["any": [id]]])
         }
     }
 
@@ -512,7 +507,8 @@ struct DuplicatesScreen: View {
     }
 
     private func merge(_ g: DuplicateGroupDTO) async {
-        let keep = g.suggestedKeepAssetIds?.isEmpty == false ? g.suggestedKeepAssetIds! : [g.assets[0].id]
+        guard let first = g.assets.first else { return }
+        let keep = g.suggestedKeepAssetIds?.isEmpty == false ? g.suggestedKeepAssetIds! : [first.id]
         app.busy = String(localized: "Merging …")
         defer { app.busy = nil }
         do {

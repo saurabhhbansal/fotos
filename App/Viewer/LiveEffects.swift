@@ -123,9 +123,10 @@ struct LiveEffectPlayer: UIViewRepresentable {
         private var looper: AVPlayerLooper?
         private var obs: NSObjectProtocol?
         private var task: Task<Void, Never>?
+        private var turning: Task<Void, Never>?
         func start(_ id: String, bounce: Bool, in v: PlayerSurface.PlayerLayerView) {
             task = Task { [weak self, weak v] in
-                guard let f = await LiveClip.file(id), let self, let v else { return }
+                guard let f = await LiveClip.file(id), !Task.isCancelled, let self, let v else { return }
                 let item = AVPlayerItem(url: f)
                 let p = AVQueuePlayer(); p.isMuted = true
                 if bounce {
@@ -135,7 +136,7 @@ struct LiveEffectPlayer: UIViewRepresentable {
                     self.obs = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak p] _ in
                         MainActor.assumeIsolated { if item.canPlayReverse { p?.rate = -1 } else { p?.seek(to: .zero); p?.play() } }
                     }
-                    Task { @MainActor [weak p] in
+                    self.turning = Task { @MainActor [weak p] in
                         while let p, !Task.isCancelled {
                             try? await Task.sleep(for: .milliseconds(100))
                             if p.rate < 0, p.currentTime().seconds <= 0.05 { p.rate = 1 }
@@ -150,8 +151,9 @@ struct LiveEffectPlayer: UIViewRepresentable {
             }
         }
         func stop() {
-            task?.cancel(); player?.pause(); player = nil; looper = nil
+            task?.cancel(); turning?.cancel(); player?.pause(); player = nil; looper = nil
             if let obs { NotificationCenter.default.removeObserver(obs) }
+            obs = nil
         }
     }
 }

@@ -203,7 +203,10 @@ actor MCPCore {
             if !rest.isEmpty { guard rest.hasPrefix(":"), let p = Int(rest.dropFirst()) else { return false }; given = p }
             name = String(name[name.index(after: name.startIndex)..<close])
             guard given == port else { return false }
-            return name.contains(":") && name.allSatisfy { $0.isHexDigit || $0 == ":" || $0 == "." || $0 == "%" || $0.isLetter }
+            // the address, then perhaps the network it belongs to ("%en0")
+            let halves = name.split(separator: "%", maxSplits: 1, omittingEmptySubsequences: false)
+            guard halves[0].contains(":"), halves[0].allSatisfy({ $0.isASCII && $0.isHexDigit || $0 == ":" || $0 == "." }) else { return false }
+            return halves.count == 1 || !halves[1].isEmpty && halves[1].allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
         }
         if let c = name.firstIndex(of: ":") {
             guard let p = Int(name[name.index(after: c)...]) else { return false }

@@ -383,7 +383,7 @@ class Tools {
       }
       rows.push({ id, files });
     }
-    const urls = await this.host.links(wishes, this.cat.entry!);
+    const urls = wishes.length ? await this.host.links(wishes, this.cat.entry!) : [];
     let n = 0;
     for (const r of rows) for (const f of r.files ?? []) f.url = urls[n++];
     return pack({

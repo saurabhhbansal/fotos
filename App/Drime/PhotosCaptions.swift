@@ -24,14 +24,17 @@ enum PhotosCaptions {
         }
         guard !text.isEmpty else { return }
         let assets = PHAsset.fetchAssets(withLocalIdentifiers: Array(text.keys), options: PhotoIndex.fetchOptions(hidden: true))
+        var open: [PHAsset] = []
+        assets.enumerateObjects { a, _, _ in if a.canPerform(.properties) { open.append(a) } }
+        guard !open.isEmpty else { return }
+        let writable = open, written = Set(open.map(\.localIdentifier))
         do {
             try await PHPhotoLibrary.shared().performChanges {
-                assets.enumerateObjects { a, _, _ in
-                    if let t = text[a.localIdentifier], a.canPerform(.properties) { PHAssetChangeRequest(for: a).caption = t }
-                }
+                for a in writable { if let t = text[a.localIdentifier] { PHAssetChangeRequest(for: a).caption = t } }
             }
             Ledger.shared.together {
-                for (l, id) in own { Ledger.shared.updateExtra(id) { $0.captionInPhotos = text[l] ?? nil } }
+                // only what Photos really has now: else its old caption would count as newer and replace ours
+                for (l, id) in own where written.contains(l) { Ledger.shared.updateExtra(id) { $0.captionInPhotos = text[l] ?? nil } }
             }
         } catch { Log.note("captions: \(assets.count) not written to Photos, \(error.localizedDescription)") }
         #endif

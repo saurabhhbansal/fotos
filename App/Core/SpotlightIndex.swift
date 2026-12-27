@@ -11,6 +11,9 @@ enum SpotlightIndex {
     /// Entries of older versions ("homeroll") go with the first new ones, else everything would be found twice
     private static let domains = [domain, "homeroll"]
 
+    /// A name in a link: "&" would end it ("Anna & Tom")
+    private static let inQuery = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+#"))
+
     static func update(albums: [AlbumDTO], people: [PersonDTO], memories: [Memory], account: String) {
         guard !account.isEmpty else { return }
         var items: [CSSearchableItem] = []
@@ -26,7 +29,7 @@ enum SpotlightIndex {
             attr.title = p.name
             attr.contentDescription = String(localized: "Person in Fotos")
             attr.keywords = ["Person", "Photos of \(p.name)", p.name]
-            items.append(item("person/\(p.id)?name=\(p.name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")", attr))
+            items.append(item("person/\(p.id)?name=\(p.name.addingPercentEncoding(withAllowedCharacters: inQuery) ?? "")", attr))
         }
         for m in memories.prefix(30) {
             let attr = CSSearchableItemAttributeSet(contentType: .content)

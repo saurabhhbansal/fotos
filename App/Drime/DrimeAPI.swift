@@ -579,7 +579,7 @@ final class DrimeAPI: @unchecked Sendable {
         if let lastModified { body["lastModified"] = lastModified }
         if let exif, !exif.isEmpty { body["exifData"] = exif }
         if let livePhotoCID { body["livePhotoCID"] = livePhotoCID }
-        guard body["lastModified"] != nil || body["exifData"] != nil else { return }
+        guard !body.isEmpty else { return }
         let _: [String: AnyDecodable] = try await json("file-entries/\(entryID)/metadata", method: "POST", body: body)
     }
 

@@ -650,7 +650,7 @@ final class MemoryMusic: @unchecked Sendable {
         try? AVAudioSession.sharedInstance().setActive(true)
         let sr = engine.outputNode.outputFormat(forBus: 0).sampleRate
         synth.configure(mood, sampleRate: sr > 0 ? sr : 44100)
-        let fmt = AVAudioFormat(standardFormatWithSampleRate: synth.sr, channels: 2)!
+        guard let fmt = AVAudioFormat(standardFormatWithSampleRate: synth.sr, channels: 2) else { return }
         let s = synth
         let n = AVAudioSourceNode(format: fmt) { _, _, frames, abl -> OSStatus in
             s.render(Int(frames), UnsafeMutableAudioBufferListPointer(abl)); return noErr

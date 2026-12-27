@@ -127,7 +127,7 @@ enum AssetActions {
         } catch { app.toast(String(localized: "Videobild konnte nicht gesichert werden")) }
     }
     static func saveLiveAsVideo(_ a: Asset, app: AppModel, timeline: TimelineStore) async {
-        guard let vid = a.livePhotoVideoId, let url = ImmichClient.shared.originalURL(vid, edited: false) else { return }
+        guard let vid = a.livePhotoVideoId, let url = ImmichClient.shared.videoURL(vid) else { return }
         app.busy = String(localized: "Wird gesichert …")
         defer { app.busy = nil }
         do {

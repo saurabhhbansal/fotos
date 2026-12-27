@@ -108,7 +108,8 @@ final class DrimeConnection {
     func use(token: String) async throws {
         let account = try await DrimeAPI.shared.me(token: token)
         if needsReconnect { try await check(account) }
-        else if let known = DrimeAccountStore.account?.id, known > 0, known != account.id, !Ledger.shared.records.isEmpty {
+        else if let known = DrimeAccountStore.account?.id, known > 0, known != account.id,
+                !Ledger.shared.records.isEmpty || !Ledger.shared.cloud.isEmpty {
             throw Problem.otherAccount   // its photos would count as backed up in this one
         }
         DrimeAPI.shared.setToken(token)

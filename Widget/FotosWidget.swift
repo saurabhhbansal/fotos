@@ -67,7 +67,13 @@ struct PhotoWidgetView: View {
         .containerBackground(for: .widget) {
             if let img = entry.image { Image(uiImage: img).resizable().scaledToFill() } else { Color(.secondarySystemBackground) }
         }
-        .widgetURL(entry.item.map { URL(string: "fotos://\($0.memory ? "memory" : "asset")/\($0.id)")! })
+        .widgetURL(entry.item.flatMap(Self.link))
+    }
+    /// Whatever the ID holds: without a link a tap only opens the app
+    private static func link(_ item: WidgetSnapshot.Item) -> URL? {
+        var c = URLComponents()
+        c.scheme = "fotos"; c.host = item.memory ? "memory" : "asset"; c.path = "/" + item.id
+        return c.url
     }
 }
 

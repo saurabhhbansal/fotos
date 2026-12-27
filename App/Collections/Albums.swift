@@ -61,8 +61,11 @@ enum AlbumActions {
     static func setCover(_ id: String, _ asset: String) async {
         try? await ImmichClient.shared.updateAlbum(id, ["albumThumbnailAssetId": asset]); changed()
     }
-    static func add(_ id: String, _ ids: [String]) async {
-        try? await ImmichClient.shared.addToAlbum(id, ids); changed()
+    /// Whether anything was added
+    @discardableResult static func add(_ id: String, _ ids: [String]) async -> Bool {
+        let added = (try? await ImmichClient.shared.addToAlbum(id, ids)) != nil
+        changed()
+        return added
     }
     static func remove(_ id: String, _ ids: [String]) async {
         try? await ImmichClient.shared.removeFromAlbum(id, ids); changed()
@@ -285,11 +288,14 @@ private struct AlbumDropTarget: ViewModifier {
                         let s: String? = await withCheckedContinuation { c in
                             _ = p.loadObject(ofClass: NSString.self) { obj, _ in c.resume(returning: (obj as? NSString) as String?) }
                         }
-                        guard let s, s.hasPrefix("fotos-asset:") else { continue }
-                        ids.append(String(s.dropFirst(15)))
+                        let mark = "fotos-asset:"
+                        guard let s, s.hasPrefix(mark) else { continue }
+                        ids.append(String(s.dropFirst(mark.count)))
                     }
                     guard !ids.isEmpty else { return }
-                    await AlbumActions.add(id, ids)
+                    guard await AlbumActions.add(id, ids) else {
+                        app.toast(String(localized: "Couldn’t add to “\(name)”")); return
+                    }
                     app.toast(ids.count == 1 ? String(localized: "Zu „\(name)“ hinzugefügt") : String(localized: "\(ids.count) Objekte zu „\(name)“ hinzugefügt"))
                 }
                 return true

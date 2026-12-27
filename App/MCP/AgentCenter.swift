@@ -649,7 +649,9 @@ final class AgentCenter {
         var known = exported
         if known == nil {
             known = await Task.detached(priority: .utility) {
-                (try? Data(contentsOf: file)).map { d in Set(d.withUnsafeBytes { Array($0.bindMemory(to: UInt64.self)) }) }
+                (try? Data(contentsOf: file)).map { d in
+                    d.withUnsafeBytes { p in Set((0..<p.count / 8).map { p.loadUnaligned(fromByteOffset: $0 * 8, as: UInt64.self) }) }
+                }
             }.value
             exported = known
         }
