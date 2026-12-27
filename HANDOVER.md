@@ -531,6 +531,7 @@ review at most 25 people can sign in; the access token has no such limit.
   account → refused, "Disconnect first". That path never calls `logout` or `Ledger.reset`.
 - **Disconnect** revokes the refresh token (kept as `oauth-revocation` until Drime heard it). Drime then ends the sign-in on all
   devices of that account that use this app. After a refused sign-in only the new access token is revoked, for that reason.
+  Both buttons clean up in `ImmichClient.logout`; Erase Previews (`AppModel.signOut`) also removes what is stored of the pictures.
 - Check: `scripts/check-oauth.swift` (fake server; on a Mac also the real listener).
 - Check on a device: the whole sign-in, also with a password manager and with Safari's "Not Secure Connection Warning" on; a night
   of background uploads; sharing from another app after an hour; a video paused for over an hour; Disconnect.

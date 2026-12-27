@@ -224,7 +224,6 @@ private struct DisconnectSection: View {
                     Button("Disconnect", role: .destructive) {
                         BackupEngine.shared.cancel()
                         ImmichClient.shared.logout()
-                        DrimeLayout.shared.reset()
                         done()
                         DrimeConnection.shared.refresh()
                     }

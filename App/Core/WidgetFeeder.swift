@@ -7,6 +7,8 @@ import WidgetKit
 enum WidgetFeeder {
     private static var running = false
     private static var last = Date.distantPast
+    /// Counts `clear()`: what was being made for the account before must not be written afterwards
+    private static var cleared = 0
 
     /// Höchstens alle 30 min neu; beim Wechsel in den Hintergrund mit Schonfrist von iOS (sonst friert iOS die App mittendrin ein).
     static func update(timeline: TimelineStore, force: Bool = false) async {
@@ -14,8 +16,17 @@ enum WidgetFeeder {
         running = true; defer { running = false }
         let bg = UIApplication.shared.beginBackgroundTask(withName: "widget") {}
         defer { UIApplication.shared.endBackgroundTask(bg) }
+        let turn = cleared
         await fill(timeline)
-        last = Date()
+        if turn == cleared { last = Date() }
+    }
+
+    /// Disconnected: nothing of the account stays on the Home Screen. Filled again from this iPhone's photos when the app is left.
+    static func clear() {
+        cleared += 1
+        last = .distantPast
+        if let dir = WidgetSnapshot.folder { try? FileManager.default.removeItem(at: dir) }
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
     /// Hidden a moment ago: off the Home Screen now, not with the next refill (at most every 30 minutes).
@@ -40,6 +51,7 @@ enum WidgetFeeder {
 
     private static func fill(_ timeline: TimelineStore) async {
         guard let dir = WidgetSnapshot.folder else { return }
+        let turn = cleared
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let center = MemoryCenter.shared
         if center.items.isEmpty, let server = try? await ImmichClient.shared.memories() {
@@ -62,6 +74,7 @@ enum WidgetFeeder {
         for (a, f) in zip(photos, photoFiles) {
             if let f { snap.photos.append(.init(id: a.id, title: Fmt.dayLongMonthYear.string(from: a.date), subtitle: a.city ?? "", file: f, memory: false)) }
         }
+        guard turn == cleared else { try? FileManager.default.removeItem(at: dir); return }
         // hidden while the pictures were made
         snap = without(Set(PhotoIndex.shared.hiddenIDs).union(Ledger.shared.extras.filter { $0.value.hidden == true }.keys), snap)
         // alte Bilder wegräumen
