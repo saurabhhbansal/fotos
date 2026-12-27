@@ -221,6 +221,16 @@ final class LocalServer {
         if p.count >= 2, p[0] == "albums", index.sharedAlbum(p[1]) != nil { throw Failure.readOnly }
         if p.count >= 2, p[0] == "assets", index.isShared(p[1]) { throw Failure.readOnly }
         if p == ["tags", "assets"], (f["assetIds"] as? [String] ?? []).contains(where: { index.isShared($0) }) { throw Failure.readOnly }
+        if p == ["assets", "copy"] {   // a duplicate gets the albums and the favorite of its original
+            guard let from = f["sourceId"] as? String, let to = f["targetId"] as? String, let source = index.anyItem(from) else { throw Failure.notFound }
+            if f["favorite"] as? Bool == true, source.asset.isFavorite { try await Actions.update([to], ["isFavorite": true]) }
+            if f["albums"] as? Bool == true {
+                // albums synced from a computer take nothing
+                for a in Albums.list(containing: from) where a.collection.canPerform(.addContent) { try await Albums.add([to], to: a) }
+                AlbumActions.changed()
+            }
+            return ok
+        }
         if p == ["assets"] { try await Actions.update(f["ids"] as? [String] ?? [], f); return ok }
         if p.count == 2, p[0] == "assets" { try await Actions.update([p[1]], f); return ok }
         if p.count == 3, p[0] == "assets", p[2] == "metadata" {
