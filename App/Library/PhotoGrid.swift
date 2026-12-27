@@ -329,9 +329,8 @@ final class AssetCell: UICollectionViewCell {
         ringTrack.strokeColor = UIColor(white: 1, alpha: 0.3).cgColor
         ring.strokeColor = UIColor.white.cgColor
         for v in [image, dim, duration, heart, shared, check, flash, cloud] { contentView.addSubview(v) }
-        NotificationCenter.default.addObserver(forName: .localBadgesChanged, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updateCloud() }
-        }
+        // by selector: goes away with the cell (a block would stay registered for good); always posted on the main thread
+        NotificationCenter.default.addObserver(self, selector: #selector(badgesChanged), name: .localBadgesChanged, object: nil)
         isAccessibilityElement = true
         accessibilityTraits = .image
     }
@@ -362,6 +361,7 @@ final class AssetCell: UICollectionViewCell {
     }
 
     /// Wolke/Ring für noch nicht gesicherte Fotos (LocalPending)
+    @objc private func badgesChanged() { updateCloud() }
     func updateCloud() {
         guard let b = LocalPending.shared.badges[id] else {
             cloud.isHidden = true; ring.isHidden = true; ringTrack.isHidden = true; return
