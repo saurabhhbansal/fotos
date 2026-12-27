@@ -35,6 +35,7 @@ struct SmartAlbum: Codable, Identifiable, Hashable {
     var filter: [String: Any] {
         var f: [String: Any] = [:]
         let iso = ISO8601DateFormatter()
+        var people: [String] = [], tags: [String] = []     // several of a kind: all of them apply
         for c in conditions {
             switch c.field {
             case .favorite: f["isFavorite"] = ["eq": c.flag]
@@ -44,16 +45,18 @@ struct SmartAlbum: Codable, Identifiable, Hashable {
             case .lastDays: f["takenAt"] = ["gte": iso.string(from: Date().addingTimeInterval(-Double(c.number) * 86400))]
             case .between: f["takenAt"] = ["gte": iso.string(from: Calendar.current.startOfDay(for: c.date)),
                                            "lt": iso.string(from: Calendar.current.startOfDay(for: c.date2).addingTimeInterval(86400))]
-            case .person: if !c.text.isEmpty { f["personIds"] = ["all": [c.text]] }
+            case .person: if !c.text.isEmpty { people.append(c.text) }
             case .city: if !c.text.isEmpty { f["city"] = ["eq": c.text] }
             case .country: if !c.text.isEmpty { f["country"] = ["eq": c.text] }
             case .make: if !c.text.isEmpty { f["make"] = ["eq": c.text] }
             case .model: if !c.text.isEmpty { f["model"] = ["eq": c.text] }
             case .lens: if !c.text.isEmpty { f["lensModel"] = ["eq": c.text] }
             case .filename: if !c.text.isEmpty { f["originalFileName"] = ["like": "%\(c.text)%"] }
-            case .tag: if !c.text.isEmpty { f["tagIds"] = ["any": [c.text]] }
+            case .tag: if !c.text.isEmpty { tags.append(c.text) }
             }
         }
+        if !people.isEmpty { f["personIds"] = ["all": people] }
+        if !tags.isEmpty { f["tagIds"] = ["all": tags] }
         return f
     }
 }
