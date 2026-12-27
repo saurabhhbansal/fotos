@@ -223,6 +223,8 @@ enum Actions {
             let iso = ISO8601DateFormatter()
             date = iso.date(from: s) ?? DateParsing.wallClock(s).map { $0.addingTimeInterval(-TimeInterval(TimeZone.current.secondsFromGMT(for: $0))) }
         }
+        // several items at once: each keeps its distance to the others
+        let shift = (f["dateTimeRelative"] as? Int).flatMap { $0 == 0 ? nil : TimeInterval($0) * 60 }
         var location: CLLocation?? = nil
         if let la = f["latitude"] as? Double, let lo = f["longitude"] as? Double {
             location = .some(la == 0 && lo == 0 ? nil : CLLocation(latitude: la, longitude: lo))
@@ -238,13 +240,14 @@ enum Actions {
             if !rest.isEmpty { try await update(ids, rest) }
             return
         }
-        if assets.count > 0, favorite != nil || visibility != nil || date != nil || location != nil {
+        if assets.count > 0, favorite != nil || visibility != nil || date != nil || shift != nil || location != nil {
             try await PHPhotoLibrary.shared().performChanges {
                 assets.enumerateObjects { a, _, _ in
                     let r = PHAssetChangeRequest(for: a)
                     if let favorite { r.isFavorite = favorite }
                     if let visibility { r.isHidden = visibility == "archive" }
                     if let date { r.creationDate = date }
+                    else if let shift, let taken = a.creationDate { r.creationDate = taken.addingTimeInterval(shift) }
                     if let location { r.location = location }
                 }
             }
