@@ -165,7 +165,7 @@ final class LocalServer {
             let filter = f["filter"] as? [String: Any] ?? [:]
             let text = (f["query"] as? String ?? "").trimmingCharacters(in: .whitespaces)
             let size = max(1, min(100_000, f["size"] as? Int ?? 250))
-            let offset = Int(f["cursor"] as? String ?? "") ?? 0
+            let offset = max(0, Int(f["cursor"] as? String ?? "") ?? 0)
             let asc = ((f["orderBy"] as? [String: Any])?["direction"] as? String) == "asc"
             let smart = p == ["search", "smart"] && !text.isEmpty
             // natural language (MobileCLIP): photos that look like the sentence
@@ -186,7 +186,7 @@ final class LocalServer {
             if offset + page.count < hits.count { a["nextCursor"] = String(offset + page.count) }
             return try json(["assets": a])
         case "search/random":
-            let n = f["size"] as? Int ?? 12
+            let n = max(0, f["size"] as? Int ?? 12)
             // only what the app picks by itself is asked for here (featured, widgets)
             return try json(index.leftOut.without(search([:], text: ""), id: \.asset.id).shuffled().prefix(n).map { dto($0) })
         case "albums":
@@ -527,7 +527,13 @@ final class LocalServer {
             if tag.hasPrefix(PhotoIndex.tagPrefix) { set.formUnion(VisionStore.shared.members(String(tag.dropFirst(PhotoIndex.tagPrefix.count)))) }
             ids = ids.filter { set.contains($0) }
         }
-        if let albums = (filter["albumIds"] as? [String: Any]).flatMap({ ($0["any"] ?? $0["all"]) as? [String] }) {
+        // "any": in at least one of the albums; "all": in every one of them
+        if let all = (filter["albumIds"] as? [String: Any])?["all"] as? [String], !all.isEmpty {
+            let sets = all.map { a in Set(Albums.album(a).map { Albums.members($0) } ?? index.sharedAlbum(a)?.members ?? []) }
+            let set = sets.dropFirst().reduce(sets[0]) { $0.intersection($1) }
+            ids = ids.filter { set.contains($0) } + set.filter { index.isShared($0) }
+        }
+        if let albums = (filter["albumIds"] as? [String: Any])?["any"] as? [String] {
             var set = Set<String>()
             for a in albums.compactMap(Albums.album) { set.formUnion(Albums.members(a)) }
             ids = ids.filter { set.contains($0) }
@@ -555,15 +561,18 @@ final class LocalServer {
         if let t = eq("type") as? String { items = items.filter { ($0.asset.isImage ? "IMAGE" : "VIDEO") == t } }
         if let fav = eq("isFavorite") as? Bool { items = items.filter { $0.asset.isFavorite == fav } }
         if let m = eq("isMotion") as? Bool { items = items.filter { ($0.asset.livePhotoVideoId != nil) == m } }
-        let iso = ISO8601DateFormatter()
+        // with and without fractions of a second: `dto` itself writes them
+        let plain = ISO8601DateFormatter(), exact = ISO8601DateFormatter()
+        exact.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        func date(_ v: Any?) -> Date? { (v as? String).flatMap { plain.date(from: $0) ?? exact.date(from: $0) } }
         for key in ["takenAt", "createdAt", "fileCreatedAt"] {
             guard let r = filter[key] as? [String: Any] else { continue }
-            if let s = r["gte"] as? String, let d = iso.date(from: s) { items = items.filter { $0.taken >= d } }
-            if let s = r["lt"] as? String, let d = iso.date(from: s) { items = items.filter { $0.taken < d } }
-            if let s = r["lte"] as? String, let d = iso.date(from: s) { items = items.filter { $0.taken <= d } }
+            if let d = date(r["gte"]) { items = items.filter { $0.taken >= d } }
+            if let d = date(r["lt"]) { items = items.filter { $0.taken < d } }
+            if let d = date(r["lte"]) { items = items.filter { $0.taken <= d } }
         }
-        if let s = filter["takenAfter"] as? String, let d = iso.date(from: s) { items = items.filter { $0.taken >= d } }
-        if let s = filter["takenBefore"] as? String, let d = iso.date(from: s) { items = items.filter { $0.taken < d } }
+        if let d = date(filter["takenAfter"]) { items = items.filter { $0.taken >= d } }
+        if let d = date(filter["takenBefore"]) { items = items.filter { $0.taken < d } }
         if let like = (filter["originalFileName"] as? [String: Any])?["like"] as? String {
             let needle = like.replacingOccurrences(of: "%", with: "")
             items = items.filter { (($0.filename ?? filename($0)) ?? "").localizedCaseInsensitiveContains(needle) }
