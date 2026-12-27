@@ -86,6 +86,14 @@ enum AppInfo {
     static let releases = "https://api.github.com/repos/saurabhhbansal/fotos/releases?per_page=20"
     /// How to get and update the app
     static let getPage = "https://fotos.saurabhbansal.dev/setup/"
+    static let privacy = "https://fotos.saurabhbansal.dev/privacy/"
+
+    /// Installed by Apple (TestFlight, App Store): there Apple brings the updates, and an app may not link to a donation page. Such an install
+    /// has Apple's receipt and no profile. Signed with a certificate, by SideStore, AltStore or a signer app, it is never both.
+    static let fromApple: Bool = {
+        guard Bundle.main.path(forResource: "embedded", ofType: "mobileprovision") == nil, let receipt = Bundle.main.appStoreReceiptURL else { return false }
+        return FileManager.default.fileExists(atPath: receipt.path)
+    }()
 }
 
 enum Tab: Hashable { case library, collections }

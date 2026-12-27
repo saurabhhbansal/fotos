@@ -163,7 +163,7 @@ final class WorkTests: XCTestCase {
         XCTAssertGreaterThan(end.frame.minY, about.frame.maxY, "Disconnect comes last")
         about.tap()
         XCTAssertTrue(any["account.log"].firstMatch.waitForExistence(timeout: 20), "the log is ready")
-        for id in ["settings.support", "about.star", "about.author", "account.news"] { XCTAssertTrue(any[id].firstMatch.exists, id) }
+        for id in ["settings.support", "about.star", "about.author", "about.privacy", "account.news"] { XCTAssertTrue(any[id].firstMatch.exists, id) }
         XCTAssertTrue(any["settings.support"].firstMatch.isHittable && any["about.star"].firstMatch.isHittable, "both can be tapped")
         XCTAssertEqual(any["settings.support"].firstMatch.frame.width, any["about.star"].firstMatch.frame.width, accuracy: 2, "equally wide")
         XCTAssertEqual(any["settings.support"].firstMatch.frame.midY, any["about.star"].firstMatch.frame.midY, accuracy: 2, "side by side")

@@ -2,6 +2,7 @@
   {
     "build": 11, "name": "Fotos 1.2",
     "items": [
+      { "icon": "sparkles", "title": "New Icon, New Name", "text": "Look for the new flower on your Home Screen. The app is now called Fotos there." },
       { "icon": "checklist", "title": "Choose What to Back Up", "text": "Leave albums out, or back up only the ones you pick, like Screen Recordings. It’s in Backup." },
       { "icon": "calendar", "title": "Adjust Many at Once", "text": "Change the date and time of several photos together." },
       { "icon": "plus.square.on.square", "title": "Duplicates Keep Their Place", "text": "A copy you make of a photo stays in the same albums and stays a favorite." },

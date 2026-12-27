@@ -91,7 +91,7 @@ enum DrimeError: LocalizedError, Equatable {
         case .http(401, _): String(localized: "Drime rejected the access token.")
         // a sign-in where something was left out
         case .http(403, let m) where m.contains("missing the required scope"):
-            String(localized: "Photos may not do this in your Drime. Sign in with Drime again and allow everything on the page.")
+            String(localized: "Fotos may not do this in your Drime. Sign in with Drime again and allow everything on the page.")
         case .http(429, _): String(localized: "Drime is busy – continuing shortly.")
         case .http(let c, let m): "Drime \(c)" + (m.isEmpty ? "" : ": \(m)")
         case .integrity: String(localized: "The copy in Drime does not match the original.")

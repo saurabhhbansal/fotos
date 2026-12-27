@@ -129,7 +129,7 @@ struct LoginView: View {
             VStack(spacing: 18) {
                 Spacer()
                 Image(systemName: "photo.on.rectangle.angled").font(.system(size: 64)).symbolRenderingMode(.multicolor)
-                Text(String(localized: "Photos")).font(.system(size: 40, weight: .bold))
+                Text(verbatim: "Fotos").font(.system(size: 40, weight: .bold))
                 Text(String(localized: "Your library, backed up to Drime")).foregroundStyle(.secondary)
                 DrimeConnectForm { app.loggedIn = true }.padding(.top, 20)
                 Button(String(localized: "Not now")) { app.loggedIn = true }.padding(.top, 4)

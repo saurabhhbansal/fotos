@@ -1,6 +1,6 @@
 #!/bin/bash
 # Baut eine unsignierte .ipa zum Sideloaden (AltStore/SideStore signieren sie mit deiner Apple-ID neu).
-# Ergebnis: build-ipa/Fotos.ipa (App-Name auf dem iPhone: Photos)
+# Ergebnis: build-ipa/Fotos.ipa (App-Name auf dem iPhone: Fotos)
 #
 # Optionen:
 #   (keine)                 unsigniert bauen, ad-hoc signieren, Pfad-Prüfung aktiv (für veröffentlichte IPAs)

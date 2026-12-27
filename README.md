@@ -54,7 +54,7 @@ Fotos isn’t in the App Store. A signer app installs it on your iPhone or iPad.
   https://fotos.saurabhbansal.dev/source.json
   ```
 
-On your Home Screen the app is called **Photos**. Open it, allow access to your photos and sign in with your Drime account.
+Open **Fotos**, allow access to your photos and sign in with your Drime account.
 
 > [!IMPORTANT]
 > Do you use iCloud Photos with *Optimize iPhone Storage*? Choose *Download and Keep Originals* in Settings → Photos before you free up space with Fotos.

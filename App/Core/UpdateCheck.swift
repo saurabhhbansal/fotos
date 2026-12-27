@@ -21,7 +21,7 @@ final class UpdateCheck {
         if let v = ProcessInfo.processInfo.environment["HR_NEWER"] { newer = AppVersion(v) }
         return
         #else
-        guard !asking, Date().timeIntervalSince(asked) > 6 * 3600, let url = URL(string: AppInfo.releases) else { return }
+        guard !AppInfo.fromApple, !asking, Date().timeIntervalSince(asked) > 6 * 3600, let url = URL(string: AppInfo.releases) else { return }
         asking = true
         Task {
             defer { asking = false }
@@ -37,7 +37,7 @@ final class UpdateCheck {
     }
 
     private func take(_ found: AppVersion?) {
-        guard let found, let mine = AppInfo.current, mine < found else { newer = nil; return }
+        guard !AppInfo.fromApple, let found, let mine = AppInfo.current, mine < found else { newer = nil; return }
         newer = found
     }
 }
