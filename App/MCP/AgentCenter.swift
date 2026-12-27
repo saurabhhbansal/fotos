@@ -495,6 +495,7 @@ final class AgentCenter {
     /// Drime was disconnected in the app: every way in is closed. The Drime token is gone by then, so files already
     /// exported stay in that account's Drive.
     static func signedOut() {
+        AgentCloudflare.shared.signedOut()   // a setup can be half done before anything is in use
         guard inUse else { return }
         let me = shared
         me.setServer(false)

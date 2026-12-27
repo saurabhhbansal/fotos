@@ -36,6 +36,7 @@ final class AgentCloudflare {
     private struct Access { let token: String; let pasted: Bool; let purpose: Purpose }
     @ObservationIgnored private var access: Access?
     @ObservationIgnored private var limit: Task<Void, Never>?
+    @ObservationIgnored private var job: Task<Void, Never>?
 
     private init() {
         setup = UserDefaults.standard.data(forKey: "agents.setup").flatMap { try? JSONDecoder().decode(AgentSetup.self, from: $0) }
@@ -119,6 +120,12 @@ final class AgentCloudflare {
         Keychain.set(nil, for: Self.secretKey); Keychain.set(nil, for: Self.keysKey)
     }
 
+    /// Drime was disconnected: an unfinished setup ends, with its keys and the access to Cloudflare.
+    func signedOut() {
+        job?.cancel()
+        cancel(); clear()
+    }
+
     /// `update`: the server's code is older or newer than the app's (only for one the app made). `allow`: it can have its own
     /// sign-in at Drime.
     func about(_ link: AgentLink) async -> (update: Bool, allow: Bool) {
@@ -133,10 +140,12 @@ final class AgentCloudflare {
         guard doing == nil else { return }
         doing = what; said = nil
         let time = BackgroundTime.begin("agent-server")
-        Task {
+        self.job = Task {
             do { try await job() } catch OAuthSheet.Failure.cancelled {} catch is CancellationError {} catch {
-                said = error.localizedDescription
-                Haptics.error()
+                if !Task.isCancelled {
+                    said = error.localizedDescription
+                    Haptics.error()
+                }
             }
             if ask == nil { await release() }
             doing = nil
@@ -221,6 +230,7 @@ final class AgentCloudflare {
         try await w.ready(s.base, s.setupID)
         let k = try await w.keys({ try await server.setUp(secret) }, refused: { ["wrong_secret", "no_setup_secret"].contains(($0 as? AgentWorker.Failure)?.code ?? "") },
                                  unheard: AgentWorker.unheard)
+        try Task.checkCancellation()   // disconnected meanwhile: no keys are kept
         guard AgentWorker.address(k.mcp_url)?.host == s.base.host else { throw CloudflareFailure(text: String(localized: "The server sent an unexpected reply.")) }
         let keys = AgentKeys(access: k.access_key, manage: k.manage_key, url: k.mcp_url)
         Keychain.set(String(data: try JSONEncoder().encode(keys), encoding: .utf8), for: Self.keysKey)
