@@ -111,7 +111,7 @@ struct SearchView: View {
         .searchFocused($focused)
         // Native tab selection activates the field. Never re-focus it after Cancel.
         .onChange(of: app.showSearch) { _, showing in
-            if !showing { focused = false; searchPresented = false; return }
+            if !showing { focused = false; searchPresented = false; stopSelecting(); return }
             // The tab selection normally expands the field; if the system missed it (bar still settling), open it once.
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(600))
@@ -120,7 +120,6 @@ struct SearchView: View {
         }
         .onSubmit(of: .search) { remember() }
         .actionSheets($sheet)
-        .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .task { if !FolderStore.shared.loaded { await FolderStore.shared.load() } }
         .task { await ClipSearch.warm() }   // load the sentence model while the person starts typing
         .task {
@@ -142,6 +141,9 @@ struct SearchView: View {
         // live suchen, sobald man kurz aufhört zu tippen
         .onChange(of: trimmed) { _, q in places.query(q) }
         .onChange(of: focused) { _, f in chipsShown = f }
+        // the photos to choose from are gone, and with them the button that ends the selection
+        .onChange(of: tab) { _, _ in stopSelecting() }
+        .onChange(of: key) { _, _ in stopSelecting() }
         .task(id: key) {
             guard active else { result = SearchResult(); resultKey = ""; return }
             try? await Task.sleep(for: .milliseconds(trimmed.count < 3 && tokens.isEmpty ? 650 : 380))
@@ -422,7 +424,7 @@ struct SearchView: View {
             out.append((.person(id: p.id, name: p.name), .person(PersonRef(id: p.id, name: p.name))))
         }
         for f in FolderStore.shared.allDirectories where hit(FolderStore.name(f)) { out.append((.folder(f), .folder(f))) }
-        for c in Category.allCases where c != .map && hit(c.title) { out.append((.category(c), .category(c))) }
+        for c in Category.allCases where !c.locked && c != .map && hit(c.title) { out.append((.category(c), .category(c))) }
         return out
     }
 
@@ -491,7 +493,7 @@ struct SearchView: View {
                 }
             }
         }
-        .overlay(alignment: .top) { if searching && resultKey != key { LoadingIndicator().padding(.top, 240) } }
+        .overlay(alignment: .top) { if tab == 0 && searching && resultKey != key { LoadingIndicator().padding(.top, 240) } }
     }
 
     private func grid(_ list: [Asset], all: [Asset]) -> some View {
@@ -540,6 +542,11 @@ struct SearchView: View {
                 AssetActions.delete(Array(selected), app: app, timeline: timeline, done: endSelection)
             }
         } message: { Text(String(localized: "iPhone copies move to Recently Deleted in Apple Photos. Drime copies move to Drime Trash.")) }
+    }
+
+    private func stopSelecting() {
+        guard selecting else { return }
+        withAnimation(.snappy) { selecting = false; selected = [] }
     }
 
     private func endSelection() {
