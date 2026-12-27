@@ -132,10 +132,46 @@ final class OptimizeStorage {
         UserDefaults.standard.set(0, forKey: "optimize.notifiedBytes")
     }
 
-    /// Review → iOS' prompt. Everything is checked again right before (still unchanged, still in Drime).
-    func freeUp() async {
+    /// What the review shows, and exactly what its button removes: `ready` goes on changing in the background meanwhile.
+    struct Batch {
+        /// localIdentifiers
+        let locals: [String]
+        /// the same items for the grid, each once
+        let ids: [String]
+        let bytes: Int64
+    }
+
+    /// Not those hidden since they were checked: they are not freed either.
+    func batch() async -> Batch {
+        let index = PhotoIndex.shared, ledger = Ledger.shared
+        if !index.ready { await index.settled() }
+        let all = ready, total = readyBytes
+        var locals: [String] = [], ids: [String] = [], seen = Set<String>()
+        for lid in all {
+            guard let id = index.id(forLocal: lid), index.item(id)?.asset.isHidden == false,
+                  ledger.record(local: lid).map({ !ledger.isHidden($0) }) ?? true else { continue }
+            locals.append(lid)
+            if seen.insert(id).inserted { ids.append(id) }
+        }
+        guard locals.count < all.count else { return Batch(locals: locals, ids: ids, bytes: total) }
+        let bytes = await Self.size(locals)
+        // the card and the row under Storage say the same (an empty list is left to the next check: its row leads here)
+        if !locals.isEmpty, ready == all { ready = locals; readyBytes = bytes }
+        return Batch(locals: locals, ids: ids, bytes: bytes)
+    }
+
+    nonisolated private static func size(_ locals: [String]) async -> Int64 {
+        await Task.detached(priority: .userInitiated) {
+            var bytes: Int64 = 0
+            PHAsset.fetchAssets(withLocalIdentifiers: locals, options: PhotoIndex.fetchOptions(hidden: true)).enumerateObjects { a, _, _ in bytes += FreeUp.size(of: a) }
+            return bytes
+        }.value
+    }
+
+    /// Review → iOS' prompt, for what was reviewed. Everything is checked again right before (still unchanged, still in Drime).
+    func freeUp(_ batch: Batch) async {
         reviewing = false
-        let ids = ready
+        let ids = batch.locals
         guard !ids.isEmpty else { return }
         var assets: [PHAsset] = []
         let age = days, protectFavorites = keepFavorites
@@ -149,12 +185,12 @@ final class OptimizeStorage {
         }
         let removed = await FreeUp.shared.remove(assets, estimate: readyBytes)
         if removed > 0 {
-            // not all of them ("Don't Allow" at a later part): the rest stays ready
-            let left = Set(FreeUp.shared.left), still = assets.filter { left.contains($0.localIdentifier) }
+            // what was not reviewed, and what the removal did not get to ("Don't Allow" at a later part), stays ready
+            let done = Set(ids).subtracting(FreeUp.shared.left), rest = ready.filter { !done.contains($0) }
             clear()
-            if !still.isEmpty {
-                ready = still.map(\.localIdentifier)
-                readyBytes = await Task.detached(priority: .utility) { still.reduce(Int64(0)) { $0 + FreeUp.size(of: $1) } }.value
+            if !rest.isEmpty {
+                ready = rest
+                readyBytes = await Self.size(rest)
             }
             UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["optimize-ready"])
         }
@@ -163,11 +199,6 @@ final class OptimizeStorage {
     private func clear() {
         ready = []; readyBytes = 0
         UserDefaults.standard.set(0, forKey: "optimize.notifiedBytes")
-    }
-
-    /// Asset IDs for the review grid. Not those hidden since they were checked (they are not freed either).
-    var readyIDs: [String] {
-        ready.compactMap { PhotoIndex.shared.id(forLocal: $0) }.filter { PhotoIndex.shared.item($0)?.asset.isHidden == false }
     }
 }
 
@@ -244,41 +275,38 @@ struct OptimizeReviewPage: View {
     @State private var store = OptimizeStorage.shared
     /// Taken once when the page opens: the background check goes on replacing `ready`, and a lazy grid must not
     /// change under its own layout (nor get an ID twice).
-    @State private var batch: Batch?
+    @State private var batch: OptimizeStorage.Batch?
     @Environment(\.dismiss) private var dismiss
     private static let shown = 60
 
-    private struct Batch { let ids: [String]; let count: Int; let bytes: Int64 }
-
     var body: some View {
         ScrollView {
-            if let batch { summary(batch) }
+            if let batch {
+                if batch.locals.isEmpty {
+                    ContentUnavailableView(String(localized: "Nothing to Remove"), systemImage: "checkmark.icloud").padding(.top, 60)
+                } else { summary(batch) }
+            }
         }
         .safeAreaInset(edge: .bottom) { buttons }
         .navigationTitle(String(localized: "Free Up Space"))
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            guard batch == nil else { return }
-            var seen = Set<String>(), ids: [String] = []
-            for id in store.readyIDs where ids.count < Self.shown && seen.insert(id).inserted { ids.append(id) }
-            batch = Batch(ids: ids, count: store.ready.count, bytes: store.readyBytes)
-        }
+        .task { if batch == nil { batch = await store.batch() } }
     }
 
-    private func summary(_ batch: Batch) -> some View {
+    private func summary(_ batch: OptimizeStorage.Batch) -> some View {
         VStack(spacing: 14) {
             Image(systemName: "externaldrive.badge.checkmark").font(.system(size: 44)).foregroundStyle(.tint).padding(.top, 8)
             Text(ByteCountFormatter.string(fromByteCount: batch.bytes, countStyle: .file))
                 .font(.system(size: 34, weight: .bold)).monospacedDigit()
-            Text(String(localized: "\(batch.count.formatted()) photos and videos are stored in Drime, checked byte for byte. They stay in your library as previews; opening, zooming, sharing or editing loads the original from Drime. iOS asks once more, and Recently Deleted keeps them for 30 days."))
+            Text(String(localized: "\(batch.locals.count.formatted()) photos and videos are stored in Drime, checked byte for byte. They stay in your library as previews; opening, zooming, sharing or editing loads the original from Drime. iOS asks once more, and Recently Deleted keeps them for 30 days."))
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 24)
             FitGrid(columns: 5) {
-                ForEach(batch.ids, id: \.self) { id in
+                ForEach(batch.ids.prefix(Self.shown), id: \.self) { id in
                     Color.clear.aspectRatio(1, contentMode: .fit).overlay { AssetThumb(id: id) }.clipped()
                 }
             }
-            if batch.count > Self.shown {
-                Text(String(localized: "and \((batch.count - Self.shown).formatted()) more")).font(.footnote).foregroundStyle(.secondary)
+            if batch.locals.count > Self.shown {
+                Text(String(localized: "and \((batch.locals.count - Self.shown).formatted()) more")).font(.footnote).foregroundStyle(.secondary)
             }
         }
         .padding(.bottom, 24)
@@ -287,13 +315,15 @@ struct OptimizeReviewPage: View {
     private var buttons: some View {
         VStack(spacing: 8) {
             Button {
+                guard let batch else { return }
                 dismiss()
-                Task { await store.freeUp() }
+                Task { await store.freeUp(batch) }
             } label: {
                 Text(String(localized: "Remove from iPhone")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
             }
             .buttonStyle(.glassProminent)
-            .disabled(store.ready.isEmpty)
+            // while originals are being restored nothing leaves the iPhone
+            .disabled(batch?.locals.isEmpty != false || RestoreOriginals.shared.active)
             .accessibilityIdentifier("optimize.remove")
             Button(String(localized: "Not Now")) { store.later(days: 1); dismiss() }
                 .font(.subheadline).buttonStyle(.glass)   // photos scroll below it

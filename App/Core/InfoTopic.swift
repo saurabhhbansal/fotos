@@ -209,13 +209,15 @@ struct InfoToggle: View {
     let topic: InfoTopic
     var detail: String?
     let id: String
+    /// The switch can't be used now (the ⓘ can)
+    var locked = false
     @Binding var isOn: Bool
 
     var body: some View {
         HStack {
             InfoLabel(title: title, topic: topic, detail: detail)
             Spacer(minLength: 8)
-            Toggle(title, isOn: $isOn).labelsHidden().accessibilityIdentifier(id)
+            Toggle(title, isOn: $isOn).labelsHidden().disabled(locked).accessibilityIdentifier(id)
         }
     }
 }
