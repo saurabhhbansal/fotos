@@ -28,7 +28,7 @@ struct BackupConsentView: View {
                 .multilineTextAlignment(.center)
                 if !connected {
                     DrimeConnectForm { connected = true }
-                } else if let a = DrimeAccountStore.account {
+                } else if let a = DrimeConnection.shared.account {
                     Label(a.email, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                 }
                 Text(String(localized: "Nothing is deleted from this iPhone. You can change this any time in Backup."))

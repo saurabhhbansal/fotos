@@ -329,7 +329,7 @@ struct OwnerBadge: View {
 
     var body: some View {
         let a = SharedAlbums.shared.album(album)
-        let text = a.map { $0.mine ? Self.initials(DrimeAccountStore.account?.email ?? "") : Self.initials($0.owner ?? "") } ?? ""
+        let text = a.map { $0.mine ? Self.initials(DrimeConnection.shared.account?.email ?? "") : Self.initials($0.owner ?? "") } ?? ""
         Circle().fill(LinearGradient(colors: [Color(white: 0.66), Color(white: 0.5)], startPoint: .top, endPoint: .bottom))
             .overlay {
                 if text.isEmpty { Image(systemName: "person.2.fill").font(.system(size: size * 0.38)) }
@@ -355,7 +355,7 @@ private struct SharedActivityList: View {
     }
 
     @MainActor static func events() -> [Event] {
-        let me = DrimeAccountStore.account?.id
+        let me = DrimeConnection.shared.account?.id
         var out: [Event] = []
         for a in SharedAlbums.shared.mine + SharedAlbums.shared.withMe {
             struct Key: Hashable { let who: Int64?; let day: Date }
