@@ -213,7 +213,7 @@ struct AlbumScreen: View {
                     if markers.isEmpty { app.toast(String(localized: "Keine Fotos mit Ort in diesem Album")) } else { showMap = true }
                 }
             }
-            Button("Start Slideshow", systemImage: "play.rectangle") { app.sheet = .slideshow(sorted) }.disabled(sorted.isEmpty)
+            Button("Start Slideshow", systemImage: "play.rectangle") { app.sheet = .slideshow(sorted) }.disabled(!sorted.contains(where: \.isImage))
             Button("Play as Memory", systemImage: "play.rectangle.on.rectangle") {
                 let picked = MemoryEngine.curate(sorted, max: 60)
                 if let key = info?.albumThumbnailAssetId.flatMap({ id in picked.first { $0.id == id } }) ?? MemoryEngine.keyPhoto(picked) {

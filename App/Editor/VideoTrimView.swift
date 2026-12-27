@@ -304,7 +304,7 @@ struct SoundButton: View {
         }
         .buttonStyle(.glass).buttonBorderShape(.circle)
         .disabled(!video.hasAudio)
-        .accessibilityLabel(off ? String(localized: "Ton ist aus") : String(localized: "Ton ist an")).accessibilityIdentifier("editor.sound")
+        .accessibilityLabel(!video.hasAudio ? String(localized: "No sound") : off ? String(localized: "Ton ist aus") : String(localized: "Ton ist an")).accessibilityIdentifier("editor.sound")
     }
 }
 

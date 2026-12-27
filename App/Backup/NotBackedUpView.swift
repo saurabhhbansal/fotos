@@ -74,7 +74,12 @@ private struct PendingRow: View {
     let detail: String?
     let retry: (() -> Void)?
 
-    private var hidden: Bool { PhotoIndex.shared.id(forLocal: localID).flatMap { PhotoIndex.shared.item($0)?.asset.isHidden } ?? false }
+    /// (hidden in this app: the ledger knows at once, the index only after its next build)
+    private var hidden: Bool {
+        let index = PhotoIndex.shared, id = PhotoIndex.assetID(forLocal: localID)
+        return index.id(forLocal: localID).flatMap { index.item($0)?.asset.isHidden } == true
+            || Ledger.shared.isHidden(id, entries: Ledger.shared.record(local: localID)?.entries ?? [])
+    }
 
     var body: some View {
         HStack(spacing: 12) {

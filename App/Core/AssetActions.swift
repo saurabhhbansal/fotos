@@ -84,24 +84,6 @@ enum AssetActions {
         await timeline.reload()
     }
 
-    // MARK: Stapeln (z. B. RAW + JPEG): das erste Objekt bleibt sichtbar, die anderen liegen darunter
-    static func stack(_ assets: [Asset], app: AppModel, timeline: TimelineStore) async {
-        guard assets.count > 1 else { return }
-        do {
-            try await ImmichClient.shared.createStack(assets.sorted { $0.date < $1.date }.map(\.id))
-            app.toast(String(localized: "\(assets.count) Objekte gestapelt"))
-            await timeline.reload()
-        } catch { app.toast(String(localized: "Stapeln fehlgeschlagen")) }
-    }
-    static func unstack(_ a: Asset, app: AppModel, timeline: TimelineStore) async {
-        guard let s = try? await ImmichClient.shared.asset(a.id).stack else { app.toast(String(localized: "Dieses Foto ist nicht gestapelt")); return }
-        do {
-            try await ImmichClient.shared.deleteStack(s.id)
-            app.toast(String(localized: "Stapel aufgelöst"))
-            await timeline.reload()
-        } catch { app.toast(String(localized: "Stapel konnte nicht aufgelöst werden")) }
-    }
-
     // MARK: Videobild / Live-Video als eigenes Objekt sichern (Datum und Ort vom Original)
     static func saveVideoFrame(_ a: Asset, at seconds: Double, app: AppModel, timeline: TimelineStore) async {
         guard let url = ImmichClient.shared.originalURL(a.id, edited: true) else { return }
@@ -611,7 +593,7 @@ struct AssetMenu: View {
             Task { await SharedItems.save(chosen, app: app) }
         }
         Button(String(localized: "Kopieren"), systemImage: "doc.on.doc") { Task { await AssetActions.copy(assets, app: app) } }
-        Button(String(localized: "Start Slideshow"), systemImage: "play.rectangle") { present(.slideshow(assets)) }
+        slideshowButton
         if assets.contains(where: \.isImage) {
             Button("Drucken", systemImage: "printer") { Task { await AssetActions.print(assets, app: app) } }
         }
@@ -645,7 +627,6 @@ struct AssetMenu: View {
                     copyPasteInfo
                     printButton
                     memoryButton
-                    stackButton
                 }
             }
             Section { deleteButton }
@@ -667,7 +648,6 @@ struct AssetMenu: View {
                 if picture { copyEditsButton }
                 copyPasteInfo
                 printButton
-                stackButton
                 extra
             }
         }
@@ -721,22 +701,14 @@ struct AssetMenu: View {
             Button("Print", systemImage: "printer") { Task { await AssetActions.print(assets, app: app) } }
         }
     }
-    @ViewBuilder private var stackButton: some View {
-        if assets.count > 1 {
-            Button("Stack", systemImage: "square.stack.3d.down.right") {
-                let chosen = assets
-                onDelete()   // ends the selection: the other photos of the stack leave the grid anyway
-                Task { await AssetActions.stack(chosen, app: app, timeline: timeline) }
-            }
-        } else if let a = assets.first, style == .viewer {
-            Button("Unstack", systemImage: "square.stack.3d.up.slash") { Task { await AssetActions.unstack(a, app: app, timeline: timeline) } }
-        }
-    }
     private var copyButton: some View {
         Button("Copy", systemImage: "doc.on.doc") { Task { await AssetActions.copy(assets, app: app) } }
     }
-    private var duplicateButton: some View {
-        Button("Duplicate", systemImage: "plus.square.on.square") { Task { await AssetActions.duplicate(assets, app: app, timeline: timeline) } }
+    /// (videos can't be duplicated)
+    @ViewBuilder private var duplicateButton: some View {
+        if assets.contains(where: \.isImage) {
+            Button("Duplicate", systemImage: "plus.square.on.square") { Task { await AssetActions.duplicate(assets, app: app, timeline: timeline) } }
+        }
     }
     @ViewBuilder private var hideButton: some View {
         if allHidden {
@@ -745,8 +717,11 @@ struct AssetMenu: View {
             Button("Hide", systemImage: "eye.slash") { present(.confirmHide(assets, done: onDelete)) }
         }
     }
-    private var slideshowButton: some View {
-        Button("Start Slideshow", systemImage: "play.rectangle") { present(.slideshow(assets)) }
+    /// (a slideshow shows photos only)
+    @ViewBuilder private var slideshowButton: some View {
+        if assets.contains(where: \.isImage) {
+            Button("Start Slideshow", systemImage: "play.rectangle") { present(.slideshow(assets)) }
+        }
     }
     private var deleteButton: some View {
         Button("Delete", systemImage: "trash", role: .destructive) { AssetActions.delete(ids, app: app, timeline: timeline, done: onDelete) }
@@ -815,17 +790,20 @@ enum AssetMenuUIKit {
     static func context(_ a: Asset, app: AppModel, timeline: TimelineStore, onRemove: (() -> Void)? = nil) -> UIMenu {
         let ids = [a.id]
         func img(_ n: String) -> UIImage? { UIImage(systemName: n) }
-        let top = UIMenu(options: .displayInline, preferredElementSize: .medium, children: [
-            UIAction(title: "Copy", image: img("doc.on.doc")) { _ in Task { await AssetActions.copy([a], app: app) } },
-            UIAction(title: "Duplicate", image: img("plus.square.on.square")) { _ in
+        var first: [UIMenuElement] = [UIAction(title: "Copy", image: img("doc.on.doc")) { _ in Task { await AssetActions.copy([a], app: app) } }]
+        if a.isImage {   // videos can't be duplicated
+            first.append(UIAction(title: "Duplicate", image: img("plus.square.on.square")) { _ in
                 Task { await AssetActions.duplicate([a], app: app, timeline: timeline) }
-            },
+            })
+        }
+        first.append(
             a.isHidden
                 ? UIAction(title: "Unhide", image: img("eye")) { _ in
                     AssetActions.setHidden(false, ids: ids, app: app, timeline: timeline) { onRemove?() }
                 }
-                : UIAction(title: "Hide", image: img("eye.slash")) { _ in app.sheet = .confirmHide([a], done: { onRemove?() }) },
-        ])
+                : UIAction(title: "Hide", image: img("eye.slash")) { _ in app.sheet = .confirmHide([a], done: { onRemove?() }) }
+        )
+        let top = UIMenu(options: .displayInline, preferredElementSize: .medium, children: first)
         var how: [UIMenuElement] = [UIAction(title: "Share…", image: img("square.and.arrow.up")) { _ in Task { await ShareService.share(ids, app: app) } }]
         switch SaveToDevice.offer(ids) {
         case .save: how.append(UIAction(title: "Save to Device", image: img("square.and.arrow.down")) { _ in Task { await SaveToDevice.save(ids, app: app) } })
