@@ -42,7 +42,7 @@ struct FotosApp: App {
     }
 
     @ViewBuilder private var start: some View {
-        if app.loggedIn { RootView() } else { LoginView() }
+        if app.loggedIn { RootView().id(app.signOuts) } else { LoginView() }
     }
 
     var body: some Scene {
@@ -136,6 +136,9 @@ struct ViewerRequest: Identifiable {
 @MainActor @Observable
 final class AppModel {
     var loggedIn = ImmichClient.shared.isLoggedIn
+    /// Makes the screens start afresh after everything of the account was erased. The app goes on with the iPhone's
+    /// library, as after a plain Disconnect.
+    private(set) var signOuts = 0
     /// Abmelden (Konto-Menü, oder „Server nicht erreichbar“ in der Mediathek → anderen Server wählen)
     func signOut(_ timeline: TimelineStore) {
         ImmichClient.shared.logout(); timeline.clearCache(); MemoryCenter.shared.reset(); SpotlightIndex.clear(); LocalCopy.reset()
@@ -151,7 +154,9 @@ final class AppModel {
         for f in (try? FileManager.default.contentsOfDirectory(atPath: support.path)) ?? [] where f.hasPrefix("heikel-") {
             try? FileManager.default.removeItem(at: support.appendingPathComponent(f))
         }
-        loggedIn = false
+        DrimeLayout.shared.reset()
+        userID = ""; userName = ""
+        signOuts += 1
     }
     var tab: Tab = .library { didSet { if tab == .library { side = nil } } }
     /// The page chosen in the sidebar of a wide iPad window; nil = Collections itself (or the Library)

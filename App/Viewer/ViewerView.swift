@@ -1460,17 +1460,11 @@ private struct InfoPanel: View {
             .overlay(alignment: .trailing) { Rectangle().fill(Color(white: 0.3)).frame(width: 1, height: 16) }
     }
 
-    /// War es eine Bereinigen-Bearbeitung? (gespeicherter Bearbeitungsstand mit Strichen) → Hinweis + Liste aller bereinigten Fotos
+    /// War es eine Bereinigen-Bearbeitung? (gespeicherter Bearbeitungsstand mit Strichen) → Hinweis
     private func loadCleaned() async {
-        let api = ImmichClient.shared
-        guard let meta = await api.metadata(asset.id, key: "fotos.edit"), let json = meta["state"] as? String,
+        guard let meta = await ImmichClient.shared.metadata(asset.id, key: "fotos.edit"), let json = meta["state"] as? String,
               let st = try? JSONDecoder().decode(EditState.self, from: Data(json.utf8)), !st.cleanup.isEmpty else { return }
-        var ids = [asset.id]
-        if let t = (try? await api.tags())?.first(where: { $0.value == "Kategorie/Bereinigt" }),
-           let found = try? await api.search(filter: ["tagIds": ["any": [t.id]]], size: 1000) {
-            ids = Array(Set(ids + found.map(\.id)))
-        }
-        cleanedIDs = ids
+        cleanedIDs = [asset.id]
     }
 
     /// Fotos im Umkreis von ~1 km (Immich-Kartenpunkte), ohne dieses Foto

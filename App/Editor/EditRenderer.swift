@@ -318,7 +318,7 @@ final class EditRenderer: @unchecked Sendable {
         // Wie Fotos: Unschärfe wächst linear mit dem Nähe-Abstand HINTER der Schärfeebene und umgekehrt mit der ƒ-Zahl,
         // höchstens 3 % der Bildbreite; was vor der Schärfeebene liegt, bleibt scharf. 2,8 = bei ƒ4.5 etwa halbe Unschärfe
         // für eine Wand im Abstand 0,8 hinter der Person, bei ƒ1.4 schon ab 0,25 die volle.
-        let k = 2.8 / f
+        let k = 2.8 / max(0.5, f)     // no lens is faster; 0 in a damaged edit would blur everything
         var mask = Self.fit(disparity.applyingFilter("CIColorMatrix", parameters: [
             "inputRVector": CIVector(x: -k, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: -k, y: 0, z: 0, w: 0),
             "inputBVector": CIVector(x: -k, y: 0, z: 0, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
@@ -444,6 +444,7 @@ final class EditRenderer: @unchecked Sendable {
     /// Bild auf ein Zielrechteck strecken (Tiefenkarte/Matte haben eine kleinere Auflösung als das Foto).
     static func fit(_ m: CIImage, to t: CGRect) -> CIImage {
         let s = m.extent
+        guard s.width > 0, s.height > 0, !s.isInfinite else { return m }
         return m.transformed(by: CGAffineTransform(translationX: -s.minX, y: -s.minY)
             .concatenating(CGAffineTransform(scaleX: t.width / s.width, y: t.height / s.height))
             .concatenating(CGAffineTransform(translationX: t.minX, y: t.minY)))
@@ -557,8 +558,10 @@ final class EditRenderer: @unchecked Sendable {
             if let out = f.outputImage {
                 // leere Ränder abschneiden, dann auf Ausgangsgröße bringen
                 let inset = e.insetBy(dx: abs(dv), dy: abs(dh))
-                img = out.cropped(to: inset).transformed(by: CGAffineTransform(translationX: -inset.minX, y: -inset.minY))
-                    .transformed(by: CGAffineTransform(scaleX: e.width / inset.width, y: e.height / inset.height))
+                if inset.width > 0, inset.height > 0 {
+                    img = out.cropped(to: inset).transformed(by: CGAffineTransform(translationX: -inset.minX, y: -inset.minY))
+                        .transformed(by: CGAffineTransform(scaleX: e.width / inset.width, y: e.height / inset.height))
+                }
             }
         }
         if s.straighten != 0 {
@@ -624,7 +627,7 @@ final class EditRenderer: @unchecked Sendable {
             let f = CIFilter.sharpenLuminance(); f.inputImage = img.clampedToExtent(); f.sharpness = Float(v(.sharpness) * 0.8); f.radius = Float(1.6 * k)
             img = f.outputImage?.cropped(to: extent) ?? img
         }
-        if v(.vignette) != 0 {
+        if v(.vignette) != 0, extent.width > 0, extent.height > 0, !extent.isInfinite {
             // Vignette folgt dem Bildformat (elliptisch): kurz quadratisch stauchen, abdunkeln, zurückstrecken
             let sx = extent.height / extent.width
             let f = CIFilter.vignette(); f.inputImage = img.transformed(by: CGAffineTransform(scaleX: sx, y: 1))
