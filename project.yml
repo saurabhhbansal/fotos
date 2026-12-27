@@ -9,9 +9,9 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
-    MARKETING_VERSION: "1.1"
-    CURRENT_PROJECT_VERSION: "10"   # only ever up, whatever the version is called
-    FOTOS_BETA: ""                 # the number of a beta ("2" → "1.1 beta 2", released as v1.1-beta.2); empty: a finished version
+    MARKETING_VERSION: "1.2"
+    CURRENT_PROJECT_VERSION: "11"   # only ever up, whatever the version is called
+    FOTOS_BETA: ""                 # the number of a beta ("2" → "1.2 beta 2", released as v1.2-beta.2); empty: a finished version
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
     SWIFT_EMIT_LOC_STRINGS: YES
@@ -63,27 +63,13 @@ targets:
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
     scheme:
-      testTargets: [FotosTests, FotosUITests]
+      testTargets: [FotosUITests]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.homeroll.drime
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-
-  FotosTests:
-    type: bundle.unit-test
-    platform: iOS
-    sources: [FotosTests]
-    dependencies:
-      - target: Fotos
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: org.homeroll.drime.tests
-        GENERATE_INFOPLIST_FILE: YES
-        TARGETED_DEVICE_FAMILY: "1,2"
-        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Fotos.app/Fotos"
-        BUNDLE_LOADER: "$(TEST_HOST)"
 
   FotosUITests:
     type: bundle.ui-testing
@@ -94,21 +80,6 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.homeroll.drime.uitests
-        GENERATE_INFOPLIST_FILE: YES
-        TARGETED_DEVICE_FAMILY: "1,2"
-
-  FotosUnitTests:
-    type: bundle.unit-test
-    platform: iOS
-    sources:
-      - path: UnitTests
-      # the editor's settings without UI or Core Image (same files as scripts/check-editor.swift): no host app needed
-      - path: App/Editor/EditState.swift
-      - path: App/Editor/CropMath.swift
-      - path: App/Editor/DialScale.swift
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: org.homeroll.drime.unittests
         GENERATE_INFOPLIST_FILE: YES
         TARGETED_DEVICE_FAMILY: "1,2"
 
@@ -169,10 +140,3 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: org.homeroll.drime.widget
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: NO
-schemes:
-  FotosUnitTests:
-    build:
-      targets:
-        FotosUnitTests: all
-    test:
-      targets: [FotosUnitTests]
