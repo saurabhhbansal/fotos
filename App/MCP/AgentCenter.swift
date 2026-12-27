@@ -234,38 +234,45 @@ final class AgentCenter {
         exportSoon(urgent: false, now: true)
     }
 
+    /// `text`: what to tell the owner. `resolved`: the proposal is dealt with and gone, so there is nothing left to tap.
+    struct Answer {
+        var text: String?
+        var resolved: Bool
+        static let done = Answer(text: nil, resolved: true)
+        static func open(_ text: String) -> Answer { Answer(text: text, resolved: false) }
+    }
+
     /// Does what was proposed, for the items the owner left selected, on the app's usual ways (iOS asks before it deletes).
-    /// Returns what to tell the owner; nil: done.
-    func confirm(_ r: AgentRequest, _ chosen: [String]) async -> String? {
+    func confirm(_ r: AgentRequest, _ chosen: [String]) async -> Answer {
         let ids = chosen.filter(library.exists)
         func done(_ n: Int) { applier.resolve(r, applied: n, kept: r.items.count - n); exportSoon(urgent: n > 0, now: true) }
         switch r.kind {
         case "delete_items":
-            guard !ids.isEmpty else { done(0); return nil }
+            guard !ids.isEmpty else { done(0); return .done }
             do { try await ImmichClient.shared.trash(ids) }
-            catch Actions.DeleteFailure.disconnected { return String(localized: "Connect Drime before deleting backed-up items.") }
+            catch Actions.DeleteFailure.disconnected { return .open(String(localized: "Connect Drime before deleting backed-up items.")) }
             catch Actions.DeleteFailure.unconfirmed(let removedLocal) {
-                if removedLocal { done(ids.count) }
-                return removedLocal ? String(localized: "iPhone copies moved to Recently Deleted. Check Drime Trash separately.")
-                    : String(localized: "Couldn’t confirm deletion. Check Drime Trash and try again.")
-            } catch { return String(localized: "Deletion cancelled or unavailable.") }
+                guard removedLocal else { return .open(String(localized: "Couldn’t confirm deletion. Check Drime Trash and try again.")) }
+                done(ids.count)
+                return Answer(text: String(localized: "iPhone copies moved to Recently Deleted. Check Drime Trash separately."), resolved: true)
+            } catch { return .open(String(localized: "Deletion cancelled or unavailable.")) }
             done(ids.count)
-            return nil
+            return .done
         case "free_up":
-            guard let plan = await freePlan(ids) else { return String(localized: "None of these items can be freed: they have to be backed up and unchanged.") }
+            guard let plan = await freePlan(ids) else { return .open(String(localized: "None of these items can be freed: they have to be backed up and unchanged.")) }
             await FreeUp.shared.delete(plan)
-            guard case .done(let n, _) = FreeUp.shared.phase, n > 0 else { return String(localized: "Nothing was removed from the iPhone.") }
+            guard case .done(let n, _) = FreeUp.shared.phase, n > 0 else { return .open(String(localized: "Nothing was removed from the iPhone.")) }
             done(n)
-            return nil
+            return .done
         case "delete_album":
-            guard let a = r.album, library.albumName(a) != nil else { applier.resolve(r, applied: 0, kept: 1); return nil }
-            do { try await ImmichClient.shared.deleteAlbum(a) } catch { return String(localized: "The album was not deleted.") }
+            guard let a = r.album, library.albumName(a) != nil else { applier.resolve(r, applied: 0, kept: 1); return .done }
+            do { try await ImmichClient.shared.deleteAlbum(a) } catch { return .open(String(localized: "The album was not deleted.")) }
             AlbumActions.changed()
             applier.resolve(r, applied: 1)
             exportSoon(urgent: false, now: true)
-            return nil
+            return .done
         default:
-            decline(r); return nil
+            decline(r); return .done
         }
     }
 
