@@ -739,6 +739,7 @@ final class BackupEngine {
             Ledger.shared.save(r)
             return false
         }
+        let account = DrimeAccountStore.account?.id
         // Next to the original, wherever that is (it may have been found in an older layout).
         var folder = try await DrimeLayout.shared.folder(beside: r.entryID)
         if folder == nil { folder = try await DrimeLayout.shared.folder(for: a) }
@@ -746,14 +747,18 @@ final class BackupEngine {
         let main = res.first { $0.type == (a.mediaType == .video ? .video : .photo) }
         let sent = try await send(full, of: a, folder: folder, network: true, kind: "edited", assetID: r.assetID,
                                   name: Self.editedName(main?.originalFilename ?? r.name, full.originalFilename))
+        // disconnected meanwhile, or another account: nothing about it may get into that one's ledger, or into its trash
+        guard DrimeAccountStore.account?.id == account else { throw BackgroundUploader.TakenBack() }
+        // The upload takes a while: only the edit is noted, on the record as it is now
+        guard var now = Ledger.shared.record(local: r.localID) else { throw BackgroundUploader.TakenBack() }
+        let old = now.editedEntryID
+        now.editedEntryID = sent.entry.id; now.editedEntryHash = sent.entry.hash; now.editedModified = mod; now.modified = mod
+        now.sent = (now.sent ?? []).filter { $0.entry == now.entryID || $0.entry == now.liveEntryID } + [FileProof(entry: sent.entry.id, sha: sent.sha256)]
+        Ledger.shared.save(now)
         // (a duplicate made in Photos shares the file: then it stays)
-        if let old = r.editedEntryID, old != sent.entry.id,
-           !Ledger.shared.records.values.contains(where: { $0.localID != r.localID && $0.entries.contains(old) }) {
+        if let old, old != sent.entry.id, !Ledger.shared.records.values.contains(where: { $0.entries.contains(old) }) {
             try? await DrimeAPI.shared.trash([old])
         }
-        r.editedEntryID = sent.entry.id; r.editedEntryHash = sent.entry.hash; r.editedModified = mod; r.modified = mod
-        r.sent = (r.sent ?? []).filter { $0.entry == r.entryID || $0.entry == r.liveEntryID } + [FileProof(entry: sent.entry.id, sha: sent.sha256)]
-        Ledger.shared.save(r)
         if sent.isNew { uploadedCompanions += 1 }
         return sent.isNew
     }
