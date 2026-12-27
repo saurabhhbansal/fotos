@@ -1,9 +1,10 @@
 #!/bin/bash
 # tested-already.sh <workflow file> – has a run of this workflow passed with exactly these files ($TREE, git's name for all of them)?
-# Says run=false to the workflow then. Without a tree (a tag, "Run workflow"), or when GitHub gives no answer, everything runs.
+# Says run=false to the workflow then. A tag always runs: only its own run attaches Fotos.ipa to the release. Without a tree ("Run
+# workflow"), or when GitHub gives no answer, everything runs as well.
 set -uo pipefail
 found=0
-if [ -n "${TREE:-}" ]; then
+if [ -n "${TREE:-}" ] && [[ "${GITHUB_REF:-}" != refs/tags/* ]]; then
   found=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$1/runs?status=success&per_page=50" \
     --jq "[.workflow_runs[] | select(.head_commit.tree_id == \"$TREE\")] | length") || found=0
 fi

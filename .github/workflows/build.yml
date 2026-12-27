@@ -30,7 +30,7 @@ jobs:
       - id: look
         env:
           GH_TOKEN: ${{ github.token }}
-          TREE: ${{ startsWith(github.ref, 'refs/tags/') && '' || github.event.head_commit.tree_id }}
+          TREE: ${{ github.event.head_commit.tree_id }}
         run: scripts/tested-already.sh build.yml
 
   ipa:

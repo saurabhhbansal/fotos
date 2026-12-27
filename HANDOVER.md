@@ -90,7 +90,7 @@ Without the models the app still builds; People / sentence search stay off.
   One freeze of 4 to 8 s that does not come back on the second try is `UNSTABLE`, not `APP BUG`. A walkthrough whose simulator gave up before the library was seen starts once more by itself.
   A report `ExcUserFault_…` without the app's code in it is no crash: iOS notes it about its own XPC code when a widget of an unsigned build starts.
 - **Not run again**: files that have passed once (`scripts/tested-already.sh`, by git tree: a merge to main), changes of texts only, and runs overtaken by a newer push.
-  *Run workflow* always runs. Merge once the branch is green, else both runs do the work.
+  *Run workflow* always runs, and so does a tag: only its own build attaches the IPA to the release (v1.1 went out without one). Merge once the branch is green, else both runs do the work.
 - **What the runs of 11 to 26 Dec 2026 say** (1,394 runs, 417 test logs): 264 reports of the app or its widget, 262 of them iOS' own note, which nine times stopped a job in which every test had
   passed; the two real crashes were on 12 Dec. `testHidingWithDrime` failed 6 times in 92 and never passed on the same commit: believe it. The walkthrough failed 66 times in 218. A fresh simulator is at a load of up to 370 in
   its first minutes. **Open**: in 2 of 20 first starts the Library stayed empty for more than a minute after "Allow" (buttons there, no photos, no month asked for in the log after `index built … items=207`).
