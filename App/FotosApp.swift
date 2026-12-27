@@ -64,6 +64,7 @@ struct FotosApp: App {
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .openSearch)) { _ in searchAsked() }
+            .onReceive(NotificationCenter.default.publisher(for: .drimeAccountChanged)) { _ in Task { await app.followAccount(timeline) } }
             .onAppear { searchAsked() }
         }
     }
@@ -166,6 +167,15 @@ final class AppModel {
         UserDefaults.standard.set(theme.rawValue, forKey: AppTheme.key)
         AppGroup.saveTheme(theme.rawValue)
     } }
+    /// Signed in or disconnected while the app is open: what is kept per account (timeline, album folders, memories) follows now,
+    /// not with the next start.
+    func followAccount(_ timeline: TimelineStore) async {
+        guard let me = try? await ImmichClient.shared.me() else { return }
+        await timeline.setUser(me.id)
+        guard timeline.account == me.id else { return }   // changed again meanwhile, that call does it
+        userID = me.id; userName = me.name
+    }
+
     /// Backup-Fenster (aus der Mediathek-Fußzeile)
     var showBackup = false
     var scale: LibraryScale = .all
