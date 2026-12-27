@@ -68,7 +68,7 @@ final class SmartAlbums {
     func use(_ account: String) {
         guard account != self.account else { return }
         self.account = account
-        albums = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([SmartAlbum].self, from: $0) } ?? []
+        albums = AccountLists.data("smartAlbums", account).flatMap { try? JSONDecoder().decode([SmartAlbum].self, from: $0) } ?? []
     }
     func album(_ id: String) -> SmartAlbum? { albums.first { $0.id == id } }
     func save(_ a: SmartAlbum) {
