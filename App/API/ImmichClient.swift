@@ -342,7 +342,8 @@ final class ImmichClient: @unchecked Sendable {
             return try await raw(String(url.path.dropFirst()), query: q.filter { $0.key != "v" })
         }
         let id = String(url.path.dropFirst(7))
-        let q = Dictionary(uniqueKeysWithValues: (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        let q = Dictionary((URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") },
+                           uniquingKeysWith: { a, _ in a })
         let size = q["size"] ?? "thumbnail"
         if size == "live" {
             guard let f = await MediaSource.shared.liveFile(id) else { throw APIError.badURL }

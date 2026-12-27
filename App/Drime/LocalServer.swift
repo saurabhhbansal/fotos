@@ -414,6 +414,7 @@ final class LocalServer {
             }
             if a.mediaType == .image { exif.merge(await Self.cameraInfo(a)) { _, new in new } }
         }
+        if details.count >= 500 { details = [:] }     // read again when needed
         details[id + it.token] = exif
         d["exifInfo"] = exif
         return d

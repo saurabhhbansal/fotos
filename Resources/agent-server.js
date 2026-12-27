@@ -2,7 +2,7 @@
 // Free software under the GNU General Public License, version 3 only, without any warranty: https://www.gnu.org/licenses/gpl-3.0
 // Source: https://github.com/saurabhhbansal/fotos/tree/main/worker
 // Made by worker/scripts/app-bundle.mjs from worker/src. Do not edit it here.
-// about: {"build":"c8355054dfcb","compatibility_date":"2026-12-01","migrations":[{"tag":"v1","new_sqlite_classes":["Connection"]}],"sources":"40096c424c9c135b"}
+// about: {"build":"6bb2cb06823b","compatibility_date":"2026-12-01","migrations":[{"tag":"v1","new_sqlite_classes":["Connection"]}],"sources":"2efafc123b5e63bb"}
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
@@ -2642,7 +2642,7 @@ var Tools = class {
       }
       rows.push({ id, files });
     }
-    const urls = await this.host.links(wishes, this.cat.entry);
+    const urls = wishes.length ? await this.host.links(wishes, this.cat.entry) : [];
     let n = 0;
     for (const r of rows) for (const f of r.files ?? []) f.url = urls[n++];
     return pack({

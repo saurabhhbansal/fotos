@@ -169,7 +169,7 @@ final class Ledger {
         var d = dir; var v = URLResourceValues(); v.isExcludedFromBackup = true; try? d.setResourceValues(v)
         let path = dir.appendingPathComponent("library.sqlite").path
         guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
-            db = nil; return
+            sqlite3_close(db); db = nil; return     // also a failed open leaves something to close
         }
         // Readable after the first unlock: the night backup runs while the iPhone is locked.
         try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: path)
@@ -212,13 +212,13 @@ final class Ledger {
     func saveNames(_ new: [String: String]) {
         let changed = new.filter { !$0.value.isEmpty && names[$0.key] != $0.value }   // empty: not readable now
         guard !changed.isEmpty else { return }
-        exec("BEGIN")
-        for (lid, n) in changed {
-            names[lid] = n
-            if StandIn.isMarked(n) { markedCopies.insert(lid) }
-            write("INSERT OR REPLACE INTO name VALUES (?, ?)", lid, data: Data(n.utf8))
+        together {
+            for (lid, n) in changed {
+                names[lid] = n
+                if StandIn.isMarked(n) { markedCopies.insert(lid) }
+                write("INSERT OR REPLACE INTO name VALUES (?, ?)", lid, data: Data(n.utf8))
+            }
         }
-        exec("COMMIT")
     }
 
     func save(_ r: BackupRecord) {
@@ -255,10 +255,10 @@ final class Ledger {
         let new = Dictionary(items.map { ($0.entryID, $0) }, uniquingKeysWith: { a, _ in a })
         guard new != cloud else { return }
         if cloud.keys.contains(where: { new[$0] == nil }) { tookAway() }
-        exec("BEGIN")
-        for id in cloud.keys where new[id] == nil { delete("DELETE FROM cloud WHERE entry_id = ?", int: id) }
-        for (id, c) in new where cloud[id] != c { write("INSERT OR REPLACE INTO cloud VALUES (?, ?)", id, c) }
-        exec("COMMIT")
+        together {
+            for id in cloud.keys where new[id] == nil { delete("DELETE FROM cloud WHERE entry_id = ?", int: id) }
+            for (id, c) in new where cloud[id] != c { write("INSERT OR REPLACE INTO cloud VALUES (?, ?)", id, c) }
+        }
         cloud = new; folderNames = [:]
         revision += 1
     }
