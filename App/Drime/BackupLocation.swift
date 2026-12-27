@@ -89,10 +89,18 @@ enum LocationRules {
     /// Drime's app (or somebody) sorts by month in this folder: new photos follow that.
     static func sortedByMonth(_ folders: [String]) -> Bool { folders.contains(where: isYear) }
 
+    /// Fotos for Android keeps this file in "Camera uploads": an Android phone backs up to this Drime as well.
+    static let android = "fotos-android.json"
+
     /// This device's folder in "Camera uploads" where nobody chose one: the one that is there, if it is the only one.
-    static func device(_ folders: [String], otherwise name: String) -> String {
+    /// With an Android phone in the same Drime (`files` has its file) only if it is an iPhone's or iPad's by its name, or `stored`,
+    /// the one this device uses already: else both would back up into the Android phone's folder.
+    static func device(_ folders: [String], files: [String] = [], stored: String = "", otherwise name: String) -> String {
         let devices = folders.filter { !isYear($0) }
-        return devices.count == 1 ? devices[0] : name
+        guard devices.count == 1, let only = devices.first else { return name }
+        guard files.contains(android), only != stored else { return only }
+        let apple = match(name, in: [only]) != nil || ["iPhone", "iPad"].contains { only.range(of: $0, options: .caseInsensitive) != nil }
+        return apple ? only : name
     }
 
     /// ["2026", "09"]
