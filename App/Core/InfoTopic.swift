@@ -46,7 +46,7 @@ enum InfoTopic: String, CaseIterable, Identifiable {
     var points: [Point] {
         switch self {
         case .backup: [
-            Point("icloud.and.arrow.up", "Copies every photo and video to your Drime in full quality."),
+            Point("icloud.and.arrow.up", "Copies your photos and videos to your Drime in full quality. You choose which albums."),
             Point("iphone", "Nothing is removed from this iPhone."),
             Point("moon.zzz", "Runs by itself while the app is open, and at night when iOS allows it.")]
         case .backupFolder: [

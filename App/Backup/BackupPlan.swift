@@ -18,13 +18,17 @@ struct BackupPlan: Sendable {
     var copies = 0
     /// New items already looked at: no compressed copies (saves reading their file names again)
     var plain: Set<String> = []
+    /// Would be uploaded, but the owner left them out
+    var leftOut: Set<String> = []
+    /// An album to leave out can't be looked into: nothing is uploaded (`BackupFilter`)
+    var unsure = false
 
     /// Reads the library off the main thread. `plain`: from the plan before.
-    static func make(records: [String: BackupRecord], standIns: Set<String>, halves: Set<String> = [], cutoff: Date?, plain: Set<String>) async -> BackupPlan {
-        await Task.detached(priority: .utility) { build(records: records, standIns: standIns, halves: halves, cutoff: cutoff, plain: plain) }.value
+    static func make(records: [String: BackupRecord], standIns: Set<String>, halves: Set<String> = [], cutoff: Date?, plain: Set<String>, scope: BackupScope) async -> BackupPlan {
+        await Task.detached(priority: .utility) { build(records: records, standIns: standIns, halves: halves, cutoff: cutoff, plain: plain, scope: scope) }.value
     }
 
-    private static func build(records: [String: BackupRecord], standIns: Set<String>, halves: Set<String>, cutoff: Date?, plain: Set<String>) -> BackupPlan {
+    private static func build(records: [String: BackupRecord], standIns: Set<String>, halves: Set<String>, cutoff: Date?, plain: Set<String>, scope: BackupScope) -> BackupPlan {
         let o = PhotoIndex.fetchOptions(hidden: true)
         o.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         if let cutoff {
@@ -32,6 +36,12 @@ struct BackupPlan: Sendable {
                                       PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue, cutoff as NSDate)
         }
         var plan = BackupPlan()
+        let filter = BackupFilter(scope)
+        plan.unsure = filter?.unsure ?? false
+        func wanted(_ a: PHAsset) -> Bool {
+            if filter?.includes(a) ?? true { return true }
+            plan.leftOut.insert(a.localIdentifier); return false
+        }
         PHAsset.fetchAssets(with: o).enumerateObjects { a, _, _ in
             let lid = a.localIdentifier
             let r = records[lid]
@@ -40,7 +50,8 @@ struct BackupPlan: Sendable {
                                         // other people's photos (a library fetch has none; belt and braces)
                                         sharedAlbum: a.sourceType.contains(.typeCloudShared))
             if halves.contains(lid), a.mediaType == .image, a.mediaSubtypes.contains(.photoLive), !standIns.contains(lid) {
-                plan.items.append(Item(lid: lid, video: false, edited: false, half: true)); return
+                if wanted(a) { plan.items.append(Item(lid: lid, video: false, edited: false, half: true)) }
+                return
             }
             guard need != .nothing else { return }
             let video = a.mediaType == .video
@@ -48,6 +59,7 @@ struct BackupPlan: Sendable {
                 switch need {
                 case .nothing: break
                 case .original:
+                    guard wanted(a) else { return }
                     // a compressed copy the ledger lost (or does not know yet) is recognised by its file name
                     if !plain.contains(lid), PHAssetResource.assetResources(for: a).contains(where: { StandIn.isMarked($0.originalFilename) }) {
                         plan.copies += 1; return
@@ -59,7 +71,7 @@ struct BackupPlan: Sendable {
                     switch BackupRules.afterChange(hasOriginal: types.contains(video ? .video : .photo),
                                                    hasRendition: types.contains(video ? .fullSizeVideo : .fullSizePhoto)) {
                     case .noteOnly: plan.noted.append((lid, a.modificationDate?.timeIntervalSince1970 ?? 0))
-                    case .upload: plan.items.append(Item(lid: lid, video: video, edited: true, seconds: a.duration))
+                    case .upload: if wanted(a) { plan.items.append(Item(lid: lid, video: video, edited: true, seconds: a.duration)) }
                     }
                 }
             }

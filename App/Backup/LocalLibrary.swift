@@ -60,10 +60,12 @@ final class LocalPending {
         let since = Date().addingTimeInterval(-window)
         var out: [String: Badge] = [:]
         let ledger = Ledger.shared
+        // what the owner left out waits for nothing; until the first plan of this launch nobody knows which those are
+        let known = !engine.scope.limits || engine.planned
         for it in PhotoIndex.shared.items.values where it.taken >= since {
             guard let lid = it.localID else { continue }
             if let p = engine.uploading[lid] { out[it.asset.id] = .uploading(p) }
-            else if ledger.record(local: lid) == nil { out[it.asset.id] = .waiting }
+            else if known, ledger.record(local: lid) == nil, !engine.leftOut.contains(lid) { out[it.asset.id] = .waiting }
         }
         for (lid, p) in engine.uploading {
             if let id = PhotoIndex.shared.id(forLocal: lid) { out[id] = .uploading(p) }

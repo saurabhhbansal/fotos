@@ -68,6 +68,7 @@ enum ProblemReport {
         out.append("\n== Backup")
         let b = BackupEngine.shared
         say("switched on", "\(yes(b.enabled)), asked \(yes(b.consented)), Wi-Fi only \(yes(b.wifiOnly)), charging only \(yes(b.chargingOnly))")
+        say("backs up", b.scope.isOnly ? "only \(b.scope.picks.count) chosen albums" : "everything but \(b.scope.picks.count) albums")
         say("stands", b.shortState)
         if case .failed(let why) = b.phase { say("stopped by", LogText.clean(why)) }
         for (kind, all) in Dictionary(grouping: BackupIssues.shared.all.values, by: \.kind.rawValue).sorted(by: { $0.key < $1.key }) {

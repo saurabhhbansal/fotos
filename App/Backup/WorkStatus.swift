@@ -77,6 +77,7 @@ enum WorkStatus {
         if !b.connected || !b.enabled {
             g.state = .off; g.title = String(localized: "Backup Is Off")
             g.detail = b.connected ? "" : String(localized: "Connect Drime in the app")
+        } else if b.scope.isEmpty { g.state = .off; g.title = String(localized: "Nothing Chosen to Back Up")
         } else if b.paused { g.state = .paused; g.title = String(localized: "Backup Paused") }
         else if case .failed(let why) = b.phase { g.state = .problem; g.title = String(localized: "Backup Stopped"); g.detail = why }
         else if let l = current, l.kind == .restoring || l.kind == .hiding || l.kind == .uploading { g.state = .working; g.title = l.lockTitle ?? l.title }
