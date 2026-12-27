@@ -812,8 +812,12 @@ final class BackupEngine {
                                             fallback: "IMG_\(assetID.prefix(8))")
         try sending?(sha)
         let part = kind == "part"
+        // (one that iOS goes on sending keeps its name until it has arrived: `adopt`)
+        let owner = UploadNames.owner(a.localIdentifier, kind)
+        var underWay = false
+        defer { if !part, !underWay { DrimeLayout.shared.release(owner) } }
         let filename = part ? PhotoFile.nameInDrime(name ?? "", res.originalFilename, sha: sha)
-            : DrimeLayout.shared.available(wanted, size: size, in: folder)
+            : DrimeLayout.shared.reserve(wanted, in: folder, for: owner)
         let mime = type?.preferredMIMEType ?? "application/octet-stream"
         let taken = a.creationDate ?? Date()
         let up = DrimeAPI.Upload(file: file, name: filename, size: size, mime: mime, parentID: folder.entry.id, sha256: sha,
@@ -827,7 +831,8 @@ final class BackupEngine {
             let meta = BackgroundUploader.Meta(localID: lid, assetID: assetID, kind: kind, body: body.path, sha256: sha, size: size,
                                                folder: folder.path, modified: (a.modificationDate ?? taken).timeIntervalSince1970,
                                                account: DrimeAccountStore.account?.id)
-            entry = try await BackgroundUploader.shared.upload(up, meta: meta, handOff: handOff)
+            do { entry = try await BackgroundUploader.shared.upload(up, meta: meta, handOff: handOff) }
+            catch { underWay = error is BackgroundUploader.HandedOff || error is CancellationError; throw error }
         }
         // (a part of a hidden photo is never listed)
         if !part {
@@ -945,6 +950,7 @@ final class BackupEngine {
         Ledger.shared.addCloud(CloudItem(entryID: e.id, hash: e.hash, name: e.name, size: meta.size, fileHash: meta.sha256,
                                          parentID: e.parentId, folder: meta.folder, mime: e.mime, captured: nil, modified: nil, thumbnail: nil,
                                          workspace: meta.storage?.workspace.flatMap { $0 == 0 ? nil : $0 } ?? e.workspaceId.flatMap { $0 == 0 ? nil : $0 }))
+        DrimeLayout.shared.release(UploadNames.owner(meta.localID, meta.kind))
         guard meta.kind == "main", Ledger.shared.record(local: meta.localID) == nil,
               let a = PHAsset.fetchAssets(withLocalIdentifiers: [meta.localID], options: PhotoIndex.fetchOptions(hidden: true)).firstObject
         else { return }
@@ -1339,7 +1345,7 @@ final class DrimeLayout {
             let above = parent
             let work = making[key] ?? Task { try await DrimeAPI.shared.folder(named: p, in: above) }
             making[key] = work
-            defer { making[key] = nil }
+            defer { if making[key] == work { making[key] = nil } }   // (by now it may be another one's next try)
             let f = try await work.value
             folders[key] = f
             parent = f
@@ -1347,17 +1353,13 @@ final class DrimeLayout {
         return parent
     }
 
-    /// A name not yet taken in the folder (Drime would otherwise store a new version of the other file).
-    func available(_ name: String, size: Int64, in folder: Folder) -> String {
-        let taken = Ledger.shared.names(in: folder.entry.id)
-        guard taken.contains(name.lowercased()) else { return name }
-        let stem = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
-        for i in 1...999 {
-            let n = "\(stem) (\(i))" + (ext.isEmpty ? "" : ".\(ext)")
-            if !taken.contains(n.lowercased()) { return n }
-        }
-        return "\(stem)-\(UUID().uuidString.prefix(6))" + (ext.isEmpty ? "" : ".\(ext)")
+    /// A name not yet taken in the folder (Drime would otherwise store a new version of the other file), kept for `owner` until
+    /// `release`: another upload under way is not in the listing yet.
+    func reserve(_ name: String, in folder: Folder, for owner: String) -> String {
+        names.reserve(name, in: folder.entry.id, for: owner, taken: Ledger.shared.names(in: folder.entry.id))
     }
+    func release(_ owner: String) { names.release(owner) }
+    private var names = UploadNames()
 
     /// Every photo and video below "Camera uploads" (all phones) and in every other folder backups ever went to, however
     /// they are sorted in there; folder by folder, 1 000 per request.
@@ -1410,6 +1412,6 @@ final class DrimeLayout {
 
     func reset() {
         root = nil; device = ""; base = nil; missing = false; checked = nil
-        folders = [:]; making = [:]; byID = [:]; albumOf = [:]
+        folders = [:]; making = [:]; byID = [:]; albumOf = [:]; names = UploadNames()
     }
 }

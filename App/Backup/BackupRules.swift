@@ -99,6 +99,32 @@ enum BackupRules {
     }
 }
 
+/// The names of files on their way to Drime, by folder: two photos can have the same one, and Drime would keep the second as a
+/// new version of the first. Each belongs to the upload that asked for it, which gets the same one when it tries again.
+struct UploadNames {
+    private var owners: [Int64: [String: String]] = [:]   // folder → name in small letters → upload
+
+    static func owner(_ item: String, _ kind: String) -> String { "\(item)/\(kind)" }
+
+    /// `taken`: the names in the folder, in small letters
+    mutating func reserve(_ name: String, in folder: Int64, for owner: String, taken: Set<String>) -> String {
+        let stem = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
+        func numbered(_ i: String) -> String { stem + i + (ext.isEmpty ? "" : ".\(ext)") }
+        let under = owners[folder] ?? [:]
+        func free(_ n: String) -> Bool { !taken.contains(n.lowercased()) && under[n.lowercased()].map { $0 == owner } ?? true }
+        let n = free(name) ? name : (1...999).lazy.map { numbered(" (\($0))") }.first(where: free) ?? numbered("-\(UUID().uuidString.prefix(6))")
+        owners[folder, default: [:]][n.lowercased()] = owner
+        return n
+    }
+
+    mutating func release(_ owner: String) {
+        for (folder, names) in owners {
+            let left = names.filter { $0.value != owner }
+            owners[folder] = left.isEmpty ? nil : left
+        }
+    }
+}
+
 /// Why an item is not in Drime yet. Kept until it is (new fields must be Optional, like all stored structs).
 struct BackupIssue: Codable, Equatable, Identifiable, Sendable {
     enum Kind: String, Codable, Sendable { case network, server, icloud, file, phoneStorage, other }
