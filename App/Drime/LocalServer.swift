@@ -242,8 +242,10 @@ final class LocalServer {
             return ok
         }
         if p.count == 3, p[0] == "albums", p[2] == "assets" {
-            guard let a = Albums.album(p[1]) else { throw Failure.notFound }
-            try await Albums.add(f["ids"] as? [String] ?? [], to: a)
+            let ids = f["ids"] as? [String] ?? []
+            // an album in Photos takes only what is on the iPhone
+            guard let a = Albums.album(p[1]), ids.contains(where: { index.item($0)?.localID != nil }) else { throw Failure.notFound }
+            try await Albums.add(ids, to: a)
             return try json([])
         }
         if p.count == 2, p[0] == "people" {
