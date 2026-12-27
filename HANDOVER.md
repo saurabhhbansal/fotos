@@ -5,7 +5,7 @@ and `docs/apple-photos-ios26.md`.
 
 ## Goal (from the owner)
 
-An Apple-Photos-quality iPhone app ("Photos" on the home screen) that works like iCloud Photos but with **Drime**
+An Apple-Photos-quality iPhone app that works like iCloud Photos but with **Drime**
 (lifetime plan) as the cloud: low-res previews stay on the phone, originals live in Drime. HomeRoll's original UI
 (upstream: silentprovider423/HomeRoll, GPL-3.0) must stay – no compromise on look, transitions, interactions.
 Requirements that were stated explicitly:
@@ -14,7 +14,7 @@ Requirements that were stated explicitly:
 - Battery-friendly background backup that is still fast.
 - Uploads organised like the existing Drime library; **never re-upload** what Drime's own app already uploaded
   (match by SHA-256 / name+size) – must also work for other people switching over.
-- Home-screen name **Photos**; the project is called **Fotos** (before: HomeRoll Drime). Since 1.0 project, scheme, targets, links
+- Home-screen name **Fotos** (up to 1.1 **Photos**), like the project (before: HomeRoll Drime). Since 1.0 project, scheme, targets, links
   (`fotos://`) and new Workers (`fotos-agents`) say Fotos. **These keep "homeroll" because data and connections depend on them:** bundle IDs and
   what is derived from them (background tasks, the upload session, the log), app group, Keychain, the marks of saved edits, the assistants' file
   formats, header and `service`. The old URL scheme and old Workers are still accepted. The Drime folder is `Fotos` for new accounts; an existing
@@ -39,6 +39,8 @@ Requirements that were stated explicitly:
 - **Update notice** (`UpdateCheck`, rules in `AppVersion.swift`, `scripts/check-version.swift`): asks GitHub's list of releases at the start and after
   6 hours. Finished versions hear of finished ones only, betas of both; a release counts once its `.ipa` is attached and if it is newer than
   25 Dec 2026, 12:00 UTC. Shown as a mark on the profile picture, a row in the menu and in red on About Fotos.
+- **Installed by Apple** (`AppInfo.fromApple`: TestFlight, App Store): no update notice and no Support button, Apple's rules want neither. Everybody else keeps both.
+  `PrivacyInfo.xcprivacy` (app and share extension) names the reasons for interfaces Apple asks about: add one there when a new one is used, or App Store Connect refuses the upload.
 - **Log** (`PerfLog`, `ProblemReport`): everything that goes through `Log.note` is also kept on the iPhone, cleaned of names, files, addresses and keys
   (`LogText.clean`, `scripts/check-log.swift`), with the time of day, hangs, memory, heat, refused Drime requests, "The last run ended while the app
   was in front", and iOS' crash reports with their stack. Share Log makes one text file with the app's state on top. The addresses in a stack

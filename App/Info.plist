@@ -13,7 +13,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Photos</string>
+	<string>Fotos</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -62,7 +62,7 @@
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>So edited photos and photos from Drime can be saved to this iPhone.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Photos shows your library and backs it up to your Drime.</string>
+	<string>Fotos shows your library and backs it up to your Drime.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>

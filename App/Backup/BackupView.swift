@@ -425,7 +425,7 @@ struct DrimeSignInSection: View {
             Section {
                 Label("Connected with Your Drime Account", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                 Link("Delete the Old Access Token in Drime", destination: DrimeConnectForm.tokenPage)
-            } footer: { Text("Photos no longer uses the access token and has removed it from this iPhone. You can delete it in Drime under Settings → Developers.") }
+            } footer: { Text("Fotos no longer uses the access token and has removed it from this iPhone. You can delete it in Drime under Settings → Developers.") }
         } else if DrimeOAuth.available, drime.connected, !drime.signedIn {
             Section {
                 Button { Task { await change() } } label: {

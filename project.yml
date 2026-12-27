@@ -39,7 +39,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         FotosBeta: $(FOTOS_BETA)
-        CFBundleDisplayName: Photos
+        CFBundleDisplayName: Fotos
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en]
         UILaunchScreen: {}
@@ -51,7 +51,7 @@ targets:
         UIBackgroundModes: [fetch, processing]
         BGTaskSchedulerPermittedIdentifiers: [org.homeroll.drime.backup, org.homeroll.drime.refresh, org.homeroll.drime.analyze, org.homeroll.drime.work, org.homeroll.drime.*]
         NSSupportsLiveActivities: true
-        NSPhotoLibraryUsageDescription: "Photos shows your library and backs it up to your Drime."
+        NSPhotoLibraryUsageDescription: "Fotos shows your library and backs it up to your Drime."
         NSPhotoLibraryAddUsageDescription: "So edited photos and photos from Drime can be saved to this iPhone."
         NSFaceIDUsageDescription: "So only you can open “Hidden” and “Recently Deleted”."
         NSContactsUsageDescription: "So you can name people in your photos from your contacts, also by their contact photos. This happens only on your iPhone."
@@ -98,7 +98,7 @@ targets:
       properties:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleDisplayName: Photos
+        CFBundleDisplayName: Fotos
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en]
         NSExtension:
@@ -130,7 +130,7 @@ targets:
       properties:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleDisplayName: Photos
+        CFBundleDisplayName: Fotos
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en]
         NSExtension:

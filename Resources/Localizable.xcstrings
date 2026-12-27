@@ -1999,7 +1999,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Album in Photos"
+            "value": "Album in Fotos"
           }
         }
       }
@@ -5566,7 +5566,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Person in Photos"
+            "value": "Person in Fotos"
           }
         }
       }
@@ -8425,7 +8425,7 @@
         }
       }
     },
-    "Photos no longer uses the access token and has removed it from this iPhone. You can delete it in Drime under Settings → Developers.": {
+    "Fotos no longer uses the access token and has removed it from this iPhone. You can delete it in Drime under Settings → Developers.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -8434,13 +8434,13 @@
               "ipad": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Photos no longer uses the access token and has removed it from this iPad. You can delete it in Drime under Settings → Developers."
+                  "value": "Fotos no longer uses the access token and has removed it from this iPad. You can delete it in Drime under Settings → Developers."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Photos no longer uses the access token and has removed it from this iPhone. You can delete it in Drime under Settings → Developers."
+                  "value": "Fotos no longer uses the access token and has removed it from this iPhone. You can delete it in Drime under Settings → Developers."
                 }
               }
             }

@@ -152,7 +152,7 @@ struct OAuthGate {
     private static func page(_ status: Int, _ reason: String, _ text: String, location: String? = nil) -> Data {
         let link = location.map { "<p><a href=\"\($0)\">Return to the app</a></p>" } ?? ""
         let body = "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">"
-            + "<title>Photos</title><body style=\"font:17px -apple-system,sans-serif;margin:3em 1.5em;text-align:center\"><p>\(text)</p>\(link)</body></html>"
+            + "<title>Fotos</title><body style=\"font:17px -apple-system,sans-serif;margin:3em 1.5em;text-align:center\"><p>\(text)</p>\(link)</body></html>"
         var head = "HTTP/1.1 \(status) \(reason)\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.utf8.count)\r\n"
             + "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n"
         if let location { head += "Location: \(location)\r\n" }

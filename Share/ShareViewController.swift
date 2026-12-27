@@ -36,7 +36,7 @@ final class ShareModel {
     let access = AppGroup.loadAccess()
 
     func upload() async {
-        guard let access, URL(string: access.server) != nil else { error = String(localized: "Open Photos once and connect Drime first."); return }
+        guard let access, URL(string: access.server) != nil else { error = String(localized: "Open Fotos once and connect Drime first."); return }
         running = true
         for p in providers {
             guard let (file, name) = await Self.file(from: p) else { failed += 1; continue }
@@ -177,7 +177,7 @@ struct ShareView: View {
                         .padding(.horizontal, 40)
                 }
                 if model.finished, model.left > 0 {
-                    Text("Open Photos to finish saving to Drime.").foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    Text("Open Fotos to finish saving to Drime.").foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
                 if let e = model.error { Text(e).foregroundStyle(.orange).multilineTextAlignment(.center) }
                 Spacer()
@@ -192,16 +192,16 @@ struct ShareView: View {
                 }
             }
             .padding(24)
-            .navigationTitle(String(localized: "Fotos")).navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(Text(verbatim: "Fotos")).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(String(localized: "Abbrechen"), action: close).disabled(model.running) } }
         }
-        .onAppear { if model.access == nil { model.error = String(localized: "Open Photos once and connect Drime first.") } }
+        .onAppear { if model.access == nil { model.error = String(localized: "Open Fotos once and connect Drime first.") } }
     }
     private var title: String {
         let n = model.providers.count
         if model.finished {
             var parts = model.done > 0 || model.left == 0 ? [String(localized: "\(model.done) gesichert")] : []
-            if model.left > 0 { parts.append(String(localized: "\(model.left) waiting for Photos")) }
+            if model.left > 0 { parts.append(String(localized: "\(model.left) waiting for Fotos")) }
             if model.duplicates > 0 { parts.append(String(localized: "\(model.duplicates) waren schon da")) }
             if model.failed > 0 { parts.append(String(localized: "\(model.failed) fehlgeschlagen")) }
             return parts.joined(separator: " · ")
