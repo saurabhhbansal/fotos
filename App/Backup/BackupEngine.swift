@@ -697,7 +697,6 @@ final class BackupEngine {
         guard let main = res.first(where: { $0.type == mainType }) ?? res.first(where: { $0.type == .fullSizePhoto || $0.type == .fullSizeVideo })
                 ?? res.first(where: { r in UTType(r.uniformTypeIdentifier).map { $0.conforms(to: .image) || $0.conforms(to: .movie) } ?? false })
         else { throw BackupError.noOriginal }
-        let network = importCutoff.map { (a.creationDate ?? .distantPast) >= $0 } ?? true
         let lid = a.localIdentifier, account = DrimeAccountStore.account?.id
         let before = PhotoParts.predecessor(of: a)
         let assetID = Ledger.shared.record(local: lid)?.assetID ?? before?.assetID ?? PhotoIndex.assetID(forLocal: lid)
@@ -706,17 +705,18 @@ final class BackupEngine {
 
         // a plain photo or video (no motion, no edit) can go to iOS in the background without waiting for it
         let plain = handOffAllowed && !a.mediaSubtypes.contains(.photoLive) && !res.contains { $0.type == .fullSizePhoto || $0.type == .fullSizeVideo }
-        let photo = try await send(main, of: a, folder: folder, network: network, kind: "main", assetID: assetID, handOff: plain)
+        // (what comes here is meant to go to Drime: `importCutoff` was decided by the plan, and Hide asks for older photos as well)
+        let photo = try await send(main, of: a, folder: folder, network: true, kind: "main", assetID: assetID, handOff: plain)
         var live: Sent?
         if a.mediaSubtypes.contains(.photoLive), let pv = res.first(where: { $0.type == .pairedVideo }) {
-            live = try await send(pv, of: a, folder: folder, network: network, kind: "live", assetID: assetID)
+            live = try await send(pv, of: a, folder: folder, network: true, kind: "live", assetID: assetID)
             if let cid = photo.contentID ?? live?.contentID {
                 try? await DrimeAPI.shared.setMetadata(photo.entry.id, lastModified: nil, exif: ["ContentIdentifier": cid], livePhotoCID: cid)
                 if let l = live { try? await DrimeAPI.shared.setMetadata(l.entry.id, lastModified: nil, exif: ["ContentIdentifier": cid], livePhotoCID: cid) }
             }
         }
         var edited: Sent?
-        if network, let full = res.first(where: { $0.type == (a.mediaType == .video ? .fullSizeVideo : .fullSizePhoto) }) {
+        if let full = res.first(where: { $0.type == (a.mediaType == .video ? .fullSizeVideo : .fullSizePhoto) }) {
             edited = try await send(full, of: a, folder: folder, network: true, kind: "edited", assetID: assetID,
                                     name: Self.editedName(main.originalFilename, full.originalFilename))
         }
