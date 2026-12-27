@@ -9,7 +9,7 @@ struct AccountAvatar: View {
     @AppStorage(AccountPhoto.key) private var photo: Data = Data()
 
     private var initial: String {
-        let source = DrimeAccountStore.account?.email ?? name
+        let source = DrimeConnection.shared.account?.email ?? name
         return String(source.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased()
     }
 
@@ -84,7 +84,7 @@ struct AccountSheet: View {
         #if DEBUG && targetEnvironment(simulator)
         if let e = ProcessInfo.processInfo.environment["HR_ACCOUNT_SAMPLE"] { return e }
         #endif
-        return drime.connected || drime.needsReconnect ? DrimeAccountStore.account?.email : nil
+        return drime.connected || drime.needsReconnect ? drime.account?.email : nil
     }
 
     private var displayName: String { name.isEmpty ? app.userName : name }
