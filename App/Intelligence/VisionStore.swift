@@ -8,6 +8,9 @@ import Accelerate
 final class VisionStore: @unchecked Sendable {
     static let shared = VisionStore()
 
+    /// Held by whoever changes something, from the memory to the disk (as in `FaceStore`). Taken before `lock`, never while holding it.
+    private let writing = NSLock()
+    /// The memory. Whoever only reads never waits for the disk.
     private let lock = NSLock()
     private var db: OpaquePointer?
     private var all: [String: ContentAnalysis] = [:]
@@ -97,6 +100,7 @@ final class VisionStore: @unchecked Sendable {
     }
 
     func putCLIP(_ id: String, _ packed: Data) {
+        writing.lock(); defer { writing.unlock() }
         lock.withLock { addRow(id, packed); revision += 1 }
         guard let db else { return }
         var st: OpaquePointer?
@@ -162,14 +166,17 @@ final class VisionStore: @unchecked Sendable {
     // MARK: Writing
 
     func put(_ id: String, sha: String?, _ a: ContentAnalysis) {
-        lock.withLock {
-            all[id] = a; if let sha { shas[id] = sha }; byCategory = nil; revision += 1
+        writing.withLock {
+            lock.withLock {
+                all[id] = a; if let sha { shas[id] = sha }; byCategory = nil; revision += 1
+            }
+            write(id, sha: sha, a)
         }
-        write(id, sha: sha, a)
     }
 
     /// Faces were looked for again (the rest of the analysis stays).
     func noteFaces(_ id: String, faces: Int, pass: Int, edge: Int) {
+        writing.lock(); defer { writing.unlock() }
         let entry: (ContentAnalysis, String?)? = lock.withLock {
             guard var a = all[id] else { return nil }
             a.faces = faces; a.facePass = pass; a.faceEdge = edge
@@ -181,16 +188,19 @@ final class VisionStore: @unchecked Sendable {
 
     /// Analyses for several items at once (import from Drime), only where there is none yet.
     func merge(_ items: [(id: String, sha: String, analysis: ContentAnalysis)]) -> Int {
-        let new = lock.withLock { items.filter { (all[$0.id]?.version ?? 0) < $0.analysis.version } }
-        guard !new.isEmpty else { return 0 }
-        sqlite3_exec(db, "BEGIN", nil, nil, nil)
-        for n in new { write(n.id, sha: n.sha, n.analysis) }
-        sqlite3_exec(db, "COMMIT", nil, nil, nil)
-        lock.withLock {
-            for n in new { all[n.id] = n.analysis; shas[n.id] = n.sha }
-            byCategory = nil; revision += 1
+        writing.withLock {
+            // looked at and taken over in one go: what the analysis finds meanwhile is not replaced by something older
+            let new = lock.withLock {
+                let list = items.filter { (all[$0.id]?.version ?? 0) < $0.analysis.version }
+                guard !list.isEmpty else { return list }
+                for n in list { all[n.id] = n.analysis; shas[n.id] = n.sha }
+                byCategory = nil; revision += 1
+                return list
+            }
+            guard !new.isEmpty else { return 0 }
+            StoreDisk.transaction(db) { for n in new { write(n.id, sha: n.sha, n.analysis) } }
+            return new.count
         }
-        return new.count
     }
 
     /// Everything with a content hash, for the copy in Drime.
@@ -203,6 +213,7 @@ final class VisionStore: @unchecked Sendable {
     }
 
     func setSHA(_ id: String, _ sha: String) {
+        writing.lock(); defer { writing.unlock() }
         let a: ContentAnalysis? = lock.withLock {
             guard shas[id] != sha, let a = all[id] else { return nil }
             shas[id] = sha; return a
@@ -211,9 +222,13 @@ final class VisionStore: @unchecked Sendable {
     }
 
     func reset() {
-        lock.withLock { all = [:]; shas = [:]; byCategory = nil; revision += 1 }
-        lock.withLock { clipRow = [:]; clipIDs = []; clipQ = []; clipScale = []; clipDim = 0 }
-        sqlite3_exec(db, "DELETE FROM analysis; DELETE FROM clip;", nil, nil, nil)
+        writing.withLock {
+            lock.withLock {
+                all = [:]; shas = [:]; byCategory = nil; revision += 1
+                clipRow = [:]; clipIDs = []; clipQ = []; clipScale = []; clipDim = 0
+            }
+            StoreDisk.exec(db, "DELETE FROM analysis; DELETE FROM clip;")
+        }
     }
 
     private func write(_ id: String, sha: String?, _ a: ContentAnalysis) {

@@ -15,6 +15,7 @@ struct FotosApp: App {
         HiddenSelfTest.begin()
         StressReport.begin()
         #endif
+        StoreDisk.onProblem = { Log.note($0) }
         FaceStore.onMerge = { others, target in Task { @MainActor in PeopleGroups.shared.merged(others, into: target) } }
         BackupEngine.registerBackgroundTask()
         VisionIndexer.registerBackgroundTask()
