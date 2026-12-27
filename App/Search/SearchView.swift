@@ -657,7 +657,15 @@ struct SearchPlan {
     static func make(_ q: String, cities: [String], people: [PersonDTO], forced: Category?, countries: [String] = []) async -> SearchPlan {
         var p = SearchPlan()
         var rest = q
-        func take(_ word: String) { rest = rest.replacingOccurrences(of: word, with: " ", options: [.caseInsensitive]) }
+        /// Whole words only: "goat" is not Goa, "maximum" is not Max
+        func pattern(_ w: String) -> String { "(?<![\\p{L}\\p{N}])\(NSRegularExpression.escapedPattern(for: w))(?![\\p{L}\\p{N}])" }
+        func word(_ w: String, in text: String) -> Bool {
+            !w.isEmpty && text.range(of: pattern(w), options: [.regularExpression, .caseInsensitive]) != nil
+        }
+        func take(_ w: String) {
+            guard !w.isEmpty else { return }
+            rest = rest.replacingOccurrences(of: pattern(w), with: " ", options: [.regularExpression, .caseInsensitive])
+        }
 
         // Kategorie (Belege, Screenshots, Selfies …)
         // nur Kategorien mit Server-Filter; „Hund“ (Haustiere) usw. bleibt Freitext für die KI-Suche,
@@ -679,10 +687,6 @@ struct SearchPlan {
             }
             p.labels.append(cat.title)
         }
-        /// Whole words only: "goat" is not Goa
-        func word(_ w: String, in text: String) -> Bool {
-            text.range(of: "(?<![\\p{L}\\p{N}])\(NSRegularExpression.escapedPattern(for: w))(?![\\p{L}\\p{N}])", options: [.regularExpression, .caseInsensitive]) != nil
-        }
         // Ort (längster Treffer zuerst, damit „Bad Boll“ vor „Boll“ greift)
         if let city = cities.sorted(by: { $0.count > $1.count }).first(where: { word($0, in: rest) }) {
             p.filter["city"] = ["eq": city]; p.labels.append(city); take(city)
@@ -693,7 +697,7 @@ struct SearchPlan {
             p.filter["country"] = ["eq": c]; p.labels.append(c); take(c)
         }
         // Personen
-        let found = people.filter { rest.range(of: $0.name, options: .caseInsensitive) != nil }
+        let found = people.filter { word($0.name, in: rest) }
         if !found.isEmpty {
             p.filter["personIds"] = ["all": found.map(\.id)]; p.labels += found.map(\.name); found.forEach { take($0.name) }
         }
@@ -717,6 +721,7 @@ struct SearchPlan {
     /// Kärtchen als feste Filter übernehmen.
     mutating func apply(_ tokens: [SearchToken]) async {
         var personIDs = (filter["personIds"] as? [String: [String]])?["all"] ?? []
+        var tags = (filter["tagIds"] as? [String: [String]])?["any"] ?? []     // from the words typed
         for t in tokens {
             switch t {
             case .person(let id, _): personIDs.append(id)
@@ -735,12 +740,13 @@ struct SearchPlan {
                 case .favorites: filter["isFavorite"] = ["eq": true]
                 case .livePhotos: filter["isMotion"] = ["eq": true]
                 default:
-                    if let tag = c.tag, let id = await CategoryLoader.tagID(tag) { filter["tagIds"] = ["any": [id]] }
-                    else if c.tag != nil { filter["tagIds"] = ["any": ["00000000-0000-4000-8000-000000000000"]] }
+                    if let tag = c.tag, let id = await CategoryLoader.tagID(tag) { tags.append(id) }
+                    else if c.tag != nil { tags.append("00000000-0000-4000-8000-000000000000") }
                 }
             }
         }
         if !personIDs.isEmpty { filter["personIds"] = ["all": personIDs] }
+        if !tags.isEmpty { filter["tagIds"] = ["all": tags] }
     }
 
     /// smart = false: nur Texterkennung + Dateiname (bei 1–2 Buchstaben liefert die KI-Suche nur Zufall).

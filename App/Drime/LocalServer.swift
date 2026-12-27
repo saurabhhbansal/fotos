@@ -515,7 +515,11 @@ final class LocalServer {
         // Hidden is read directly from the catalog behind LockGate, never via search or smart albums.
         guard visibility == "timeline" else { return [] }
         var ids = index.months.values.flatMap { $0 }
-        if let tag = ((filter["tagIds"] as? [String: Any])?["any"] as? [String])?.first {
+        // "any": the one category of a page; "all": items that are in every one of them
+        let tagFilter = filter["tagIds"] as? [String: Any]
+        for tag in (tagFilter?["any"] as? [String])?.prefix(1) ?? [] { byTag(tag) }
+        for tag in tagFilter?["all"] as? [String] ?? [] { byTag(tag) }
+        func byTag(_ tag: String) {
             var set = Set(index.tagged[tag] ?? []).union(edited(tag))
             if tag.hasPrefix(PhotoIndex.tagPrefix) { set.formUnion(VisionStore.shared.members(String(tag.dropFirst(PhotoIndex.tagPrefix.count)))) }
             ids = ids.filter { set.contains($0) }
