@@ -366,7 +366,3 @@ enum LiveFiles {
         return FileManager.default.fileExists(atPath: f.path) ? f : nil
     }
 }
-
-extension Notification.Name {
-    static let sessionExpired = Notification.Name("sessionExpired")
-}
