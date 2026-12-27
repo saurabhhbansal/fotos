@@ -123,7 +123,7 @@ struct AssetGridScreen: View {
 
     private func header(_ list: [Asset], sides: EdgeInsets) -> some View {
         CollectionHeader(title: title, detail: detail(list), cover: hero ? cover ?? list.first(where: \.isImage)?.id ?? list.first?.id : nil,
-                         hero: hero, symbol: symbol, sides: sides, play: list.isEmpty || !hero ? nil : { app.sheet = .slideshow(list) })
+                         hero: hero, symbol: symbol, sides: sides, play: !hero || !list.contains(where: \.isImage) ? nil : { app.sheet = .slideshow(list) })
     }
 
     private func detail(_ list: [Asset]) -> String {
@@ -215,7 +215,7 @@ struct AssetGridScreen: View {
                 }
             }
             .disabled(list.isEmpty)
-            Button("Start Slideshow", systemImage: "play.rectangle") { app.sheet = .slideshow(list) }.disabled(list.isEmpty)
+            Button("Start Slideshow", systemImage: "play.rectangle") { app.sheet = .slideshow(list) }.disabled(!list.contains(where: \.isImage))
         } label: { Image(systemName: "ellipsis") }
             .accessibilityLabel("More")
             .accessibilityIdentifier("collection.more")
