@@ -160,7 +160,7 @@ struct ShareLinkFields: View {
             // „Hochladen“ gibt es nur bei Album-Links (wohin sonst?) – Immich zeigt es bei Einzel-Links auch nicht
             if album { Toggle(String(localized: "Empfänger dürfen Fotos hinzufügen"), isOn: $o.allowUpload) }
         } footer: {
-            Text(String(localized: "Herunterladen geht nur zusammen mit Metadaten (Ort, Kamera, Datum) – so verlangt es Immich."))
+            Text(String(localized: "Downloads only work together with metadata (location, camera, date)."))
         }
         Section {
             TextField(String(localized: "Eigener Linkname (optional)"), text: $o.slug)

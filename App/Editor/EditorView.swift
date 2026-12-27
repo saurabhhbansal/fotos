@@ -134,7 +134,7 @@ struct EditorView: View {
         } message: { Text(saveError ?? "") }
         .confirmationDialog(String(localized: "Original wiederherstellen?"), isPresented: $confirmRestore, titleVisibility: .visible) {
             Button(String(localized: "Original wiederherstellen"), role: .destructive) { finish { try await session.restore() } }
-        } message: { Text(String(localized: "Alle Änderungen an diesem Foto werden entfernt.")) }
+        } message: { Text(asset.isVideo ? String(localized: "All edits to this video will be removed.") : String(localized: "Alle Änderungen an diesem Foto werden entfernt.")) }
     }
 
     /// The page behind everything: black, while cropping the photo itself, blurred (a video: dark grey)
@@ -194,7 +194,7 @@ struct EditorView: View {
                 .opacity(open ? 1 : 0)
             }
             .overlay(alignment: .top) {
-                if copyNote { chip("Edits will be saved as a new photo.").padding(.top, 9).transition(.opacity) }
+                if copyNote { chip(asset.isVideo ? "Edits will be saved as a new video." : "Edits will be saved as a new photo.").padding(.top, 9).transition(.opacity) }
                 else if let group, mode == .styles, !customizing {
                     Text(group).font(.system(size: 12)).kerning(0.2).foregroundStyle(.white).contentTransition(.opacity)
                         .padding(.horizontal, 12).frame(height: 24).background(.ultraThinMaterial, in: .capsule).environment(\.colorScheme, .dark)
@@ -459,7 +459,7 @@ struct EditorView: View {
                     .accessibilityLabel("Aspect Ratio").accessibilityValue(aspect.title(wide: aspectWide))
                     .accessibilityAddTraits(aspects ? .isSelected : []).accessibilityIdentifier("editor.aspect")
             case .video:
-                if let v = session.video { SpeedMenu(session: session, video: v) }
+                if let v = session.video, v.speeds.count > 1 { SpeedMenu(session: session, video: v) }
             default:
                 if !asset.isVideo {
                     item("pencil.tip.crop.circle") { openMarkup() }.accessibilityLabel("Markup").accessibilityIdentifier("editor.markup")

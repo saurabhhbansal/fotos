@@ -141,16 +141,6 @@
         }
       }
     },
-    "%lld Objekte gestapelt": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld items stacked"
-          }
-        }
-      }
-    },
     "Datum & Uhrzeit für %lld Objekte eingesetzt": {
       "localizations": {
         "en": {
@@ -407,16 +397,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "This photo has no location"
-          }
-        }
-      }
-    },
-    "Dieses Foto ist nicht gestapelt": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This photo isn't stacked"
           }
         }
       }
@@ -851,16 +831,6 @@
         }
       }
     },
-    "Stapel aufgelöst": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unstacked"
-          }
-        }
-      }
-    },
     "Stapel auflösen": {
       "localizations": {
         "en": {
@@ -871,32 +841,12 @@
         }
       }
     },
-    "Stapel konnte nicht aufgelöst werden": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't unstack"
-          }
-        }
-      }
-    },
     "Stapeln": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Stack"
-          }
-        }
-      }
-    },
-    "Stapeln fehlgeschlagen": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stacking failed"
           }
         }
       }
@@ -7376,26 +7326,6 @@
         }
       }
     },
-    "Das ist eine E-Mail-Adresse. Ins erste Feld gehört die Adresse deines Immich-Servers, z. B. http://192.168.1.20:2283": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "That's an email address. The first field needs your Immich server's address, e.g. http://192.168.1.20:2283"
-          }
-        }
-      }
-    },
-    "Unter dieser Adresse antwortet kein Immich-Server. Stimmen Adresse und Port (meist 2283)?": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No Immich server answered at this address. Are the address and port (usually 2283) right?"
-          }
-        }
-      }
-    },
     "Erneut versuchen": {
       "localizations": {
         "en": {
@@ -7434,16 +7364,6 @@
                 }
               }
             }
-          }
-        }
-      }
-    },
-    "Das Dateiformat wird von iOS nicht unterstützt (z. B. HEVC mit Kennung „hev1“, VP9 oder AV1). Abhilfe in Immich unter Verwaltung → Einstellungen → Video-Transkodierung: Echtzeit-Transkodierung einschalten oder solche Videos in H.264 umwandeln lassen.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iOS doesn't support this file format (e.g. HEVC tagged “hev1”, VP9 or AV1). To fix it in Immich, go to Administration → Settings → Video Transcoding and turn on real-time transcoding, or have these videos transcoded to H.264."
           }
         }
       }
@@ -8170,16 +8090,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "That link name is already taken."
-          }
-        }
-      }
-    },
-    "Herunterladen geht nur zusammen mit Metadaten (Ort, Kamera, Datum) – so verlangt es Immich.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Downloads only work together with metadata (location, camera, date) – that's how Immich does it."
           }
         }
       }

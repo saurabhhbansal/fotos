@@ -291,8 +291,9 @@ final class MediaSource: @unchecked Sendable {
             let ext = (r.originalFilename as NSString).pathExtension
             let f = FileManager.default.temporaryDirectory.appendingPathComponent("original-\(UUID().uuidString).\(ext.isEmpty ? "bin" : ext)")
             try await Self.write(r, to: f, network: true, progress: progress)
-            let name = res.first { $0.type == (video ? .video : .photo) }?.originalFilename ?? r.originalFilename
-            return (f, name, true)
+            // the capture name with the format of the file that was written: the edit of a HEIC is a JPEG
+            let name = ((res.first { $0.type == (video ? .video : .photo) } ?? r).originalFilename as NSString)
+            return (f, ext.isEmpty ? name as String : "\(name.deletingPathExtension).\(ext)", true)
         case .freed(let localID):
             // The catalog's hash points to the current rendition, but its name and size describe the original.
             let (record, rendition) = await MainActor.run {
