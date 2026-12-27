@@ -106,8 +106,8 @@ struct BackupPage: View {
             if engine.enabled {
                 Picker("When", selection: when) { ForEach(When.allCases) { Text($0.title).tag($0) } }
                     .accessibilityIdentifier("backup.when")
-                BackupScopeRow()
             }
+            BackupScopeRow()   // also while it is off: switching it on must not send everything first
         }
     }
 
