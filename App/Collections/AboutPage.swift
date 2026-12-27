@@ -27,6 +27,9 @@ struct AboutPage: View {
                         .foregroundStyle(Color.primary)
                         .accessibilityIdentifier("about.author")
                 }
+                if let u = AgentConfig.url(AppInfo.privacy) {
+                    Link("Privacy Policy", destination: u).foregroundStyle(Color.primary).accessibilityIdentifier("about.privacy")
+                }
             } footer: {
                 Text("Free and open source (GPL-3.0). Inspired by HomeRoll, and built on parts of its code. Not affiliated with Apple or Drime.")
             }
@@ -52,8 +55,10 @@ struct AboutPage: View {
             .font(.subheadline).padding(.top, 5)
             GlassEffectContainer(spacing: 12) {
                 HStack(spacing: 12) {
-                    glass("Support", AgentConfig.donate, "settings.support") {
-                        Image(systemName: "heart.fill").foregroundStyle(Self.green)
+                    if !AppInfo.fromApple {
+                        glass("Support", AgentConfig.donate, "settings.support") {
+                            Image(systemName: "heart.fill").foregroundStyle(Self.green)
+                        }
                     }
                     glass("GitHub", AppInfo.repo, "about.star") {
                         Image("GitHubMark").resizable().scaledToFit().frame(width: 20, height: 20)
