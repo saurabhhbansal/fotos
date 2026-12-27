@@ -82,6 +82,8 @@ final class ShareModel {
         return await withCheckedContinuation { cont in
             _ = p.loadFileRepresentation(forTypeIdentifier: preferred) { url, _ in
                 guard let url else {
+                    // a whole video in memory is more than iOS gives an extension: that ends it, and the other items with it
+                    guard type != .movie else { cont.resume(returning: nil); return }
                     // manche Apps liefern nur Daten (z. B. ein Bild aus Safari)
                     p.loadDataRepresentation(forTypeIdentifier: preferred) { d, _ in
                         guard let d else { cont.resume(returning: nil); return }
@@ -109,10 +111,12 @@ struct Uploader {
     /// `refused`: Drime does not take the token (any more)
     enum Result { case created, duplicate, refused, failed }
     let base: URL, token: String, folder: String, workspace: Int64
+    /// One for all files: a session stays in memory until it is invalidated
+    private static let session = URLSession(configuration: .default)
 
     func upload(_ file: URL, name: String) async -> Result {
         guard let sum = try? sha256(file) else { return .failed }
-        let session = URLSession(configuration: .default)
+        let session = Self.session
         var check = URLRequest(url: base.appendingPathComponent("file-entries/hash/check"))
         check.httpMethod = "POST"
         check.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -130,6 +134,7 @@ struct Uploader {
         defer { try? FileManager.default.removeItem(at: body) }
         FileManager.default.createFile(atPath: body.path, contents: nil)
         guard let out = try? FileHandle(forWritingTo: body), let src = try? FileHandle(forReadingFrom: file) else { return .failed }
+        defer { try? out.close(); try? src.close() }
         var head = ""
         for (k, v) in fields.sorted(by: { $0.key < $1.key }) { head += "--\(boundary)\r\nContent-Disposition: form-data; name=\"\(k)\"\r\n\r\n\(v)\r\n" }
         let mime = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
@@ -138,7 +143,7 @@ struct Uploader {
             try out.write(contentsOf: Data(head.utf8))
             try src.forEachChunk { try out.write(contentsOf: $0) }
             try out.write(contentsOf: Data("\r\n--\(boundary)--\r\n".utf8))
-            try out.close(); try? src.close()
+            try out.close()
         } catch { return .failed }
         var req = URLRequest(url: base.appendingPathComponent("uploads"))
         req.httpMethod = "POST"; req.timeoutInterval = 600
@@ -155,23 +160,6 @@ struct Uploader {
         try f.forEachChunk { h.update(data: $0) }
         try f.close()
         return h.finalize().map { String(format: "%02x", $0) }.joined()
-    }
-}
-
-final class TrustHomeCA: NSObject, URLSessionDelegate {
-    private let anchor: SecCertificate? = {
-        guard let url = Bundle.main.url(forResource: "HeimnetzCA", withExtension: "der"), let d = try? Data(contentsOf: url) else { return nil }
-        return SecCertificateCreateWithData(nil, d as CFData)
-    }()
-    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
-        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-              let trust = challenge.protectionSpace.serverTrust else { return (.performDefaultHandling, nil) }
-        if SecTrustEvaluateWithError(trust, nil) { return (.useCredential, URLCredential(trust: trust)) }
-        if let anchor {
-            SecTrustSetAnchorCertificates(trust, [anchor] as CFArray); SecTrustSetAnchorCertificatesOnly(trust, false)
-            if SecTrustEvaluateWithError(trust, nil) { return (.useCredential, URLCredential(trust: trust)) }
-        }
-        return (.cancelAuthenticationChallenge, nil)
     }
 }
 
