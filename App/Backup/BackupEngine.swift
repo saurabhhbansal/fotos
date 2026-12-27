@@ -1210,7 +1210,7 @@ final class DrimeLayout {
         guard let root else { throw DrimeError.invalidResponse }
         albumOf = await Task.detached(priority: .utility) { Self.albumFolders() }.value
         if let preferred, !preferred.isEmpty { device = preferred } else {
-            device = LocationRules.device(try await api.children(of: root, type: "folder").map(\.name), otherwise: Self.defaultDeviceName)
+            device = try await Self.ownFolder(in: root)
         }
         try await openBase()
     }
@@ -1277,6 +1277,13 @@ final class DrimeLayout {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         while n.hasPrefix(".") { n.removeFirst() }
         return String(n.prefix(120))
+    }
+
+    /// The name of this device's folder in "Camera uploads" (`root`), there already or not
+    static func ownFolder(in root: DrimeEntry) async throws -> String {
+        let there = try await DrimeAPI.shared.children(of: root)
+        return LocationRules.device(there.filter(\.isFolder).map(\.name), files: there.filter { !$0.isFolder }.map(\.name),
+                                    stored: BackupEngine.shared.deviceFolder, otherwise: defaultDeviceName)
     }
 
     static var defaultDeviceName: String {

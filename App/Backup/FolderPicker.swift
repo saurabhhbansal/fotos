@@ -44,7 +44,7 @@ enum DrimeFolders {
     static func standard(_ space: DrimeWorkspace?) async throws -> (choice: LocationRules.Choice, sorted: Bool) {
         let api = DrimeAPI.shared, id = space?.id ?? 0
         let root = try await api.folder(named: LocationRules.standard, in: nil, workspace: id)
-        let name = LocationRules.device(try await api.children(of: root, type: "folder").map(\.name), otherwise: DrimeLayout.defaultDeviceName)
+        let name = try await DrimeLayout.ownFolder(in: root)
         let own = try await api.folder(named: name, in: root)
         let sorted = LocationRules.sortedByMonth(try await api.children(of: own, type: "folder").map(\.name))
         return (LocationRules.choice(id: own.id, names: [root.name, own.name], workspace: space.map { ($0.id, $0.name) }), sorted)

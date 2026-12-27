@@ -804,6 +804,9 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Where**: `Camera uploads/<device>` as before, or any folder chosen in Backup or before the first backup (level by level, or a typed path).
   A device folder in "Camera uploads" is still `backup.deviceFolder`; anything else is kept by Drime's ID (`backup.location`), so renaming or moving it is
   harmless. Deleted: the backup stops and says so, nothing goes elsewhere. Not offered: the app's own folder, folders of other people, the top of the Drive.
+- **An Android phone in the same Drime**: Fotos for Android keeps `fotos-android.json` in "Camera uploads" (the name is agreed with that app, don't change it). With it there,
+  a newly set up iPhone takes over the only device folder only if its name is this device's or has "iPhone" or "iPad" in it, else it makes its own
+  (`LocationRules.device`). A folder in `backup.deviceFolder` already stays.
 - **Sorting** (`backup.folders`): by album (as before), by month (`2026/09`, Drime's "Organize by month") or none, for new files only. A first
   backup into a folder with year folders goes on by month.
 - **Listing**: "Camera uploads" and every folder ever used, any depth and layout. The list is also in Drime (`drime-photos-folders.json`) for other devices and

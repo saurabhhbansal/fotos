@@ -15,6 +15,16 @@ import Foundation
         check(R.device(["Old iPhone"], otherwise: "iPhone") == "Old iPhone", "the only device folder is taken")
         check(R.device(["A", "B"], otherwise: "iPhone") == "iPhone" && R.device([], otherwise: "iPhone") == "iPhone", "else a folder of its own")
         check(R.device(["2026"], otherwise: "iPhone") == "iPhone", "a year is no device")
+        let android = ["drime-photos-hidden.json", R.android]
+        check(R.device(["Galaxy S25"], files: ["drime-photos-hidden.json"], otherwise: "iPhone") == "Galaxy S25", "no Android file: as always")
+        check(R.device(["Galaxy S25"], files: android, otherwise: "iPhone") == "iPhone"
+              && R.device(["Galaxy S25", "2026"], files: android, otherwise: "iPhone") == "iPhone", "an Android phone's folder is not taken over")
+        check(["Old iPhone", "my IPAD"].allSatisfy { R.device([$0], files: android, otherwise: "iPhone") == $0 }
+              && R.device(["Dana"], files: android, otherwise: "Dana") == "Dana", "an iPhone's folder is still taken with an Android phone there")
+        check(R.device(["Dana's Galaxy"], files: android, otherwise: "Dana") == "Dana", "the owner's name alone makes no iPhone")
+        check(R.device(["Galaxy S25", "Old iPhone"], files: android, otherwise: "iPhone") == "iPhone"
+              && R.device([], files: android, otherwise: "iPhone") == "iPhone", "several folders or none: one of its own")
+        check(R.device(["Dana"], files: android, stored: "Dana", otherwise: "iPhone") == "Dana", "the folder this device uses already stays")
 
         let utc = TimeZone(identifier: "UTC")!, late = Date(timeIntervalSince1970: 1_790_812_800 - 60)   // 30 Sep 2026, 23:59 UTC
         check(R.month(late, zone: utc) == ["2026", "09"], "month: \(R.month(late, zone: utc))")
