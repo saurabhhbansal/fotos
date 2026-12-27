@@ -1510,7 +1510,7 @@ private struct InfoPanel: View {
                     Text([dto?.exifInfo?.city, dto?.exifInfo?.country].compactMap { $0 }.joined(separator: ", "))
                         .font(.system(size: 15)).foregroundStyle(.secondary)
                     Spacer()
-                    Button(String(localized: "Anpassen")) { sheet = .location([asset]) }
+                    if !viewOnly { Button(String(localized: "Anpassen")) { sheet = .location([asset]) } }
                 }
                 .padding(14)
                 if !nearby.isEmpty {
@@ -1531,7 +1531,7 @@ private struct InfoPanel: View {
             }
             .background(Self.card)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        } else {
+        } else if !viewOnly {
             // Photos: a plain blue "Add a location…" under the card
             Button { sheet = .location([asset]) } label: {
                 Label(String(localized: "Ort hinzufügen"), systemImage: "mappin.and.ellipse")
