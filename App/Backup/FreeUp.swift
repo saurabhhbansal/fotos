@@ -53,7 +53,7 @@ final class FreeUp {
         phase = .checking
         let verified = await proven(plan.assets) { self.progress = String(localized: "Verifying in Drime … \($0) of \(plan.assets.count)") }
         progress = ""
-        await remove(verified, estimate: plan.bytes * Int64(verified.count) / Int64(max(1, plan.assets.count)))
+        await remove(verified)
     }
 
     /// Before the deletion: Drime proves it holds the same bytes and – where nothing else will show the item
@@ -172,7 +172,7 @@ final class FreeUp {
 
     /// iOS asks once for each part ("Allow … to delete N photos?"); then its items are marked as freed.
     @discardableResult
-    func remove(_ chosen: [PHAsset], estimate: Int64 = 0) async -> Int {
+    func remove(_ chosen: [PHAsset]) async -> Int {
         left = []
         guard !chosen.isEmpty else { phase = .done(0, 0); return 0 }
         guard !RestoreOriginals.shared.active else { phase = .failed(String(localized: "Originals are being restored.")); left = chosen.map(\.localIdentifier); return 0 }
@@ -189,7 +189,7 @@ final class FreeUp {
         left = rest.map(\.localIdentifier)
         if gone > 0 {
             PhotoIndex.shared.rebuild()
-            phase = .done(gone, rest.isEmpty ? max(bytes, estimate) : bytes)
+            phase = .done(gone, max(0, bytes))
             Haptics.success()
         } else {
             switch end {
@@ -239,6 +239,11 @@ final class FreeUp {
         copies.removeAll { !leaving.contains($0.localID) }
         dropLeftovers(chosen.prefix(seen).filter { there.contains($0.localIdentifier) && !leaving.contains($0.localIdentifier) })
         guard !going.isEmpty else { return (0, 0, seen, .done) }
+        // what they take on this iPhone (motion and edit, too): can't be asked once they are gone
+        let leavers = going
+        let sizes = await Task.detached(priority: .userInitiated) {
+            Dictionary(leavers.map { ($0.localIdentifier, Self.size(of: $0)) }, uniquingKeysWith: { a, _ in a })
+        }.value
         do {
             try await Self.deleteFromLibrary(going)
         } catch {
@@ -258,7 +263,7 @@ final class FreeUp {
                 r.kept = nil
                 r.snapshot = snapshots[a.localIdentifier]
                 Ledger.shared.save(r)
-                bytes += r.size
+                bytes += sizes[a.localIdentifier].flatMap { $0 > 0 ? $0 : nil } ?? r.size
             }
         }
         // hidden while iOS was asking: a copy would show it in Photos
@@ -573,6 +578,7 @@ struct FreeUpPage: View {
                             : String(localized: "\(n) Objekte vom iPhone gelöscht · \(ByteCountFormatter.string(fromByteCount: b, countStyle: .file)) frei"))
                     .font(.footnote).foregroundStyle(.secondary)
             }
+            if case .failed(let why) = free.phase { Text(why).font(.footnote).foregroundStyle(.red).accessibilityIdentifier("freeup.failed") }
         }
     }
 
