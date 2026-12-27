@@ -52,7 +52,11 @@ struct BackupConsentView: View {
         .presentationDetents([.large])
         .task {
             let s = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-            if s == .notDetermined { _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite); PhotoIndex.shared.rebuild() }
+            if s == .notDetermined {
+                _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+                PhotoIndex.shared.rebuild()
+                LibraryWatcher.shared.start()   // new photos count from now on
+            }
             let now = PHPhotoLibrary.authorizationStatus(for: .readWrite)
             if now == .authorized || now == .limited { count = PHAsset.fetchAssets(with: PhotoIndex.fetchOptions(hidden: true)).count }
         }

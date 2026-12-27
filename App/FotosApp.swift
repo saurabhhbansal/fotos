@@ -57,9 +57,6 @@ struct FotosApp: App {
             .environment(app)
             .environment(timeline)
             .appTheme(app.theme)
-            .onReceive(NotificationCenter.default.publisher(for: .sessionExpired)) { _ in
-                app.loggedIn = false
-            }
             // Tippen auf einen Treffer in der iPhone-Suche → wie ein fotos://-Link
             .onContinueUserActivity(CSSearchableItemActionType) { act in
                 if let s = act.userInfo?[CSSearchableItemActivityIdentifier] as? String, let url = URL(string: s) {
