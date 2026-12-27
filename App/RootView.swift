@@ -646,7 +646,7 @@ struct ScalePill: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        let k = size.height / ScaleTabBar.glass
+        let k = size.height > 0 ? size.height / ScaleTabBar.glass : 1     // laid out without a height for a moment
         ScaleTabBar(scale: scale, fontSize: font / k, long: long) { s in
             if s == scale { app.reselect(s) } else { scale = s }
         }

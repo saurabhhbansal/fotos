@@ -383,6 +383,7 @@ struct MemoryPlayer: View {
     }
 
     private func skip(_ d: Int) {
+        guard !scenes.isEmpty else { return }     // tapped before the first scene was made
         let t = clock.time()
         let i = scenes.lastIndex { $0.start <= t } ?? 0
         if d < 0 {
