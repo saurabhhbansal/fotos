@@ -620,16 +620,24 @@ final class LocalServer {
 
 /// Last Drime account (for the account menu, offline).
 enum DrimeAccountStore {
+    /// Read from the upload session's threads too, while the screens sign in and out. Never held while UserDefaults is used:
+    /// a change there calls its observers at once, and they may ask for the account.
+    private static let lock = NSLock()
+    /// nil: not read yet
     nonisolated(unsafe) private static var cached: DrimeAccount??
     static var account: DrimeAccount? {
         get {
-            if let c = cached { return c }
+            let known: DrimeAccount?? = lock.withLock { cached }
+            if let known { return known }
             let a = UserDefaults.standard.data(forKey: "drime.account").flatMap { try? JSONDecoder().decode(DrimeAccount.self, from: $0) }
-            cached = .some(a)
-            return a
+            return lock.withLock { () -> DrimeAccount? in
+                if let c = cached { return c }   // set or read by another thread meanwhile
+                cached = .some(a)
+                return a
+            }
         }
         set {
-            cached = .some(newValue)
+            lock.withLock { cached = .some(newValue) }
             UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: "drime.account")
         }
     }
