@@ -221,10 +221,10 @@ enum CatalogRules {
     /// where the photo was taken, the content identifier which photo it is) and they are a few seconds long.
     /// Their index is small, so it is in one of the two parts; a movie whose index is not is a longer one.
     static func isLiveClip(head: Data, tail: Data) -> Bool {
+        let marks = ["still-image-time", "com.apple.quicktime.content.identifier"].map { Data($0.utf8) }
+        guard marks.contains(where: { tail.range(of: $0) != nil || head.range(of: $0) != nil }) else { return false }
         for d in [tail, head] {
             guard let m = d.range(of: Data("mvhd".utf8)), m.upperBound + 32 <= d.endIndex else { continue }
-            let marks = ["still-image-time", "com.apple.quicktime.content.identifier"]
-            guard marks.contains(where: { d.range(of: Data($0.utf8)) != nil }) else { return false }
             func number(_ at: Int, _ n: Int) -> UInt64 { d[(m.upperBound + at)..<(m.upperBound + at + n)].reduce(0) { $0 << 8 | UInt64($1) } }
             let long = d[m.upperBound] == 1
             let scale = number(long ? 20 : 12, 4), length = number(long ? 24 : 16, long ? 8 : 4)

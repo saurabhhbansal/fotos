@@ -151,7 +151,6 @@ final class LocalServer {
         }
     }
 
-    private var cachedOwner: String { (me["id"] as? String) ?? "" }
     private var me: [String: Any] {
         if let a = DrimeAccountStore.account { return ["id": "drime-\(a.id)", "name": a.displayName ?? a.email, "email": a.email] }
         return ["id": "iphone", "name": UIDevice.current.name, "email": ""]
@@ -165,7 +164,7 @@ final class LocalServer {
             let filter = f["filter"] as? [String: Any] ?? [:]
             let text = (f["query"] as? String ?? "").trimmingCharacters(in: .whitespaces)
             let size = max(1, min(100_000, f["size"] as? Int ?? 250))
-            let offset = Int(f["cursor"] as? String ?? "") ?? 0
+            let offset = max(0, Int(f["cursor"] as? String ?? "") ?? 0)
             let asc = ((f["orderBy"] as? [String: Any])?["direction"] as? String) == "asc"
             let smart = p == ["search", "smart"] && !text.isEmpty
             // natural language (MobileCLIP): photos that look like the sentence
@@ -186,7 +185,7 @@ final class LocalServer {
             if offset + page.count < hits.count { a["nextCursor"] = String(offset + page.count) }
             return try json(["assets": a])
         case "search/random":
-            let n = f["size"] as? Int ?? 12
+            let n = max(0, f["size"] as? Int ?? 12)
             // only what the app picks by itself is asked for here (featured, widgets)
             return try json(index.leftOut.without(search([:], text: ""), id: \.asset.id).shuffled().prefix(n).map { dto($0) })
         case "albums":
@@ -221,6 +220,16 @@ final class LocalServer {
         if p.count >= 2, p[0] == "albums", index.sharedAlbum(p[1]) != nil { throw Failure.readOnly }
         if p.count >= 2, p[0] == "assets", index.isShared(p[1]) { throw Failure.readOnly }
         if p == ["tags", "assets"], (f["assetIds"] as? [String] ?? []).contains(where: { index.isShared($0) }) { throw Failure.readOnly }
+        if p == ["assets", "copy"] {   // a duplicate gets the albums and the favorite of its original
+            guard let from = f["sourceId"] as? String, let to = f["targetId"] as? String, let source = index.anyItem(from) else { throw Failure.notFound }
+            if f["favorite"] as? Bool == true, source.asset.isFavorite { try await Actions.update([to], ["isFavorite": true]) }
+            if f["albums"] as? Bool == true {
+                // albums synced from a computer take nothing
+                for a in Albums.list(containing: from) where a.collection.canPerform(.addContent) { try await Albums.add([to], to: a) }
+                AlbumActions.changed()
+            }
+            return ok
+        }
         if p == ["assets"] { try await Actions.update(f["ids"] as? [String] ?? [], f); return ok }
         if p.count == 2, p[0] == "assets" { try await Actions.update([p[1]], f); return ok }
         if p.count == 3, p[0] == "assets", p[2] == "metadata" {
@@ -232,8 +241,10 @@ final class LocalServer {
             return ok
         }
         if p.count == 3, p[0] == "albums", p[2] == "assets" {
-            guard let a = Albums.album(p[1]) else { throw Failure.notFound }
-            try await Albums.add(f["ids"] as? [String] ?? [], to: a)
+            let ids = f["ids"] as? [String] ?? []
+            // an album in Photos takes only what is on the iPhone
+            guard let a = Albums.album(p[1]), ids.contains(where: { index.item($0)?.localID != nil }) else { throw Failure.notFound }
+            try await Albums.add(ids, to: a)
             return try json([])
         }
         if p.count == 2, p[0] == "people" {
@@ -308,10 +319,11 @@ final class LocalServer {
     // MARK: Rows
 
     /// GET /timeline/bucket: column layout (Immich v3) – every field an array, index i = item i.
+    /// No `ownerId` here or in `dto`: everything in this library is the user's own. With one, the photos looked like somebody
+    /// else's (the sharing icon on every tile) whenever the account changed while the app was open, as on the first sign-in.
     private func columns(_ ids: [String]) -> [String: Any] {
         let list = ids.compactMap { index.items[$0] }
         let f = Self.utc
-        let owner = me["id"] ?? ""
         return [
             "id": list.map(\.asset.id),
             "isImage": list.map(\.asset.isImage),
@@ -326,8 +338,7 @@ final class LocalServer {
             "latitude": list.map { Self.located($0) ? $0.latitude! as Any : NSNull() },
             "longitude": list.map { Self.located($0) ? $0.longitude! as Any : NSNull() },
             "thumbhash": list.map(\.token),
-            "createdAt": list.map { f.string(from: $0.taken) },
-            "ownerId": list.map { _ in owner }
+            "createdAt": list.map { f.string(from: $0.taken) }
         ]
     }
 
@@ -348,7 +359,6 @@ final class LocalServer {
     /// Asset in the server's JSON shape (lists: no file access).
     func dto(_ it: CatalogItem) -> [String: Any] {
         let f = Self.utc
-        let owner = cachedOwner
         var exif: [String: Any] = [:]
         if it.width > 0 { exif["exifImageWidth"] = it.width; exif["exifImageHeight"] = it.height }
         if let la = it.latitude, let lo = it.longitude { exif["latitude"] = la; exif["longitude"] = lo }
@@ -362,7 +372,7 @@ final class LocalServer {
             "localDateTime": f.string(from: it.asset.date) + ".000Z", "fileCreatedAt": f.string(from: it.taken) + ".000Z",
             "createdAt": f.string(from: it.taken) + ".000Z", "updatedAt": f.string(from: it.taken) + ".000Z",
             "thumbhash": it.token, "visibility": it.asset.isHidden ? "archive" : "timeline", "isTrashed": false,
-            "exifInfo": exif, "ownerId": owner,
+            "exifInfo": exif,
             "people": FaceStore.shared.people(in: it.asset.id, counts: personCounts).filter { !$0.hidden }.map(personJSON)
         ]
         if it.width > 0 { d["width"] = it.width; d["height"] = it.height }
@@ -404,6 +414,7 @@ final class LocalServer {
             }
             if a.mediaType == .image { exif.merge(await Self.cameraInfo(a)) { _, new in new } }
         }
+        if details.count >= 500 { details = [:] }     // read again when needed
         details[id + it.token] = exif
         d["exifInfo"] = exif
         return d
@@ -505,12 +516,22 @@ final class LocalServer {
         // Hidden is read directly from the catalog behind LockGate, never via search or smart albums.
         guard visibility == "timeline" else { return [] }
         var ids = index.months.values.flatMap { $0 }
-        if let tag = ((filter["tagIds"] as? [String: Any])?["any"] as? [String])?.first {
+        // "any": the one category of a page; "all": items that are in every one of them
+        let tagFilter = filter["tagIds"] as? [String: Any]
+        for tag in (tagFilter?["any"] as? [String])?.prefix(1) ?? [] { byTag(tag) }
+        for tag in tagFilter?["all"] as? [String] ?? [] { byTag(tag) }
+        func byTag(_ tag: String) {
             var set = Set(index.tagged[tag] ?? []).union(edited(tag))
             if tag.hasPrefix(PhotoIndex.tagPrefix) { set.formUnion(VisionStore.shared.members(String(tag.dropFirst(PhotoIndex.tagPrefix.count)))) }
             ids = ids.filter { set.contains($0) }
         }
-        if let albums = (filter["albumIds"] as? [String: Any]).flatMap({ ($0["any"] ?? $0["all"]) as? [String] }) {
+        // "any": in at least one of the albums; "all": in every one of them
+        if let all = (filter["albumIds"] as? [String: Any])?["all"] as? [String], !all.isEmpty {
+            let sets = all.map { a in Set(Albums.album(a).map { Albums.members($0) } ?? index.sharedAlbum(a)?.members ?? []) }
+            let set = sets.dropFirst().reduce(sets[0]) { $0.intersection($1) }
+            ids = ids.filter { set.contains($0) } + set.filter { index.isShared($0) }
+        }
+        if let albums = (filter["albumIds"] as? [String: Any])?["any"] as? [String] {
             var set = Set<String>()
             for a in albums.compactMap(Albums.album) { set.formUnion(Albums.members(a)) }
             ids = ids.filter { set.contains($0) }
@@ -538,15 +559,18 @@ final class LocalServer {
         if let t = eq("type") as? String { items = items.filter { ($0.asset.isImage ? "IMAGE" : "VIDEO") == t } }
         if let fav = eq("isFavorite") as? Bool { items = items.filter { $0.asset.isFavorite == fav } }
         if let m = eq("isMotion") as? Bool { items = items.filter { ($0.asset.livePhotoVideoId != nil) == m } }
-        let iso = ISO8601DateFormatter()
+        // with and without fractions of a second: `dto` itself writes them
+        let plain = ISO8601DateFormatter(), exact = ISO8601DateFormatter()
+        exact.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        func date(_ v: Any?) -> Date? { (v as? String).flatMap { plain.date(from: $0) ?? exact.date(from: $0) } }
         for key in ["takenAt", "createdAt", "fileCreatedAt"] {
             guard let r = filter[key] as? [String: Any] else { continue }
-            if let s = r["gte"] as? String, let d = iso.date(from: s) { items = items.filter { $0.taken >= d } }
-            if let s = r["lt"] as? String, let d = iso.date(from: s) { items = items.filter { $0.taken < d } }
-            if let s = r["lte"] as? String, let d = iso.date(from: s) { items = items.filter { $0.taken <= d } }
+            if let d = date(r["gte"]) { items = items.filter { $0.taken >= d } }
+            if let d = date(r["lt"]) { items = items.filter { $0.taken < d } }
+            if let d = date(r["lte"]) { items = items.filter { $0.taken <= d } }
         }
-        if let s = filter["takenAfter"] as? String, let d = iso.date(from: s) { items = items.filter { $0.taken >= d } }
-        if let s = filter["takenBefore"] as? String, let d = iso.date(from: s) { items = items.filter { $0.taken < d } }
+        if let d = date(filter["takenAfter"]) { items = items.filter { $0.taken >= d } }
+        if let d = date(filter["takenBefore"]) { items = items.filter { $0.taken < d } }
         if let like = (filter["originalFileName"] as? [String: Any])?["like"] as? String {
             let needle = like.replacingOccurrences(of: "%", with: "")
             items = items.filter { (($0.filename ?? filename($0)) ?? "").localizedCaseInsensitiveContains(needle) }
@@ -620,16 +644,24 @@ final class LocalServer {
 
 /// Last Drime account (for the account menu, offline).
 enum DrimeAccountStore {
+    /// Read from the upload session's threads too, while the screens sign in and out. Never held while UserDefaults is used:
+    /// a change there calls its observers at once, and they may ask for the account.
+    private static let lock = NSLock()
+    /// nil: not read yet
     nonisolated(unsafe) private static var cached: DrimeAccount??
     static var account: DrimeAccount? {
         get {
-            if let c = cached { return c }
+            let known: DrimeAccount?? = lock.withLock { cached }
+            if let known { return known }
             let a = UserDefaults.standard.data(forKey: "drime.account").flatMap { try? JSONDecoder().decode(DrimeAccount.self, from: $0) }
-            cached = .some(a)
-            return a
+            return lock.withLock { () -> DrimeAccount? in
+                if let c = cached { return c }   // set or read by another thread meanwhile
+                cached = .some(a)
+                return a
+            }
         }
         set {
-            cached = .some(newValue)
+            lock.withLock { cached = .some(newValue) }
             UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: "drime.account")
         }
     }

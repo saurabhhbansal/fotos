@@ -205,10 +205,12 @@ final class ScrubberView: UIView, UIScrollViewDelegate {
         case .library:
             mode = .settled
             let i = item(at: focus)
-            index = i
-            onSelect(assets[i].id)
-            expanded = i
-            relayout(keep: false, animated: true)
+            if assets.indices.contains(i) {     // the last one may have been deleted while the strip was moving
+                index = i
+                onSelect(assets[i].id)
+                expanded = i
+                relayout(keep: false, animated: true)
+            }
             onScrubbing(false)
         case .settled: break
         }

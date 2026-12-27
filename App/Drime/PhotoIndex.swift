@@ -115,7 +115,8 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
     func start() {
         register()
         if !ready && job == nil { rebuild() }
-        else if builtAccess != authorized { rebuild() }   // access granted/changed (e.g. in Settings) since the last build
+        // access granted or changed since the last build (in Settings, also from some photos to all of them)
+        else if builtAccess != Self.access { rebuild() }
         // Restored on a new device: the first page is done, but iOS asks for the photos once more. Without waiting for
         // the answer the library would stay empty until the app is opened again.
         if BackupEngine.shared.consented, !asking, PHPhotoLibrary.authorizationStatus(for: .readWrite) == .notDetermined {
@@ -123,12 +124,13 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             Task {
                 _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
                 asking = false
-                if builtAccess != authorized { rebuild() }
+                if builtAccess != Self.access { rebuild() }
             }
         }
     }
     @ObservationIgnored private var asking = false
-    @ObservationIgnored private var builtAccess = false
+    @ObservationIgnored private var builtAccess = PHAuthorizationStatus.notDetermined
+    private static var access: PHAuthorizationStatus { PHPhotoLibrary.authorizationStatus(for: .readWrite) }
 
     private func register() {
         if authorized && !observing { PHPhotoLibrary.shared().register(self); observing = true }
@@ -167,7 +169,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         let canRead = authorized
         // "Limited Access" shows some photos only: an original that is not visible may still be on the iPhone
         let full = PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized
-        builtAccess = canRead
+        builtAccess = Self.access
         let previous = job
         job = Task {
             await previous?.value

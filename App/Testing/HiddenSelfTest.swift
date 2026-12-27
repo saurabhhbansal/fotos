@@ -499,6 +499,27 @@ enum HiddenSelfTest {
         let s = await finishPending()
         let file = ledger.record(asset: j).flatMap { drime.file($0.entryID) }
         expect(s.removed == 1 && file?.trashed == false && file?.data == two, "sent again, then removed: \(s)")
+
+        begin("Damaged in Drime since the backup")
+        let c = await photo(), k = id(c), three = await bytes(c)
+        await backUp([c])
+        guard let bad = ledger.record(local: c)?.entryID else { expect(false, "backed up"); return }
+        drime.damaged = [bad]
+        let d = await hide([k])
+        let new = ledger.record(asset: k).flatMap { drime.file($0.entryID) }
+        expect(d.removed == 1 && new?.id != bad && new?.data == three, "sent again although Drime finds the damaged one, then removed: \(d)")
+        expect(drime.file(bad)?.trashed == false && ledger.record(asset: k)?.alternates?.contains(bad) == true, "the damaged one stays, as part of the photo")
+        // Drime confirms nothing: one more copy, not one each time
+        let e = await photo(), l = id(e), all = await bytes(e)
+        await backUp([e])
+        func copies() -> Int { drime.files.filter { $0.data == all }.count }
+        drime.confirmsNothing = true
+        _ = await hide([l])
+        for _ in 0..<2 { _ = await finishPending() }
+        expect(copies() == 2 && inPhotos(e), "not sent over and over: \(copies()) copies")
+        drime.confirmsNothing = false
+        let f = await finishPending()
+        expect(f.removed == 1 && !inPhotos(e), "removed once Drime confirms it: \(f)")
     }
 
     static func unreachable() async {

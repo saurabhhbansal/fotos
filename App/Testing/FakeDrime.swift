@@ -39,6 +39,12 @@ final class FakeDrime: @unchecked Sendable {
     /// Files Drime can't check in time (several GB): 504
     var tooLarge: Set<Int64> { get { lock.withLock { _tooLarge } } set { lock.withLock { _tooLarge = newValue } } }
     private var _tooLarge = Set<Int64>()
+    /// Files whose stored bytes are not what they were: still listed and found by their hash, but the check fails
+    var damaged: Set<Int64> { get { lock.withLock { _damaged } } set { lock.withLock { _damaged = newValue } } }
+    private var _damaged = Set<Int64>()
+    /// No check succeeds
+    var confirmsNothing: Bool { get { lock.withLock { _confirmsNothing } } set { lock.withLock { _confirmsNothing = newValue } } }
+    private var _confirmsNothing = false
     /// The storage tells its checksum of a file, as of one that came in parts of this many bytes. nil: it tells none.
     var tagged: Int64? { get { lock.withLock { _tagged } } set { lock.withLock { _tagged = newValue } } }
     private var _tagged: Int64?
@@ -187,6 +193,7 @@ final class FakeDrime: @unchecked Sendable {
             switch parts[2] {
             case "model": return ok(["fileEntry": f.json])
             case "metadata": return ok(["status": "success"])
+            case "verify-integrity" where confirmsNothing || damaged.contains(id): return ok(["verified": false, "serverHash": "damaged"])
             case "verify-integrity": return ok(["verified": f.sha == b["sha256"] as? String, "serverHash": f.sha])
             default: break
             }

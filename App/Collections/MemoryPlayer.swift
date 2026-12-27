@@ -158,7 +158,7 @@ struct MemoryPlayer: View {
         let p = MemoryPrefs.shared
         _mood = State(initialValue: MemoryMood(rawValue: p.mood[memory.id] ?? 1) ?? .gentle)
         _style = State(initialValue: MemoryStyle(rawValue: p.style[memory.id] ?? 0) ?? .natural)
-        _length = State(initialValue: p.length[memory.id] ?? 1)
+        _length = State(initialValue: max(0, min(2, p.length[memory.id] ?? 1)))
         _title = State(initialValue: memory.title)
     }
 
@@ -383,6 +383,7 @@ struct MemoryPlayer: View {
     }
 
     private func skip(_ d: Int) {
+        guard !scenes.isEmpty else { return }     // tapped before the first scene was made
         let t = clock.time()
         let i = scenes.lastIndex { $0.start <= t } ?? 0
         if d < 0 {

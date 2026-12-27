@@ -122,7 +122,7 @@ final class VideoState {
         }
         observeEnd(p)
         watch(p)
-        let want = asset.id
+        let want = asset.id, first = p.currentItem
         Task { [weak self] in
             // Normalfall sofort abspielen; erst wenn iOS die Datei nicht dekodieren kann, Ausweichweg suchen
             let playable = try? await av.load(.isPlayable)
@@ -154,7 +154,8 @@ final class VideoState {
         Task { [weak self] in
             guard (try? await av.load(.isPlayable)) == true,
                   let s = await SlowMo.detect(av), let comp = try? await s.composition(av) else { return }
-            guard let self, self.id == want, let p = self.player else { return }
+            // the stream may have failed meanwhile and the downloaded original be playing: that one stays
+            guard let self, self.id == want, let p = self.player, p.currentItem === first else { return }
             let original = p.currentItem
             let slow = SlowMo.item(comp)
             p.replaceCurrentItem(with: slow)

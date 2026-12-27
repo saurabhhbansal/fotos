@@ -579,7 +579,7 @@ final class DrimeAPI: @unchecked Sendable {
         if let lastModified { body["lastModified"] = lastModified }
         if let exif, !exif.isEmpty { body["exifData"] = exif }
         if let livePhotoCID { body["livePhotoCID"] = livePhotoCID }
-        guard body["lastModified"] != nil || body["exifData"] != nil else { return }
+        guard !body.isEmpty else { return }
         let _: [String: AnyDecodable] = try await json("file-entries/\(entryID)/metadata", method: "POST", body: body)
     }
 
@@ -703,12 +703,17 @@ final class DrimeAPI: @unchecked Sendable {
         return d
     }
 
+    /// The address of a preview image: Drime's or its storage's, and encrypted (the token goes with it). nil: anything else.
+    static func thumbnailURL(_ path: String) -> URL? {
+        let full = path.hasPrefix("http://") || path.hasPrefix("https://")
+        guard let url = full ? URL(string: path) : URL(string: path.hasPrefix("/") ? String(path.dropFirst()) : path, relativeTo: URL(string: "https://app.drime.cloud/"))?.absoluteURL,
+              url.scheme == "https", url.host == "app.drime.cloud" || url.host?.hasSuffix(".r2.cloudflarestorage.com") == true else { return nil }
+        return url
+    }
+
     /// Drime's own preview image of a photo/video, if it made one.
     func thumbnail(_ path: String) async throws -> Data {
-        let url: URL
-        if path.hasPrefix("http") { guard let u = URL(string: path) else { throw DrimeError.invalidResponse }; url = u }
-        else { url = URL(string: path.hasPrefix("/") ? String(path.dropFirst()) : path, relativeTo: URL(string: "https://app.drime.cloud/")!)!.absoluteURL }
-        guard url.host == "app.drime.cloud" || url.host?.hasSuffix(".r2.cloudflarestorage.com") == true else { throw DrimeError.invalidResponse }
+        guard let url = Self.thumbnailURL(path) else { throw DrimeError.invalidResponse }
         var r = URLRequest(url: url)
         if url.host == "app.drime.cloud", let t = token { r.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
         let (d, _) = try await send(r, retries: 1)

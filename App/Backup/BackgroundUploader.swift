@@ -162,6 +162,14 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
         }
         return sending
     }
+    /// These no longer belong to the backup: what iOS still holds of them is not sent. (Not what Hide sends.)
+    func cancel(_ lids: Set<String>) async {
+        guard !lids.isEmpty else { return }
+        for t in await open() {
+            guard let m = Self.meta(t), m.kind != "part", lids.contains(m.localID), lock.withLock({ waiting[m.body] == nil }) else { continue }
+            t.cancel()
+        }
+    }
     func activeLocalIDs() async -> Set<String> { Set(await metas().map(\.localID)).union(lock.withLock { Set(settling.keys) }) }
     func activeBodies() async -> Set<String> { Set(await metas().map { ($0.body as NSString).lastPathComponent }) }
 
@@ -303,7 +311,14 @@ final class BackgroundTime {
     static func begin(_ name: String, expired: (() -> Void)? = nil) -> BackgroundTime {
         let t = BackgroundTime()
         t.expired = expired
-        t.id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak t] in t?.expired?(); t?.end() }
+        t.id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak t] in
+            guard let t else { return }
+            guard let expired = t.expired else { t.end(); return }
+            expired()
+            // A moment for what that began (stopping, a word in the Live Activity). Never longer, whatever the work still waits
+            // for: iOS ends an app that doesn't give the time back.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { t.end() }
+        }
         return t
     }
     /// iOS allows it

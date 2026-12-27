@@ -26,11 +26,19 @@ enum CheckEditor {
     static func near(_ a: Double, _ b: Double, _ e: Double = 1e-6) -> Bool { abs(a - b) <= e }
 
     static func main() throws {
-        dial(); history(); try canvas(); try fuzz(); auto(); crop(); turns(); markup(); try saved()
+        dial(); history(); try levels(); try canvas(); try fuzz(); auto(); crop(); turns(); markup(); try saved()
         #if RENDER
         Pixels.run()
         #endif
         print("Passed", checks, "editor checks")
+    }
+
+    /// Saved levels can hold fewer than three numbers: no crash, and no change either
+    static func levels() throws {
+        for (json, changes) in [("[]", false), ("[0.5]", false), ("[0.5,0.8]", false), ("[0,1,1]", false), ("[0.1,1,1]", true)] {
+            let s = try JSONDecoder().decode(EditState.self, from: Data("{\"levels\":\(json)}".utf8))
+            check(s.hasPro == changes, "levels \(json)")
+        }
     }
 
     struct Dice: RandomNumberGenerator {

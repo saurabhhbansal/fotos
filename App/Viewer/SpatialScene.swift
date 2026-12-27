@@ -420,8 +420,8 @@ final class SpatialMetalView: MTKView {
         last = now
 
         let strength: Float = 0.04
-        // as much as the edges can move in, not more
-        let reach = strength * max(1, scene.aspect) * max(scene.pivot, 1 - scene.pivot)
+        // as much as the edges can move in, not more; capped so a very wide photo cannot make zoom negative or infinite
+        let reach = min(0.4, strength * max(1, scene.aspect) * max(scene.pivot, 1 - scene.pivot))
         var u = Uniforms(camera: SIMD2(Float(camera.x), Float(camera.y)), strength: strength, pivot: scene.pivot, aspect: scene.aspect,
                          zoom: 1 / (1 - 2 * reach), sweep: Float(camera.sweep), glow: camera.still ? 0 : 1)
         e.setRenderPipelineState(gpu.state)

@@ -383,10 +383,11 @@ struct RootView: View {
 
     private func open(_ url: URL) {
             // "homeroll": widgets and search results made by an older version
-            guard ["fotos", "homeroll"].contains(url.scheme), let id = url.pathComponents.dropFirst().first else { return }
-            app.viewer = nil; app.showSearch = false
+            guard ["fotos", "homeroll"].contains(url.scheme) else { return }
             // status widget and Live Activity
-            if url.host == "backup" { app.tab = .library; app.showBackup = true; return }
+            if url.host == "backup" { app.viewer = nil; app.showSearch = false; app.tab = .library; app.showBackup = true; return }
+            guard let id = url.pathComponents.dropFirst().first else { return }
+            app.viewer = nil; app.showSearch = false
             if url.host == "album" || url.host == "person" {
                 let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "name" }?.value ?? ""
                 app.tab = .collections
@@ -646,7 +647,7 @@ struct ScalePill: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        let k = size.height / ScaleTabBar.glass
+        let k = size.height > 0 ? size.height / ScaleTabBar.glass : 1     // laid out without a height for a moment
         ScaleTabBar(scale: scale, fontSize: font / k, long: long) { s in
             if s == scale { app.reselect(s) } else { scale = s }
         }

@@ -312,7 +312,8 @@ final class MemoryCenter {
             let rest = m.assets.filter { !bad.contains($0.id) }
             guard rest.count >= 3 else { return nil }   // wie beim Bauen: unter 3 Fotos ist es kein Rückblick
             let key = bad.contains(m.key.id) ? (MemoryEngine.keyPhoto(rest) ?? rest[0]) : m.key
-            return Memory(id: m.id, title: m.title, subtitle: m.subtitle, assets: rest, key: key, date: m.date, custom: m.custom)
+            return Memory(id: m.id, title: m.title, subtitle: m.subtitle, assets: rest, key: key, date: m.date, custom: m.custom,
+                          place: m.place, personID: m.personID, personName: m.personName)
         }
     }
 
@@ -355,7 +356,8 @@ final class MemoryCenter {
             }
             guard gen == generation else { return }
             guard let alt, i < items.count, items[i].id == m.id else { continue }
-            items[i] = Memory(id: m.id, title: m.title, subtitle: m.subtitle, assets: m.assets, key: alt, date: m.date, custom: m.custom)
+            items[i] = Memory(id: m.id, title: m.title, subtitle: m.subtitle, assets: m.assets, key: alt, date: m.date, custom: m.custom,
+                              place: m.place, personID: m.personID, personName: m.personName)
         }
     }
 
@@ -650,7 +652,7 @@ final class MemoryMusic: @unchecked Sendable {
         try? AVAudioSession.sharedInstance().setActive(true)
         let sr = engine.outputNode.outputFormat(forBus: 0).sampleRate
         synth.configure(mood, sampleRate: sr > 0 ? sr : 44100)
-        let fmt = AVAudioFormat(standardFormatWithSampleRate: synth.sr, channels: 2)!
+        guard let fmt = AVAudioFormat(standardFormatWithSampleRate: synth.sr, channels: 2) else { return }
         let s = synth
         let n = AVAudioSourceNode(format: fmt) { _, _, frames, abl -> OSStatus in
             s.render(Int(frames), UnsafeMutableAudioBufferListPointer(abl)); return noErr

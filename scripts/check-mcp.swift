@@ -424,8 +424,9 @@ func checkHTTP() {
     check(parse("POST /mcp HTTP/1.1\r\nContent-Length: -1\r\n\r\n") == .refuse(400) && parse("POST /mcp HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n") == .refuse(411), "lengths")
     check(parse("POST /mcp HTTP/1.1\r\nHost: a\r\nHost: b\r\nContent-Length: 0\r\n\r\n") == .refuse(400), "two Host headers are refused")
     check(parse(String(repeating: "x", count: 20_000)) == .refuse(431) && parse("nonsense\r\n\r\n") == .refuse(400), "garbage")
-    for good in ["192.168.1.5:8765", "iPhone.local:8765", "[fe80::1%en0]:8765"] { check(MCPCore.ownHost(good, port: 8765), "host \(good)") }
-    for bad in [nil, "", "evil.example:8765", "192.168.1.5", "192.168.1.5:80", "192.168.1.5.evil.example:8765", "local:8765", "300.1.1.1:8765", "localhost:8765"] {
+    for good in ["192.168.1.5:8765", "iPhone.local:8765", "[fe80::1%en0]:8765", "[fd00::a:1]:8765"] { check(MCPCore.ownHost(good, port: 8765), "host \(good)") }
+    for bad in [nil, "", "evil.example:8765", "192.168.1.5", "192.168.1.5:80", "192.168.1.5.evil.example:8765", "local:8765", "300.1.1.1:8765", "localhost:8765",
+                "[evil:example]:8765", "[fe80::1%]:8765", "[fe80::1%en0.evil]:8765"] {
         check(!MCPCore.ownHost(bad, port: 8765), "host \(bad ?? "nil") is refused")
     }
     check(AgentKey.random("k").count == 44 && AgentKey.random("") != AgentKey.random("") && !AgentKey.same("a", "b") && !AgentKey.same("", ""), "keys")

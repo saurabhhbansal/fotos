@@ -34,9 +34,26 @@ final class ImmichClient: @unchecked Sendable {
         DrimeAPI.shared.setToken(nil)   // ends a sign-in at Drime too
         DrimeAccountStore.account = nil
         Task { @MainActor in
+            AlbumShare.shared.stop()   // its copies and link were meant for this account
             BackupEngine.shared.cancel()
+            BackupPlace.shared.accountChanged()
             AgentCenter.signedOut()
+            Self.clearTraces()
             Ledger.shared.reset(); BackupIssues.shared.reset(); SharedAlbums.shared.forget(); RestoreOriginals.shared.forget(); AlbumSync.shared.forget(); PhotoIndex.shared.rebuild()
+            NotificationCenter.default.post(name: .drimeAccountChanged, object: nil)
+        }
+    }
+
+    /// What shows the account's photos and names outside the library: widgets, the iPhone's search, folder covers. The same for
+    /// both ways to disconnect; only the previews are a choice (`AppModel.signOut`).
+    @MainActor private static func clearTraces() {
+        DrimeLayout.shared.reset()
+        WidgetFeeder.clear(); SpotlightIndex.clear(); FolderStore.shared.reset()
+        DrimeConnection.shared.refresh()   // takes the token from the share extension, too
+        Task {
+            // waits for the library without the account's photos
+            await FolderStore.shared.load()
+            MemoryCenter.shared.removeUnavailable()
         }
     }
 
@@ -342,7 +359,8 @@ final class ImmichClient: @unchecked Sendable {
             return try await raw(String(url.path.dropFirst()), query: q.filter { $0.key != "v" })
         }
         let id = String(url.path.dropFirst(7))
-        let q = Dictionary(uniqueKeysWithValues: (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        let q = Dictionary((URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") },
+                           uniquingKeysWith: { a, _ in a })
         let size = q["size"] ?? "thumbnail"
         if size == "live" {
             guard let f = await MediaSource.shared.liveFile(id) else { throw APIError.badURL }
@@ -365,8 +383,4 @@ enum LiveFiles {
             .appendingPathComponent("live").appendingPathComponent("\(it.asset.id)-\(it.token.dropFirst()).mov")
         return FileManager.default.fileExists(atPath: f.path) ? f : nil
     }
-}
-
-extension Notification.Name {
-    static let sessionExpired = Notification.Name("sessionExpired")
 }

@@ -145,7 +145,7 @@ struct ViewerView: View {
 
     private func page(_ a: Asset) -> AnyView {
         AnyView(Page(asset: a, isCurrent: a.id == settledID, chrome: $chrome, video: video, fit: fit(a),
-                     live: liveModes[a.id] ?? LiveMode.get(a.id), analysis: analysis, spatial: spatial, onPinchClose: { stage.close() })
+                     live: liveModes[a.id] ?? LiveMode.get(a.id), analysis: analysis, spatial: spatial, stage: stage, onPinchClose: { stage.close() })
             .environment(app).environment(timeline).environment(\.colorScheme, .dark))
     }
 
@@ -188,7 +188,7 @@ struct ViewerView: View {
             .opacity(chrome && !video.scrubbing && !open ? 1 : 0)
             .allowsHitTesting(chrome && !open && !video.scrubbing)
             Spacer(minLength: 0)
-            if a.isVideo, !video.unplayable {
+            if a.isVideo, !(video.id == a.id && video.unplayable) {
                 VideoControls(video: video, captions: captions).id(a.id).padding(.bottom, 20)
                     .opacity(open ? 0 : 1).allowsHitTesting(!open)
             }
@@ -652,6 +652,7 @@ private struct Page: View {
     let live: LiveMode
     let analysis: PhotoAnalysis
     let spatial: SpatialState
+    let stage: ViewerStage
     var onPinchClose: () -> Void = {}
 
     var body: some View {
@@ -660,7 +661,7 @@ private struct Page: View {
                 VideoPage(asset: asset, video: video, chrome: $chrome, fit: fit, isCurrent: isCurrent, onPinchClose: onPinchClose)
             } else {
                 ZoomableImage(asset: asset, chrome: $chrome, fit: fit, live: isCurrent ? live : .live,
-                              analysis: isCurrent ? analysis : nil, spatial: spatial, onPinchClose: onPinchClose)
+                              analysis: isCurrent ? analysis : nil, spatial: spatial, stage: stage, onPinchClose: onPinchClose)
             }
         }
         // the bars come and go: the photo glides between its two places
@@ -797,6 +798,7 @@ private struct ZoomableImage: View {
     var live: LiveMode = .live
     var analysis: PhotoAnalysis? = nil
     let spatial: SpatialState
+    let stage: ViewerStage
     var onPinchClose: () -> Void = {}
     @State private var exposure: UIImage?
     @State private var scale: CGFloat = 1
@@ -826,7 +828,7 @@ private struct ZoomableImage: View {
         .restingFit(fit.transform(ratio: ratio), zoomed: scale > 1.01, chrome: $chrome)
         .overlay(alignment: .bottom) {
             // ohne Server: gespeicherte Vorschau statt Original (wie Apple bei „Speicher optimieren“)
-            if Connectivity.shared.serverOffline && chrome && scale <= 1.01 && !OriginalImages.canLoad(asset.id) {
+            if Connectivity.shared.serverOffline && chrome && !stage.infoVisible && scale <= 1.01 && !OriginalImages.canLoad(asset.id) {
                 OfflineBadge(text: String(localized: "Offline – Vorschau, Original nicht verfügbar")).padding(.bottom, 170)
             }
         }
@@ -1016,7 +1018,7 @@ private struct UnplayableVideoNote: View {
         VStack(spacing: 12) {
             Image(systemName: "play.slash.fill").font(.system(size: 40))
             Text(String(localized: "Dieses Video kann das iPhone nicht abspielen")).font(.headline)
-            Text(String(localized: "Das Dateiformat wird von iOS nicht unterstützt (z. B. HEVC mit Kennung „hev1“, VP9 oder AV1). Abhilfe in Immich unter Verwaltung → Einstellungen → Video-Transkodierung: Echtzeit-Transkodierung einschalten oder solche Videos in H.264 umwandeln lassen."))
+            Text(String(localized: "iOS doesn’t support this file format (e.g. HEVC tagged “hev1”, VP9 or AV1). The original is safe in Drime: share it to an app that can play it, or convert it to H.264."))
                 .font(.footnote).multilineTextAlignment(.center).foregroundStyle(.white.opacity(0.85))
         }
         .foregroundStyle(.white).shadow(radius: 6)
@@ -1184,6 +1186,9 @@ private struct InfoPanel: View {
     @State private var captionOpen = false
     @State private var savedCaption: String?
 
+    /// Photos of shared albums can't be changed here
+    private var viewOnly: Bool { PhotoIndex.shared.isShared(asset.id) }
+
     /// Photos' cards: #1C1C1E
     fileprivate static let card = Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255)
 
@@ -1221,7 +1226,7 @@ private struct InfoPanel: View {
                     .font(.system(size: 17))
                     .focused($editingCaption)
                     .submitLabel(.done)
-                    .disabled(PhotoIndex.shared.isShared(asset.id))   // shared albums are view-only
+                    .disabled(viewOnly)
                     .onChange(of: editingCaption) { _, f in if f { captionOpen = true } else { saveCaption() } }
                     .onDisappear { if captionOpen { saveCaption() } }
                     // the app is left while typing: iOS may end it there
@@ -1308,7 +1313,6 @@ private struct InfoPanel: View {
         let source = Provenance.source(dto?.originalFileName, make: e?.make)
         let screen = source.map(Provenance.isScreen) ?? false
         let camera = [e?.make, e?.model].compactMap { $0 }.joined(separator: " ").nonEmpty
-        let hasExposure = e?.iso != nil || e?.focalLength != nil || e?.fNumber != nil || e?.exposureTime != nil
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -1316,7 +1320,7 @@ private struct InfoPanel: View {
                     if !fileName.isEmpty { Text(fileName).font(.system(size: 15)).foregroundStyle(.secondary) }
                 }
                 Spacer()
-                Button(String(localized: "Anpassen")) { sheet = .dateTime([asset]) }.font(.system(size: 15))
+                if !viewOnly { Button(String(localized: "Anpassen")) { sheet = .dateTime([asset]) }.font(.system(size: 15)) }
             }
             .padding(14)
             Divider().padding(.leading, 14)
@@ -1349,14 +1353,12 @@ private struct InfoPanel: View {
                 }
             }
             .padding(14)
-            if hasExposure {
+            let values: [String] = ([e?.iso.map { "ISO \(Int($0))" }, e?.focalLength.map { "\(Int($0)) mm" },
+                          e?.fNumber.map { String(format: "ƒ%.1f", $0) }, e?.exposureTime.map { "\($0) s" }] as [String?]).compactMap { $0 }
+            if !values.isEmpty {
                 Divider().padding(.leading, 14)
                 HStack(spacing: 0) {
-                    exif(e?.iso.map { "ISO \(Int($0))" })
-                    exif(e?.focalLength.map { "\(Int($0)) mm" })
-                    exif(nil)
-                    exif(e?.fNumber.map { String(format: "ƒ%.1f", $0) })
-                    exif(e?.exposureTime.map { "\($0) s" })
+                    ForEach(Array(values.enumerated()), id: \.offset) { i, v in exif(v, last: i == values.count - 1) }
                 }
                 .padding(.vertical, 12)
             }
@@ -1455,22 +1457,16 @@ private struct InfoPanel: View {
 
     private var fileName: String { ((dto?.originalFileName ?? "") as NSString).deletingPathExtension }
 
-    private func exif(_ v: String?) -> some View {
-        Text(v ?? "–").font(.system(size: 13)).foregroundStyle(.secondary).frame(maxWidth: .infinity)
-            .overlay(alignment: .trailing) { Rectangle().fill(Color(white: 0.3)).frame(width: 1, height: 16) }
+    private func exif(_ v: String, last: Bool) -> some View {
+        Text(v).font(.system(size: 13)).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+            .overlay(alignment: .trailing) { if !last { Rectangle().fill(Color(white: 0.3)).frame(width: 1, height: 16) } }
     }
 
-    /// War es eine Bereinigen-Bearbeitung? (gespeicherter Bearbeitungsstand mit Strichen) → Hinweis + Liste aller bereinigten Fotos
+    /// War es eine Bereinigen-Bearbeitung? (gespeicherter Bearbeitungsstand mit Strichen) → Hinweis
     private func loadCleaned() async {
-        let api = ImmichClient.shared
-        guard let meta = await api.metadata(asset.id, key: "fotos.edit"), let json = meta["state"] as? String,
+        guard let meta = await ImmichClient.shared.metadata(asset.id, key: "fotos.edit"), let json = meta["state"] as? String,
               let st = try? JSONDecoder().decode(EditState.self, from: Data(json.utf8)), !st.cleanup.isEmpty else { return }
-        var ids = [asset.id]
-        if let t = (try? await api.tags())?.first(where: { $0.value == "Kategorie/Bereinigt" }),
-           let found = try? await api.search(filter: ["tagIds": ["any": [t.id]]], size: 1000) {
-            ids = Array(Set(ids + found.map(\.id)))
-        }
-        cleanedIDs = ids
+        cleanedIDs = [asset.id]
     }
 
     /// Fotos im Umkreis von ~1 km (Immich-Kartenpunkte), ohne dieses Foto
@@ -1507,7 +1503,7 @@ private struct InfoPanel: View {
                     Text([dto?.exifInfo?.city, dto?.exifInfo?.country].compactMap { $0 }.joined(separator: ", "))
                         .font(.system(size: 15)).foregroundStyle(.secondary)
                     Spacer()
-                    Button(String(localized: "Anpassen")) { sheet = .location([asset]) }
+                    if !viewOnly { Button(String(localized: "Anpassen")) { sheet = .location([asset]) } }
                 }
                 .padding(14)
                 if !nearby.isEmpty {
@@ -1528,7 +1524,7 @@ private struct InfoPanel: View {
             }
             .background(Self.card)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        } else {
+        } else if !viewOnly {
             // Photos: a plain blue "Add a location…" under the card
             Button { sheet = .location([asset]) } label: {
                 Label(String(localized: "Ort hinzufügen"), systemImage: "mappin.and.ellipse")

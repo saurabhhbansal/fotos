@@ -61,8 +61,11 @@ enum AlbumActions {
     static func setCover(_ id: String, _ asset: String) async {
         try? await ImmichClient.shared.updateAlbum(id, ["albumThumbnailAssetId": asset]); changed()
     }
-    static func add(_ id: String, _ ids: [String]) async {
-        try? await ImmichClient.shared.addToAlbum(id, ids); changed()
+    /// Whether anything was added
+    @discardableResult static func add(_ id: String, _ ids: [String]) async -> Bool {
+        let added = (try? await ImmichClient.shared.addToAlbum(id, ids)) != nil
+        changed()
+        return added
     }
     static func remove(_ id: String, _ ids: [String]) async {
         try? await ImmichClient.shared.removeFromAlbum(id, ids); changed()
@@ -210,7 +213,7 @@ struct AlbumScreen: View {
                     if markers.isEmpty { app.toast(String(localized: "Keine Fotos mit Ort in diesem Album")) } else { showMap = true }
                 }
             }
-            Button("Start Slideshow", systemImage: "play.rectangle") { app.sheet = .slideshow(sorted) }.disabled(sorted.isEmpty)
+            Button("Start Slideshow", systemImage: "play.rectangle") { app.sheet = .slideshow(sorted) }.disabled(!sorted.contains(where: \.isImage))
             Button("Play as Memory", systemImage: "play.rectangle.on.rectangle") {
                 let picked = MemoryEngine.curate(sorted, max: 60)
                 if let key = info?.albumThumbnailAssetId.flatMap({ id in picked.first { $0.id == id } }) ?? MemoryEngine.keyPhoto(picked) {
@@ -285,11 +288,14 @@ private struct AlbumDropTarget: ViewModifier {
                         let s: String? = await withCheckedContinuation { c in
                             _ = p.loadObject(ofClass: NSString.self) { obj, _ in c.resume(returning: (obj as? NSString) as String?) }
                         }
-                        guard let s, s.hasPrefix("fotos-asset:") else { continue }
-                        ids.append(String(s.dropFirst(15)))
+                        let mark = "fotos-asset:"
+                        guard let s, s.hasPrefix(mark) else { continue }
+                        ids.append(String(s.dropFirst(mark.count)))
                     }
                     guard !ids.isEmpty else { return }
-                    await AlbumActions.add(id, ids)
+                    guard await AlbumActions.add(id, ids) else {
+                        app.toast(String(localized: "Couldn’t add to “\(name)”")); return
+                    }
                     app.toast(ids.count == 1 ? String(localized: "Zu „\(name)“ hinzugefügt") : String(localized: "\(ids.count) Objekte zu „\(name)“ hinzugefügt"))
                 }
                 return true
@@ -362,6 +368,19 @@ private struct AlbumContextMenu: ViewModifier {
     }
 }
 
+/// Lists kept on this device for each account (album folders, smart albums).
+enum AccountLists {
+    /// An account that has none yet takes over what was made here before signing in ("iphone", or nobody known yet):
+    /// it is about the albums of this device. The old list stays where it is.
+    static func data(_ name: String, _ account: String) -> Data? {
+        let d = UserDefaults.standard
+        if let own = d.data(forKey: "\(name).\(account)") { return own }
+        guard account.hasPrefix("drime-"), let before = d.data(forKey: "\(name).iphone") ?? d.data(forKey: "\(name).") else { return nil }
+        d.set(before, forKey: "\(name).\(account)")
+        return before
+    }
+}
+
 /// Tippen auf „Alben >“: alle Alben groß mit Anzahl, Sortierung und „Neues Album“.
 /// Album-Ordner wie in Fotos (REA: PXPhotoKitCollectionListCreateCollection / Move / MoveOut / Rename / Delete).
 /// Immich kennt keine Ordner (Alben haben kein Eltern-Feld) → die Einteilung lebt auf diesem Gerät, je Konto;
@@ -377,7 +396,7 @@ final class AlbumFolders {
     func use(_ account: String) {
         guard account != self.account else { return }
         self.account = account
-        folders = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([Folder].self, from: $0) } ?? []
+        folders = AccountLists.data("albumFolders", account).flatMap { try? JSONDecoder().decode([Folder].self, from: $0) } ?? []
     }
     private func save() { UserDefaults.standard.set(try? JSONEncoder().encode(folders), forKey: key) }
 

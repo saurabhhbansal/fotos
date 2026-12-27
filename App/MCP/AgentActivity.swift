@@ -33,6 +33,8 @@ struct AgentRequestPage: View {
     @State private var busy = false
     @State private var confirm = false
     @State private var message: String?
+    /// Done, but with something to tell: the page goes once that was read
+    @State private var resolved = false
 
     private var chosen: [String] { items.filter { !left.contains($0) } }
     private var isAlbum: Bool { request.kind == "delete_album" }
@@ -57,6 +59,7 @@ struct AgentRequestPage: View {
         .alert("AI Assistants", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(verbatim: message ?? "") }
+        .onChange(of: message) { _, now in if now == nil, resolved { dismiss() } }
     }
 
     private var header: some View {
@@ -114,10 +117,10 @@ struct AgentRequestPage: View {
             }
             .buttonStyle(.glassProminent)
             .tint(request.kind == "free_up" ? .blue : .red)
-            .disabled(busy || (!isAlbum && chosen.isEmpty))
+            .disabled(busy || resolved || (!isAlbum && chosen.isEmpty))
             .accessibilityIdentifier("agents.request.confirm")
             Button("Don’t Do This") { agents.decline(request); Haptics.light(); dismiss() }
-                .disabled(busy)
+                .disabled(busy || resolved)
                 .accessibilityIdentifier("agents.request.decline")
         }
         .controlSize(.large)
@@ -128,9 +131,10 @@ struct AgentRequestPage: View {
         busy = true
         let ids = chosen
         Task {
-            message = await agents.confirm(request, ids)
+            let answer = await agents.confirm(request, ids)
             busy = false
-            if message == nil { Haptics.success(); dismiss() } else { items = agents.items(of: request) }
+            resolved = answer.resolved
+            if let text = answer.text { message = text; items = agents.items(of: request) } else { Haptics.success(); dismiss() }
         }
     }
 }

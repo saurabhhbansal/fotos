@@ -107,6 +107,7 @@ struct BackupPage: View {
                 Picker("When", selection: when) { ForEach(When.allCases) { Text($0.title).tag($0) } }
                     .accessibilityIdentifier("backup.when")
             }
+            BackupScopeRow()   // also while it is off: switching it on must not send everything first
         }
     }
 
@@ -169,8 +170,11 @@ struct StoragePage: View {
 
     private var onPhone: some View {
         @Bindable var optimize = optimize
+        let restoring = RestoreOriginals.shared.active
         return Section("This iPhone") {
-            InfoToggle(title: "Optimize iPhone Storage", topic: .optimize, id: "optimize.auto", isOn: $optimize.auto)
+            // (on again, it would take away what is being restored)
+            InfoToggle(title: "Optimize iPhone Storage", topic: .optimize, detail: restoring ? "Off while originals are being restored" : nil,
+                       id: "optimize.auto", locked: restoring && !optimize.auto, isOn: $optimize.auto)
             if optimize.auto, !optimize.ready.isEmpty {
                 NavigationLink { OptimizeReviewPage() } label: {
                     LabeledContent("Review \(optimize.ready.count) Items",
@@ -215,6 +219,7 @@ extension BackupEngine {
         if !enabled { return "Off" }
         if paused { return "Paused" }
         if case .failed = phase { return "Stopped" }
+        if scope.isEmpty { return "Nothing Chosen" }
         guard let n = pending else { return "" }
         return n == 0 ? "Up to Date" : "\(n.formatted()) Left"
     }
@@ -533,8 +538,12 @@ private struct BackupHeader: View {
         default: break
         }
         if case .failed(let why) = engine.phase { return Status(state: .problem(""), title: "Backup Stopped", detail: why) }
+        if engine.scope.isEmpty { return Status(state: .waiting(""), title: "Nothing Chosen", detail: "Choose below what to back up.") }
+        if engine.scopeUnsure {
+            return Status(state: .problem(""), title: "Backup Is Waiting", detail: "Allow access to all photos in Settings. Without it the albums you leave out can’t be recognized.")
+        }
         guard let pending = engine.pending else { return Status(state: .waiting(""), title: "Not Backed Up Yet", detail: obstacle ?? "") }
-        guard pending > 0 else { return Status(state: .done(""), title: "Library Backed Up", detail: summary) }
+        guard pending > 0 else { return Status(state: .done(""), title: engine.scope.limits ? "Chosen Photos Backed Up" : "Library Backed Up", detail: summary) }
         let title = pending == 1 ? "1 Item Not Backed Up" : "\(pending.formatted()) Items Not Backed Up"
         if let obstacle { return Status(state: .waiting(""), title: title, detail: obstacle) }
         let failed = issues.all.count

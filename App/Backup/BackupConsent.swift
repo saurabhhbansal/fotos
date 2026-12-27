@@ -8,6 +8,8 @@ struct BackupConsentView: View {
     @State private var connected = DrimeAPI.shared.isConnected
     @State private var place = BackupPlace.shared
     @State private var choosing = false
+    @State private var limiting = false
+    @State private var engine = BackupEngine.shared
 
     var body: some View {
         ScrollView {
@@ -26,9 +28,14 @@ struct BackupConsentView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 .multilineTextAlignment(.center)
+                VStack(spacing: 4) {
+                    Text(verbatim: engine.scope.summary).font(.subheadline)
+                    Button("Choose What to Back Up…") { limiting = true }.font(.subheadline).accessibilityIdentifier("consent.scope")
+                }
+                .sheet(isPresented: $limiting) { BackupScopePicker() }
                 if !connected {
                     DrimeConnectForm { connected = true }
-                } else if let a = DrimeAccountStore.account {
+                } else if let a = DrimeConnection.shared.account {
                     Label(a.email, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                 }
                 Text(String(localized: "Nothing is deleted from this iPhone. You can change this any time in Backup."))
@@ -52,7 +59,11 @@ struct BackupConsentView: View {
         .presentationDetents([.large])
         .task {
             let s = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-            if s == .notDetermined { _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite); PhotoIndex.shared.rebuild() }
+            if s == .notDetermined {
+                _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+                PhotoIndex.shared.rebuild()
+                LibraryWatcher.shared.start()   // new photos count from now on
+            }
             let now = PHPhotoLibrary.authorizationStatus(for: .readWrite)
             if now == .authorized || now == .limited { count = PHAsset.fetchAssets(with: PhotoIndex.fetchOptions(hidden: true)).count }
         }

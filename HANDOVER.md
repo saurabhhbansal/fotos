@@ -33,7 +33,7 @@ Requirements that were stated explicitly:
   simple list of changes in `Resources/whats-new.json`: **every version gets an entry before its release** (up to four things, only what people notice, no fixes; `check-whats-new.py` fails
   without it). The full list goes into the release's notes.
 - **Versions** (from 1.0): `MARKETING_VERSION` and, for a beta, its number in `FOTOS_BETA` (project.yml; empty = finished version). The build number
-  only ever goes up (1.0 is build 9, 1.1 build 10; before it the names went up to 2.1.0 beta 8). Tags: `v1.0`, `v1.1-beta.2`. Finished versions are normal
+  only ever goes up (1.0 is build 9, 1.1 build 10, 1.2 build 11; before it the names went up to 2.1.0 beta 8). Tags: `v1.0`, `v1.1-beta.2`. Finished versions are normal
   releases, betas pre-releases. What's New has both: entries of betas carry `"beta": true` and are only shown in betas; the finished version
   sums them up in an entry of its own.
 - **Update notice** (`UpdateCheck`, rules in `AppVersion.swift`, `scripts/check-version.swift`): asks GitHub's list of releases at the start and after
@@ -297,7 +297,7 @@ Sections below that say "Backup & Offline" mean these pages.
 - **Large previews**: `PreviewPolicy` decides, `OfflineStore.tidy` removes, `OfflineSync.tidy` triggers (at most every 6 h).
   Optimize no longer makes previews for waiting items, only right before they are removed.
 - **Temp files**: `TempFiles.sweep`, by age, so files still in use stay.
-- `scripts/check-backup.swift` checks `BackupRules` and `PreviewPolicy` without a simulator (also in smoke.yml).
+- `scripts/check-backup.swift` checks `BackupRules`, `BackupScope` and `PreviewPolicy` without a simulator (also in smoke.yml).
 - To check on a device: the review from Backup & Offline, a backup with items only in iCloud, haptics after Back Up Now.
 
 ## Catalog: one item per photo (21 Dec 2026)
@@ -529,8 +529,11 @@ review at most 25 people can sign in; the access token has no such limit.
   (`ShareInbox`), and `ShareInboxSender` sends it when the app opens or iOS wakes it. Files for another account stay there.
 - **Accounts** (`DrimeConnection.signIn`): same `users/me` id → everything is kept, the access token leaves the Keychain last. Another
   account → refused, "Disconnect first". That path never calls `logout` or `Ledger.reset`.
+- **The account changes while the app is open**: signing in and disconnecting post `.drimeAccountChanged`; `AppModel.followAccount` then moves
+  `app.userID` and the timeline along. The app's own answers (`LocalServer`) name no owner: a photo with another owner's ID gets the sharing icon.
 - **Disconnect** revokes the refresh token (kept as `oauth-revocation` until Drime heard it). Drime then ends the sign-in on all
   devices of that account that use this app. After a refused sign-in only the new access token is revoked, for that reason.
+  Both buttons clean up in `ImmichClient.logout`; Erase Previews (`AppModel.signOut`) also removes what is stored of the pictures.
 - Check: `scripts/check-oauth.swift` (fake server; on a Mac also the real listener).
 - Check on a device: the whole sign-in, also with a password manager and with Safari's "Not Secure Connection Warning" on; a night
   of background uploads; sharing from another app after an hour; a video paused for over an hour; Disconnect.
@@ -804,6 +807,9 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Where**: `Camera uploads/<device>` as before, or any folder chosen in Backup or before the first backup (level by level, or a typed path).
   A device folder in "Camera uploads" is still `backup.deviceFolder`; anything else is kept by Drime's ID (`backup.location`), so renaming or moving it is
   harmless. Deleted: the backup stops and says so, nothing goes elsewhere. Not offered: the app's own folder, folders of other people, the top of the Drive.
+- **An Android phone in the same Drime**: Fotos for Android keeps `fotos-android.json` in "Camera uploads" (the name is agreed with that app, don't change it). With it there,
+  a newly set up iPhone takes over the only device folder only if its name is this device's or has "iPhone" or "iPad" in it, else it makes its own
+  (`LocationRules.device`). A folder in `backup.deviceFolder` already stays.
 - **Sorting** (`backup.folders`): by album (as before), by month (`2026/09`, Drime's "Organize by month") or none, for new files only. A first
   backup into a folder with year folders goes on by month.
 - **Listing**: "Camera uploads" and every folder ever used, any depth and layout. The list is also in Drime (`drime-photos-folders.json`) for other devices and
@@ -861,3 +867,15 @@ review at most 25 people can sign in; the access token has no such limit.
   no camera (WhatsApp, the web, scans). Screenshots and screen recordings stay out. A photo from another iPhone is not recognised, and an
   iPhone photo that lost its camera data on the way counts.
 - **Checks**: `scripts/check-file-marks.swift`, on files Apple's own writers make. Not yet seen with a real ProRes video.
+
+## 27 Dec 2026: What to Back Up (`BackupScope`, `BackupFilter`, `BackupScopePicker`)
+
+- Backup → What to Back Up, and before the first backup: everything except ticked albums, or only ticked albums. To tick are the owner's albums and the kinds
+  Photos knows (Screen Recordings, Screenshots, Videos, Favorites …). Without a choice everything is backed up, as before.
+- **Rules**: one ticked album is enough, whatever other albums a photo is in. Changing it deletes nothing in Drime, and a photo already there stays "backed up".
+  An edit of a left-out photo is not sent. Hide, sharing and other things the owner does with a single photo still upload it (`backUpNow`).
+- **How**: `BackupPlan` leaves them out and lists them in `leftOut`, so the run and every "not backed up" number agree. A new choice counts from Done; a run under way
+  begins again, and what iOS has not sent yet of the others is cancelled.
+- **Kept** in UserDefaults (`backup.scope`), on this device only. Albums are found by ID, else by name (a new iPhone gives them other IDs). A choice that can't be read
+  uploads nothing. A deleted album leaves nothing out; without access to all photos nobody can tell, so then nothing is uploaded and Backup says why.
+- **Checks**: `scripts/check-backup.swift`, the walkthrough (17-scope). Not seen on a real iPhone yet.

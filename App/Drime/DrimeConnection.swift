@@ -12,6 +12,9 @@ final class DrimeConnection {
     /// Drime ended the sign-in: backup rests, everything on this iPhone stays as it is until the user signs in again.
     private(set) var needsReconnect = DrimeAPI.shared.needsReconnect
 
+    /// Whose Drime it is, for the screens: they follow this one, `DrimeAccountStore` tells nobody when it changes
+    private(set) var account = DrimeAccountStore.account
+
     private static let toldKey = "drime.reconnect.told"
 
     /// Once at launch, before anything talks to Drime.
@@ -33,6 +36,7 @@ final class DrimeConnection {
         let api = DrimeAPI.shared
         let was = needsReconnect
         connected = api.isConnected; signedIn = api.signedIn; needsReconnect = api.needsReconnect
+        if account != DrimeAccountStore.account { account = DrimeAccountStore.account }
         WidgetFeeder.syncAccess()   // the share extension must not keep a token that has ended
         if needsReconnect, !was {
             Log.note("drime: the sign-in ended, waiting for a new one")
@@ -104,7 +108,8 @@ final class DrimeConnection {
     func use(token: String) async throws {
         let account = try await DrimeAPI.shared.me(token: token)
         if needsReconnect { try await check(account) }
-        else if let known = DrimeAccountStore.account?.id, known > 0, known != account.id, !Ledger.shared.records.isEmpty {
+        else if let known = DrimeAccountStore.account?.id, known > 0, known != account.id,
+                !Ledger.shared.records.isEmpty || !Ledger.shared.cloud.isEmpty {
             throw Problem.otherAccount   // its photos would count as backed up in this one
         }
         DrimeAPI.shared.setToken(token)
@@ -125,10 +130,22 @@ final class DrimeConnection {
 
     private func finish(_ account: DrimeAccount) {
         DrimeAccountStore.account = account
+        BackupPlace.shared.accountChanged()   // before the layout and the share extension ask for the folder
         DrimeLayout.shared.reset()
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["drime-reconnect"])
         refresh()
+        NotificationCenter.default.post(name: .drimeAccountChanged, object: nil)
         BackupEngine.shared.schedule()
         Task { await ShareInboxSender.shared.send() }
+        // what a start of the app would do for this account
+        BackupEngine.shared.runIfDue()   // waits for the first question about the backup
+        AlbumSync.shared.kick()
+        TrashStore.shared.prefetch()
+        Task { await SharedAlbums.shared.refresh(force: true) }
     }
+}
+
+extension Notification.Name {
+    /// Signed in or disconnected, on the main thread
+    static let drimeAccountChanged = Notification.Name("drimeAccountChanged")
 }

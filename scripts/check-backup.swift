@@ -1,11 +1,43 @@
 // Checks the backup and preview decisions without a simulator:
-//   swiftc App/Backup/BackupRules.swift App/Core/PreviewPolicy.swift scripts/check-backup.swift -o /tmp/check-backup && /tmp/check-backup
+//   swiftc App/Backup/BackupRules.swift App/Backup/BackupScope.swift App/Core/PreviewPolicy.swift scripts/check-backup.swift -o /tmp/check-backup && /tmp/check-backup
 import Foundation
 
 @main struct Check {
     static var failures = 0
     static func expect(_ ok: Bool, _ what: String, line: Int = #line) {
         if !ok { failures += 1; print("FAILED line \(line): \(what)") }
+    }
+
+    /// Which albums are backed up
+    static func scope() {
+        typealias B = BackupScope
+        typealias P = BackupScope.Pick
+        expect(B.includes(only: false, picked: false, unsure: false) && !B.includes(only: false, picked: true, unsure: false), "all but some")
+        expect(B.includes(only: true, picked: true, unsure: false) && !B.includes(only: true, picked: false, unsure: false), "only some")
+        expect(!B.includes(only: false, picked: false, unsure: true), "an album to leave out can't be read: nothing goes out")
+
+        var s = B.read(nil)
+        expect(!s.limits && !s.isEmpty && s.summary == "All photos and videos", "after an update: everything, as before")
+        s.picks.append(P(.videos))
+        expect(s.limits && s.leftOut == [P(.videos)] && s.chosen == nil && s.summary == "All except Videos", "left out")
+        s.only = true
+        expect(s.isEmpty && s.limits && s.picks.isEmpty, "only what is chosen, and nothing is")
+        s.picks = [P(.screenRecordings), P(album: "A/1", name: "Paris")]
+        expect(s.summary == "Only Screen Recordings and Paris" && s.leftOut == [P(.videos)], "the other list is kept")
+        expect(B.read(try! JSONEncoder().encode(s)) == s, "stored and read again")
+        expect(B.read(Data("x".utf8)).isEmpty, "unreadable: nothing goes out")
+        expect(P(.raw).kind == .raw && P(.raw).album == nil && P(album: "A/1", name: "").album == "A/1" && P(album: "A/1", name: "").kind == nil, "IDs")
+        for (k, id) in zip(B.Kind.allCases, ["favorites", "videos", "screenshots", "screenRecordings", "selfies", "livePhotos", "portraits", "panoramas", "slomo",
+                                             "timelapse", "cinematic", "bursts", "raw", "animated"]) { expect(P(k).id == "kind:" + id, "stored name of \(k)") }
+
+        let paris = P(album: "A/1", name: "Paris"), there = [(id: "A/1", name: "Paris 2024"), (id: "A/2", name: "Paris"), (id: "A/3", name: "")]
+        expect(B.find([paris, P(.raw)], in: there).albums == ["A/1"], "by ID, also when renamed")
+        let moved = B.find([P(album: "Z", name: "Paris")], in: there)
+        expect(moved.albums == ["A/2"] && moved.missing.isEmpty, "a new iPhone: by name")
+        let gone = B.find([P(album: "Z", name: "Rome"), P(album: "Y", name: "")], in: there)
+        expect(gone.albums.isEmpty && gone.missing.count == 2, "gone; an empty name matches nothing")
+        expect(B.current([P(album: "Z", name: "Paris"), P(.raw), P(album: "Y", name: "Rome")], in: there)
+               == [P(.raw), P(album: "A/2", name: "Paris"), P(album: "Y", name: "Rome")], "list brought up to date")
     }
 
     /// Hidden photos: which IDs count, and the list several iPhones share (`HiddenSync`)
@@ -159,6 +191,17 @@ import Foundation
         expect(R.reason(domain: NSPOSIXErrorDomain, code: 28, text: "x").kind == .phoneStorage, "disk full")
         expect(R.reason(domain: NSURLErrorDomain, code: -1005, text: "x").kind == .network, "network")
         expect(R.reason(domain: "Odd", code: 7, text: "").text.contains("Odd 7"), "never an empty reason")
+        // names of uploads under way
+        var names = UploadNames()
+        expect(names.reserve("IMG_1.HEIC", in: 1, for: "a/main", taken: []) == "IMG_1.HEIC", "free")
+        expect(names.reserve("img_1.heic", in: 1, for: "b/main", taken: []) == "img_1 (1).heic", "another one is sending that name")
+        expect(names.reserve("IMG_1.HEIC", in: 1, for: "c/main", taken: ["img_1 (2).heic"]) == "IMG_1 (3).HEIC", "neither sending nor in Drime")
+        expect(names.reserve("IMG_1.HEIC", in: 2, for: "b/main", taken: []) == "IMG_1.HEIC", "another folder")
+        expect(names.reserve("IMG_1.HEIC", in: 1, for: "a/main", taken: []) == "IMG_1.HEIC", "the same upload once more")
+        names.release("a/main")
+        expect(names.reserve("IMG_1.HEIC", in: 1, for: "d/main", taken: []) == "IMG_1.HEIC", "free again")
+        names = UploadNames()
+        expect(names.reserve("scan", in: 1, for: "a/main", taken: ["scan"]) == "scan (1)", "no extension")
         expect(R.uploadName("IMG_1.HEIC", ext: "jpg", fallback: "F") == "IMG_1.HEIC", "name kept")
         expect(R.uploadName("", ext: "heic", fallback: "F") == "F.heic", "nameless")
         expect(R.uploadName("scan", ext: "png", fallback: "F") == "scan.png", "extension added")
@@ -181,6 +224,8 @@ import Foundation
         expect(BackupRules.forShortTime(mixed, hurried: false) { $0.1 }.map(\.0) == ["p1", "p2", "short", "short2", "mid", "long"], "photos first, long videos last")
         expect(BackupRules.forShortTime(mixed, hurried: true) { $0.1 }.map(\.0) == ["p1", "p2", "short", "short2", "mid"], "half a minute: no long video")
         expect(BackupRules.forShortTime([("v", 900)], hurried: false) { $0.1 }.count == 1, "nothing is forgotten")
+
+        scope()
 
         // large previews
         typealias P = PreviewPolicy

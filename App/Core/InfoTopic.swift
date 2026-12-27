@@ -46,7 +46,7 @@ enum InfoTopic: String, CaseIterable, Identifiable {
     var points: [Point] {
         switch self {
         case .backup: [
-            Point("icloud.and.arrow.up", "Copies every photo and video to your Drime in full quality."),
+            Point("icloud.and.arrow.up", "Copies your photos and videos to your Drime in full quality. You choose which albums."),
             Point("iphone", "Nothing is removed from this iPhone."),
             Point("moon.zzz", "Runs by itself while the app is open, and at night when iOS allows it.")]
         case .backupFolder: [
@@ -209,13 +209,15 @@ struct InfoToggle: View {
     let topic: InfoTopic
     var detail: String?
     let id: String
+    /// The switch can't be used now (the ⓘ can)
+    var locked = false
     @Binding var isOn: Bool
 
     var body: some View {
         HStack {
             InfoLabel(title: title, topic: topic, detail: detail)
             Spacer(minLength: 8)
-            Toggle(title, isOn: $isOn).labelsHidden().accessibilityIdentifier(id)
+            Toggle(title, isOn: $isOn).labelsHidden().disabled(locked).accessibilityIdentifier(id)
         }
     }
 }

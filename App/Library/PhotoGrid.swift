@@ -329,9 +329,8 @@ final class AssetCell: UICollectionViewCell {
         ringTrack.strokeColor = UIColor(white: 1, alpha: 0.3).cgColor
         ring.strokeColor = UIColor.white.cgColor
         for v in [image, dim, duration, heart, shared, check, flash, cloud] { contentView.addSubview(v) }
-        NotificationCenter.default.addObserver(forName: .localBadgesChanged, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updateCloud() }
-        }
+        // by selector: goes away with the cell (a block would stay registered for good); always posted on the main thread
+        NotificationCenter.default.addObserver(self, selector: #selector(badgesChanged), name: .localBadgesChanged, object: nil)
         isAccessibilityElement = true
         accessibilityTraits = .image
     }
@@ -362,6 +361,7 @@ final class AssetCell: UICollectionViewCell {
     }
 
     /// Wolke/Ring für noch nicht gesicherte Fotos (LocalPending)
+    @objc private func badgesChanged() { updateCloud() }
     func updateCloud() {
         guard let b = LocalPending.shared.badges[id] else {
             cloud.isHidden = true; ring.isHidden = true; ringTrack.isHidden = true; return
@@ -1101,7 +1101,8 @@ struct PhotoGrid: UIViewRepresentable {
 
         /// Finger am oberen/unteren Rand → Raster scrollt mit (schneller, je näher am Rand).
         @objc private func autoScrollTick() {
-            guard let v = view else { return }
+            // the link holds this object: a grid that went away under the finger must not keep it running
+            guard let v = view, v.window != nil else { autoScroll?.invalidate(); autoScroll = nil; return }
             let y = swipePoint.y - v.contentOffset.y, edge: CGFloat = 90
             let top = v.contentInset.top - v.headerHeight + 120, bottom = v.bounds.height - v.contentInset.bottom
             var dy: CGFloat = 0
@@ -1263,7 +1264,8 @@ struct PhotoGrid: UIViewRepresentable {
                 let steps = GridZoom.steps
                 let i = steps.firstIndex(of: columns) ?? 1
                 let s = g.scale
-                let next = s > 1.12 ? max(0, i - (s > 2.2 ? 2 : 1)) : s < 0.88 ? min(steps.count - 1, i + (s < 0.45 ? 2 : 1)) : i
+                // a pinch the system took away (a call, another gesture) changes nothing
+                let next = g.state != .ended ? i : s > 1.12 ? max(0, i - (s > 2.2 ? 2 : 1)) : s < 0.88 ? min(steps.count - 1, i + (s < 0.45 ? 2 : 1)) : i
                 if next == i {
                     UIView.animate(withDuration: 0.2) { snap?.transform = .identity } completion: { _ in
                         v.alpha = 1; snap?.removeFromSuperview(); PerfLog.motionEnded()

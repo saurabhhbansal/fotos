@@ -15,6 +15,7 @@ struct FotosApp: App {
         HiddenSelfTest.begin()
         StressReport.begin()
         #endif
+        StoreDisk.onProblem = { Log.note($0) }
         FaceStore.onMerge = { others, target in Task { @MainActor in PeopleGroups.shared.merged(others, into: target) } }
         BackupEngine.registerBackgroundTask()
         VisionIndexer.registerBackgroundTask()
@@ -42,7 +43,7 @@ struct FotosApp: App {
     }
 
     @ViewBuilder private var start: some View {
-        if app.loggedIn { RootView() } else { LoginView() }
+        if app.loggedIn { RootView().id(app.signOuts) } else { LoginView() }
     }
 
     var body: some Scene {
@@ -57,9 +58,6 @@ struct FotosApp: App {
             .environment(app)
             .environment(timeline)
             .appTheme(app.theme)
-            .onReceive(NotificationCenter.default.publisher(for: .sessionExpired)) { _ in
-                app.loggedIn = false
-            }
             // Tippen auf einen Treffer in der iPhone-Suche → wie ein fotos://-Link
             .onContinueUserActivity(CSSearchableItemActionType) { act in
                 if let s = act.userInfo?[CSSearchableItemActivityIdentifier] as? String, let url = URL(string: s) {
@@ -67,6 +65,7 @@ struct FotosApp: App {
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .openSearch)) { _ in searchAsked() }
+            .onReceive(NotificationCenter.default.publisher(for: .drimeAccountChanged)) { _ in Task { await app.followAccount(timeline) } }
             .onAppear { searchAsked() }
         }
     }
@@ -136,13 +135,14 @@ struct ViewerRequest: Identifiable {
 @MainActor @Observable
 final class AppModel {
     var loggedIn = ImmichClient.shared.isLoggedIn
+    /// Makes the screens start afresh after everything of the account was erased. The app goes on with the iPhone's
+    /// library, as after a plain Disconnect.
+    private(set) var signOuts = 0
     /// Abmelden (Konto-Menü, oder „Server nicht erreichbar“ in der Mediathek → anderen Server wählen)
     func signOut(_ timeline: TimelineStore) {
-        ImmichClient.shared.logout(); timeline.clearCache(); MemoryCenter.shared.reset(); SpotlightIndex.clear(); LocalCopy.reset()
-        // alles vom Konto vom Gerät löschen: Offline-Vorschauen, Bild-Speicher, Widget-Bilder (GitHub-Issue #8)
+        ImmichClient.shared.logout(); timeline.clearCache(); MemoryCenter.shared.reset(); LocalCopy.reset()
+        // alles vom Konto vom Gerät löschen: Offline-Vorschauen, Bild-Speicher (GitHub-Issue #8); Widgets, Suche und Ordner macht logout()
         OfflineSync.shared.stop(); OfflineStore.shared.clear(); ImageCache.shared.purge()
-        if let w = WidgetSnapshot.folder { try? FileManager.default.removeItem(at: w) }
-        FolderStore.shared.reset()   // gemerkte Ordner-Titelbilder gehören zum Konto
         for k in UserDefaults.standard.dictionaryRepresentation().keys where k.hasPrefix("featured.cache.") {
             UserDefaults.standard.removeObject(forKey: k)
         }
@@ -151,7 +151,9 @@ final class AppModel {
         for f in (try? FileManager.default.contentsOfDirectory(atPath: support.path)) ?? [] where f.hasPrefix("heikel-") {
             try? FileManager.default.removeItem(at: support.appendingPathComponent(f))
         }
-        loggedIn = false
+        DrimeLayout.shared.reset()
+        userID = ""; userName = ""
+        signOuts += 1
     }
     var tab: Tab = .library { didSet { if tab == .library { side = nil } } }
     /// The page chosen in the sidebar of a wide iPad window; nil = Collections itself (or the Library)
@@ -171,6 +173,15 @@ final class AppModel {
         UserDefaults.standard.set(theme.rawValue, forKey: AppTheme.key)
         AppGroup.saveTheme(theme.rawValue)
     } }
+    /// Signed in or disconnected while the app is open: what is kept per account (timeline, album folders, memories) follows now,
+    /// not with the next start.
+    func followAccount(_ timeline: TimelineStore) async {
+        guard let me = try? await ImmichClient.shared.me() else { return }
+        await timeline.setUser(me.id)
+        guard timeline.account == me.id else { return }   // changed again meanwhile, that call does it
+        userID = me.id; userName = me.name
+    }
+
     /// Backup-Fenster (aus der Mediathek-Fußzeile)
     var showBackup = false
     var scale: LibraryScale = .all
