@@ -314,15 +314,18 @@ final class FreeUp {
             else { sha = try await localHash(file, burst: a.burstIdentifier, as: r.burstIDs?.first) { HideWatch.shared.moved(a.localIdentifier, $0, part: $1) } }
             HideWatch.shared.now(a.localIdentifier, .drime)
             do {
-                guard try await confirmed(entry, key, sha, size, of: a.localIdentifier, hiding: hiding, given: first) else { return nil }
+                guard try await confirmed(entry, key, sha, size, of: a.localIdentifier, hiding: hiding, given: first) else { damaged.insert(entry); return nil }
             } catch is TooLarge {
                 if let sha = try await compared(file, entry, key, of: a) { proofs.append(FileProof(entry: entry, sha: sha)); continue }
-                guard try await confirmed(entry, key, sha, size, of: a.localIdentifier, hiding: hiding, given: true) else { return nil }
+                guard try await confirmed(entry, key, sha, size, of: a.localIdentifier, hiding: hiding, given: true) else { damaged.insert(entry); return nil }
             }
             proofs.append(FileProof(entry: entry, sha: sha))
         }
         return proofs
     }
+
+    /// Files in Drime whose content was checked and is not that of the photo, whatever Drime's list says: no backup. Until the next start.
+    private(set) static var damaged = Set<Int64>()
 
     /// From this size on a file is read back when Drime can't check it by itself.
     static var large: Int64 = 1_000_000_000
