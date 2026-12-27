@@ -297,7 +297,7 @@ Sections below that say "Backup & Offline" mean these pages.
 - **Large previews**: `PreviewPolicy` decides, `OfflineStore.tidy` removes, `OfflineSync.tidy` triggers (at most every 6 h).
   Optimize no longer makes previews for waiting items, only right before they are removed.
 - **Temp files**: `TempFiles.sweep`, by age, so files still in use stay.
-- `scripts/check-backup.swift` checks `BackupRules` and `PreviewPolicy` without a simulator (also in smoke.yml).
+- `scripts/check-backup.swift` checks `BackupRules`, `BackupScope` and `PreviewPolicy` without a simulator (also in smoke.yml).
 - To check on a device: the review from Backup & Offline, a backup with items only in iCloud, haptics after Back Up Now.
 
 ## Catalog: one item per photo (21 Dec 2026)
@@ -867,3 +867,15 @@ review at most 25 people can sign in; the access token has no such limit.
   no camera (WhatsApp, the web, scans). Screenshots and screen recordings stay out. A photo from another iPhone is not recognised, and an
   iPhone photo that lost its camera data on the way counts.
 - **Checks**: `scripts/check-file-marks.swift`, on files Apple's own writers make. Not yet seen with a real ProRes video.
+
+## 27 Dec 2026: What to Back Up (`BackupScope`, `BackupFilter`, `BackupScopePicker`)
+
+- Backup → What to Back Up, and before the first backup: everything except ticked albums, or only ticked albums. To tick are the owner's albums and the kinds
+  Photos knows (Screen Recordings, Screenshots, Videos, Favorites …). Without a choice everything is backed up, as before.
+- **Rules**: one ticked album is enough, whatever other albums a photo is in. Changing it deletes nothing in Drime, and a photo already there stays "backed up".
+  An edit of a left-out photo is not sent. Hide, sharing and other things the owner does with a single photo still upload it (`backUpNow`).
+- **How**: `BackupPlan` leaves them out and lists them in `leftOut`, so the run and every "not backed up" number agree. A new choice counts from Done; a run under way
+  begins again, and what iOS has not sent yet of the others is cancelled.
+- **Kept** in UserDefaults (`backup.scope`), on this device only. Albums are found by ID, else by name (a new iPhone gives them other IDs). A choice that can't be read
+  uploads nothing. A deleted album leaves nothing out; without access to all photos nobody can tell, so then nothing is uploaded and Backup says why.
+- **Checks**: `scripts/check-backup.swift`, the walkthrough (17-scope). Not seen on a real iPhone yet.

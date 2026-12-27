@@ -8,6 +8,8 @@ struct BackupConsentView: View {
     @State private var connected = DrimeAPI.shared.isConnected
     @State private var place = BackupPlace.shared
     @State private var choosing = false
+    @State private var limiting = false
+    @State private var engine = BackupEngine.shared
 
     var body: some View {
         ScrollView {
@@ -26,6 +28,11 @@ struct BackupConsentView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 .multilineTextAlignment(.center)
+                VStack(spacing: 4) {
+                    Text(verbatim: engine.scope.summary).font(.subheadline)
+                    Button("Choose What to Back Up…") { limiting = true }.font(.subheadline).accessibilityIdentifier("consent.scope")
+                }
+                .sheet(isPresented: $limiting) { BackupScopePicker() }
                 if !connected {
                     DrimeConnectForm { connected = true }
                 } else if let a = DrimeConnection.shared.account {

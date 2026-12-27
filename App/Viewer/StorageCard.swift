@@ -138,6 +138,9 @@ struct StorageCard: View {
                 drime.title = percent(p); drime.detail = String(localized: "Uploading")
             } else if let a, record != nil, BackupEngine.shared.currentVersionBackedUp(a) {
                 drime.mark = .safe
+            } else if record == nil, BackupEngine.shared.leftOut.contains(lid) {
+                drime.original = false   // by choice: nothing is missing
+                drime.title = String(localized: "Left Out"); drime.detail = String(localized: "Not in your backup")
             } else {
                 drime.original = record != nil; drime.mark = .missing
                 drime.title = record != nil ? String(localized: "Edited") : String(localized: "Not Yet")

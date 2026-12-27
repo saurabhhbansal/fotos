@@ -33,6 +33,12 @@ final class BackupEngine {
     var deviceFolder = UserDefaults.standard.string(forKey: "backup.deviceFolder") ?? "" { didSet { save() } }
     var importCutoff = UserDefaults.standard.object(forKey: "backup.importCutoff") as? Date { didSet { save() } }
     var lastRun = UserDefaults.standard.object(forKey: "backup.lastRun") as? Date
+    /// Which albums are backed up
+    private(set) var scope = BackupScope.load()
+    /// Not in Drime because the owner left them out (`scope`), as of the last plan
+    private(set) var leftOut: Set<String> = []
+    /// Nothing is uploaded: an album to leave out can't be looked into without access to all photos
+    private(set) var scopeUnsure = false
     private(set) var uploading: [String: Double] = [:]
     func setProgress(_ lid: String, _ p: Double) {
         guard uploading[lid] != nil else { return }
@@ -62,7 +68,7 @@ final class BackupEngine {
     /// The same items, newest first (for the list "Not Backed Up")
     private(set) var pendingItems: [String] = []
     @ObservationIgnored private var remaining: Set<String> = []
-    @ObservationIgnored private var planned = false
+    @ObservationIgnored private(set) var planned = false
     @ObservationIgnored private var plain: Set<String> = []
 
     var phase: Phase = .idle { didSet { keepAwake() } }
@@ -262,6 +268,22 @@ final class BackupEngine {
             if running || task != nil { rerun = true } else { start() }
         } else { browse(now: true) }
     }
+    /// Other albums were chosen: a run under way begins again with them, and what iOS has not sent of the others is not sent.
+    func choose(_ s: BackupScope) {
+        guard s != scope else { return }
+        scope = s; s.save()
+        LocalPending.shared.refresh()
+        guard enabled, connected, !needsConsent else { return }
+        if running || task != nil { rerun = true; cancel(); return }
+        start()
+        if task == nil {   // paused, or waiting for Wi-Fi or power
+            Task {
+                await refreshPending()
+                await BackgroundUploader.shared.cancel(leftOut)
+                background = await BackgroundUploader.shared.activeLocalIDs().count
+            }
+        }
+    }
     /// Before the first run since the app was opened the folders in Drime are not known yet: hiding failed then.
     func openLayout() async {
         if DrimeLayout.shared.root == nil, connected, !needsConsent { try? await prepareLayout() }
@@ -459,7 +481,7 @@ final class BackupEngine {
             } else { halves.insert(r.localID) }
         }
         return await BackupPlan.make(records: Ledger.shared.records, standIns: Ledger.shared.markedCopies.union(Ledger.shared.standIns.keys),
-                              halves: halves, cutoff: fullLibrary ? nil : importCutoff, plain: plain)
+                              halves: halves, cutoff: fullLibrary ? nil : importCutoff, plain: plain, scope: scope)
     }
 
     private func apply(_ plan: BackupPlan) async {
@@ -467,6 +489,8 @@ final class BackupEngine {
         remaining = Set(plan.items.map(\.lid))
         pendingItems = plan.items.map(\.lid)
         planned = true
+        scopeUnsure = plan.unsure
+        if leftOut != plan.leftOut { leftOut = plan.leftOut; LocalPending.shared.refresh() }
         BackupIssues.shared.keep(only: remaining)
         publishPending()
         if plan.copies > 0 { Log.note("backup: \(plan.copies) compressed copies without a record left out") }

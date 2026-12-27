@@ -162,6 +162,14 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
         }
         return sending
     }
+    /// These no longer belong to the backup: what iOS still holds of them is not sent. (Not what Hide sends.)
+    func cancel(_ lids: Set<String>) async {
+        guard !lids.isEmpty else { return }
+        for t in await open() {
+            guard let m = Self.meta(t), m.kind != "part", lids.contains(m.localID), lock.withLock({ waiting[m.body] == nil }) else { continue }
+            t.cancel()
+        }
+    }
     func activeLocalIDs() async -> Set<String> { Set(await metas().map(\.localID)).union(lock.withLock { Set(settling.keys) }) }
     func activeBodies() async -> Set<String> { Set(await metas().map { ($0.body as NSString).lastPathComponent }) }
 

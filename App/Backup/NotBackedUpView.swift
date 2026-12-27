@@ -17,7 +17,7 @@ struct NotBackedUpPage: View {
         List {
             if failed.isEmpty, waiting.isEmpty {
                 ContentUnavailableView("Everything Is Backed Up", systemImage: "checkmark.icloud",
-                                       description: Text("Every photo and video on this iPhone is in Drime."))
+                                       description: engine.scope.limits ? Text("Everything you chose to back up is in Drime.") : Text("Every photo and video on this iPhone is in Drime."))
                     .listRowBackground(Color.clear)
             }
             if !failed.isEmpty {
