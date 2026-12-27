@@ -263,9 +263,13 @@ final class Connectivity {
                     OfflineSync.shared.kick()
                     ClipCheck.shared.kick()
                     FileMarks.shared.kick()
-                    if !wasEligible, UIApplication.shared.applicationState == .active { BackupEngine.shared.runIfDue(); AlbumSync.shared.kick() }
                 }
                 else { OfflineSync.shared.stop() }
+                // Connected again, or by a better network: what waited goes on. Each knows itself whether it may use mobile data.
+                if restored || (!wasEligible && c.previewNetworkOK), UIApplication.shared.applicationState == .active {
+                    BackupEngine.shared.runIfDue(); AlbumSync.shared.kick()
+                    Task { await ShareInboxSender.shared.send() }
+                }
             }
         }
         monitor.start(queue: .global(qos: .utility))

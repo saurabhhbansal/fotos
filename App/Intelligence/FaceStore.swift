@@ -61,6 +61,10 @@ final class FaceStore: @unchecked Sendable {
     /// Shown in People from this many photos on (named people always). Apple's groups are all shown.
     static let minPhotos = usesApple ? 1 : 3
 
+    /// Held by whoever changes something, from the memory to the disk: one change after the other, so none gets into another
+    /// one's transaction and both always say the same. Taken before `lock`, never while holding it.
+    private let writing = NSRecursiveLock()
+    /// The memory. Whoever only reads never waits for the disk.
     private let lock = NSLock()
     private var db: OpaquePointer?
     private var faces: [String: FaceRecord] = [:]
@@ -109,30 +113,32 @@ final class FaceStore: @unchecked Sendable {
     /// The faces Apple found in these photos (none is an answer, too)
     func put(_ found: [(asset: String, seen: Seen, faces: [DetectedFace])]) {
         for f in found {
-            put(asset: f.asset, f.faces, onlyCorrectionsStay: true)
-            lock.withLock { seen[f.asset] = f.seen }
+            writing.withLock {
+                put(asset: f.asset, f.faces, onlyCorrectionsStay: true)
+                lock.withLock { seen[f.asset] = f.seen }
+                if let d = try? JSONEncoder().encode(f.seen) { write("INSERT OR REPLACE INTO seen VALUES (?, ?)", f.asset, d) }
+            }
         }
-        exec("BEGIN")
-        for f in found { if let d = try? JSONEncoder().encode(f.seen) { write("INSERT OR REPLACE INTO seen VALUES (?, ?)", f.asset, d) } }
-        exec("COMMIT")
     }
 
     /// Photos to look at again (`faces`: false; who is in them stays known), or that were deleted or hidden.
     func forget(_ assets: [String], faces too: Bool) {
         guard !assets.isEmpty else { return }
-        lock.withLock {
-            for a in assets {
-                seen[a] = nil
-                if too { for id in byAsset.removeValue(forKey: a) ?? [] { faces[id] = nil } }
+        writing.withLock {
+            lock.withLock {
+                for a in assets {
+                    seen[a] = nil
+                    if too { for id in byAsset.removeValue(forKey: a) ?? [] { faces[id] = nil } }
+                }
+                byPerson = nil; revision += 1
             }
-            byPerson = nil; revision += 1
+            transaction {
+                for a in assets {
+                    delete("DELETE FROM seen WHERE id = ?", a)
+                    if too { delete("DELETE FROM face WHERE asset = ?", a) }
+                }
+            }
         }
-        exec("BEGIN")
-        for a in assets {
-            delete("DELETE FROM seen WHERE id = ?", a)
-            if too { delete("DELETE FROM face WHERE asset = ?", a) }
-        }
-        exec("COMMIT")
     }
 
     /// Apple's groups (its face → its group) become the people here. Returns new people and faces that changed.
@@ -152,8 +158,10 @@ final class FaceStore: @unchecked Sendable {
         }
         let names = Dictionary(allPeople().filter { !$0.name.isEmpty }.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
         let (who, rename) = AppleGroups.keepNames(names, list, plan)
-        lock.withLock { for p in new { people[p.id] = p } }
-        exec("BEGIN"); for p in new { write(person: p) }; exec("COMMIT")
+        writing.withLock {
+            lock.withLock { for p in new { people[p.id] = p } }
+            transaction { for p in new { write(person: p) } }
+        }
         updateAutomatic(all.compactMap { f in
             guard let p = who[f.id] else { return nil }
             var f = f; f.person = p; return f
@@ -242,7 +250,8 @@ final class FaceStore: @unchecked Sendable {
     /// analyzer, a better model or picture) never empties a named person. A face with a person or a correction that
     /// is not found this time is kept as it was.
     func put(asset: String, _ found: [DetectedFace], onlyCorrectionsStay: Bool = false) {
-        lock.withLock {
+        writing.lock(); defer { writing.unlock() }
+        let new = lock.withLock { () -> [FaceRecord] in
             let old = (byAsset[asset] ?? []).compactMap { faces[$0] }
             // best overlaps first, one to one
             var pairs: [(old: Int, new: Int, overlap: Float)] = []
@@ -281,10 +290,11 @@ final class FaceStore: @unchecked Sendable {
             byAsset[asset] = new.map(\.id)
             for r in new { faces[r.id] = r }
             byPerson = nil; revision += 1
-            exec("BEGIN")
+            return new
+        }
+        transaction {
             delete("DELETE FROM face WHERE asset = ?", asset)
             for r in new { write(face: r) }
-            exec("COMMIT")
         }
     }
 
@@ -292,21 +302,23 @@ final class FaceStore: @unchecked Sendable {
     /// face model loads. Check and replace together so an intervening edit wins.
     func adopt(asset: String, _ records: [FaceRecord]) -> Bool {
         guard !records.isEmpty else { return false }
-        let accepted = lock.withLock {
-            let old = (byAsset[asset] ?? []).compactMap { faces[$0] }
-            guard old.allSatisfy({ $0.face.embedding == nil && !$0.manual && $0.rejected.isEmpty }) else { return false }
-            for o in old { faces[o.id] = nil }
-            byAsset[asset] = records.map(\.id)
-            for r in records { faces[r.id] = r }
-            byPerson = nil; revision += 1
+        return writing.withLock {
+            let accepted = lock.withLock {
+                let old = (byAsset[asset] ?? []).compactMap { faces[$0] }
+                guard old.allSatisfy({ $0.face.embedding == nil && !$0.manual && $0.rejected.isEmpty }) else { return false }
+                for o in old { faces[o.id] = nil }
+                byAsset[asset] = records.map(\.id)
+                for r in records { faces[r.id] = r }
+                byPerson = nil; revision += 1
+                return true
+            }
+            guard accepted else { return false }
+            transaction {
+                delete("DELETE FROM face WHERE asset = ?", asset)
+                for r in records { write(face: r) }
+            }
             return true
         }
-        guard accepted else { return false }
-        exec("BEGIN")
-        delete("DELETE FROM face WHERE asset = ?", asset)
-        for r in records { write(face: r) }
-        exec("COMMIT")
-        return true
     }
 
     /// Faces were aligned wrongly before (the model saw an eye, not a face), so their vectors and the automatic
@@ -332,12 +344,16 @@ final class FaceStore: @unchecked Sendable {
 
     /// This model looked at the photo: what it could not read is not asked again until a better model comes.
     func markTried(_ asset: String, model: FaceModel = .current) {
-        lock.withLock {
-            let left = (byAsset[asset] ?? []).compactMap { faces[$0] }.filter { $0.face.outdated(for: model) }
+        writing.withLock {
+            let left = lock.withLock {
+                let list = (byAsset[asset] ?? []).compactMap { faces[$0] }.filter { $0.face.outdated(for: model) }.map { r -> FaceRecord in
+                    var r = r; r.face.tried = true; r.face.triedWith = model.id; return r
+                }
+                for r in list { faces[r.id] = r }
+                return list
+            }
             guard !left.isEmpty else { return }
-            exec("BEGIN")
-            for var r in left { r.face.tried = true; r.face.triedWith = model.id; faces[r.id] = r; write(face: r) }
-            exec("COMMIT")
+            transaction { for r in left { write(face: r) } }
         }
     }
 
@@ -402,21 +418,26 @@ final class FaceStore: @unchecked Sendable {
     func updateAutomatic(_ changed: [FaceRecord], original: [FaceRecord]) {
         guard !changed.isEmpty else { return }
         let before = Dictionary(uniqueKeysWithValues: original.map { ($0.id, $0) })
-        lock.withLock {
-            let current = changed.filter { !$0.manual && faces[$0.id] != nil && faces[$0.id] == before[$0.id] }
+        writing.withLock {
+            let current = lock.withLock {
+                let list = changed.filter { !$0.manual && faces[$0.id] != nil && faces[$0.id] == before[$0.id] }
+                guard !list.isEmpty else { return list }
+                for r in list { faces[r.id] = r }
+                byPerson = nil
+                revision += 1
+                return list
+            }
             guard !current.isEmpty else { return }
-            exec("BEGIN")
-            for r in current { faces[r.id] = r; write(face: r) }
-            exec("COMMIT")
-            byPerson = nil
-            revision += 1
+            transaction { for r in current { write(face: r) } }
         }
     }
 
     func update(_ changed: [FaceRecord]) {
         guard !changed.isEmpty else { return }
-        lock.withLock { for r in changed { faces[r.id] = r }; byPerson = nil; revision += 1 }
-        exec("BEGIN"); for r in changed { write(face: r) }; exec("COMMIT")
+        writing.withLock {
+            lock.withLock { for r in changed { faces[r.id] = r }; byPerson = nil; revision += 1 }
+            transaction { for r in changed { write(face: r) } }
+        }
     }
 
     // MARK: People
@@ -498,11 +519,14 @@ final class FaceStore: @unchecked Sendable {
     func isUnnamed(_ id: String) -> Bool { (UserDefaults.standard.stringArray(forKey: Self.unnamedKey) ?? []).contains(id) }
 
     func save(_ p: PersonRecord) {
-        lock.withLock { people[p.id] = p; revision += 1 }
-        write(person: p)
+        writing.withLock {
+            lock.withLock { people[p.id] = p; revision += 1 }
+            write(person: p)
+        }
     }
 
     func updatePerson(_ id: String, _ change: (inout PersonRecord) -> Void) {
+        writing.lock(); defer { writing.unlock() }   // (two changes at once: neither undoes the other)
         guard var p = person(id) else { return }
         let old = p
         change(&p)
@@ -513,8 +537,10 @@ final class FaceStore: @unchecked Sendable {
     }
 
     func removePeople(_ ids: [String]) {
-        lock.withLock { for id in ids { people[id] = nil }; revision += 1 }
-        exec("BEGIN"); for id in ids { delete("DELETE FROM person WHERE id = ?", id) }; exec("COMMIT")
+        writing.withLock {
+            lock.withLock { for id in ids { people[id] = nil }; revision += 1 }
+            transaction { for id in ids { delete("DELETE FROM person WHERE id = ?", id) } }
+        }
     }
 
     /// `others` become `target` (their faces too). A name is kept if the target has none.
@@ -568,14 +594,17 @@ final class FaceStore: @unchecked Sendable {
     }
 
     func reset() {
-        lock.withLock { faces = [:]; byAsset = [:]; people = [:]; byPerson = nil; revision += 1 }
-        lock.withLock { seen = [:] }
-        exec("DELETE FROM face; DELETE FROM person; DELETE FROM seen;")
+        writing.withLock {
+            lock.withLock { faces = [:]; byAsset = [:]; people = [:]; seen = [:]; byPerson = nil; revision += 1 }
+            exec("DELETE FROM face; DELETE FROM person; DELETE FROM seen;")
+        }
     }
 
     // MARK: SQLite
 
-    private func exec(_ sql: String) { if let db { sqlite3_exec(db, sql, nil, nil, nil) } }
+    private func exec(_ sql: String) { StoreDisk.exec(db, sql) }
+    /// Caller holds `writing`.
+    private func transaction(_ work: () -> Void) { StoreDisk.transaction(db, work) }
 
     private func rows(_ sql: String) -> [(String, Data)] {
         guard let db else { return [] }
@@ -631,5 +660,26 @@ final class FaceStore: @unchecked Sendable {
         defer { sqlite3_finalize(st) }
         sqlite3_bind_text(st, 1, key, -1, transient)
         sqlite3_step(st)
+    }
+}
+
+/// How the stores of the analysis write (this file and `VisionStore`).
+enum StoreDisk {
+    /// Told what SQLite refused (set once at the start of the app; this file also compiles without the app)
+    nonisolated(unsafe) static var onProblem: ((String) -> Void)?
+
+    @discardableResult
+    static func exec(_ db: OpaquePointer?, _ sql: String) -> Bool {
+        guard let db else { return false }
+        let code = sqlite3_exec(db, sql, nil, nil, nil)
+        if code != SQLITE_OK { onProblem?("store: \(sql.prefix(12)) failed – \(code)") }
+        return code == SQLITE_OK
+    }
+
+    /// All of it or nothing, and never left open: everything written after that would be lost with it.
+    static func transaction(_ db: OpaquePointer?, _ work: () -> Void) {
+        let begun = exec(db, "BEGIN")
+        work()
+        if begun, !exec(db, "COMMIT") { exec(db, "ROLLBACK") }
     }
 }
