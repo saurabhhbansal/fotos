@@ -55,6 +55,10 @@ struct Served: Decodable { let bytes: Int; let requests: Int; let refused: Int }
     static func pieces() {
         let p = PieceMap.piece
         var m = PieceMap(size: 10 * p + 5)
+        let host = "https://app.drime.cloud/"
+        check("addresses of previews", DrimeAPI.thumbnailURL("/api/a b.jpg")?.absoluteString == host + "api/a%20b.jpg" && DrimeAPI.thumbnailURL(host + "x?y=1")?.query == "y=1"
+              && DrimeAPI.thumbnailURL("https://a.r2.cloudflarestorage.com/x") != nil)
+        check("none that is broken, not encrypted or somebody else's", ["http://app.drime.cloud/x", "https://example.com/x", "http://[", "http://a.r2.cloudflarestorage.com/x"].allSatisfy { DrimeAPI.thumbnailURL($0) == nil })
         check("last piece is short", m.missing == 11 && m.range(10).count == 5)
         m.add(0); m.add(1); m.add(10); m.add(1)
         check("counted once", m.missing == 8 && m.ready(from: 7) == 2 * p - 7 && m.ready(from: 2 * p) == 0 && m.ready(from: 10 * p) == 5)
