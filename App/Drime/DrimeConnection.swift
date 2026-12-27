@@ -125,6 +125,7 @@ final class DrimeConnection {
 
     private func finish(_ account: DrimeAccount) {
         DrimeAccountStore.account = account
+        BackupPlace.shared.accountChanged()   // before the layout and the share extension ask for the folder
         DrimeLayout.shared.reset()
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["drime-reconnect"])
         refresh()

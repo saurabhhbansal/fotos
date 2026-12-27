@@ -19,11 +19,16 @@ final class BackupPlace {
     }
     private func tell() { DrimeAPI.shared.workspaces = Rules.workspaces(chosen: chosen, known: known) }
 
-    /// The IDs mean nothing in another account
+    /// The IDs mean nothing in another account, and without one there is no folder. What is stored stays: it counts again
+    /// once that account is back.
     private var current: Bool {
-        guard let a = state.account, let b = DrimeAccountStore.account?.id else { return true }
+        guard let a = state.account else { return true }
+        // connected, but nobody noted whose account it is: the chosen folder must not be swapped for another one
+        guard let b = DrimeAccountStore.account?.id else { return DrimeAPI.shared.isConnected || DrimeAPI.shared.needsReconnect }
         return a == b
     }
+    /// Signed in or disconnected: `DrimeAPI` must not ask for workspaces of the account before.
+    func accountChanged() { tell() }
     /// nil: this device's folder in "Camera uploads"
     var chosen: BackupLocation? { current ? state.chosen : nil }
     var known: [BackupLocation] { current ? state.known ?? [] : [] }
@@ -83,6 +88,8 @@ final class BackupPlace {
     }
 
     private func change(_ f: (inout LocationState) -> Void) {
+        // disconnected while something was still running: an empty state must not replace the account's folders
+        guard current || DrimeAccountStore.account != nil else { return }
         var s = current ? state : LocationState()
         s.account = DrimeAccountStore.account?.id ?? s.account
         f(&s)
