@@ -528,12 +528,17 @@ final class BackupEngine {
     }
 
     /// The record says "backed up", but Drime could not prove its file: sent again unless Drime still has these bytes.
+    /// A damaged file is no backup, although Drime still finds it by the photo's hash.
     func backUpAgain(_ a: PHAsset) async -> Bool {
         await openLayout()
         if uploading[a.localIdentifier] == nil { uploading[a.localIdentifier] = 0 }
         defer { uploading[a.localIdentifier] = nil }
         do {
-            _ = try await again(a, PHAssetResource.assetResources(for: a))
+            // (replaced once: if Drime can't confirm the new file either, it is not sent over and over)
+            let damaged = resent.contains(a.localIdentifier) ? [] : FreeUp.damaged
+            let replaces = Ledger.shared.record(local: a.localIdentifier)?.entries.contains(where: damaged.contains) == true
+            _ = try await again(a, PHAssetResource.assetResources(for: a), not: damaged)
+            if replaces { resent.insert(a.localIdentifier) }
             return true
         } catch {
             HideWatch.shared.failed(a.localIdentifier, error)
@@ -542,9 +547,12 @@ final class BackupEngine {
         }
     }
 
-    private func again(_ a: PHAsset, _ res: [PHAssetResource]) async throws -> Bool {
+    /// Photos of which a damaged file in Drime was replaced since the app was started
+    @ObservationIgnored private var resent = Set<String>()
+
+    private func again(_ a: PHAsset, _ res: [PHAssetResource], not excluded: Set<Int64> = []) async throws -> Bool {
         let old = Ledger.shared.record(local: a.localIdentifier)
-        let isNew = try await backup(a, res, handOffAllowed: false)
+        let isNew = try await backup(a, res, handOffAllowed: false, not: excluded)
         if let old, var r = Ledger.shared.record(local: a.localIdentifier) {
             // the photo's other forms in Drime stay part of it (they would show as items of their own)
             r.files = old.files; r.frames = old.frames
@@ -681,7 +689,7 @@ final class BackupEngine {
     }
 
     /// New item: original (+ Live Photo motion, + rendition if edited). true = something was uploaded.
-    private func backup(_ a: PHAsset, _ res: [PHAssetResource], handOffAllowed: Bool = true) async throws -> Bool {
+    private func backup(_ a: PHAsset, _ res: [PHAssetResource], handOffAllowed: Bool = true, not excluded: Set<Int64> = []) async throws -> Bool {
         let mainType: PHAssetResourceType = a.mediaType == .video ? .video : .photo
         guard let main = res.first(where: { $0.type == mainType }) ?? res.first(where: { $0.type == .fullSizePhoto || $0.type == .fullSizeVideo })
                 ?? res.first(where: { r in UTType(r.uniformTypeIdentifier).map { $0.conforms(to: .image) || $0.conforms(to: .movie) } ?? false })
@@ -695,10 +703,10 @@ final class BackupEngine {
 
         // a plain photo or video (no motion, no edit) can go to iOS in the background without waiting for it
         let plain = handOffAllowed && !a.mediaSubtypes.contains(.photoLive) && !res.contains { $0.type == .fullSizePhoto || $0.type == .fullSizeVideo }
-        let photo = try await send(main, of: a, folder: folder, network: network, kind: "main", assetID: assetID, handOff: plain)
+        let photo = try await send(main, of: a, folder: folder, network: network, kind: "main", assetID: assetID, handOff: plain, not: excluded)
         var live: Sent?
         if a.mediaSubtypes.contains(.photoLive), let pv = res.first(where: { $0.type == .pairedVideo }) {
-            live = try await send(pv, of: a, folder: folder, network: network, kind: "live", assetID: assetID)
+            live = try await send(pv, of: a, folder: folder, network: network, kind: "live", assetID: assetID, not: excluded)
             if let cid = photo.contentID ?? live?.contentID {
                 try? await DrimeAPI.shared.setMetadata(photo.entry.id, lastModified: nil, exif: ["ContentIdentifier": cid], livePhotoCID: cid)
                 if let l = live { try? await DrimeAPI.shared.setMetadata(l.entry.id, lastModified: nil, exif: ["ContentIdentifier": cid], livePhotoCID: cid) }
@@ -707,7 +715,7 @@ final class BackupEngine {
         var edited: Sent?
         if network, let full = res.first(where: { $0.type == (a.mediaType == .video ? .fullSizeVideo : .fullSizePhoto) }) {
             edited = try await send(full, of: a, folder: folder, network: true, kind: "edited", assetID: assetID,
-                                    name: Self.editedName(main.originalFilename, full.originalFilename))
+                                    name: Self.editedName(main.originalFilename, full.originalFilename), not: excluded)
         }
         // disconnected meanwhile, or another account: nothing about it may get into that one's ledger
         guard DrimeAccountStore.account?.id == account else { throw BackgroundUploader.TakenBack() }
@@ -769,9 +777,9 @@ final class BackupEngine {
 
     struct Sent { let entry: DrimeEntry; let sha256: String; let size: Int64; let isNew: Bool; let verified: Bool; let contentID: String? }
 
-    /// Copy out of Photos, hash, ask Drime whether it has these bytes, upload if not.
+    /// Copy out of Photos, hash, ask Drime whether it has these bytes, upload if not. `not`: files that don't count.
     private func send(_ res: PHAssetResource, of a: PHAsset, folder: DrimeLayout.Folder, network: Bool, kind: String,
-                      assetID: String, name: String? = nil, handOff: Bool = false, not trashed: Set<Int64> = [],
+                      assetID: String, name: String? = nil, handOff: Bool = false, not excluded: Set<Int64> = [],
                       sending: ((String) throws -> Void)? = nil) async throws -> Sent {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("backup-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: file) }
@@ -788,7 +796,7 @@ final class BackupEngine {
             return (h, s, BackupEngine.contentIdentifier(file))
         }.value
         let api = DrimeAPI.shared
-        if let e = try await api.existing(sha256: sha), !trashed.contains(e.id), try await !liesInTrash(e.id) {
+        if let e = try await api.existing(sha256: sha), !excluded.contains(e.id), try await !liesInTrash(e.id) {
             return Sent(entry: e, sha256: sha, size: size, isNew: false, verified: e.fileHash == sha, contentID: cid)
         }
         let type = UTType(res.uniformTypeIdentifier)
