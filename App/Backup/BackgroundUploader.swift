@@ -303,7 +303,14 @@ final class BackgroundTime {
     static func begin(_ name: String, expired: (() -> Void)? = nil) -> BackgroundTime {
         let t = BackgroundTime()
         t.expired = expired
-        t.id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak t] in t?.expired?(); t?.end() }
+        t.id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak t] in
+            guard let t else { return }
+            guard let expired = t.expired else { t.end(); return }
+            expired()
+            // A moment for what that began (stopping, a word in the Live Activity). Never longer, whatever the work still waits
+            // for: iOS ends an app that doesn't give the time back.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { t.end() }
+        }
         return t
     }
     /// iOS allows it

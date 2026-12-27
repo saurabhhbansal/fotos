@@ -124,10 +124,13 @@ final class BackupEngine {
         schedule()   // first: the next wake-up must not hang on this one ending well
         let end = TaskEnd(t)
         if connected, !paused { Task { await ShareInboxSender.shared.send() } }
-        t.expirationHandler = { Task { @MainActor in
-            if !LongWork.inFrontOrGranted { BackupEngine.shared.cancel(); AlbumSync.shared.stop() }
-            end.now(false)
-        } }
+        t.expirationHandler = {
+            end.soon()
+            Task { @MainActor in
+                if !LongWork.inFrontOrGranted { BackupEngine.shared.cancel(); AlbumSync.shared.stop() }
+                end.now(false)
+            }
+        }
         let began = Date(), before = awayTotal
         Task {
             let agents = Task { await AgentCenter.refresh(seconds: 22) }   // changes AI assistants left in Drime
@@ -151,10 +154,17 @@ final class BackupEngine {
     }
 
     /// Tells iOS once that a background task is over.
-    @MainActor private final class TaskEnd {
+    private final class TaskEnd: @unchecked Sendable {
+        private let lock = NSLock()
         private var task: BGTask?
         init(_ t: BGTask) { task = t }
-        func now(_ ok: Bool) { task?.setTaskCompleted(success: ok); task = nil }
+        func now(_ ok: Bool) {
+            let t = lock.withLock { () -> BGTask? in defer { task = nil }; return task }
+            t?.setTaskCompleted(success: ok)
+        }
+        /// The time is up: the work is stopped on the main thread first, but iOS ends an app that has not answered after a few
+        /// seconds. If the main thread is busy for that long, it gets its answer without it.
+        func soon() { DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 2) { self.now(false) } }
     }
     /// A wake-up of half a minute: long videos would only be started over and over
     @ObservationIgnored private var hurried = false
@@ -182,13 +192,16 @@ final class BackupEngine {
             LongWork.night = false
             end.now(phase == .done || !enabled)
         }
-        t.expirationHandler = { Task { @MainActor in
-            LongWork.night = false
-            if !LongWork.inFrontOrGranted {
-                BackupEngine.shared.cancel(); OfflineSync.shared.stop(); PrivateHide.stop(); AlbumSync.shared.stop(); RestoreOriginals.shared.stop(); work.cancel()
+        t.expirationHandler = {
+            end.soon()
+            Task { @MainActor in
+                LongWork.night = false
+                if !LongWork.inFrontOrGranted {
+                    BackupEngine.shared.cancel(); OfflineSync.shared.stop(); PrivateHide.stop(); AlbumSync.shared.stop(); RestoreOriginals.shared.stop(); work.cancel()
+                }
+                end.now(false)
             }
-            end.now(false)
-        } }
+        }
     }
 
     func schedule() {
@@ -278,10 +291,8 @@ final class BackupEngine {
             }
             guard !Task.isCancelled else { return }
             // Keep going for a while when the app goes to the background; what is not finished comes next time.
-            var bg = UIBackgroundTaskIdentifier.invalid
-            bg = UIApplication.shared.beginBackgroundTask(withName: "backup") {
-                // iOS gave it more time than these seconds (`LongWork`)
-                if LongWork.shared.granted || LongWork.night { UIApplication.shared.endBackgroundTask(bg); bg = .invalid; return }
+            let awake = BackgroundTime.begin("backup") {
+                guard !LongWork.shared.granted, !LongWork.night else { return }   // iOS gave it more than these seconds
                 LongWork.shared.outOfTime()
                 BackupEngine.shared.cancel()
             }
@@ -295,7 +306,7 @@ final class BackupEngine {
                 else if phase == .done { if failed > 0 { Haptics.warning() } else { Haptics.success() } }
             }
             if !rerun { asked = false }
-            if bg != .invalid { UIApplication.shared.endBackgroundTask(bg); bg = .invalid }
+            awake.end()
         }
     }
 
