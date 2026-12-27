@@ -68,6 +68,11 @@ final class TrashStore {
         return pages.media.filter { !away.contains($0.id) }
     }
 
+    private func showSoFar(_ pages: TrashPages) {
+        let some = shown(pages)
+        if !some.isEmpty { entries = some }
+    }
+
     private func clear() {
         entries = nil; account = nil; failed = false; incomplete = false
         images.removeAllObjects(); durations = [:]; gone = []
@@ -87,7 +92,8 @@ final class TrashStore {
             let first = try await Self.page(1)
             guard session == api.accountSession else { clear(); return }
             pages.add(1, first.data)
-            if !known { entries = shown(pages) }
+            // (nothing to show yet is not "No Recently Deleted Items": other files can fill the first pages)
+            if !known { showSoFar(pages) }
             let last = first.data.isEmpty ? 1 : first.lastPage ?? 1
             if last > 1 {
                 try await withThrowingTaskGroup(of: (Int, [DrimeEntry]).self) { group in
@@ -104,7 +110,7 @@ final class TrashStore {
                         pages.add(n, data)
                         got += 1
                         // not after every page: each time the whole grid is compared again
-                        if !known, got % 4 == 0, session == api.accountSession { entries = shown(pages) }
+                        if !known, got % 4 == 0, session == api.accountSession { showSoFar(pages) }
                         more()
                     }
                 }
