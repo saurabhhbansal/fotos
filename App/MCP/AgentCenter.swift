@@ -280,7 +280,8 @@ final class AgentCenter {
     private func freePlan(_ ids: [String]) async -> FreeUp.Plan? {
         var records: [String: Double] = [:]
         for id in ids {
-            guard let r = Ledger.shared.record(asset: id), !r.freed, r.alternateOnly != true, !Ledger.shared.isStandIn(r.localID) else { continue }
+            guard let r = Ledger.shared.record(asset: id), !r.freed, r.alternateOnly != true, !Ledger.shared.isStandIn(r.localID),
+                  !Ledger.shared.isHidden(r), !SaveToDevice.isResting(r) else { continue }
             records[r.localID] = r.modified
         }
         guard !records.isEmpty else { return nil }
@@ -288,7 +289,8 @@ final class AgentCenter {
         let plan = await Task.detached(priority: .userInitiated) { () -> FreeUp.Plan in
             var ok: [PHAsset] = []
             PHAsset.fetchAssets(withLocalIdentifiers: Array(known.keys), options: PhotoIndex.fetchOptions(hidden: false)).enumerateObjects { a, _, _ in
-                guard let m = known[a.localIdentifier], (a.modificationDate?.timeIntervalSince1970 ?? 0) <= m + 1 else { return }
+                guard let m = known[a.localIdentifier], (a.modificationDate?.timeIntervalSince1970 ?? 0) <= m + 1,
+                      FreeUp.complete(a, PHAssetResource.assetResources(for: a)) else { return }
                 ok.append(a)
             }
             return FreeUp.Plan(assets: ok, bytes: ok.reduce(Int64(0)) { $0 + FreeUp.size(of: $1) })
