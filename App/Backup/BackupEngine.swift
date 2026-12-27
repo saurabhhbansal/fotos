@@ -491,6 +491,16 @@ final class BackupEngine {
         if remaining.remove(lid) != nil { pending = remaining.count }
     }
 
+    /// Only one at a time sends an item: waits for whoever is at it, then marks it as being sent here (the caller takes the mark
+    /// away again). false: cancelled, or the other one still isn't done after ten minutes.
+    private func claim(_ lid: String) async -> Bool {
+        var waited = 0
+        while uploading[lid] != nil, waited < 1200, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(500)); waited += 1 }
+        guard uploading[lid] == nil, !Task.isCancelled else { return false }
+        uploading[lid] = 0
+        return true
+    }
+
     /// Backs these items up now, in the foreground (Hide needs them in Drime before they leave Photos).
     /// Waits for an upload of the same item that is already under way. Returns the ones whose current version is
     /// in Drime afterwards.
@@ -508,12 +518,10 @@ final class BackupEngine {
         if connected, !needsConsent {
             for lid in lids where !before.contains(lid) {
                 guard !Task.isCancelled, let a = fetch(lid), !currentVersionBackedUp(a) else { continue }
-                var waited = 0
-                while uploading[lid] != nil, waited < 1200, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(500)); waited += 1 }
+                guard await claim(lid) else { continue }
+                defer { uploading[lid] = nil }
                 if currentVersionBackedUp(a) { continue }
                 let res = PHAssetResource.assetResources(for: a)
-                uploading[lid] = 0
-                defer { uploading[lid] = nil }
                 do {
                     if Ledger.shared.record(local: lid) != nil { _ = try await backupEdit(a, res) }
                     else { _ = try await backup(a, res, handOffAllowed: false) }
@@ -530,7 +538,7 @@ final class BackupEngine {
     /// The record says "backed up", but Drime could not prove its file: sent again unless Drime still has these bytes.
     func backUpAgain(_ a: PHAsset) async -> Bool {
         await openLayout()
-        if uploading[a.localIdentifier] == nil { uploading[a.localIdentifier] = 0 }
+        guard await claim(a.localIdentifier) else { return false }
         defer { uploading[a.localIdentifier] = nil }
         do {
             _ = try await again(a, PHAssetResource.assetResources(for: a))
@@ -632,6 +640,8 @@ final class BackupEngine {
         let name = res.first?.originalFilename ?? ""
         // a freed item's compressed copy (Photos may report it before the ledger knows it, or after a reinstall)
         if res.contains(where: { StandIn.isMarked($0.originalFilename) }) { settled(p.lid); finished += 1; return false }
+        // Hide or Share is sending it right now
+        if uploading[p.lid] != nil { finished += 1; return false }
         current = name
         uploading[p.lid] = 0
         LocalPending.shared.progressChanged(p.lid)
