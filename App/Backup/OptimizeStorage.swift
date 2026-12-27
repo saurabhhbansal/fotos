@@ -147,7 +147,7 @@ final class OptimizeStorage {
                   !a.isHidden, !Ledger.shared.isHidden(r), r.alternateOnly != true, !SaveToDevice.isResting(r) else { return }
             assets.append(a)
         }
-        let removed = await FreeUp.shared.remove(assets, estimate: readyBytes)
+        let removed = await FreeUp.shared.remove(assets)
         if removed > 0 {
             // not all of them ("Don't Allow" at a later part): the rest stays ready
             let left = Set(FreeUp.shared.left), still = assets.filter { left.contains($0.localIdentifier) }
