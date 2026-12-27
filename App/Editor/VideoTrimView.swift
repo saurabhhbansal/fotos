@@ -35,6 +35,8 @@ final class EditVideo {
     @ObservationIgnored private var look = EditState()
     @ObservationIgnored private var shown: (slow: SlowMo?, look: EditState)?
     @ObservationIgnored private var refreshing: Task<Void, Never>?
+    /// Play was asked for and the player is still being made ready
+    @ObservationIgnored private var starting: Task<Void, Never>?
     @ObservationIgnored private var observer: Any?
     @ObservationIgnored private var seeking = false
     @ObservationIgnored private var nextSeek: Double?
@@ -134,17 +136,21 @@ final class EditVideo {
         if time >= r.upperBound - 0.02 { pause(); seek(r.lowerBound) }
     }
 
-    func toggle() { if playing { pause() } else { play() } }
+    func toggle() { if playing || starting != nil { pause() } else { play() } }
     func play() {
         let r = range(trim)
         if time < r.lowerBound || time >= r.upperBound - 0.1 { seek(r.lowerBound) }
-        Task {
+        starting?.cancel()
+        starting = Task {
             await refreshNow()
+            guard !Task.isCancelled else { return }     // paused or closed meanwhile
+            starting = nil
             player.play(); playing = true
         }
     }
     func pause() {
-        guard playing else { return }
+        guard playing || starting != nil else { return }
+        starting?.cancel(); starting = nil
         player.pause(); playing = false
         Task { await still?() }
     }
@@ -205,8 +211,10 @@ final class EditVideo {
     @ObservationIgnored private let renderer = EditRenderer()
 
     func stop() {
+        starting?.cancel(); starting = nil
         player.pause(); playing = false; still = nil
         refreshing?.cancel()
+        shown = nil     // a refresh still under way must not give the player its video back
         if let observer { player.removeTimeObserver(observer) }
         observer = nil
         player.replaceCurrentItem(with: nil)
