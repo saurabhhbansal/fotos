@@ -138,11 +138,9 @@ final class AppModel {
     var loggedIn = ImmichClient.shared.isLoggedIn
     /// Abmelden (Konto-Menü, oder „Server nicht erreichbar“ in der Mediathek → anderen Server wählen)
     func signOut(_ timeline: TimelineStore) {
-        ImmichClient.shared.logout(); timeline.clearCache(); MemoryCenter.shared.reset(); SpotlightIndex.clear(); LocalCopy.reset()
-        // alles vom Konto vom Gerät löschen: Offline-Vorschauen, Bild-Speicher, Widget-Bilder (GitHub-Issue #8)
+        ImmichClient.shared.logout(); timeline.clearCache(); MemoryCenter.shared.reset(); LocalCopy.reset()
+        // alles vom Konto vom Gerät löschen: Offline-Vorschauen, Bild-Speicher (GitHub-Issue #8); Widgets, Suche und Ordner macht logout()
         OfflineSync.shared.stop(); OfflineStore.shared.clear(); ImageCache.shared.purge()
-        if let w = WidgetSnapshot.folder { try? FileManager.default.removeItem(at: w) }
-        FolderStore.shared.reset()   // gemerkte Ordner-Titelbilder gehören zum Konto
         for k in UserDefaults.standard.dictionaryRepresentation().keys where k.hasPrefix("featured.cache.") {
             UserDefaults.standard.removeObject(forKey: k)
         }
