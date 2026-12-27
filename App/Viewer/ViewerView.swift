@@ -1184,6 +1184,9 @@ private struct InfoPanel: View {
     @State private var captionOpen = false
     @State private var savedCaption: String?
 
+    /// Photos of shared albums can't be changed here
+    private var viewOnly: Bool { PhotoIndex.shared.isShared(asset.id) }
+
     /// Photos' cards: #1C1C1E
     fileprivate static let card = Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255)
 
@@ -1221,7 +1224,7 @@ private struct InfoPanel: View {
                     .font(.system(size: 17))
                     .focused($editingCaption)
                     .submitLabel(.done)
-                    .disabled(PhotoIndex.shared.isShared(asset.id))   // shared albums are view-only
+                    .disabled(viewOnly)
                     .onChange(of: editingCaption) { _, f in if f { captionOpen = true } else { saveCaption() } }
                     .onDisappear { if captionOpen { saveCaption() } }
                     // the app is left while typing: iOS may end it there
@@ -1316,7 +1319,7 @@ private struct InfoPanel: View {
                     if !fileName.isEmpty { Text(fileName).font(.system(size: 15)).foregroundStyle(.secondary) }
                 }
                 Spacer()
-                Button(String(localized: "Anpassen")) { sheet = .dateTime([asset]) }.font(.system(size: 15))
+                if !viewOnly { Button(String(localized: "Anpassen")) { sheet = .dateTime([asset]) }.font(.system(size: 15)) }
             }
             .padding(14)
             Divider().padding(.leading, 14)
