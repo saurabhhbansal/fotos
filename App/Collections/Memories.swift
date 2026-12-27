@@ -312,7 +312,8 @@ final class MemoryCenter {
             let rest = m.assets.filter { !bad.contains($0.id) }
             guard rest.count >= 3 else { return nil }   // wie beim Bauen: unter 3 Fotos ist es kein Rückblick
             let key = bad.contains(m.key.id) ? (MemoryEngine.keyPhoto(rest) ?? rest[0]) : m.key
-            return Memory(id: m.id, title: m.title, subtitle: m.subtitle, assets: rest, key: key, date: m.date, custom: m.custom)
+            return Memory(id: m.id, title: m.title, subtitle: m.subtitle, assets: rest, key: key, date: m.date, custom: m.custom,
+                          place: m.place, personID: m.personID, personName: m.personName)
         }
     }
 
@@ -355,7 +356,8 @@ final class MemoryCenter {
             }
             guard gen == generation else { return }
             guard let alt, i < items.count, items[i].id == m.id else { continue }
-            items[i] = Memory(id: m.id, title: m.title, subtitle: m.subtitle, assets: m.assets, key: alt, date: m.date, custom: m.custom)
+            items[i] = Memory(id: m.id, title: m.title, subtitle: m.subtitle, assets: m.assets, key: alt, date: m.date, custom: m.custom,
+                              place: m.place, personID: m.personID, personName: m.personName)
         }
     }
 
