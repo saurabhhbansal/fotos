@@ -162,10 +162,9 @@ private struct SharedAlbumHold: ViewModifier {
         }
     }
     private func slideshow() {
-        Task {
-            let all = (try? await ImmichClient.shared.albumAssets(id)) ?? []
-            if all.contains(where: \.isImage) { app.sheet = .slideshow(all) } else { app.toast("No photos in this album") }
-        }
+        let index = PhotoIndex.shared
+        let all = (index.sharedAlbum(id)?.members ?? []).compactMap { index.anyItem($0)?.asset }
+        if all.contains(where: \.isImage) { app.sheet = .slideshow(all) } else { app.toast("No photos in this album") }
     }
 }
 
