@@ -39,3 +39,38 @@ struct LibraryScrollState: Equatable {
         }
     }
 }
+
+/// The mosaic of a collection, in units of one tile: two rows with one large photo (at the left, then at the right) and small ones
+/// beside it, then a row of small ones, and again. Worked out from the numbers alone, like the plain grid.
+struct Mosaic {
+    let cols: Int
+    let count: Int
+    /// items in the two rows with a large photo, and in one turn of three rows
+    private var large: Int { 2 * (cols - 2) + 1 }
+    private var turn: Int { large + cols }
+
+    struct Place: Equatable { var col: Int, row: Int, span: Int }
+
+    func place(_ i: Int) -> Place {
+        let t = i / turn, r = i % turn, row = 3 * t
+        // the last turn may be too short for a large photo: no holes
+        if min(turn, count - t * turn) < large { return Place(col: r % cols, row: row + r / cols, span: 1) }
+        if r >= large { return Place(col: r - large, row: row + 2, span: 1) }
+        let left = t % 2 == 0, side = cols - 2
+        if r == (left ? 0 : side) { return Place(col: left ? 0 : side, row: row, span: 2) }
+        // the small ones in reading order: those beside the upper half first
+        let k = left ? r - 1 : r < side ? r : r - 1
+        return Place(col: k % side + (left ? 2 : 0), row: row + k / side, span: 1)
+    }
+
+    var rows: Int {
+        let rest = count % turn
+        return count / turn * 3 + (rest == 0 ? 0 : rest < large ? (rest + cols - 1) / cols : rest > large ? 3 : 2)
+    }
+
+    /// Every item that can reach into these rows
+    func items(_ rows: ClosedRange<Int>) -> ClosedRange<Int>? {
+        let lo = max(0, rows.lowerBound) / 3 * turn, hi = min(count - 1, (max(0, rows.upperBound) / 3 + 1) * turn - 1)
+        return lo <= hi ? lo...hi : nil
+    }
+}
