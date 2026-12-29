@@ -822,9 +822,16 @@ final class SmokeTests: XCTestCase {
                 let name = app.textFields.firstMatch
                 XCTAssertTrue(name.waitForExistence(timeout: 15), "New Shared Album should open")
                 name.tap(); name.typeText("Summer\n")
-                XCTAssertTrue(app.textFields["E-mail address"].waitForExistence(timeout: 8), "after Create comes the page with the people")
+                // "Manage Shared Album", laid out as in Photos
+                let invite = app.buttons["sharedAlbum.invite"]
+                XCTAssertTrue(invite.waitForExistence(timeout: 8), "after Create comes the page with the people")
+                XCTAssertEqual(app.textFields["sharedAlbum.name"].value as? String, "Summer", "the name can be changed there")
+                XCTAssertTrue(app.switches["sharedAlbum.canAdd"].exists && app.switches["sharedAlbum.website"].exists)
                 XCTAssertEqual(app.activityIndicators.count, 0, "nothing may keep turning")
                 sleep(1); shot("11c-shared-album-made")
+                invite.tap()
+                XCTAssertTrue(app.textFields["E-mail address"].waitForExistence(timeout: 5), "inviting has its own page")
+                sleep(1); shot("11c-shared-album-invite")
             case "space":
                 // the plan as Drime sells it, the photos in it, everything else
                 let bar = app.descendants(matching: .any)["drime.storage"].firstMatch
