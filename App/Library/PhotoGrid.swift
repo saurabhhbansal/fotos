@@ -294,8 +294,7 @@ final class AssetCell: UICollectionViewCell {
     private var failures = 0
     private var retry: DispatchWorkItem?
     /// Automatisches Abspielen im Raster (Videos/Live Photos, stumm) – wie Apple in großen Zoomstufen
-    private var playerLayer: AVPlayerLayer?
-    private var looper: AVPlayerLooper?
+    private var film: QuietFilm?
     private(set) var playing = false
 
     override init(frame: CGRect) {
@@ -344,7 +343,7 @@ final class AssetCell: UICollectionViewCell {
             let w = r >= 1 ? b.width : b.width * r, h = r >= 1 ? b.height / r : b.height
             under.frame = CGRect(x: (b.width - w) / 2, y: (b.height - h) / 2, width: w, height: h)
         } else { under.frame = b }
-        playerLayer?.frame = b
+        film?.layer.frame = b
         duration.sizeToFit()
         duration.frame.origin = CGPoint(x: b.maxX - duration.bounds.width - 5, y: b.maxY - duration.bounds.height - 4)
         let s: CGFloat = b.width < 80 ? 10 : 12
@@ -396,33 +395,16 @@ final class AssetCell: UICollectionViewCell {
         let want = id
         Task { [weak self] in
             guard let av = await MediaSource.shared.playable(videoID), let self, self.playing, self.id == want,
-                  self.playerLayer == nil else { return }
-            self.attachPlayer(av)
-        }
-    }
-    private func attachPlayer(_ av: AVURLAsset) {
-        let p = AVQueuePlayer(); p.isMuted = true; p.preventsDisplaySleepDuringVideoPlayback = false
-        looper = AVPlayerLooper(player: p, templateItem: AVPlayerItem(asset: av))
-        let l = AVPlayerLayer(player: p); l.videoGravity = .resizeAspectFill; l.frame = contentView.bounds
-        contentView.layer.insertSublayer(l, above: image.layer)
-        playerLayer = l
-        p.play()
-        // Zeitlupen wie in der Einzelansicht verlangsamt (Erkennung lädt nur die Spur-Infos)
-        Task { [weak self] in
-            guard let s = await SlowMo.detect(av), let comp = try? await s.composition(av, audio: false) else { return }
-            guard let self, self.playing, self.playerLayer?.player === p else { return }
-            // eigener Player: ein zweiter Looper auf demselben Player wirft eine Ausnahme
-            self.looper?.disableLooping(); p.pause(); p.removeAllItems()
-            let q = AVQueuePlayer(); q.isMuted = true; q.preventsDisplaySleepDuringVideoPlayback = false
-            self.looper = AVPlayerLooper(player: q, templateItem: AVPlayerItem(asset: comp))
-            self.playerLayer?.player = q
-            q.play()
+                  self.film == nil else { return }
+            let f = QuietFilm(av)
+            f.layer.frame = self.contentView.bounds
+            self.contentView.layer.insertSublayer(f.layer, above: self.image.layer)
+            self.film = f
         }
     }
     func stopPlayback() {
         guard playing else { return }
-        playerLayer?.player?.pause(); playerLayer?.removeFromSuperlayer()
-        playerLayer = nil; looper = nil; playing = false
+        film?.stop(); film = nil; playing = false
     }
 
     /// `later`: the grid rushes past – the small picture will do, `ensure()` fetches the sharp one when it slows down.
@@ -1327,10 +1309,87 @@ struct PhotoGrid: UIViewRepresentable {
     }
 }
 
+/// A film without sound over a picture: in the grid's large steps and in the preview of a long press.
+@MainActor
+final class QuietFilm {
+    let layer: AVPlayerLayer
+    private var looper: AVPlayerLooper?
+    private var end: NSObjectProtocol?
+
+    /// `once`: a Live Photo's recording, played to its end, then the photo again
+    init(_ av: AVURLAsset, once: Bool = false) {
+        let p = AVQueuePlayer(); p.isMuted = true; p.preventsDisplaySleepDuringVideoPlayback = false
+        layer = AVPlayerLayer(player: p); layer.videoGravity = .resizeAspectFill
+        let item = AVPlayerItem(asset: av)
+        if once {
+            p.insert(item, after: nil)
+            end = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.stop() }
+            }
+            p.play()
+            return
+        }
+        looper = AVPlayerLooper(player: p, templateItem: item)
+        p.play()
+        // Zeitlupen wie in der Einzelansicht verlangsamt (Erkennung lädt nur die Spur-Infos)
+        Task { [weak self] in
+            guard let s = await SlowMo.detect(av), let comp = try? await s.composition(av, audio: false) else { return }
+            guard let self, self.layer.player === p else { return }
+            // eigener Player: ein zweiter Looper auf demselben Player wirft eine Ausnahme
+            self.looper?.disableLooping(); p.pause(); p.removeAllItems()
+            let q = AVQueuePlayer(); q.isMuted = true; q.preventsDisplaySleepDuringVideoPlayback = false
+            self.looper = AVPlayerLooper(player: q, templateItem: AVPlayerItem(asset: comp))
+            self.layer.player = q
+            q.play()
+        }
+    }
+
+    func stop() {
+        if let end { NotificationCenter.default.removeObserver(end) }
+        end = nil
+        layer.player?.pause(); layer.player = nil; looper = nil
+        layer.removeFromSuperlayer()
+    }
+}
+
+/// The preview for menus made in SwiftUI
+struct AssetPreview: UIViewControllerRepresentable {
+    let asset: Asset
+    func makeUIViewController(context: Context) -> PreviewController { PreviewController(asset: asset) }
+    func updateUIViewController(_ c: PreviewController, context: Context) {}
+}
+
 /// Große Vorschau beim langen Drücken (Seitenverhältnis des Fotos, scharf nachgeladen).
+/// As in Photos a video plays in it, and a Live Photo's recording once: without sound, until the menu closes.
 final class PreviewController: UIViewController {
     private let asset: Asset
     private let image = UIImageView()
+    private var film: QuietFilm?
+    private var seen = false
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !seen else { return }
+        seen = true
+        guard let id = asset.isVideo ? asset.id : asset.livePhotoVideoId else { return }
+        Task { [weak self] in
+            guard let av = await MediaSource.shared.playable(id), let self, self.seen, self.film == nil else { return }
+            let f = QuietFilm(av, once: !self.asset.isVideo)
+            f.layer.frame = self.view.bounds
+            self.view.layer.addSublayer(f.layer)
+            self.film = f
+        }
+    }
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        seen = false
+        film?.stop(); film = nil
+    }
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        film?.layer.frame = view.bounds
+    }
+
     init(asset: Asset) {
         self.asset = asset
         super.init(nibName: nil, bundle: nil)
