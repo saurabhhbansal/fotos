@@ -32,6 +32,7 @@ struct AssetGridScreen: View {
     @State private var grid = GridController()
     @State private var titleShown = false
     @State private var showMap = false
+    @State private var showActivity = false
     @State private var places: [MapMarkerDTO] = []
     /// the open viewer was opened from this page (pages below it in the stack must not answer for its tiles)
     @State private var openedHere = false
@@ -65,6 +66,7 @@ struct AssetGridScreen: View {
         .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
         .toolbar { bar(list) }
         .navigationDestination(isPresented: $showMap) { MapScreen(markers: places) }
+        .navigationDestination(isPresented: $showActivity) { if let id = album?.activity { SharedAlbumActivity(album: AlbumRef(id: id, name: title)) } }
         .onDisappear { app.endSelection() }
         // paged on in the viewer: bring that photo's tile on screen, the photo flies back there
         .onChange(of: app.zoomID) { _, id in
@@ -123,7 +125,8 @@ struct AssetGridScreen: View {
 
     private func header(_ list: [Asset], sides: EdgeInsets) -> some View {
         CollectionHeader(title: title, detail: detail(list), cover: hero ? cover ?? list.first(where: \.isImage)?.id ?? list.first?.id : nil,
-                         hero: hero, symbol: symbol, sides: sides, play: !hero || !list.contains(where: \.isImage) ? nil : { app.sheet = .slideshow(list) })
+                         hero: hero, symbol: symbol, sides: sides, play: !hero || !list.contains(where: \.isImage) ? nil : { app.sheet = .slideshow(list) },
+                         activity: album?.activity == nil ? nil : { showActivity = true })
     }
 
     private func detail(_ list: [Asset]) -> String {
@@ -162,12 +165,14 @@ struct AssetGridScreen: View {
 
     @ToolbarContentBuilder private func bar(_ list: [Asset]) -> some ToolbarContent {
         ToolbarItem(placement: .principal) {
-            // the title is in the header; it moves into the bar when the header is gone
-            VStack(spacing: 0) {
+            // The title is in the header; it moves into the bar when the header is gone, next to the back button.
+            // While photos are chosen it stands in the middle.
+            VStack(alignment: app.selecting ? .center : .leading, spacing: 0) {
                 Text(title).font(.headline).lineLimit(1)
-                if !list.isEmpty { Text(album?.status ?? itemCount(list)).font(.system(size: 12)).foregroundStyle(.secondary) }
+                if !list.isEmpty { Text(album?.status ?? itemCount(list)).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1) }
             }
-            .opacity(titleShown ? 1 : 0).accessibilityHidden(!titleShown)
+            .frame(maxWidth: .infinity, alignment: app.selecting ? .center : .leading)
+            .opacity(titleShown || app.selecting ? 1 : 0).accessibilityHidden(!titleShown && !app.selecting)
         }
         .sharedBackgroundVisibility(.hidden)
         if app.selecting {
@@ -176,11 +181,15 @@ struct AssetGridScreen: View {
                 Button(every ? "Deselect All" : "Select All") { app.selected = every ? [] : Set(list.map(\.id)) }
                     .accessibilityIdentifier("collection.selectAll")
             }
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Menu { selectionMenu(list) } label: { Image(systemName: "ellipsis") }
                     .accessibilityLabel(String(localized: "More"))
                     .disabled(app.selected.isEmpty)
+            }
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            ToolbarItem(placement: .topBarTrailing) {
                 Button(role: .close) { withAnimation(.snappy) { app.endSelection() } }
+                    .tint(.red)
                     .accessibilityIdentifier("collection.cancel")
             }
         } else {
@@ -216,9 +225,20 @@ struct AssetGridScreen: View {
             }
             .disabled(list.isEmpty)
             Button("Start Slideshow", systemImage: "play.rectangle") { app.sheet = .slideshow(list) }.disabled(!list.contains(where: \.isImage))
+            Button("Play Memory Video", systemImage: "play.rectangle.on.rectangle") { playMemory(list) }.disabled(list.count < 3)
         } label: { Image(systemName: "ellipsis") }
             .accessibilityLabel("More")
             .accessibilityIdentifier("collection.more")
+    }
+
+    /// The best of this page as a memory with music; not saved among the memories.
+    private func playMemory(_ list: [Asset]) {
+        let picked = MemoryEngine.curate(list, max: 60)
+        guard let key = MemoryEngine.keyPhoto(picked) ?? picked.first else {
+            return app.toast(String(localized: "Zu wenige Fotos für einen Rückblick"))
+        }
+        app.memory = Memory(id: "collection-\(title)", title: title, subtitle: MemoryEngine.range(picked), assets: picked,
+                            key: key, date: picked.last?.date ?? Date())
     }
 
     /// Order, filter and tile size, built like the Library's menu.
@@ -329,6 +349,8 @@ struct AlbumGridActions {
     var add: (() -> Void)? = nil
     /// what is going on with the album, in front of the number of items
     var status: String? = nil
+    /// shared through Drime: its ID, for the page with who shared what
+    var activity: String? = nil
 }
 
 /// Key photo with title, count and dates (or just the title). Lives inside the grid's scroll view and grows when pulled.
@@ -341,6 +363,8 @@ private struct CollectionHeader: View {
     /// What the system's bars at the side cover: the picture goes on there, the words don't
     let sides: EdgeInsets
     let play: (() -> Void)?
+    /// the speech bubble of a shared album
+    var activity: (() -> Void)? = nil
 
     var body: some View {
         if hero { keyPhoto } else { plain }
@@ -363,12 +387,12 @@ private struct CollectionHeader: View {
                 }
                 .foregroundStyle(.white).shadow(color: .black.opacity(0.4), radius: 8)
                 Spacer(minLength: 0)
+                if let activity {
+                    round("bubble.left.and.bubble.right.fill", activity)
+                        .accessibilityLabel("Activity").accessibilityIdentifier("collection.activity")
+                }
                 if let play {
-                    Button(action: play) {
-                        Image(systemName: "play.fill").font(.system(size: 16)).foregroundStyle(.white).frame(width: 24, height: 24)
-                    }
-                    .buttonStyle(.glass).buttonBorderShape(.circle)
-                    .accessibilityLabel(String(localized: "Diashow"))
+                    round("play.fill", play).accessibilityLabel(String(localized: "Diashow"))
                 }
             }
             .padding(.horizontal, 16).padding(.bottom, 16)
@@ -377,6 +401,13 @@ private struct CollectionHeader: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
         .padding(.bottom, 2)
+    }
+
+    private func round(_ icon: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: icon == "play.fill" ? 16 : 13)).foregroundStyle(.white).frame(width: 24, height: 24)
+        }
+        .buttonStyle(.glass).buttonBorderShape(.circle)
     }
 
     private var plain: some View {

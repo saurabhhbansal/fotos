@@ -343,7 +343,7 @@ struct OwnerBadge: View {
 }
 
 /// Who added what to the albums shared through Drime, newest first. (iCloud keeps this from other apps.)
-private struct SharedActivityList: View {
+struct SharedActivityList: View {
     let albums: [AlbumDTO]
 
     struct Event: Identifiable {
@@ -354,10 +354,11 @@ private struct SharedActivityList: View {
         let items: [String]
     }
 
-    @MainActor static func events() -> [Event] {
+    /// `only`: of one album
+    @MainActor static func events(only: String? = nil) -> [Event] {
         let me = DrimeConnection.shared.account?.id
         var out: [Event] = []
-        for a in SharedAlbums.shared.mine + SharedAlbums.shared.withMe {
+        for a in SharedAlbums.shared.mine + SharedAlbums.shared.withMe where only == nil || a.id == only {
             struct Key: Hashable { let who: Int64?; let day: Date }
             let rows = a.rows.filter { $0.file.created != nil }
             for (key, list) in Dictionary(grouping: rows, by: { Key(who: $0.writer, day: Calendar.current.startOfDay(for: $0.file.created!)) }) {
@@ -412,5 +413,115 @@ private struct SharedActivityList: View {
         .multilineTextAlignment(.leading)
         .padding(.vertical, 14)
         .contentShape(.rect)
+    }
+}
+
+/// The speech bubble of a shared album: who shared what, newest first, each with a collage. (Likes and comments are
+/// missing: Drime keeps none.)
+struct SharedAlbumActivity: View {
+    let album: AlbumRef
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let list = SharedActivityList.events(only: album.id)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 30) {
+                ForEach(list) { post($0) }
+            }
+            .frame(maxWidth: 600)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 90)
+        }
+        .background(Color.appBackground)
+        .overlay {
+            if list.isEmpty {
+                ContentUnavailableView("No Activity", systemImage: "bubble.left.and.bubble.right",
+                                       description: Text("Photos that people add to this album appear here."))
+            }
+        }
+        .navigationTitle(SharedAlbums.shared.album(album.id)?.name ?? album.name)
+        .navigationSubtitle("Activity")
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await SharedAlbums.shared.refresh(force: true) }
+    }
+
+    private func post(_ e: SharedActivityList.Event) -> some View {
+        let assets = e.items.compactMap { PhotoIndex.shared.anyItem($0)?.asset }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                let text = OwnerBadge.initials(e.who == "You" ? DrimeConnection.shared.account?.email ?? "" : e.who)
+                Circle().fill(LinearGradient(colors: [Color(white: 0.66), Color(white: 0.5)], startPoint: .top, endPoint: .bottom))
+                    .overlay { Text(text).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white) }
+                    .frame(width: 36, height: 36)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    (Text(e.who).fontWeight(.semibold) + Text(" \(Self.shared(assets, count: e.items.count))"))
+                        .font(.system(size: 15)).lineLimit(2)
+                    Text(e.day.formatted(date: .abbreviated, time: .shortened)).font(.system(size: 13)).foregroundStyle(.secondary)
+                }
+            }
+            if !assets.isEmpty { SharedCollage(assets: assets) { app.open(assets, at: $0) } }
+        }
+    }
+
+    /// "shared a photo", "shared 3 videos", "shared 22 items"
+    static func shared(_ list: [Asset], count n: Int) -> String {
+        let all = list.count == n
+        if all, list.allSatisfy(\.isVideo) { return n == 1 ? "shared a video" : "shared \(n) videos" }
+        if all, list.allSatisfy(\.isImage) { return n == 1 ? "shared a photo" : "shared \(n) photos" }
+        return n == 1 ? "shared 1 item" : "shared \(n) items"
+    }
+}
+
+/// One photo as it is, two side by side, or a large one with two beside it and up to three below; "+ 16" for the rest.
+private struct SharedCollage: View {
+    let assets: [Asset]
+    let open: (Int) -> Void
+    private let gap: CGFloat = 3
+
+    var body: some View {
+        Group {
+            switch assets.count {
+            case 1: tile(0).aspectRatio(min(max(assets[0].ratio, 0.75), 1.8), contentMode: .fit)
+            case 2: HStack(spacing: gap) { tile(0); tile(1) }.aspectRatio(2, contentMode: .fit)
+            case 3: Color.clear.aspectRatio(1.5, contentMode: .fit).overlay { GeometryReader { g in top(g.size.height) } }
+            default:
+                Color.clear.aspectRatio(1, contentMode: .fit).overlay {
+                    GeometryReader { g in
+                        let small = (g.size.width - 2 * gap) / 3
+                        VStack(spacing: gap) {
+                            top(2 * small + gap)
+                            HStack(spacing: gap) { ForEach(3..<min(6, assets.count), id: \.self) { tile($0) } }.frame(height: small)
+                        }
+                    }
+                }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func top(_ height: CGFloat) -> some View {
+        HStack(spacing: gap) {
+            tile(0).frame(width: height)
+            VStack(spacing: gap) { tile(1); tile(2) }
+        }
+        .frame(height: height)
+    }
+
+    private func tile(_ i: Int) -> some View {
+        Button { open(i) } label: {
+            Color.appFill
+                .overlay { AssetThumb(id: assets[i].id, size: .preview) }
+                .overlay {
+                    if i == 5, assets.count > 6 {
+                        Color.black.opacity(0.4)
+                        Text("+ \(assets.count - 6)").font(.system(size: 24, weight: .semibold)).foregroundStyle(.white)
+                    }
+                }
+                .clipped()
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(assets[i].isVideo ? "Video" : "Photo")
     }
 }

@@ -121,6 +121,7 @@ struct AlbumScreen: View {
             if SharedAlbums.shared.canAdd(id) { a.add = { sharing = .add } }
             else if AlbumPosts.icloud(id) != nil { a.add = { posting = true } }
             a.status = AlbumPosts.shared.status(id)
+            if SharedAlbums.shared.album(id) != nil { a.activity = id }
         }
         return a
     }
