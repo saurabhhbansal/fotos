@@ -870,6 +870,16 @@ review at most 25 people can sign in; the access token has no such limit.
   iPhone photo that lost its camera data on the way counts.
 - **Checks**: `scripts/check-file-marks.swift`, on files Apple's own writers make. Not yet seen with a real ProRes video.
 
+## 30 Dec 2026: collection pages, shared albums, long press
+
+- **Media Types and Utilities** (`CategoryList`): Photos' own rows and order; the owner's order is kept in `mediaTypesOrder` and `utilitiesOrder`. Kinds that left the
+  lists stay in Search and can be pinned. Captured by Me and Identity Documents are rules in `FileMarkRules`.
+- **Long press** (`QuietFilm`, `PreviewController`): a video plays without sound until the menu closes, a Live Photo once.
+- **Manage Shared Album** (`SharedPeopleView`): name, Participants Can Add Photos (all people, and `guestsAdd` for later ones), Public Website (Drime's link without
+  password or end), participants. Drime has one permission for adding and removing, and tells the app nothing, so there is no switch for notifications.
+- **Activity of a shared album** (`SharedAlbumActivity`): from the dates and writers in the album. Likes and comments have no place in Drime yet.
+- Not tried yet with a second Drime account or on a real iPhone.
+
 ## 27 Dec 2026: What to Back Up (`BackupScope`, `BackupFilter`, `BackupScopePicker`)
 
 - Backup → What to Back Up, and before the first backup: everything except ticked albums, or only ticked albums. To tick are the owner's albums and the kinds
