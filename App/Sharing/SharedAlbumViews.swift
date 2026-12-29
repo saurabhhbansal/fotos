@@ -486,8 +486,9 @@ struct SharedPeopleView: View {
     private func setLink(_ on: Bool) {
         linking = on
         change {
-            if on { _ = try await SharedAlbums.shared.setLink(id, password: nil, expires: nil, download: true) }
-            else { try await SharedAlbums.shared.removeLink(id) }
+            // a link made elsewhere that this iPhone doesn't know of stays as it is, with its password and its end
+            if on, try await SharedAlbums.shared.readLink(id) == nil { _ = try await SharedAlbums.shared.setLink(id, password: nil, expires: nil, download: true) }
+            if !on { try await SharedAlbums.shared.removeLink(id) }
         } after: { linking = nil }
     }
 
