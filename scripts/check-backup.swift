@@ -225,6 +225,12 @@ import Foundation
         expect(BackupRules.forShortTime(mixed, hurried: true) { $0.1 }.map(\.0) == ["p1", "p2", "short", "short2", "mid"], "half a minute: no long video")
         expect(BackupRules.forShortTime([("v", 900)], hurried: false) { $0.1 }.count == 1, "nothing is forgotten")
 
+        // the longer time, with its Live Activity
+        func long(_ uploading: Bool, _ waiting: Int?) -> Bool { BackupRules.deservesLongTime(uploading: uploading, waiting: waiting, enough: 10) }
+        expect(!long(false, 0) && !long(false, 9), "a look for new photos needs none")
+        expect(long(false, 10) && long(false, nil), "a large backup and the first one go on")
+        expect(long(true, 1) && long(true, 0), "uploads go on")
+
         scope()
 
         // large previews

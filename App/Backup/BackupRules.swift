@@ -30,6 +30,12 @@ enum BackupRules {
         return timed.filter { $0.seconds <= 0 }.map(\.item) + videos.map(\.element.item)
     }
 
+    /// Does a run deserve iOS' longer time (`LongWork.carryOn`), which it shows as a Live Activity? Uploads do. The look for new
+    /// photos only when many are likely to follow: a large backup under way, or the first one (`waiting` nil: never counted).
+    static func deservesLongTime(uploading: Bool, waiting: Int?, enough: Int) -> Bool {
+        uploading || (waiting ?? .max) >= enough
+    }
+
     enum Change: Equatable { case upload, noteOnly }
     /// Photos moves the modification date for favorites, albums, places and its own analysis too: without a rendered
     /// edit there is nothing to upload. A file list without the original is not trusted (Photos could not read it now).
