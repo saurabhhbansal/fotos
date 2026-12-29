@@ -19,6 +19,17 @@ enum PerfLog {
     /// The main thread has not answered since then
     nonisolated(unsafe) private(set) static var blocked: Date?
 
+    /// How often the main thread is asked whether it still answers. A person's iPhone: once a second, which costs next to nothing and
+    /// still sees every freeze somebody waits for (iOS reports the short ones itself, `Diagnostics`). Test builds: all from 250 ms on.
+    #if DEBUG
+    private static let pause = 0.05, restsAway = false
+    #else
+    private static let pause = 1.0, restsAway = true
+    #endif
+    /// In the background nobody waits for the main thread: the watcher sleeps until the app is back (`restsAway`)
+    nonisolated(unsafe) private static var away = false
+    private static let back = DispatchSemaphore(value: 0)
+
     @MainActor static func start() {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         _ = t0
@@ -38,6 +49,7 @@ enum PerfLog {
         Thread.detachNewThread {
             Thread.current.name = "Hang watcher"
             while true {
+                if away { back.wait(); continue }
                 let sem = DispatchSemaphore(value: 0)
                 let start = Date(), worked = cpu()
                 DispatchQueue.main.async { sem.signal() }
@@ -54,7 +66,7 @@ enum PerfLog {
                         onHang?(ms, busy, activity.isEmpty ? screen : "\(screen), \(activity)")
                     }
                 }
-                Thread.sleep(forTimeInterval: 0.05)
+                Thread.sleep(forTimeInterval: pause)
             }
         }
     }
@@ -87,7 +99,8 @@ enum PerfLog {
         let c = NotificationCenter.default, d = UserDefaults.standard
         func on(_ name: Notification.Name, _ work: @escaping () -> Void) { c.addObserver(forName: name, object: nil, queue: .main) { _ in work() } }
         on(UIApplication.didBecomeActiveNotification) { d.set(true, forKey: "log.front"); mark("in front · \(memory) MB") }
-        on(UIApplication.didEnterBackgroundNotification) { d.set(false, forKey: "log.front"); mark("in the background · \(memory) MB") }
+        on(UIApplication.willEnterForegroundNotification) { if away { away = false; back.signal() } }
+        on(UIApplication.didEnterBackgroundNotification) { away = restsAway; d.set(false, forKey: "log.front"); mark("in the background · \(memory) MB") }
         on(UIApplication.willTerminateNotification) { d.set(false, forKey: "log.front") }
         on(UIApplication.didReceiveMemoryWarningNotification) { mark("MEMORY LOW · \(memory) MB") }
         on(ProcessInfo.thermalStateDidChangeNotification) {
@@ -162,7 +175,8 @@ private final class HitchMeter: NSObject {
 
     func begin(_ w: String) {
         what = w
-        guard link == nil else { return }
+        // it asks for up to 120 pictures a second: not while the iPhone saves power
+        guard link == nil, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
         hitch = 0; longest = 0; frames = 0; last = 0
         started = CACurrentMediaTime()
         let l = CADisplayLink(target: self, selector: #selector(tick(_:)))

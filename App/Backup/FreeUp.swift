@@ -179,7 +179,8 @@ final class FreeUp {
         phase = .checking
         removing = true
         defer { removing = false; progress = "" }
-        var rest = chosen, gone = 0, bytes: Int64 = 0, end = Ending.done
+        // (each part and the copies in it follow this order)
+        var rest = BackupRules.oldestFirst(chosen, date: \.creationDate, id: \.localIdentifier), gone = 0, bytes: Int64 = 0, end = Ending.done
         while !rest.isEmpty, end == .done, !Task.isCancelled {
             let r = await removePart(Array(rest.prefix(Self.part)), before: chosen.count - rest.count, of: chosen.count)
             gone += r.gone; bytes += r.bytes; end = r.end

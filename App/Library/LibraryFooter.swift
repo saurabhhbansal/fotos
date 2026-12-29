@@ -65,7 +65,8 @@ struct LibraryFooter: View {
                 line(String(localized: "Suche neue Fotos …"), action: String(localized: "Pausieren")) { backup.pause() }
             case .uploading:
                 bar(backup.total > 0 ? Double(backup.finished) / Double(backup.total) : 0, dimmed: false)
-                line(String(localized: "\(max(0, backup.total - backup.finished).formatted()) Objekte werden gesichert"),
+                let left = max(0, backup.total - backup.finished)
+                line(left == 0 ? String(localized: "Finishing Backup …") : String(localized: "\(left.formatted()) Objekte werden gesichert"),
                      action: String(localized: "Pausieren")) { backup.pause() }
             case .failed(let msg):
                 line(String(localized: "Backup unterbrochen: \(msg)"), action: String(localized: "Erneut versuchen")) { backup.startNow() }

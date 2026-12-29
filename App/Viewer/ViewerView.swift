@@ -511,10 +511,10 @@ struct ViewerView: View {
 
     /// In „Zuletzt gelöscht“ wie bei Apple: Löschen · verbleibende Tage · Wiederherstellen.
     private func trashBar(_ a: Asset) -> some View {
-        let delete = Button(String(localized: "Löschen")) { sheet = .confirmDeleteForever([a]) { removeLocal(a) } }
+        let delete = Button(String(localized: "Löschen")) { AssetActions.deleteForever(app: app) }
             .foregroundStyle(.red)
         let restore = Button(String(localized: "Wiederherstellen")) {
-            AssetActions.restore([a.id], app: app, timeline: timeline); removeLocal(a)
+            AssetActions.restore(app: app)
         }
         let days = Text(TrashDays.text(a)).font(.footnote).foregroundStyle(.secondary)
         return ViewThatFits(in: .horizontal) {

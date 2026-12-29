@@ -881,3 +881,13 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Kept** in UserDefaults (`backup.scope`), on this device only. Albums are found by ID, else by name (a new iPhone gives them other IDs). A choice that can't be read
   uploads nothing. A deleted album leaves nothing out; without access to all photos nobody can tell, so then nothing is uploaded and Backup says why.
 - **Checks**: `scripts/check-backup.swift`, the walkthrough (17-scope). Not seen on a real iPhone yet.
+
+## 30 Dec 2026: small open issues
+
+- **Watch for freezes** (`PerfLog`): twenty times a second only in test builds. On a person's iPhone once a second, and not in the background; freezes shorter than a second
+  may be missing in the log there, iOS reports them itself (`Diagnostics`). The log also gets a line `Energy: …` a day from iOS' own count, to compare versions with.
+- **Low Power Mode or heat**: no previews (`OfflineSync.kick`), spatial photos with 30 pictures a second. The assistants' check in the background waits in Low Power Mode only.
+  `.unknown` counts as charging only in the simulator.
+- **Live Activity** (`BackupRules.deservesLongTime`): for uploads, and for the look for new photos only when at least 10 items wait or nothing was counted yet.
+- **Compressed copies** go into Photos oldest first (`BackupRules.oldestFirst`). Those already there keep their order.
+- Not tried on a real iPhone yet: energy use, the Live Activity on leaving the app, the order in Recently Saved.

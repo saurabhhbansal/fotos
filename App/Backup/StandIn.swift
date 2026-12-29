@@ -191,7 +191,7 @@ enum StandIn {
     @MainActor private static func makeCopies(limit: Int, videos: Bool, only: Set<String>?) async -> Bool {
         let auth = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard auth == .authorized else { return false }
-        let todo = waiting(only)
+        let todo = BackupRules.oldestFirst(waiting(only), date: { $0.snapshot?.date }, id: \.localID)
         guard !todo.isEmpty else { return false }
         var prepared: [Prepared] = []
         var byLocal: [String: BackupRecord] = [:]

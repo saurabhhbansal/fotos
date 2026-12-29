@@ -377,10 +377,16 @@ final class OfflineSync {
     @ObservationIgnored private var seenIndex = -1
     @ObservationIgnored private var idSet: Set<String> = []
 
+    /// Nothing waits for these downloads: not in Low Power Mode or when the iPhone is hot. The app coming to the front starts them again.
+    private var conditionsOK: Bool {
+        let p = ProcessInfo.processInfo
+        return !p.isLowPowerModeEnabled && p.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+    }
+
     /// Bei Bedarf starten (WLAN da, eingeschaltet, Zeitleiste geladen); stoppt selbst ohne WLAN.
     func kick() {
         tidy()
-        guard enabled, !RestoreOriginals.shared.running, Connectivity.shared.previewNetworkOK, task == nil,
+        guard enabled, conditionsOK, !RestoreOriginals.shared.running, Connectivity.shared.previewNetworkOK, task == nil,
               let t = timeline, !t.allLoaded.isEmpty, !t.restoring, OfflineStore.shared.ready else { return }
         let id = UUID()
         runID = id

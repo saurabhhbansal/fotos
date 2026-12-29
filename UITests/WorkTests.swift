@@ -137,7 +137,7 @@ final class WorkTests: XCTestCase {
     }
 
     /// The menu behind the profile picture: a newer version is said there and marked on the picture, the account under the name,
-    /// what is about the app on a page of its own, Disconnect at the very end
+    /// what is about the app on a page of its own at the very end, below Disconnect
     @MainActor
     func testMenuAndUpdate() throws {
         continueAfterFailure = false
@@ -158,9 +158,9 @@ final class WorkTests: XCTestCase {
         XCTAssertEqual(mail.frame.midY, again.frame.midY, accuracy: 3)
         sleep(1); shot("38-menu"); again.tap()
         let about = any["account.about"].firstMatch, end = app.buttons["drime.disconnect"]
-        for _ in 0..<4 where !(end.exists && end.isHittable) { app.swipeUp() }
-        XCTAssertTrue(end.isHittable); sleep(1); shot("39-menu-end")
-        XCTAssertGreaterThan(end.frame.minY, about.frame.maxY, "Disconnect comes last")
+        for _ in 0..<4 where !(about.exists && about.isHittable) { app.swipeUp() }
+        XCTAssertTrue(about.isHittable && end.exists); sleep(1); shot("39-menu-end")
+        XCTAssertGreaterThan(about.frame.minY, end.frame.maxY, "About Fotos comes last")
         about.tap()
         XCTAssertTrue(any["account.log"].firstMatch.waitForExistence(timeout: 20), "the log is ready")
         for id in ["settings.support", "about.star", "about.author", "about.privacy", "account.news"] { XCTAssertTrue(any[id].firstMatch.exists, id) }

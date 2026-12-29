@@ -139,8 +139,8 @@ final class BackupEngine {
         }
         let began = Date(), before = awayTotal
         Task {
-            let agents = Task { await AgentCenter.refresh(seconds: 22) }   // changes AI assistants left in Drime
             let low = ProcessInfo.processInfo.isLowPowerModeEnabled
+            let agents = Task { if !low { await AgentCenter.refresh(seconds: 22) } }   // changes AI assistants left in Drime
             let albums = Task { if !low { await AlbumSync.shared.wake(seconds: 22) } }   // new photos in synced shared albums
             if enabled, !paused, !running, !ProcessInfo.processInfo.isLowPowerModeEnabled {
                 hurried = true
@@ -211,7 +211,10 @@ final class BackupEngine {
     }
 
     func schedule() {
-        guard enabled || AlbumSync.shared.active || RestoreOriginals.shared.active, connected else { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.taskID); return }
+        guard enabled || AlbumSync.shared.active || RestoreOriginals.shared.active, connected else {
+            for id in [Self.taskID, Self.refreshID] { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id) }
+            return
+        }
         let r = BGProcessingTaskRequest(identifier: Self.taskID)
         r.requiresNetworkConnectivity = true
         r.requiresExternalPower = chargingOnly
@@ -237,16 +240,20 @@ final class BackupEngine {
     /// Backup off, as on an iPad that only shows what the iPhone backed up: Drime is still listed, nothing is uploaded.
     /// Every quarter of an hour at most, so new photos of the other device turn up (`now`: at once).
     func browse(now: Bool = false) {
+        if now, task != nil { Log.note("browse: asked for, but one is still under way") }
         let net = Connectivity.shared
         guard !enabled, !RestoreOriginals.shared.running, Self.browses, connected, !needsConsent, task == nil, !running,
               !net.checked || (!net.serverOffline && (!wifiOnly || net.previewNetworkOK)),
               now || relist || HiddenSync.due || Date().timeIntervalSince(lastListing ?? .distantPast) > 15 * 60 else { return }
         task = Task {
             phase = .scanning
+            let began = Date()
+            Log.note("browse: looking at Drime")
             do {
                 try await prepareLayout()
                 try await reconcileIfDue(force: true)
-            } catch { Log.note("browse: Drime not listed – \((error as NSError).code)") }
+                Log.note("browse: done after \(Int(Date().timeIntervalSince(began))) s")
+            } catch { Log.note("browse: Drime not listed after \(Int(Date().timeIntervalSince(began))) s – \((error as NSError).code)") }
             current = ""
             phase = .idle
             task = nil
@@ -451,6 +458,8 @@ final class BackupEngine {
             }
         }
         current = ""
+        // "5 of 5" stands for a moment: the state changed with the last item, so the line always seemed to end at "4 of 5"
+        if total > 0, finished >= total, stopReason == nil, LongWork.inFront { try? await Task.sleep(for: .seconds(1.2)) }
         if !Task.isCancelled, !blocked {
             lastRun = Date(); UserDefaults.standard.set(lastRun, forKey: "backup.lastRun")
         }
@@ -1053,6 +1062,7 @@ final class BackupEngine {
         relist = false
         let items: [CloudItem]
         do { items = try await DrimeLayout.shared.listLibrary() } catch { relist = true; throw error }
+        Log.note("listing: \(items.count) files in Drime")
         try await HiddenSync.beforeListing(items)   // hidden photos are known before anything of it is shown
         var listed: [String: (entry: Int64, hash: String)] = [:]
         for i in items { if let h = i.fileHash { listed[h] = (i.entryID, i.hash) } }
