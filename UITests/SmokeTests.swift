@@ -586,6 +586,12 @@ final class SmokeTests: XCTestCase {
         if tapFirst([saved], timeout: 3) {
             XCTAssertTrue(app.staticTexts["collection.count"].waitForExistence(timeout: 8), "A collection shows its count")
             shot("10b-collection")
+            // the mosaic and back: even tiles are what the other pictures show
+            let layout = app.buttons["collection.layout"]
+            if tapFirst([layout], timeout: 3) {
+                sleep(1); shot("10b-collection-mosaic")
+                XCTAssertTrue(tapFirst([layout], timeout: 3)); sleep(1)
+            } else { XCTFail("A collection can be shown as a mosaic") }
             if tapFirst([app.buttons["collection.more"]], timeout: 3) {
                 sleep(1); shot("10b-collection-menu")
                 app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).tap(); sleep(1)
