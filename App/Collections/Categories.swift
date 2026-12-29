@@ -8,15 +8,16 @@ enum Category: String, CaseIterable, Hashable, Identifiable {
     case videos, selfies, livePhotos, portrait, panoramas, timelapse, slomo, cinematic, bursts,
          screenshots, screenRecordings, animated, raw, prores
     case favorites, hidden, trash, duplicates, receipts, handwriting, illustrations, qrCodes,
-         recentlySaved, recentlyViewed, recentlyEdited, recentlyShared, documents, imports, map, pets, largeVideos
+         recentlySaved, recentlyViewed, recentlyEdited, recentlyShared, documents, imports, map, pets, largeVideos,
+         capturedByMe, identityDocuments
 
     var id: String { rawValue }
 
-    static let mediaTypes: [Category] = [.videos, .selfies, .livePhotos, .portrait, .panoramas, .timelapse,
-                                         .slomo, .cinematic, .bursts, .screenshots, .screenRecordings, .animated, .raw, .prores]
-    static let others: [Category] = [.favorites, .hidden, .trash, .duplicates, .largeVideos, .pets, .receipts, .handwriting,
-                                     .illustrations, .qrCodes, .recentlySaved, .recentlyViewed, .recentlyEdited,
-                                     .recentlyShared, .documents, .imports, .map]
+    /// The two lists hold exactly what Apple's Photos has (iOS 26), in its order; the owner can change the order (`CategoryList`).
+    /// What only this app knows (Panoramas, Bursts, Receipts, Pets, Imports, Large Videos …) is found with Search and can be pinned.
+    static let mediaTypes: [Category] = [.videos, .selfies, .livePhotos, .portrait, .slomo, .cinematic, .screenshots, .screenRecordings, .raw]
+    static let others: [Category] = [.favorites, .hidden, .trash, .duplicates, .capturedByMe, .identityDocuments, .handwriting, .illustrations,
+                                     .qrCodes, .recentlySaved, .recentlyViewed, .recentlyEdited, .recentlyShared, .documents, .map]
 
     var title: String {
         switch self {
@@ -30,6 +31,7 @@ enum Category: String, CaseIterable, Hashable, Identifiable {
         case .recentlyViewed: String(localized: "Zuletzt angesehen"); case .recentlyEdited: String(localized: "Zuletzt bearbeitet")
         case .recentlyShared: String(localized: "Zuletzt geteilt"); case .documents: String(localized: "Dokumente"); case .imports: String(localized: "Importe"); case .map: String(localized: "Karte")
         case .pets: String(localized: "Haustiere")
+        case .capturedByMe: String(localized: "Captured by Me"); case .identityDocuments: String(localized: "Identity Documents")
         }
     }
 
@@ -46,6 +48,7 @@ enum Category: String, CaseIterable, Hashable, Identifiable {
         case .recentlyEdited: "slider.horizontal.3"; case .recentlyShared: "square.and.arrow.up"
         case .documents: "doc"; case .imports: "square.and.arrow.down.on.square"; case .map: "map"
         case .pets: "pawprint"; case .largeVideos: "externaldrive"
+        case .capturedByMe: "camera"; case .identityDocuments: "person.text.rectangle"
         }
     }
 
@@ -144,6 +147,19 @@ enum CategoryLoader {
         case .recentlyViewed, .recentlyShared:
             return RecentStore.ids(c).compactMap { timeline.asset($0) }
         case .duplicates, .map, .largeVideos: return []
+        case .capturedByMe:
+            let items = PhotoIndex.shared.items, marks = FileMarks.shared.all
+            return await Task.detached(priority: .userInitiated) {
+                items.values.filter { !$0.asset.isHidden && FileMarks.isCaptured($0, mark: marks[$0.asset.id]) }.map(\.asset).sorted { $0.date > $1.date }
+            }.value
+        case .identityDocuments:
+            let items = PhotoIndex.shared.items
+            return await Task.detached(priority: .userInitiated) {
+                VisionStore.shared.snapshot().compactMap { id, a -> Asset? in
+                    guard let asset = items[id]?.asset, asset.isImage, !asset.isHidden, CategoryRules.isIdentityDocument(a.text) else { return nil }
+                    return asset
+                }.sorted { $0.date > $1.date }
+            }.value
         default:
             guard let tag = c.tag, let id = await tagID(tag) else { return [] }
             return await s(["tagIds": ["any": [id]]])
@@ -183,14 +199,16 @@ struct CategoryTile: View {
 
 /// Seitlich blätterndes Raster mit drei Reihen (Medienarten / Sonstige).
 struct CategoryRows: View {
-    let items: [Category]
+    let list: CategoryList
+    @AppStorage private var raw: String
+    init(_ list: CategoryList) { self.list = list; _raw = AppStorage(wrappedValue: "", list.key) }
     @Environment(\.cardSide) private var side
     /// The columns line up with the cards of the other rows: two small cards wide, or one large
     private var width: CGFloat { side < 160 ? side * 2 + 8 : side }
     var body: some View {
         ScrollView(.horizontal) {
             LazyHGrid(rows: Array(repeating: GridItem(.fixed(CategoryTile.height), spacing: 6), count: 3), spacing: 8) {
-                ForEach(items) { c in
+                ForEach(list.items(raw)) { c in
                     NavigationLink(value: CollectionRoute.category(c)) { CategoryTile(category: c, width: width) }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("collection.\(c.rawValue)")
@@ -204,22 +222,67 @@ struct CategoryRows: View {
     }
 }
 
-/// Komplette Liste (Tippen auf „Medienarten >“ / „Sonstige >“).
+/// Media Types and Utilities, each in the order the owner gave it. Saved like the order of the sections (`SectionOrder`): a category
+/// that an update brings goes after its neighbour.
+enum CategoryList {
+    case mediaTypes, utilities
+
+    var title: String { self == .mediaTypes ? String(localized: "Medienarten") : String(localized: "Sonstige") }
+    var key: String { self == .mediaTypes ? "mediaTypesOrder" : "utilitiesOrder" }
+    private var known: [Category] { self == .mediaTypes ? Category.mediaTypes : Category.others }
+    func items(_ raw: String) -> [Category] { SectionOrder.all(raw, known: known.map(\.rawValue)).compactMap(Category.init(rawValue:)) }
+}
+
+/// Komplette Liste (Tippen auf „Medienarten >“ / „Sonstige >“). Edit as in Photos: handles on every row, Reset, ✓.
 struct CategoryListScreen: View {
-    let title: String
-    let items: [Category]
+    let list: CategoryList
+    @AppStorage private var raw: String
+    @State private var editing = false
+    init(_ list: CategoryList) { self.list = list; _raw = AppStorage(wrappedValue: "", list.key) }
+
     var body: some View {
-        List(items) { c in
-            NavigationLink(value: CollectionRoute.category(c)) {
-                Label { Text(c.title) } icon: { Image(systemName: c.icon) }
-                    .badge(c.locked ? Text(Image(systemName: "lock.fill")) : nil)
+        List {
+            ForEach(list.items(raw)) { c in
+                Group {
+                    if editing { label(c) } else { NavigationLink(value: CollectionRoute.category(c)) { label(c) } }
+                }
+                .accessibilityIdentifier("collection.\(c.rawValue)")
             }
-            .accessibilityIdentifier("collection.\(c.rawValue)")
+            .onMove(perform: editing ? move : nil)
         }
-        .navigationTitle(title)
+        .environment(\.editMode, .constant(editing ? .active : .inactive))
+        .navigationTitle(list.title)
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(editing)
+        .toolbar {
+            if editing {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Reset") { Haptics.light(); withAnimation(.snappy) { raw = "" } }
+                        .disabled(raw.isEmpty).accessibilityIdentifier("categories.reset")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .confirm) { withAnimation(.snappy) { editing = false } }.accessibilityIdentifier("categories.done")
+                }
+            } else {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Edit") { withAnimation(.snappy) { editing = true } }.accessibilityIdentifier("categories.edit")
+                }
+            }
+        }
         .scrollContentBackground(.hidden)
         .background(Color.appBackground)
+    }
+
+    private func move(_ from: IndexSet, _ to: Int) {
+        var l = list.items(raw)
+        l.move(fromOffsets: from, toOffset: to)
+        Haptics.light()
+        raw = l.map(\.rawValue).joined(separator: ",")
+    }
+
+    private func label(_ c: Category) -> some View {
+        Label { Text(c.title) } icon: { Image(systemName: c.icon) }
+            .badge(c.locked ? Text(Image(systemName: "lock.fill")) : nil)
     }
 }
 

@@ -76,6 +76,23 @@ enum CheckFileMarks {
         }
         expect(R.findIndex(Data("not a movie at all, just text".utf8), base: 0) != .index(at: 0, size: 0) && R.findIndex(Data(), base: 0) == .nothing, "no movie")
         expect(R.findIndex(Data(count: 64), base: 0) == .nothing, "zeros")
+        // Captured by Me
+        typealias C = CategoryRules
+        expect(!C.isCaptured(screen: true, camera: false, mark: "", worthLooking: false), "no screenshot")
+        expect(C.isCaptured(screen: false, camera: false, mark: "", worthLooking: true) && C.isCaptured(screen: false, camera: false, mark: "ProRes", worthLooking: true), "looked into, Apple's")
+        expect(!C.isCaptured(screen: false, camera: false, mark: "Importe", worthLooking: true) && !C.isCaptured(screen: false, camera: false, mark: "ProRes Importe", worthLooking: true), "another camera's")
+        expect(!C.isCaptured(screen: false, camera: false, mark: nil, worthLooking: true), "not looked into yet")
+        expect(C.isCaptured(screen: false, camera: true, mark: nil, worthLooking: true) && C.isCaptured(screen: false, camera: false, mark: nil, worthLooking: false), "the iPhone camera's own")
+
+        // Identity Documents (all made up)
+        expect(C.isIdentityDocument("SPECIMEN\nP<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<\nL898902C36UTO7408122F1204159ZE184226B<<<<<10"), "a passport's lines for machines")
+        expect(C.isIdentityDocument("DRIVING LICENCE\nSample State\nName: A. Example\nDOB: 01-02-1990\nValid Till: 01-02-2040"), "a driving licence")
+        expect(C.isIdentityDocument("Government of Somewhere\nIdentity Card\nSurname Muster\nSex F\nNationality UTO"), "a card without them")
+        expect(!C.isIdentityDocument("Bring your passport and arrive two hours before the flight"), "a page that names a passport")
+        expect(!C.isIdentityDocument("Name: A. Example\nDate of birth 01-02-1990\nSex F"), "a form")
+        expect(!C.isIdentityDocument((0..<60).map { "passport office date of birth sex \($0)" }.joined(separator: "\n")), "a long page about them")
+        expect(!C.isIdentityDocument("cin >> a; cout << b << endl; // passport") && !C.isIdentityDocument(""), "a program, nothing")
+
         print("Passed file mark checks")
     }
 
