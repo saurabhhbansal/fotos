@@ -231,6 +231,10 @@ import Foundation
         expect(long(false, 10) && long(false, nil), "a large backup and the first one go on")
         expect(long(true, 1) && long(true, 0), "uploads go on")
 
+        // compressed copies: the order they are added in
+        let made: [(String, Date?)] = [("c", now), ("b", now.addingTimeInterval(-60)), ("a", now), ("d", nil), ("e", now.addingTimeInterval(-3600))]
+        expect(BackupRules.oldestFirst(made, date: \.1, id: \.0).map(\.0) == ["d", "e", "b", "a", "c"], "copies oldest first, the same order every time")
+
         scope()
 
         // large previews

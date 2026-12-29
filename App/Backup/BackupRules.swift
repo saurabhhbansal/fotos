@@ -36,6 +36,13 @@ enum BackupRules {
         uploading || (waiting ?? .max) >= enough
     }
 
+    /// The order compressed copies go into Photos: like the originals, oldest first. "Recently Saved" and other apps sort by when a
+    /// photo was added, and showed them shuffled. Without a date: first, as the oldest.
+    static func oldestFirst<T>(_ list: [T], date: (T) -> Date?, id: (T) -> String) -> [T] {
+        list.map { (item: $0, date: date($0) ?? .distantPast, id: id($0)) }
+            .sorted { ($0.date, $0.id) < ($1.date, $1.id) }.map(\.item)
+    }
+
     enum Change: Equatable { case upload, noteOnly }
     /// Photos moves the modification date for favorites, albums, places and its own analysis too: without a rendered
     /// edit there is nothing to upload. A file list without the original is not trusted (Photos could not read it now).
