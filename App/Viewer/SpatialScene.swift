@@ -351,8 +351,8 @@ struct SpatialPhotoView: UIViewRepresentable {
     let paused: Bool
 
     func makeUIView(context: Context) -> SpatialMetalView { SpatialMetalView(scene: scene, finger: finger) }
-    func updateUIView(_ v: SpatialMetalView, context: Context) { v.isPaused = paused }
-    static func dismantleUIView(_ v: SpatialMetalView, coordinator: ()) { v.isPaused = true }
+    func updateUIView(_ v: SpatialMetalView, context: Context) { v.held = paused }
+    static func dismantleUIView(_ v: SpatialMetalView, coordinator: ()) { v.held = true }
 }
 
 final class SpatialMetalView: MTKView {
@@ -371,6 +371,16 @@ final class SpatialMetalView: MTKView {
     private let finger: SpatialFinger
     private var camera = SpatialCamera(still: UIAccessibility.isReduceMotionEnabled)
     private var last: CFTimeInterval = 0
+    /// Nothing of it is to be seen (zoomed in, covered)
+    var held = false { didSet { isPaused = held || away } }
+    /// The app is in the background: neither pictures nor the sensor
+    private var away = false { didSet { isPaused = held || away; Self.sense() } }
+    /// Half as many pictures while the iPhone saves power or is hot
+    private static var pace: Int {
+        let p = ProcessInfo.processInfo
+        return p.isLowPowerModeEnabled || p.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue ? 30 : 60
+    }
+    private var paced: CFTimeInterval = 0
 
     init(scene: SpatialScene, finger: SpatialFinger) {
         self.scene = scene
@@ -378,10 +388,15 @@ final class SpatialMetalView: MTKView {
         super.init(frame: .zero, device: SpatialPipeline.shared?.device)
         colorPixelFormat = .bgra8Unorm
         (layer as? CAMetalLayer)?.colorspace = CGColorSpace(name: CGColorSpace.displayP3)
-        preferredFramesPerSecond = 60
+        preferredFramesPerSecond = Self.pace
         backgroundColor = .clear
         isUserInteractionEnabled = false
+        let c = NotificationCenter.default
+        c.addObserver(self, selector: #selector(left), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        c.addObserver(self, selector: #selector(returned), name: UIApplication.willEnterForegroundNotification, object: nil)
     }
+    @objc private func left() { away = true }
+    @objc private func returned() { last = 0; away = false }
     required init(coder: NSCoder) { fatalError() }
 
     override func didMoveToWindow() {
@@ -389,14 +404,17 @@ final class SpatialMetalView: MTKView {
         guard !camera.still, Self.motion.isDeviceMotionAvailable else { return }
         if window != nil {
             Self.shown.add(self)
-            Self.motion.deviceMotionUpdateInterval = 1 / 60
-            Self.motion.startDeviceMotionUpdates()
+            Self.sense()
         } else {
             // the next photo's scene may be there already and need the sensor
-            DispatchQueue.main.async {
-                if Self.shown.allObjects.allSatisfy({ $0.window == nil }) { Self.motion.stopDeviceMotionUpdates() }
-            }
+            DispatchQueue.main.async { Self.sense() }
         }
+    }
+    /// The sensor runs while a scene is on the screen, as often as a picture is drawn
+    private static func sense() {
+        guard shown.allObjects.contains(where: { $0.window != nil && !$0.away }) else { return motion.stopDeviceMotionUpdates() }
+        motion.deviceMotionUpdateInterval = 1 / Double(pace)
+        if !motion.isDeviceMotionActive { motion.startDeviceMotionUpdates() }
     }
     private static let shown = NSHashTable<SpatialMetalView>.weakObjects()
 
@@ -415,6 +433,11 @@ final class SpatialMetalView: MTKView {
         guard bounds.width > 1, let gpu = SpatialPipeline.shared, let pass = currentRenderPassDescriptor, let drawable = currentDrawable,
               let buffer = gpu.queue.makeCommandBuffer(), let e = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         let now = CACurrentMediaTime()
+        // Low Power Mode or heat may come and go meanwhile
+        if now - paced > 2 {
+            paced = now
+            if preferredFramesPerSecond != Self.pace { preferredFramesPerSecond = Self.pace; Self.sense() }
+        }
         let way = finger.way.map { (x: Double($0.width / bounds.width), y: Double($0.height / bounds.width)) }
         camera.step(dt: last == 0 ? 0 : now - last, rate: rate, finger: way)
         last = now
