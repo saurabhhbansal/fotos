@@ -39,6 +39,9 @@ struct MemoryPrefs: Codable {
     /// Selbst hinzugefügte Fotos und eigene Reihenfolge je Rückblick (GitHub #62)
     var added: [String: [String]] = [:]
     var order: [String: [String]] = [:]
+    /// "Transition & Duration" and "Loop" (`MemoryTransition`)
+    var transition: [String: Int] = [:]
+    var loop: Set<String> = []
     struct Custom: Codable, Hashable { let id: String; let title: String; let ids: [String]; let created: Date }
 
     init() {}
@@ -59,6 +62,8 @@ struct MemoryPrefs: Codable {
         keys = try c.decodeIfPresent([String: String].self, forKey: .keys) ?? [:]
         added = try c.decodeIfPresent([String: [String]].self, forKey: .added) ?? [:]
         order = try c.decodeIfPresent([String: [String]].self, forKey: .order) ?? [:]
+        transition = try c.decodeIfPresent([String: Int].self, forKey: .transition) ?? [:]
+        loop = try c.decodeIfPresent(Set<String>.self, forKey: .loop) ?? []
     }
 
     nonisolated static func dayKey(_ d: Date) -> String {

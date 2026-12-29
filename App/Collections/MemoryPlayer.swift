@@ -4,7 +4,9 @@ import AVFoundation
 // Rückblick-Player nach dem Aufbau von Apples Fotos (per REA analysiert, siehe API-NOTIZEN.md „Rückblicke“):
 // Zeitleiste aus Szenen (1, 2 oder 3 Fotos, Videos), Szenenwechsel im Takt der Musik, eine Uhr für alles
 // (Pause friert ein, Play läuft genau dort weiter), Tippen am Rand = Szene vor/zurück, Mitte = Steuerung,
-// angehalten seitlich wischen = Rückblick-Mix wechseln, am Ende „Nochmal“ und „Als Nächstes“ mit Countdown.
+// am Ende „Nochmal“ und „Als Nächstes“ mit Countdown.
+// Laid out like the player of iOS 26: ‹ | title and song | sound and …, play in the middle, a strip of pictures to jump in,
+// Customize and the grid below. What is changed is kept only when the owner says so on leaving ("Save to Memories?").
 
 /// Eine Szene der Zeitleiste.
 struct StoryScene: Identifiable {
@@ -38,6 +40,13 @@ struct MemoryMix: Hashable {
     var title: String { "\(mood.title) · \(style.title)" }
 }
 
+/// "Transition & Duration": how one scene follows another
+enum MemoryTransition: Int, CaseIterable, Identifiable {
+    case automatic, fade, push, zoom
+    var id: Int { rawValue }
+    var title: String { switch self { case .automatic: "Automatic"; case .fade: "Fade"; case .push: "Push"; case .zoom: "Zoom" } }
+}
+
 extension MemoryMood {
     /// Tempo der selbst erzeugten Musik (gleiche Werte wie der Synthesizer)
     var bpm: Double {
@@ -49,7 +58,7 @@ enum StoryTimeline {
     static let fade = 0.7
 
     /// Szenen bauen: Hochformate oft zu zweit/dritt, Videos als Ausschnitt, Längen auf ganze Takte.
-    static func build(_ assets: [Asset], mood: MemoryMood) -> [StoryScene] {
+    static func build(_ assets: [Asset], mood: MemoryMood, transition: MemoryTransition = .automatic) -> [StoryScene] {
         let beat = 60 / mood.bpm
         let bar = beat * 4
         func bars(_ seconds: Double) -> Double { max(1, (seconds / bar).rounded()) * bar }
@@ -71,7 +80,12 @@ enum StoryTimeline {
             } else {
                 kind = .one(a); len = bars(3.2); i += 1
             }
-            let tr: StoryScene.Transition = n % 7 == 0 ? .zoom : n % 4 == 0 ? .push : .fade
+            let tr: StoryScene.Transition = switch transition {
+            case .automatic: n % 7 == 0 ? .zoom : n % 4 == 0 ? .push : .fade
+            case .fade: .fade
+            case .push: .push
+            case .zoom: .zoom
+            }
             out.append(StoryScene(id: n, kind: kind, start: t, duration: len, transition: tr))
             t += len; n += 1
         }
@@ -83,12 +97,14 @@ enum StoryTimeline {
 @MainActor @Observable
 final class StoryClock {
     private(set) var playing = false
+    /// counts the jumps: a picture that stands still has to be drawn anew after one
+    private(set) var jumps = 0
     @ObservationIgnored private var base: Double = 0
     @ObservationIgnored private var started = Date()
     func time(_ now: Date = Date()) -> Double { playing ? base + now.timeIntervalSince(started) : base }
     func play() { guard !playing else { return }; started = Date(); playing = true }
     func pause() { guard playing else { return }; base = time(); playing = false }
-    func seek(_ t: Double) { base = max(0, t); started = Date() }
+    func seek(_ t: Double) { base = max(0, t); started = Date(); jumps &+= 1 }
 }
 
 /// Videos der Szenen (stumm wie bei Apple; die Musik läuft weiter).
@@ -141,7 +157,18 @@ struct MemoryPlayer: View {
     @State private var chrome = false
     @State private var ended = false
     @State private var muted = false
-    @State private var mixSheet = false
+    @State private var transition: MemoryTransition
+    @State private var loop: Bool
+    /// what is kept on this iPhone: anything else asks on leaving
+    @State private var kept: Settings
+    /// the song before "Off"
+    @State private var song: MemoryMood
+    @State private var looks = false
+    @State private var asking = false
+    /// where to go once "Save to Memories?" is answered: the next memory, or back
+    @State private var onward = false
+    /// a finger is on the strip of pictures
+    @State private var scrubbing = false
     @State private var renaming = false
     @State private var grid = false
     @State private var viewer: ViewerRequest?
@@ -149,21 +176,51 @@ struct MemoryPlayer: View {
     @State private var videos = StoryVideos()
     /// a swipe down closes; the system shrinks the player into its card meanwhile
     @State private var drag: CGFloat = 0
-    @State private var mixDrag: CGFloat = 0
     @State private var countdown: Int?
     @State private var next: Memory?
 
     init(memory: Memory) {
         _memory = State(initialValue: memory)
-        let p = MemoryPrefs.shared
-        _mood = State(initialValue: MemoryMood(rawValue: p.mood[memory.id] ?? 1) ?? .gentle)
-        _style = State(initialValue: MemoryStyle(rawValue: p.style[memory.id] ?? 0) ?? .natural)
-        _length = State(initialValue: max(0, min(2, p.length[memory.id] ?? 1)))
+        let s = Settings(of: memory.id)
+        _kept = State(initialValue: s)
+        _mood = State(initialValue: s.mood)
+        _song = State(initialValue: s.mood == .none ? .gentle : s.mood)
+        _style = State(initialValue: s.style)
+        _length = State(initialValue: s.length)
+        _transition = State(initialValue: s.transition)
+        _loop = State(initialValue: s.loop)
         _title = State(initialValue: memory.title)
     }
 
+    /// Everything "Customize" changes
+    struct Settings: Equatable {
+        var mood: MemoryMood, style: MemoryStyle, length: Int, transition: MemoryTransition, loop: Bool
+        init(mood: MemoryMood, style: MemoryStyle, length: Int, transition: MemoryTransition, loop: Bool) {
+            self.mood = mood; self.style = style; self.length = length; self.transition = transition; self.loop = loop
+        }
+        init(of id: String) {
+            let p = MemoryPrefs.shared
+            mood = MemoryMood(rawValue: p.mood[id] ?? 1) ?? .gentle
+            style = MemoryStyle(rawValue: p.style[id] ?? 0) ?? .natural
+            length = max(0, min(2, p.length[id] ?? 1))
+            transition = MemoryTransition(rawValue: p.transition[id] ?? 0) ?? .automatic
+            loop = p.loop.contains(id)
+        }
+        func keep(for id: String) {
+            var p = MemoryPrefs.shared
+            p.mood[id] = mood.rawValue; p.style[id] = style.rawValue; p.length[id] = length
+            p.transition[id] = transition == .automatic ? nil : transition.rawValue
+            if loop { p.loop.insert(id) } else { p.loop.remove(id) }
+            MemoryPrefs.shared = p
+        }
+    }
+    private var settings: Settings { Settings(mood: mood, style: style, length: length, transition: transition, loop: loop) }
+    /// Made for the moment, from an album or a collection: not among the memories yet
+    private var passing: Bool { memory.id.hasPrefix("album-") || memory.id.hasPrefix("collection-") }
+    /// (a memory of videos alone can't be kept: memories are made of photos)
+    private var asks: Bool { settings != kept && (!passing || memory.assets.filter(\.isImage).count >= 3) }
+
     private var total: Double { scenes.last?.end ?? 0 }
-    private var mixIndex: Int { MemoryMix.all.firstIndex(of: MemoryMix(mood: mood, style: style)) ?? -1 }
 
     private var curated: [Asset] {
         let n = [15, 30, 999][length]
@@ -182,6 +239,7 @@ struct MemoryPlayer: View {
             ZStack {
                 Color.black.ignoresSafeArea()
                 TimelineView(.animation(minimumInterval: nil, paused: !clock.playing)) { ctx in
+                    let _ = clock.jumps
                     let t = clock.time(ctx.date)
                     stage(t: t, size: geo.size)
                         .memoryStyle(style)
@@ -195,13 +253,11 @@ struct MemoryPlayer: View {
             .gesture(SpatialTapGesture().onEnded { v in tap(at: v.location, width: geo.size.width) })
             .simultaneousGesture(DragGesture(minimumDistance: 20)
                 .onChanged { v in
-                    if abs(v.translation.height) > abs(v.translation.width) { drag = v.translation.height }
-                    else if chrome && !ended { mixDrag = v.translation.width }
+                    if !scrubbing, abs(v.translation.height) > abs(v.translation.width) { drag = v.translation.height }
                 }
                 .onEnded { v in
-                    if drag > 140 || v.predictedEndTranslation.height > 400 { close() }
-                    else if chrome && !ended && abs(mixDrag) > 70 { switchMix(mixDrag < 0 ? 1 : -1) }
-                    withAnimation(.snappy) { drag = 0; mixDrag = 0 }
+                    if !scrubbing, drag > 140 || v.predictedEndTranslation.height > 400 { close() }
+                    withAnimation(.snappy) { drag = 0 }
                 })
         }
         .ignoresSafeArea()
@@ -209,7 +265,7 @@ struct MemoryPlayer: View {
         .preferredColorScheme(.dark)
         .overlay(alignment: .top) { BusyBadge().padding(.top, 50) }
         .onAppear {
-            scenes = StoryTimeline.build(curated, mood: mood)
+            rebuild()
             music.play(mood); clock.play()
             MemoryRecent.add(memory)
             preload(from: 0)
@@ -217,19 +273,25 @@ struct MemoryPlayer: View {
         }
         .onDisappear { music.stop(); videos.stop() }
         .onChange(of: mood) { _, m in
-            save { $0.mood[memory.id] = m.rawValue }
+            if m != .none { song = m }
             // neues Tempo → Szenen neu auf den Takt legen, an derselben Stelle (Anteil) weiter
             let f = total > 0 ? clock.time() / total : 0
-            scenes = StoryTimeline.build(curated, mood: m)
+            rebuild()
             clock.seek(f * total)
-            music.play(m); if muted || !clock.playing { music.pause() }
+            music.play(m); if muted || !(clock.playing || looks) { music.pause() }
         }
-        .onChange(of: style) { _, s in save { $0.style[memory.id] = s.rawValue } }
-        .onChange(of: length) { _, l in
-            save { $0.length[memory.id] = l }
-            scenes = StoryTimeline.build(curated, mood: mood); restart()
-        }
+        .onChange(of: length) { rebuild(); restart() }
+        .onChange(of: transition) { rebuild() }
         .onChange(of: muted) { _, m in if m { music.pause() } else if clock.playing { music.resume() } }
+        .interactiveDismissDisabled(asks)
+        .confirmationDialog("Save to Memories?", isPresented: $asking, titleVisibility: .visible) {
+            Button("Save to Memories") { keep(); goOn() }
+            Button("Discard Changes", role: .destructive) { goOn() }
+            Button("Cancel", role: .cancel) { onward = false }
+        }
+        .fullScreenCover(isPresented: $looks, onDismiss: { if !clock.playing { music.pause() } }) {
+            MemoryLooks(memory: memory, mood: $mood, style: $style).preferredColorScheme(.dark)
+        }
         .task(id: countdown) {
             // „Als Nächstes“: nach 5 s den nächsten Rückblick starten (Apples Up-Next-Countdown)
             guard let c = countdown else { return }
@@ -237,17 +299,16 @@ struct MemoryPlayer: View {
             guard countdown == c, !Task.isCancelled else { return }
             if c <= 1 { playNext() } else { countdown = c - 1 }
         }
-        .sheet(isPresented: $mixSheet, onDismiss: { if !chrome && !ended { resume() } }) { mixPicker.presentationDetents([.height(330)]).preferredColorScheme(.dark) }
         .sheet(isPresented: $grid) {
             MemoryGrid(assets: memory.assets, open: { i in grid = false; viewer = ViewerRequest(assets: memory.assets, index: i) },
                        remove: { a in
                 MemoryCenter.shared.remove(a.id, from: memory.id)
                 let rest = memory.assets.filter { $0.id != a.id }
-                guard rest.count >= 3 else { grid = false; app.toast(String(localized: "Rückblick entfernt – zu wenige Fotos")); close(); return }
+                guard rest.count >= 3 else { grid = false; app.toast(String(localized: "Rückblick entfernt – zu wenige Fotos")); leave(); return }
                 memory = Memory(id: memory.id, title: memory.title, subtitle: MemoryEngine.range(rest), assets: rest,
                                 key: memory.key.id == a.id ? (MemoryEngine.keyPhoto(rest) ?? rest[0]) : memory.key, date: memory.date,
                                 custom: memory.custom, place: memory.place, personID: memory.personID, personName: memory.personName)
-                scenes = StoryTimeline.build(curated, mood: mood)
+                rebuild()
                 app.toast(String(localized: "Aus Rückblick entfernt"))
             }, makeKey: { a in
                 MemoryCenter.shared.setKey(a.id, for: memory.id)
@@ -256,7 +317,7 @@ struct MemoryPlayer: View {
                 app.toast(String(localized: "Titelbild festgelegt"))
             }, save: { list in
                 memory = MemoryCenter.shared.saveEdits(memory, assets: list)
-                scenes = StoryTimeline.build(curated, mood: mood)
+                rebuild()
                 app.toast(String(localized: "Rückblick gesichert"))
             })
             .overlay(alignment: .top) { ToastBadge() }
@@ -370,16 +431,16 @@ struct MemoryPlayer: View {
         }
     }
 
-    /// Tippen: Rand = Szene vor/zurück (Apple: skipToSegmentWithOffset:byTappingEdge:), Mitte = Steuerung + Pause.
+    /// Tippen: Rand = Szene vor/zurück (Apple: skipToSegmentWithOffset:byTappingEdge:), Mitte = Steuerung ein und aus.
     private func tap(at p: CGPoint, width: CGFloat) {
         #if DEBUG
         if ProcessInfo.processInfo.environment["FOTOS_DIAG_TAP"] != nil { print("DIAG tap", p.x, chrome, ended) }
         #endif
         if ended { return }
-        if chrome { resume(); return }
+        if chrome { if clock.playing { withAnimation(.easeInOut(duration: 0.2)) { chrome = false } } else { resume() }; return }
         if p.x < width * 0.25 { skip(-1) }
         else if p.x > width * 0.75 { skip(1) }
-        else { pause(); withAnimation(.easeInOut(duration: 0.2)) { chrome = true } }
+        else { withAnimation(.easeInOut(duration: 0.2)) { chrome = true } }
     }
 
     private func skip(_ d: Int) {
@@ -396,7 +457,23 @@ struct MemoryPlayer: View {
     }
 
     /// Schließen (X oder nach unten wischen) – auch über die App, falls dismiss nicht greift.
-    private func close() { music.stop(); videos.stop(); dismiss(); app.memory = nil }
+    private func close() {
+        guard asks else { return leave() }
+        onward = false; countdown = nil; pause(); asking = true
+    }
+    private func leave() { music.stop(); videos.stop(); dismiss(); app.memory = nil }
+    private func goOn() { if onward { startNext() } else { leave() } }
+
+    /// "Save to Memories": the changes, and a memory made for the moment as one of its own
+    private func keep() {
+        var id = memory.id
+        if passing, let m = MemoryCenter.shared.addCustom(title: title, assets: memory.assets) { id = m.id }
+        settings.keep(for: id)
+        kept = settings
+        app.toast(String(localized: "Rückblick gesichert"))
+    }
+
+    private func rebuild() { scenes = StoryTimeline.build(curated, mood: mood, transition: transition) }
 
     private func pause() { clock.pause(); music.pause(); videos.sync(current: nil, timeInScene: 0, playing: false) }
     private func resume() {
@@ -410,84 +487,48 @@ struct MemoryPlayer: View {
         clock.play()
     }
     private func finish() {
+        if loop, !scenes.isEmpty { clock.seek(0); return }
         clock.pause(); clock.seek(max(0, total - 0.01)); music.pause()
         withAnimation(.easeInOut(duration: 0.4)) { ended = true; chrome = false }
-        if next != nil { countdown = 5 }
+        if next != nil, !asks { countdown = 5 }
     }
     private func playNext() {
-        guard let n = next else { return }
+        guard asks else { return startNext() }
+        onward = true; countdown = nil; asking = true
+    }
+    private func startNext() {
+        guard let n = next else { return leave() }
         countdown = nil
         app.memory = nil
         Task { try? await Task.sleep(for: .milliseconds(700)); app.memory = n   /* after the way back into the card */ }
     }
 
-    private func switchMix(_ d: Int) {
-        let all = MemoryMix.all
-        let i = mixIndex < 0 ? 0 : (mixIndex + d + all.count) % all.count
-        withAnimation(.easeInOut(duration: 0.3)) { mood = all[i].mood; style = all[i].style }
-        UISelectionFeedbackGenerator().selectionChanged()
-    }
-
-    private func save(_ change: (inout MemoryPrefs) -> Void) { var p = MemoryPrefs.shared; change(&p); MemoryPrefs.shared = p }
-
-    // MARK: Steuerung (angehalten)
+    // MARK: Steuerung
 
     private func controls(size: CGSize) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                circle("xmark") { close() }
+        ZStack {
+            VStack(spacing: 0) {
+                topBar.padding(.horizontal, 16).padding(.top, 58)
                 Spacer()
-                VStack(spacing: 2) {
-                    Text(title).font(.system(size: 16, weight: .semibold)).lineLimit(1)
-                    // wie Apple: beim Pausieren das Lied im Titel
-                    Label(mood == .none ? String(localized: "Ohne Musik") : String(localized: "Musik: \(mood.title)"), systemImage: "music.note")
-                        .font(.system(size: 12, weight: .medium)).opacity(0.85)
+                MemoryScrubber(scenes: scenes, key: memory.key, total: total, clock: clock, scrubbing: $scrubbing)
+                    .frame(height: 40)
+                    .padding(.horizontal, 20).padding(.bottom, 18)
+                HStack {
+                    customize
+                    Spacer()
+                    circle("square.grid.3x3", size: BarSize.bottom) { pause(); grid = true }
+                        .accessibilityLabel(String(localized: "Alle Fotos anzeigen"))
                 }
-                .padding(.horizontal, 14).padding(.vertical, 6)
-                .glassEffect(.regular.tint(.black.opacity(0.35)), in: .capsule)
-                Spacer()
-                Menu {
-                    Button(String(localized: "Titel bearbeiten"), systemImage: "pencil") { renaming = true }
-                    Picker(selection: $length) {
-                        Text(String(localized: "Kurz")).tag(0); Text(String(localized: "Mittel")).tag(1); Text(String(localized: "Lang")).tag(2)
-                    } label: { Label(String(localized: "Dauer"), systemImage: "timer") }
-                    .pickerStyle(.menu)
-                    Button(String(localized: "Alle Fotos anzeigen"), systemImage: "square.grid.3x3") { grid = true }
-                    Button(String(localized: "Als Video teilen"), systemImage: "square.and.arrow.up") {
-                        let s = curated, t = title, st = style, m = mood
-                        Task { await MemoryExport.share(memory, slides: s, title: t, style: st, mood: m, app: app) }
-                    }
-                    Divider()
-                    MemoryMenuItems(memory: memory) { close() }
-                } label: { Image(systemName: "ellipsis").frame(width: BarSize.top, height: BarSize.top) }
-                    .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: .circle)
+                .padding(.horizontal, 20).padding(.bottom, 40)
             }
-            .padding(.horizontal, 16).padding(.top, 58)
-            progress.padding(.horizontal, 20).padding(.top, 14)
-            Spacer()
-            // Rückblick-Mix: seitlich wischen (Punkte zeigen, welcher Mix aktiv ist)
-            VStack(spacing: 8) {
-                Text(mixIndex >= 0 ? MemoryMix.all[mixIndex].title : String(localized: "Eigener Mix")).font(.system(size: 15, weight: .semibold))
-                HStack(spacing: 6) {
-                    ForEach(MemoryMix.all.indices, id: \.self) { i in
-                        Circle().fill(.white.opacity(i == mixIndex ? 1 : 0.35)).frame(width: 7, height: 7)
-                    }
-                }
-                Text(String(localized: "Zum Ändern seitlich wischen")).font(.system(size: 12)).opacity(0.7)
+            Button { if clock.playing { pause() } else { clock.play(); if !muted { music.resume() } } } label: {
+                Image(systemName: clock.playing ? "pause.fill" : "play.fill").font(.system(size: 34))
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 84, height: 84).contentShape(.rect)
             }
-            .offset(x: mixDrag / 3)
-            .padding(.bottom, 26)
-            HStack(spacing: 22) {
-                circle(muted ? "speaker.slash.fill" : "speaker.wave.2.fill", size: 54) { muted.toggle() }
-                circle("music.note.list", size: 54) { mixSheet = true }
-                Button { resume() } label: {
-                    Image(systemName: "play.fill").font(.system(size: 28)).frame(width: 76, height: 76).contentShape(.rect)
-                }
-                .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: .circle)
-                circle("square.grid.3x3", size: 54) { grid = true }
-                circle("arrow.counterclockwise", size: 54) { restart() }
-            }
-            .padding(.bottom, 50)
+            .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: .circle)
+            .accessibilityLabel(clock.playing ? "Pause" : "Play")
+            .accessibilityIdentifier("memory.play")
         }
         .font(.system(size: 19, weight: .semibold))
         .foregroundStyle(.white)
@@ -496,30 +537,85 @@ struct MemoryPlayer: View {
             VStack {
                 LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom).frame(height: 190)
                 Spacer()
-                LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom).frame(height: 300)
+                LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom).frame(height: 260)
             }
             .ignoresSafeArea().allowsHitTesting(false)
         }
         .transition(.opacity)
     }
 
-    /// Fortschritt in Szenen-Abschnitten (Tippen springt zur Szene).
-    private var progress: some View {
-        let t = clock.time()
-        return GeometryReader { g in
-            HStack(spacing: 2) {
-                ForEach(scenes) { s in
-                    let w = max(2, (g.size.width - CGFloat(scenes.count - 1) * 2) * CGFloat(s.duration / max(total, 1)))
-                    let f = max(0, min(1, (t - s.start) / s.duration))
-                    Capsule().fill(.white.opacity(0.3))
-                        .overlay(alignment: .leading) { Capsule().fill(.white).frame(width: w * CGFloat(f)) }
-                        .frame(width: w)
-                        .contentShape(Rectangle().inset(by: -8))
-                        .onTapGesture { clock.seek(s.start + 0.01) }
+    private var topBar: some View {
+        HStack(spacing: 12) {
+            // as wide as the buttons on the other side, so that the title stands in the middle
+            circle("chevron.backward") { close() }
+                .accessibilityLabel("Back").accessibilityIdentifier("memory.back")
+                .frame(width: 2 * BarSize.top, alignment: .leading)
+            VStack(spacing: 2) {
+                Text(title).font(.system(size: 16, weight: .semibold)).lineLimit(1)
+                Text(mood == .none ? mood.title : String(localized: "Musik: \(mood.title)"))
+                    .font(.system(size: 12, weight: .medium)).opacity(0.85).lineLimit(1)
+            }
+            .shadow(color: .black.opacity(0.5), radius: 6)
+            .frame(maxWidth: .infinity)
+            HStack(spacing: 0) {
+                Button { muted.toggle() } label: {
+                    Image(systemName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill").frame(width: BarSize.top, height: BarSize.top).contentShape(.rect)
+                }
+                .accessibilityLabel(muted ? "Sound On" : "Sound Off")
+                Menu {
+                    Button("Start Over", systemImage: "arrow.counterclockwise") { restart() }
+                    Button(String(localized: "Titel bearbeiten"), systemImage: "pencil") { pause(); renaming = true }
+                    Button(String(localized: "Als Video teilen"), systemImage: "square.and.arrow.up") {
+                        let s = curated, t = title, st = style, m = mood
+                        pause()
+                        Task { await MemoryExport.share(memory, slides: s, title: t, style: st, mood: m, app: app) }
+                    }
+                    Divider()
+                    MemoryMenuItems(memory: memory) { leave() }
+                } label: { Image(systemName: "ellipsis").frame(width: BarSize.top, height: BarSize.top).contentShape(.rect) }
+                    .accessibilityLabel(String(localized: "More"))
+            }
+            .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: .capsule)
+        }
+    }
+
+    /// Photos' menu: Customize Look, Transition & Duration, Music, Loop
+    private var customize: some View {
+        Menu {
+            Button("Customize Look", systemImage: "camera.filters") { clock.pause(); looks = true; if !muted { music.resume() } }
+            Menu("Transition & Duration", systemImage: "timer") {
+                Section("Transition") {
+                    Picker("Transition", selection: $transition) { ForEach(MemoryTransition.allCases) { Text($0.title).tag($0) } }
+                        .pickerStyle(.inline).labelsHidden()
+                }
+                Section("Duration") {
+                    Picker("Duration", selection: $length) {
+                        Text(String(localized: "Kurz")).tag(0); Text(String(localized: "Mittel")).tag(1); Text(String(localized: "Lang")).tag(2)
+                    }
+                    .pickerStyle(.inline).labelsHidden()
                 }
             }
+            Menu {
+                Toggle("Song Included", isOn: Binding(get: { mood != .none }, set: { _ in mood = song }))
+                Toggle("Off", isOn: Binding(get: { mood == .none }, set: { _ in mood = .none }))
+                Menu("Change Song") {
+                    Picker("Song", selection: $mood) {
+                        ForEach(MemoryMood.allCases.filter { $0 != .none }) { Label($0.title, systemImage: $0.icon).tag($0) }
+                    }
+                    .pickerStyle(.inline).labelsHidden()
+                }
+            } label: {
+                Label("Music", systemImage: "music.note")
+                Text(mood.title)
+            }
+            Toggle("Loop", systemImage: "repeat", isOn: $loop)
+        } label: {
+            Text("Customize").font(.system(size: 16, weight: .semibold))
+                .padding(.horizontal, 20).frame(height: BarSize.bottom).contentShape(.rect)
         }
-        .frame(height: 3)
+        .menuOrder(.fixed)
+        .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: .capsule)
+        .accessibilityIdentifier("memory.customize")
     }
 
     private func circle(_ icon: String, size: CGFloat = BarSize.top, _ action: @escaping () -> Void) -> some View {
@@ -534,7 +630,7 @@ struct MemoryPlayer: View {
             Color.black.opacity(0.55).ignoresSafeArea()
             VStack(spacing: 18) {
                 HStack {
-                    circle("xmark") { close() }
+                    circle("chevron.backward") { close() }.accessibilityLabel("Back")
                     Spacer()
                 }
                 .padding(.horizontal, 16).padding(.top, 58)
@@ -588,46 +684,151 @@ struct MemoryPlayer: View {
         }
         .transition(.opacity)
     }
+}
 
-    /// „Rückblick-Mix“ im Detail: Musik und Stil einzeln wählen.
-    private var mixPicker: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text(String(localized: "Rückblick-Mix")).font(.system(size: 20, weight: .bold)).padding(.top, 22)
-            Text(String(localized: "Musik")).font(.system(size: 15, weight: .semibold)).foregroundStyle(.secondary)
-            ScrollView(.horizontal) {
-                HStack(spacing: 10) {
-                    ForEach(MemoryMood.allCases) { m in
-                        Button { mood = m } label: {
-                            Label(m.title, systemImage: m.icon).font(.system(size: 15, weight: .semibold))
-                                .lineLimit(1).fixedSize()
-                        }
-                        .buttonStyle(.glass)
-                        .tint(mood == m ? .blue : nil)
-                    }
+/// The strip of pictures above the buttons: where the memory is, and a finger on it jumps there.
+private struct MemoryScrubber: View {
+    let scenes: [StoryScene]
+    /// stands for the title
+    let key: Asset
+    let total: Double
+    let clock: StoryClock
+    @Binding var scrubbing: Bool
+
+    private func picture(at t: Double) -> String { (scenes.last { $0.start <= t }?.assets.first ?? key).id }
+
+    var body: some View {
+        GeometryReader { g in
+            let n = max(1, Int(g.size.width / 30)), w = g.size.width / CGFloat(n), h = g.size.height
+            HStack(spacing: 0) {
+                ForEach(0..<n, id: \.self) { i in
+                    Color.white.opacity(0.15)
+                        .overlay { AssetThumb(id: picture(at: (Double(i) + 0.5) / Double(n) * total)) }
+                        .frame(width: w, height: h).clipped()
                 }
             }
-            .scrollIndicators(.hidden)
-            Text(String(localized: "Stil")).font(.system(size: 15, weight: .semibold)).foregroundStyle(.secondary)
-            ScrollView(.horizontal) {
-                HStack(spacing: 10) {
-                    ForEach(MemoryStyle.allCases) { s in
-                        Button { style = s } label: {
-                            VStack(spacing: 6) {
-                                AssetThumb(id: memory.key.id, size: .thumbnail).scaledToFill()
-                                    .frame(width: 70, height: 70).memoryStyle(s)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(style == s ? Color.white : .clear, lineWidth: 2.5))
-                                Text(s.title).font(.system(size: 12, weight: .medium)).foregroundStyle(style == s ? .white : .secondary)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(alignment: .leading) {
+                TimelineView(.animation(minimumInterval: 0.05, paused: !clock.playing)) { c in
+                    let _ = clock.jumps
+                    let at = total > 0 ? max(0, min(1, clock.time(c.date) / total)) : 0
+                    Capsule().fill(.white).shadow(color: .black.opacity(0.5), radius: 3)
+                        .frame(width: 5, height: h + 10)
+                        .offset(x: (g.size.width - 5) * at)
                 }
             }
-            .scrollIndicators(.hidden)
-            Spacer()
+            .contentShape(Rectangle().inset(by: -8))
+            .highPriorityGesture(DragGesture(minimumDistance: 0)
+                .onChanged { v in
+                    scrubbing = true
+                    clock.seek(max(0, min(0.995, v.location.x / max(1, g.size.width))) * total)
+                }
+                .onEnded { _ in Task { scrubbing = false } })
         }
-        .padding(.horizontal, 20)
-        .preferredColorScheme(.dark)
+        .accessibilityElement()
+        .accessibilityLabel("Position")
+        .accessibilityValue(total > 0 ? "\(Int(clock.time() / total * 100)) percent" : "")
+        .accessibilityAdjustableAction { d in
+            let i = scenes.lastIndex { $0.start <= clock.time() } ?? 0, to = d == .increment ? i + 1 : i - 1
+            if scenes.indices.contains(to) { clock.seek(scenes[to].start + 0.01) }
+        }
+        .accessibilityIdentifier("memory.strip")
+    }
+}
+
+/// "Memory Looks": one card for each mix of song and look, to swipe through; both can also be chosen one by one.
+private struct MemoryLooks: View {
+    let memory: Memory
+    @Binding var mood: MemoryMood
+    @Binding var style: MemoryStyle
+    @Environment(\.dismiss) private var dismiss
+    @State private var cards: [MemoryMix]
+    @State private var page: Int
+
+    init(memory: Memory, mood: Binding<MemoryMood>, style: Binding<MemoryStyle>) {
+        self.memory = memory
+        _mood = mood; _style = style
+        let now = MemoryMix(mood: mood.wrappedValue, style: style.wrappedValue)
+        let all = MemoryMix.all.contains(now) ? MemoryMix.all : MemoryMix.all + [now]
+        _cards = State(initialValue: all)
+        _page = State(initialValue: all.firstIndex(of: now) ?? 0)
+        _first = State(initialValue: now)
+    }
+    /// as it was when the page opened
+    @State private var first: MemoryMix
+    private var now: MemoryMix { MemoryMix(mood: mood, style: style) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                round("arrow.uturn.backward") { show(first) }
+                    .disabled(now == first).opacity(now == first ? 0.5 : 1)
+                    .accessibilityLabel("Undo")
+                Spacer()
+                Text("Memory Looks").font(.system(size: 17, weight: .semibold))
+                Spacer()
+                round("checkmark") { dismiss() }
+                    .accessibilityLabel(String(localized: "Fertig")).accessibilityIdentifier("looks.done")
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            TabView(selection: $page) {
+                ForEach(cards.indices, id: \.self) { i in
+                    Color.black
+                        .overlay { AssetThumb(id: memory.key.id, size: .preview).memoryStyle(cards[i].style) }
+                        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                        .padding(.horizontal, 24).padding(.bottom, 44)
+                        .accessibilityLabel(cards[i].title)
+                        .tag(i)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .always))
+            HStack(spacing: 12) {
+                Image(systemName: mood.icon).font(.system(size: 20)).frame(width: 48, height: 48)
+                    .background(.white.opacity(0.15), in: .rect(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(mood.title).font(.system(size: 16, weight: .semibold))
+                    Text(style.title).font(.system(size: 14)).opacity(0.75)
+                }
+                .lineLimit(1)
+                Spacer()
+                Menu {
+                    Picker("Music", selection: Binding(get: { mood }, set: { show(MemoryMix(mood: $0, style: style)) })) {
+                        ForEach(MemoryMood.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
+                    }
+                } label: { symbol("music.note") }
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .accessibilityLabel("Music")
+                Menu {
+                    Picker("Look", selection: Binding(get: { style }, set: { show(MemoryMix(mood: mood, style: $0)) })) {
+                        ForEach(MemoryStyle.allCases) { Text($0.title).tag($0) }
+                    }
+                } label: { symbol("camera.filters") }
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .accessibilityLabel("Look")
+            }
+            .padding(.horizontal, 24).padding(.vertical, 14)
+        }
+        .foregroundStyle(.white)
+        .buttonStyle(.plain)
+        .background(Color.black)
+        .onChange(of: page) { _, i in
+            guard cards.indices.contains(i), cards[i] != now else { return }
+            mood = cards[i].mood; style = cards[i].style
+            UISelectionFeedbackGenerator().selectionChanged()
+        }
+    }
+
+    /// The card of this mix; one of the owner's own goes to the end.
+    private func show(_ m: MemoryMix) {
+        if !cards.contains(m) { cards = MemoryMix.all + [m] }
+        mood = m.mood; style = m.style
+        withAnimation(.snappy) { page = cards.firstIndex(of: m) ?? 0 }
+    }
+
+    private func symbol(_ icon: String) -> some View {
+        Image(systemName: icon).font(.system(size: 18, weight: .semibold)).frame(width: BarSize.top, height: BarSize.top).contentShape(.rect)
+    }
+    private func round(_ icon: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { symbol(icon) }.glassEffect(.regular.interactive(), in: .circle)
     }
 }
