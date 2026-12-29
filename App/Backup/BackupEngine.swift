@@ -240,16 +240,20 @@ final class BackupEngine {
     /// Backup off, as on an iPad that only shows what the iPhone backed up: Drime is still listed, nothing is uploaded.
     /// Every quarter of an hour at most, so new photos of the other device turn up (`now`: at once).
     func browse(now: Bool = false) {
+        if now, task != nil { Log.note("browse: asked for, but one is still under way") }
         let net = Connectivity.shared
         guard !enabled, !RestoreOriginals.shared.running, Self.browses, connected, !needsConsent, task == nil, !running,
               !net.checked || (!net.serverOffline && (!wifiOnly || net.previewNetworkOK)),
               now || relist || HiddenSync.due || Date().timeIntervalSince(lastListing ?? .distantPast) > 15 * 60 else { return }
         task = Task {
             phase = .scanning
+            let began = Date()
+            Log.note("browse: looking at Drime")
             do {
                 try await prepareLayout()
                 try await reconcileIfDue(force: true)
-            } catch { Log.note("browse: Drime not listed – \((error as NSError).code)") }
+                Log.note("browse: done after \(Int(Date().timeIntervalSince(began))) s")
+            } catch { Log.note("browse: Drime not listed after \(Int(Date().timeIntervalSince(began))) s – \((error as NSError).code)") }
             current = ""
             phase = .idle
             task = nil
@@ -1058,6 +1062,7 @@ final class BackupEngine {
         relist = false
         let items: [CloudItem]
         do { items = try await DrimeLayout.shared.listLibrary() } catch { relist = true; throw error }
+        Log.note("listing: \(items.count) files in Drime")
         try await HiddenSync.beforeListing(items)   // hidden photos are known before anything of it is shown
         var listed: [String: (entry: Int64, hash: String)] = [:]
         for i in items { if let h = i.fileHash { listed[h] = (i.entryID, i.hash) } }
