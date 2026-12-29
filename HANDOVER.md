@@ -78,11 +78,11 @@ Without the models the app still builds; People / sentence search stay off.
 
 ## CI (GitHub Actions, macOS 26 runners, Xcode 26.4.1)
 
-- **Build IPA** (`build.yml`): every push; artifact; attaches to `v*` releases.
+- **Build IPA** (`build.yml`): every push to `main`, artifact; attaches to `v*` releases. Of another branch only by hand (*Run workflow*): on every push it took one of the five free Macs for ten minutes and a test had to wait for it.
 - **Does it compile** (`compile.yml`, `scripts/compile.sh`): only builds the app and its test code, once as the simulator tests do and once with
-  Xcode 27 for a real iPhone; minutes instead of a whole test run. By hand for any branch (`branch`), meant for code pushed with `[skip ci]`
+  Xcode 27 for a real iPhone; minutes instead of a whole test run. By hand for any branch (`branch`), or for several at once, merged only there (`branch="a b c"`), meant for code pushed with `[skip ci]`
   before it joins a combined test. Runs no check and no test. `codemagic.yaml` is the same on Codemagic, by hand only (250 free minutes a month).
-- **Simulator tests** (`smoke.yml`): one build, then five Macs at the same time: `checks` (rules and pictures without a simulator), `walkthrough`
+- **Simulator tests** (`smoke.yml`): one build, with Xcode 27's for a real iPhone beside it, then five Macs at the same time, each with its photos going in while the app is downloaded (`scripts/fill-simulator.sh`): `checks` (rules and pictures without a simulator), `walkthrough`
   (`UITests/SmokeTests.swift`: seeds photos incl. a receipt and face photos, walks the app, prints screenshots as base64 between `=====BEGIN name`
   / `=====END` and a `=====summary`) and `tests` in four parts (`WorkTests`, `SyncedHiddenTests`, `StressTests`: the app used fast, interrupted and at
   random). The app writes memory, hangs and living objects to `/tmp/hr-stress.json` (`App/Testing/StressReport.swift`, debug + simulator only; `Alive`
