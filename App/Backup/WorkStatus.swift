@@ -39,8 +39,8 @@ enum WorkStatus {
                         detail: detail ?? String(localized: "\(hide.done.formatted()) of \(hide.total.formatted()) done"), fraction: hide.fraction)
         }
         if b.phase == .uploading, b.total > 0 {
-            let part = b.uploading.values.reduce(0, +), left = b.total - b.finished
-            return Line(kind: .uploading, title: String(localized: "\(left) Objekte werden gesichert …"), symbol: "arrow.up.circle",
+            let part = b.uploading.values.reduce(0, +), left = max(0, b.total - b.finished)
+            return Line(kind: .uploading, title: left == 0 ? String(localized: "Finishing Backup …") : String(localized: "\(left) Objekte werden gesichert …"), symbol: "arrow.up.circle",
                         detail: String(localized: "\(b.finished.formatted()) of \(b.total.formatted()) done"),
                         fraction: min(1, (Double(b.finished) + part) / Double(b.total)))
         }

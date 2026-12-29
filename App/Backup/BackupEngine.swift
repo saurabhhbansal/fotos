@@ -454,6 +454,8 @@ final class BackupEngine {
             }
         }
         current = ""
+        // "5 of 5" stands for a moment: the state changed with the last item, so the line always seemed to end at "4 of 5"
+        if total > 0, finished >= total, stopReason == nil, LongWork.inFront { try? await Task.sleep(for: .seconds(1.2)) }
         if !Task.isCancelled, !blocked {
             lastRun = Date(); UserDefaults.standard.set(lastRun, forKey: "backup.lastRun")
         }
