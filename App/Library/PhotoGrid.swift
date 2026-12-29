@@ -899,7 +899,7 @@ struct PhotoGrid: UIViewRepresentable {
             }
             guard columns < GridZoom.dense else { return }
             if let c = cell as? AssetCell {
-                if c.id != a.id { configure(c, item) } else if !rushing { c.ensure() }
+                if c.id != a.id { configure(c, item, at: ip.item) } else if !rushing { c.ensure() }
             } else {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, let v = self.view, ip.item < v.numberOfItems(inSection: 0),
