@@ -171,6 +171,28 @@ final class WorkTests: XCTestCase {
         any["account.news"].firstMatch.tap(); sleep(2); shot("41-news")
     }
 
+    /// Utilities: Apple's list, and Edit with Reset and a ✓ in place of the way back
+    @MainActor
+    func testUtilitiesList() throws {
+        let app = XCUIApplication(), any = app.descendants(matching: .any)
+        app.launchArguments = ["-backup.consented", "YES", "-analysis.enabled", "<false/>", "-utilitiesOrder", ""]
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["Collections"].waitForExistence(timeout: 40)); sleep(2)
+        app.tabBars.buttons["Collections"].tap()
+        let title = app.buttons["section.others"]
+        XCTAssertTrue(app.buttons["section.albums"].waitForExistence(timeout: 20))
+        for _ in 0..<8 where !(title.exists && title.isHittable) { app.swipeUp() }
+        XCTAssertTrue(title.isHittable); shot("45-utilities-row"); title.tap()
+        let rows = ["favorites", "hidden", "trash", "duplicates", "capturedByMe", "identityDocuments", "handwriting"].map { any["collection.\($0)"].firstMatch }
+        XCTAssertTrue(app.buttons["categories.edit"].waitForExistence(timeout: 10)); sleep(1); shot("46-utilities")
+        for (a, b) in zip(rows, rows.dropFirst()) { XCTAssertLessThan(a.frame.minY, b.frame.minY, "Apple's order") }
+        app.buttons["categories.edit"].tap()
+        XCTAssertTrue(app.buttons["categories.done"].waitForExistence(timeout: 5)); sleep(1); shot("47-utilities-edit")
+        XCTAssertTrue(app.buttons["categories.reset"].exists)
+        app.buttons["categories.done"].tap()
+        XCTAssertTrue(app.buttons["categories.edit"].waitForExistence(timeout: 5))
+    }
+
     /// A finger in the middle of it until that has an effect. iOS loses a touch now and then on a busy Mac: a second one is allowed.
     private func press(_ e: XCUIElement, _ worked: () -> Bool) -> Bool {
         for _ in 0..<2 { e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap(); if worked() { return true } }

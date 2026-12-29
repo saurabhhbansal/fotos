@@ -145,3 +145,44 @@ enum FileMarkRules {
         return (codecs, whole ? .none : .unknown)
     }
 }
+
+/// Two of Photos' Utilities that Apple gives apps no way to ask for. Foundation only – scripts/check-file-marks.swift tests them.
+enum CategoryRules {
+    /// Captured by Me: no picture of the screen, and not an import (`FileMarkRules.isImport`). A file that is still to be looked into
+    /// (`mark` nil although it is worth a look) stays out until it has told. `camera`: only Apple's camera makes such an item.
+    static func isCaptured(screen: Bool, camera: Bool, mark: String?, worthLooking: Bool) -> Bool {
+        if screen { return false }
+        if let mark { return !mark.split(separator: " ").contains(Substring(FileMarkRules.imported)) }
+        return camera || !worthLooking
+    }
+
+    /// Identity Documents, by the text in the picture: the lines for machines on a passport or card, or the name of such a document
+    /// together with at least two of the things that stand on one. A page that only talks about passports has far more words.
+    static func isIdentityDocument(_ text: String) -> Bool {
+        guard text.count >= 20 else { return false }
+        for line in text.split(separator: "\n") {
+            let l = line.filter { $0 != " " }
+            // P<INDSINGH<<ASHA<<<<<<… (44 signs), I<UTOD231458907<<<<… (30 or 36)
+            if l.count >= 28, l.contains("<<"), l.filter({ $0 == "<" }).count >= 4,
+               l.allSatisfy({ $0 == "<" || $0.isASCII && ($0.isUppercase || $0.isNumber) }) { return true }
+        }
+        guard text.split(whereSeparator: \.isWhitespace).count <= 150 else { return false }
+        let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+        let words = folded.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+        let t = " " + words.joined(separator: " ") + " "
+        func has(_ w: String) -> Bool { t.contains(" \(w) ") }
+        guard names.contains(where: has) else { return false }
+        return facts.filter { $0.contains(where: has) }.count >= 2
+    }
+    private static let names = ["passport", "identity card", "identification card", "national id", "driving licence", "driving license", "driver license",
+                                "driver s license", "driver licence", "driver s licence", "residence permit", "aadhaar", "permanent account number",
+                                "election commission of india", "unique identification authority of india", "personalausweis", "reisepass", "fuhrerschein",
+                                "aufenthaltstitel", "carte nationale d identite", "passeport", "permis de conduire", "documento nacional de identidad", "pasaporte"]
+    private static let facts = [["date of birth", "dob", "birth date", "year of birth", "geburtsdatum", "geburtstag", "date de naissance", "fecha de nacimiento"],
+                                ["nationality", "citizenship", "staatsangehorigkeit", "nationalite", "nacionalidad"],
+                                ["sex", "gender", "male", "female", "geschlecht", "sexe", "sexo"],
+                                ["date of issue", "issue date", "issued", "doi", "ausstellungsdatum", "date de delivrance"],
+                                ["date of expiry", "expiry date", "expiration date", "exp", "valid till", "valid until", "validity", "gultig bis", "date d expiration"],
+                                ["father s name", "place of birth", "geburtsort", "lieu de naissance", "surname", "given names", "given name"],
+                                ["signature", "holder s signature", "unterschrift"]]
+}
