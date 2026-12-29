@@ -139,8 +139,8 @@ final class BackupEngine {
         }
         let began = Date(), before = awayTotal
         Task {
-            let agents = Task { await AgentCenter.refresh(seconds: 22) }   // changes AI assistants left in Drime
             let low = ProcessInfo.processInfo.isLowPowerModeEnabled
+            let agents = Task { if !low { await AgentCenter.refresh(seconds: 22) } }   // changes AI assistants left in Drime
             let albums = Task { if !low { await AlbumSync.shared.wake(seconds: 22) } }   // new photos in synced shared albums
             if enabled, !paused, !running, !ProcessInfo.processInfo.isLowPowerModeEnabled {
                 hurried = true
@@ -211,7 +211,10 @@ final class BackupEngine {
     }
 
     func schedule() {
-        guard enabled || AlbumSync.shared.active || RestoreOriginals.shared.active, connected else { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.taskID); return }
+        guard enabled || AlbumSync.shared.active || RestoreOriginals.shared.active, connected else {
+            for id in [Self.taskID, Self.refreshID] { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id) }
+            return
+        }
         let r = BGProcessingTaskRequest(identifier: Self.taskID)
         r.requiresNetworkConnectivity = true
         r.requiresExternalPower = chargingOnly
