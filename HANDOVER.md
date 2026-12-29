@@ -872,8 +872,9 @@ review at most 25 people can sign in; the access token has no such limit.
 
 ## 30 Dec 2026: collection pages, shared albums, long press
 
-- **Media Types and Utilities** (`CategoryList`): Photos' own rows and order; the owner's order is kept in `mediaTypesOrder` and `utilitiesOrder`. Kinds that left the
-  lists stay in Search and can be pinned. Captured by Me and Identity Documents are rules in `FileMarkRules`.
+- **Media Types and Utilities** (`CategoryList`): Photos' own rows and order; the owner's order is kept in `mediaTypesOrder` and `utilitiesOrder`. A row shows only
+  with something in it (`FilledCategories`, the owner's rule; Hidden and Recently Deleted always, so that their absence tells nothing); empty ones keep their place in
+  the saved order. Pets and Large Videos, which Photos doesn't have, stay in Search and can be pinned. Captured by Me and Identity Documents are rules in `FileMarkRules`.
 - **Long press** (`QuietFilm`, `PreviewController`): a video plays without sound until the menu closes, a Live Photo once.
 - **Manage Shared Album** (`SharedPeopleView`): name, Participants Can Add Photos (all people, and `guestsAdd` for later ones), Public Website (Drime's link without
   password or end), participants. Drime has one permission for adding and removing, and tells the app nothing, so there is no switch for notifications.

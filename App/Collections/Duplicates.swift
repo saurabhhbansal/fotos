@@ -24,19 +24,24 @@ enum Duplicates {
     /// Item and version of its pixels → SHA-256 of its original, for photos the backup has not read yet
     private static var read: [String: String] = [:]
 
-    static func find() async -> [Group] {
-        #if DEBUG && targetEnvironment(simulator)
-        await DuplicateSample.add()
-        #endif
-        let index = PhotoIndex.shared
-        let items = index.items, records = Ledger.shared.records
-        let suspects = await Task.detached(priority: .userInitiated) {
+    /// Photos that look the same by size, length and time: which of them are, only their files tell (`find`).
+    static func suspects() async -> [[String]] {
+        let items = PhotoIndex.shared.items, records = Ledger.shared.records
+        return await Task.detached(priority: .userInitiated) {
             DuplicateRules.suspects(items.values.compactMap { it in
                 guard let lid = it.localID, !it.asset.isHidden else { return nil }
                 return .init(id: it.asset.id, video: it.asset.isVideo, width: it.width, height: it.height, durationMs: it.asset.durationMs,
                              taken: it.taken, sha: known(records[lid]))
             })
         }.value
+    }
+
+    static func find() async -> [Group] {
+        #if DEBUG && targetEnvironment(simulator)
+        await DuplicateSample.add()
+        #endif
+        let items = PhotoIndex.shared.items, records = Ledger.shared.records
+        let suspects = await suspects()
         let files = await content(suspects.flatMap { $0 }.compactMap { items[$0]?.localID })
         // the same number of files of the same sizes, then the same content
         var same: [String: [String]] = [:]

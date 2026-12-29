@@ -30,8 +30,9 @@ struct SideItem: Identifiable {
             SideItem(place, $0.id, $0.albumName, "rectangle.stack", .album(AlbumRef(id: $0.id, name: $0.albumName)))
         }
     }
-    static func categories(_ place: String, _ list: [Category]) -> [SideItem] {
-        list.map { SideItem(place, $0.rawValue, $0.title, $0.icon, .category($0)) }
+    /// Only kinds with something in them; the page that is open stays, also when its last item goes.
+    @MainActor static func categories(_ place: String, _ list: CategoryList, _ raw: String, open: SideItem.Key?) -> [SideItem] {
+        list.items(raw).filter { FilledCategories.shared.shows($0) || open?.place == place && open?.id == $0.rawValue }.map { SideItem(place, $0.rawValue, $0.title, $0.icon, .category($0)) }
     }
 }
 
@@ -107,6 +108,7 @@ struct CollectionsFeed: ViewModifier {
                 }
             }
             .task(id: Turn(on: on, version: timeline.version)) { if on { await model.rebuildDerived(timeline) } }
+            .task(id: [on ? 1 : 0, timeline.version, PhotoIndex.shared.version]) { if on { await FilledCategories.shared.refresh(timeline) } }
             .onChange(of: PhotoIndex.shared.version) {
                 guard on else { return }
                 model.featured.removeAll { !CollectionsModel.offers($0.id) }

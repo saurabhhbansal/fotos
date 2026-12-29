@@ -13,11 +13,14 @@ enum Category: String, CaseIterable, Hashable, Identifiable {
 
     var id: String { rawValue }
 
-    /// The two lists hold exactly what Apple's Photos has (iOS 26), in its order; the owner can change the order (`CategoryList`).
-    /// What only this app knows (Panoramas, Bursts, Receipts, Pets, Imports, Large Videos …) is found with Search and can be pinned.
-    static let mediaTypes: [Category] = [.videos, .selfies, .livePhotos, .portrait, .slomo, .cinematic, .screenshots, .screenRecordings, .raw]
-    static let others: [Category] = [.favorites, .hidden, .trash, .duplicates, .capturedByMe, .identityDocuments, .handwriting, .illustrations,
-                                     .qrCodes, .recentlySaved, .recentlyViewed, .recentlyEdited, .recentlyShared, .documents, .map]
+    /// What Apple's Photos has (iOS 26), in its order; the owner can change the order (`CategoryList`). As there, a kind is only
+    /// shown when something is in it (`FilledCategories`). What only this app knows (Pets, Large Videos) is found with Search and
+    /// can be pinned.
+    static let mediaTypes: [Category] = [.videos, .selfies, .livePhotos, .portrait, .panoramas, .timelapse, .slomo, .cinematic, .bursts,
+                                         .screenshots, .screenRecordings, .animated, .raw, .prores]
+    static let others: [Category] = [.favorites, .hidden, .trash, .duplicates, .capturedByMe, .identityDocuments, .receipts, .handwriting,
+                                     .illustrations, .qrCodes, .recentlySaved, .recentlyViewed, .recentlyEdited, .recentlyShared, .documents,
+                                     .imports, .map]
 
     var title: String {
         switch self {
@@ -126,10 +129,11 @@ enum RecentStore {
 enum CategoryLoader {
     private static var tagIDs: [String: String] = [:]
 
-    static func load(_ c: Category, timeline: TimelineStore) async -> [Asset] {
+    /// `most`: 1 is enough to know whether there is anything
+    static func load(_ c: Category, timeline: TimelineStore, most: Int = 5000) async -> [Asset] {
         let api = ImmichClient.shared
         func s(_ f: [String: Any], _ size: Int = 5000) async -> [Asset] {
-            ((try? await api.search(filter: f, size: size)) ?? []).map(\.asset)
+            ((try? await api.search(filter: f, size: min(size, most))) ?? []).map(\.asset)
         }
         switch c {
         case .videos: return await s(["type": ["eq": "VIDEO"]])
@@ -208,7 +212,7 @@ struct CategoryRows: View {
     var body: some View {
         ScrollView(.horizontal) {
             LazyHGrid(rows: Array(repeating: GridItem(.fixed(CategoryTile.height), spacing: 6), count: 3), spacing: 8) {
-                ForEach(list.items(raw)) { c in
+                ForEach(list.shown(raw)) { c in
                     NavigationLink(value: CollectionRoute.category(c)) { CategoryTile(category: c, width: width) }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("collection.\(c.rawValue)")
@@ -231,6 +235,8 @@ enum CategoryList {
     var key: String { self == .mediaTypes ? "mediaTypesOrder" : "utilitiesOrder" }
     private var known: [Category] { self == .mediaTypes ? Category.mediaTypes : Category.others }
     func items(_ raw: String) -> [Category] { SectionOrder.all(raw, known: known.map(\.rawValue)).compactMap(Category.init(rawValue:)) }
+    /// Those with something in them
+    @MainActor func shown(_ raw: String) -> [Category] { items(raw).filter(FilledCategories.shared.shows) }
 }
 
 /// Komplette Liste (Tippen auf „Medienarten >“ / „Sonstige >“). Edit as in Photos: handles on every row, Reset, ✓.
@@ -242,7 +248,7 @@ struct CategoryListScreen: View {
 
     var body: some View {
         List {
-            ForEach(list.items(raw)) { c in
+            ForEach(list.shown(raw)) { c in
                 Group {
                     if editing { label(c) } else { NavigationLink(value: CollectionRoute.category(c)) { label(c) } }
                 }
@@ -274,10 +280,11 @@ struct CategoryListScreen: View {
     }
 
     private func move(_ from: IndexSet, _ to: Int) {
-        var l = list.items(raw)
+        var l = list.shown(raw)
         l.move(fromOffsets: from, toOffset: to)
         Haptics.light()
-        raw = l.map(\.rawValue).joined(separator: ",")
+        // (the empty ones, not on the page, keep their places)
+        raw = SectionOrder.merge(list.items(raw).map(\.rawValue), shown: l.map(\.rawValue)).joined(separator: ",")
     }
 
     private func label(_ c: Category) -> some View {
