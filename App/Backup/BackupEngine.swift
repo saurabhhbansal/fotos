@@ -105,11 +105,13 @@ final class BackupEngine {
     @ObservationIgnored private var stopReason: String?
 
     /// While backing up with the app open on the charger, the screen stays on (iOS stops uploads at auto-lock).
+    /// (a memory that plays needs it too)
+    var memoryPlaying = false { didSet { if memoryPlaying != oldValue { keepAwake() } } }
     func keepAwake() {
         UIDevice.current.isBatteryMonitoringEnabled = true
         let plugged = UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full
         // hiding many photos: iOS asks for them only while the app is in front
-        let on = (running && plugged || PrivateHide.Progress.shared.running || FreeUp.shared.removing || RestoreOriginals.shared.running) && UIApplication.shared.applicationState == .active
+        let on = (running && plugged || PrivateHide.Progress.shared.running || FreeUp.shared.removing || RestoreOriginals.shared.running || memoryPlaying) && UIApplication.shared.applicationState == .active
         if UIApplication.shared.isIdleTimerDisabled != on { UIApplication.shared.isIdleTimerDisabled = on }
     }
 

@@ -39,6 +39,9 @@ struct MemoryPrefs: Codable {
     /// Selbst hinzugefügte Fotos und eigene Reihenfolge je Rückblick (GitHub #62)
     var added: [String: [String]] = [:]
     var order: [String: [String]] = [:]
+    /// "Transition & Duration" and "Loop" (`MemoryTransition`)
+    var transition: [String: Int] = [:]
+    var loop: Set<String> = []
     struct Custom: Codable, Hashable { let id: String; let title: String; let ids: [String]; let created: Date }
 
     init() {}
@@ -59,6 +62,8 @@ struct MemoryPrefs: Codable {
         keys = try c.decodeIfPresent([String: String].self, forKey: .keys) ?? [:]
         added = try c.decodeIfPresent([String: [String]].self, forKey: .added) ?? [:]
         order = try c.decodeIfPresent([String: [String]].self, forKey: .order) ?? [:]
+        transition = try c.decodeIfPresent([String: Int].self, forKey: .transition) ?? [:]
+        loop = try c.decodeIfPresent(Set<String>.self, forKey: .loop) ?? []
     }
 
     nonisolated static func dayKey(_ d: Date) -> String {
@@ -403,8 +408,11 @@ final class MemoryCenter {
     }
 
     /// Bearbeiten-Bogen: neue Fotos und Reihenfolge eines Rückblicks übernehmen (entfernte merken wie „Aus Rückblick entfernen“).
-    func saveEdits(_ m: Memory, assets list: [Asset]) -> Memory {
-        let before = Set(m.assets.map(\.id)), after = Set(list.map(\.id))
+    func saveEdits(_ m: Memory, assets chosen: [Asset]) -> Memory {
+        // hidden while the memory was open: it doesn't come back
+        let list = chosen.filter { PhotoIndex.shared.item($0.id)?.asset.isHidden != true }
+        guard !list.isEmpty else { return m }
+        let before = Set(m.assets.map(\.id)), after = Set(chosen.map(\.id))
         var p = MemoryPrefs.shared
         p.removed[m.id, default: []].formUnion(before.subtracting(after))
         p.removed[m.id]?.subtract(after)
@@ -444,7 +452,17 @@ final class MemoryCenter {
         }
     }
 
-    func addCustom(title: String, assets: [Asset]) -> Memory? {
+    /// What of these a memory of one's own can hold: photos of shared albums and those hidden or deleted meanwhile can't be in it
+    static func keepable(_ assets: [Asset]) -> [Asset] {
+        guard PhotoIndex.shared.ready else { return assets }
+        let visible = LocalServer.shared.visibleIDs
+        return assets.filter { visible.contains($0.id) }
+    }
+
+    /// nil: fewer than 3 photos are left
+    func addCustom(title: String, assets all: [Asset]) -> Memory? {
+        let assets = Self.keepable(all)
+        guard assets.filter(\.isImage).count >= 3 else { return nil }
         let picked = MemoryEngine.curate(assets, max: 60)
         guard let key = MemoryEngine.keyPhoto(picked) else { return nil }
         let id = "custom-\(UUID().uuidString)"
@@ -461,8 +479,8 @@ enum MemoryEngine {
     /// `own`: what memories somebody made can hold
     nonisolated static func build(all: [Asset], own: [Asset], server: [(Int?, [Asset])], prefs: MemoryPrefs) -> [Memory] {
         // „Diesen Tag weniger zeigen“: Fotos dieser Tage kommen in keinen Rückblick mehr
-        func wanted(_ a: Asset) -> Bool { a.isImage && (prefs.lessDays.isEmpty || !prefs.lessDays.contains(MemoryPrefs.dayKey(a.date))) }
-        let photos = all.filter(wanted).sorted { $0.date < $1.date }
+        func wanted(_ a: Asset) -> Bool { prefs.lessDays.isEmpty || !prefs.lessDays.contains(MemoryPrefs.dayKey(a.date)) }
+        let photos = all.filter { $0.isImage && wanted($0) }.sorted { $0.date < $1.date }
         guard !own.isEmpty else { return [] }
         let cal = Calendar.wall
         let now = Date(), thisYear = cal.component(.year, from: now)
@@ -531,6 +549,7 @@ enum MemoryEngine {
         }
 
         // 6. Selbst erstellte (oben, neueste zuerst)
+        // (videos too: one made from an album has them)
         let byID = prefs.custom.isEmpty ? [:] : Dictionary(own.filter(wanted).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var custom: [Memory] = []
         for c in prefs.custom where !prefs.deleted.contains(c.id) {
@@ -710,7 +729,7 @@ final class Synth: @unchecked Sendable {
     private var padLevel = 0.05, bellLevel = 0.11, bassLevel = 0.07, bright = 0.25
 
     func configure(_ mood: MemoryMood, sampleRate: Double) {
-        sr = sampleRate; t = 0; gain = 0; lp = 0
+        sr = sampleRate; t = 0; gain = 0; lp = 0; paused = false
         switch mood {
         case .gentle:
             bpm = 72; stepsPerBeat = 1; pattern = [0, 1, 2, 1]
