@@ -240,9 +240,13 @@ final class MemoryCenter {
             skip.formUnion(await CategoryLoader.load(c, timeline: timeline).map(\.id))
         }
         skip.formUnion(await SensitiveFilter.ids())
-        skip.formUnion(await NotFeatured.assetIDs())   // „Diese Person nicht vorschlagen“ (GitHub #65)
+        // what somebody put into a memory of their own stays in it, also screenshots and receipts
+        let named = Set(MemoryPrefs.shared.custom.flatMap(\.ids))
+        let kinds = skip.intersection(named)
+        let people = await NotFeatured.assetIDs()   // „Diese Person nicht vorschlagen“ (GitHub #65)
+        skip.formUnion(people)
         // photos of albums excluded from All Photos: only in memories somebody made
-        let own = all.filter { !skip.contains($0.id) }
+        let own = all.filter { !skip.contains($0.id) || kinds.contains($0.id) && !people.contains($0.id) }
         skip.formUnion(PhotoIndex.shared.leftOut.ids)
         let serverSets = server.map { ($0.data.year, $0.assets.map(\.asset).filter { visible.contains($0.id) && !skip.contains($0.id) }) }
         let prefs = MemoryPrefs.shared
@@ -463,7 +467,7 @@ final class MemoryCenter {
     func addCustom(title: String, assets all: [Asset]) -> Memory? {
         let assets = Self.keepable(all)
         guard assets.filter(\.isImage).count >= 3 else { return nil }
-        let picked = MemoryEngine.curate(assets, max: 60)
+        let picked = MemoryEngine.best(assets, max: 60)
         guard let key = MemoryEngine.keyPhoto(picked) else { return nil }
         let id = "custom-\(UUID().uuidString)"
         update { $0.custom.insert(.init(id: id, title: title, ids: assets.map(\.id), created: Date()), at: 0) }
@@ -554,7 +558,9 @@ enum MemoryEngine {
         var custom: [Memory] = []
         for c in prefs.custom where !prefs.deleted.contains(c.id) {
             let list = c.ids.compactMap { byID[$0] }.filter { !(prefs.removed[c.id]?.contains($0.id) ?? false) }
-            let picked = curate(list, max: 60)
+            // (all that was in it when it was saved: choosing anew must not lose any)
+            let chosen = Set(best(list, max: 60).map(\.id)).union(prefs.order[c.id] ?? [])
+            let picked = list.filter { chosen.contains($0.id) }.sorted { $0.date < $1.date }
             if let key = prefs.keys[c.id].flatMap({ k in picked.first { $0.id == k } }) ?? keyPhoto(picked) {
                 custom.append(Memory(id: c.id, title: prefs.titles[c.id] ?? c.title, subtitle: range(picked), assets: picked,
                                      key: key, date: c.created, custom: true))

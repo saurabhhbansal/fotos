@@ -487,8 +487,8 @@ struct MemoryPlayer: View {
                     return app.toast(String(localized: "Zu wenige Fotos für einen Rückblick"))
                 }
                 saved = m
-                // the same memory as the one just seen: its order and its picture
-                if MemoryPrefs.shared.order[memory.id] != nil { _ = MemoryCenter.shared.saveEdits(m, assets: MemoryCenter.keepable(memory.assets)) }
+                // the same memory as the one just seen: all its photos, their order and its picture
+                saved = MemoryCenter.shared.saveEdits(m, assets: MemoryCenter.keepable(memory.assets))
                 MemoryCenter.shared.setKey(memory.key.id, for: m.id)
             }
             if let saved { settings.keep(for: saved.id) }
