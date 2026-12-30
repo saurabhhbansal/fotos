@@ -35,10 +35,12 @@ class H(http.server.BaseHTTPRequestHandler):
         try:
             time.sleep(0.12)
             with open(path, "rb") as f:
-                f.seek(a); left = b - a + 1
+                f.seek(a); left = b - a + 1; begun = time.time(); sent = 0
                 while left:
                     if time.time() < state["until"]: self.connection.close(); return
-                    d = f.read(min(32768, left)); self.wfile.write(d); left -= len(d); state["bytes"] += len(d); time.sleep(len(d) / rate)
+                    d = f.read(min(32768, left)); self.wfile.write(d); left -= len(d); state["bytes"] += len(d); sent += len(d)
+                    # by the clock: on a busy Mac a short sleep takes several times as long, and the connection was far slower than it says
+                    time.sleep(max(0, begun + sent / rate - time.time()))
         except OSError: self.close_connection = True
 s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); s.daemon_threads = True
 print(s.server_port, flush=True); s.serve_forever()
