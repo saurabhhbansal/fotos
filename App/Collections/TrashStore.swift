@@ -85,13 +85,16 @@ final class TrashStore {
         if account != session { clear(); account = session }
         loading = true; failed = false; gone = []
         defer { loading = false }
+        let home = api.home
+        // of a workspace only what was in a folder of the backup: the rest belongs to its other members
+        func mine(_ l: [DrimeEntry]) -> [DrimeEntry] { home == 0 ? l : l.filter { DrimeLayout.shared.knows($0.parentId) } }
         // a repeat visit keeps its list until the new one is complete, so tiles don't jump
         let known = entries != nil
         var pages = TrashPages()
         do {
-            let first = try await Self.page(1)
+            let first = try await Self.page(1, in: home)
             guard session == api.accountSession else { clear(); return }
-            pages.add(1, first.data)
+            pages.add(1, mine(first.data))
             // (nothing to show yet is not "No Recently Deleted Items": other files can fill the first pages)
             if !known { showSoFar(pages) }
             let last = first.data.isEmpty ? 1 : first.lastPage ?? 1
@@ -102,12 +105,12 @@ final class TrashStore {
                         guard next <= last else { return }
                         let n = next
                         next += 1
-                        group.addTask { (n, try await Self.page(n).data) }
+                        group.addTask { (n, try await Self.page(n, in: home).data) }
                     }
                     for _ in 0..<4 { more() }
                     var got = 1
                     while let (n, data) = try await group.next() {
-                        pages.add(n, data)
+                        pages.add(n, mine(data))
                         got += 1
                         // not after every page: each time the whole grid is compared again
                         if !known, got % 4 == 0, session == api.accountSession { showSoFar(pages) }
@@ -115,13 +118,13 @@ final class TrashStore {
                     }
                 }
             }
-            // of other workspaces only what was in a folder of the backup: the rest belongs to their other members
-            for (i, space) in api.workspaces.filter({ $0 != 0 }).enumerated() {
+            // (installs from before "one workspace, one library")
+            for (i, space) in api.workspaces.filter({ $0 != home }).enumerated() {
                 var n = 1
                 while true {
                     let p: Page
                     do { p = try await Self.page(n, in: space) } catch where DrimeAPI.closed(error) { break }
-                    pages.add((i + 1) * 1_000_000 + n, p.data.filter { DrimeLayout.shared.knows($0.parentId) })
+                    pages.add((i + 1) * 1_000_000 + n, space == 0 ? p.data : p.data.filter { DrimeLayout.shared.knows($0.parentId) })
                     if p.data.isEmpty || n >= p.lastPage ?? 1 { break }
                     n += 1
                 }

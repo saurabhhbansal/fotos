@@ -40,18 +40,16 @@ enum DrimeFolders {
         return try await DrimeAPI.shared.myWorkspaces()
     }
 
-    /// What Drime's own app uses in this workspace: "Camera uploads" and in it this device's folder, made if there is none.
-    static func standard(_ space: DrimeWorkspace?) async throws -> (choice: LocationRules.Choice, sorted: Bool) {
-        let api = DrimeAPI.shared, id = space?.id ?? 0
-        let root = try await api.folder(named: LocationRules.standard, in: nil, workspace: id)
-        let name = try await DrimeLayout.ownFolder(in: root)
-        let own = try await api.folder(named: name, in: root)
-        let sorted = LocationRules.sortedByMonth(try await api.children(of: own, type: "folder").map(\.name))
-        return (LocationRules.choice(id: own.id, names: [root.name, own.name], workspace: space.map { ($0.id, $0.name) }), sorted)
+    /// Is this folder in "Camera uploads" sorted by month already, as Drime's app does it?
+    static func sorted(_ name: String) async throws -> Bool {
+        guard !name.isEmpty, let root = try await DrimeLayout.shared.findRoot(),
+              let f = try await DrimeAPI.shared.children(of: root, type: "folder").first(where: { $0.name == name }) else { return false }
+        return LocationRules.sortedByMonth(try await DrimeAPI.shared.children(of: f, type: "folder").map(\.name))
     }
 }
 
-/// Chooses the backup folder: the workspace, then folder after folder, or a typed path. The start is the personal workspace.
+/// Chooses the backup folder: folder after folder, or a typed path, in the workspace the library is in. (Installs from before "one workspace,
+/// one library" may still have theirs in another one.)
 struct FolderPicker: View {
     @Environment(\.dismiss) private var dismiss
     @State private var place = BackupPlace.shared
@@ -60,8 +58,15 @@ struct FolderPicker: View {
     @State private var busy = false
     @State private var error: String?
     @State private var missing: Missing?
-    @State private var space: DrimeWorkspace?
+    @State private var space: DrimeWorkspace? = FolderPicker.home
     @State private var spaces: [DrimeWorkspace] = []
+    /// The folder is another device's: does this one take its place?
+    @State private var taken: Pick?
+    private static var home: DrimeWorkspace? {
+        let p = BackupPlace.shared
+        return p.home == 0 ? nil : DrimeWorkspace(id: p.home, name: p.libraryName ?? "Workspace")
+    }
+    private var mixed: Bool { place.library == nil || DrimeFolders.isSample }
     @State private var maySee = DrimeAPI.shared.mayReadWorkspaces || DrimeFolders.isSample
     /// A folder in a workspace waits for the OK
     @State private var ask: Pick?
@@ -95,12 +100,23 @@ struct FolderPicker: View {
         } message: { _ in
             Text("Other members of this workspace can see the photos backed up here, hidden ones too, and may be able to delete them. If you leave the workspace, you lose access to them.")
         }
+        .alert("This Is the Folder of “\(owner?.name ?? "")”", isPresented: Binding(get: { taken != nil }, set: { if !$0 { taken = nil } }), presenting: taken) { p in
+            Button("This Device Replaces It") {
+                if let o = Devices.shared.other(in: p.choice) { Devices.shared.replace(o) }
+                go(p)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Two devices in one folder mix up their photos. Go on here only if you no longer use the other device. If you still use it, it gets a new folder.")
+        }
         .disabled(busy)
         .task { await loadSpaces() }
     }
 
+    private var owner: DeviceEntry? { taken.flatMap { Devices.shared.other(in: $0.choice) } }
+
     private func loadSpaces() async {
-        guard maySee else { return }
+        guard mixed, maySee else { return }
         do {
             spaces = try await DrimeFolders.workspaces()
             if let w = place.chosen?.workspace, way.isEmpty { space = spaces.first { $0.id == w } }
@@ -120,20 +136,26 @@ struct FolderPicker: View {
 
     private func use(_ c: LocationRules.Choice, sorted: Bool) {
         let p = Pick(choice: c, sorted: sorted)
-        if space == nil { take(p) } else { ask = p }
+        if space == nil || space?.id == place.library { take(p) } else { ask = p }
     }
     private func take(_ p: Pick) {
+        if Devices.shared.other(in: p.choice) != nil { taken = p } else { go(p) }
+    }
+    private func go(_ p: Pick) {
         place.choose(p.choice, sorted: p.sorted)
         Haptics.success()
         dismiss()
     }
     private func useStandard() async {
         busy = true; defer { busy = false }
-        do { let s = try await DrimeFolders.standard(space); use(s.choice, sorted: s.sorted) } catch { self.error = error.localizedDescription }
+        do {
+            let name = try await Devices.shared.earlier()
+            use(.device(name), sorted: try await DrimeFolders.sorted(name))
+        } catch { self.error = error.localizedDescription }
     }
 
     @ViewBuilder private var top: some View {
-        if !maySee {
+        if !mixed { EmptyView() } else if !maySee {
             Section {
                 Button("Choose a Workspace…") { Task { await allowSpaces() } }.accessibilityIdentifier("folders.workspaces.allow")
             } footer: { Text("For this you sign in to Drime once more and allow the app to see your workspaces. Your backup stays as it is.") }
@@ -146,15 +168,17 @@ struct FolderPicker: View {
                 .accessibilityIdentifier("folders.workspace")
             }
         }
-        Section {
-            Button { Task { await useStandard() } } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Use Drime’s Default").foregroundStyle(Color.primary)
-                    Text("Camera uploads, in a folder for this device").font(.footnote).foregroundStyle(.secondary)
+        if space?.id ?? 0 == place.home {
+            Section {
+                Button { Task { await useStandard() } } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("This Device’s Own Folder").foregroundStyle(Color.primary)
+                        Text("In Camera uploads, as Drime’s app does it").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("folders.standard")
             }
-            .accessibilityIdentifier("folders.standard")
         }
     }
 
@@ -216,7 +240,7 @@ private struct FolderLevel: View {
     @State private var tries = 0
     private struct Load: Hashable { let tries: Int; let space: Int64? }
 
-    private var choice: LocationRules.Choice { LocationRules.choice(id: here.last?.id ?? 0, names: here.map(\.name), workspace: space.map { ($0.id, $0.name) }) }
+    private var choice: LocationRules.Choice { LocationRules.choice(id: here.last?.id ?? 0, names: here.map(\.name), workspace: space.map { ($0.id, $0.name) }, home: place.home) }
 
     var body: some View {
         List {
@@ -291,7 +315,7 @@ private struct FolderLevel: View {
         guard let n = LocationRules.typed(text)?.joined(separator: "-") else { return }
         do {
             // a folder with this name that is there already is opened
-            open(try await DrimeAPI.shared.folder(named: n, in: here.last))
+            open(try await DrimeAPI.shared.folder(named: n, in: here.last, workspace: space?.id ?? 0))
             tries += 1
         } catch { self.error = error.localizedDescription }
     }
@@ -301,9 +325,19 @@ private struct FolderLevel: View {
 struct BackupFolderSection: View {
     @State private var place = BackupPlace.shared
     @State private var choosing = false
+    @State private var devices = Devices.shared
+    @State private var naming = false
 
     var body: some View {
         Section {
+            Button { naming = true } label: {
+                LabeledContent("Name of This Device", value: devices.name).foregroundStyle(Color.primary)
+            }
+            .accessibilityIdentifier("device.name")
+            .sheet(isPresented: $naming) {
+                TextPrompt(title: "Name of This Device", placeholder: "iPhone", text: devices.name) { devices.rename($0) }.presentationDetents([.medium])
+            }
+            if let l = place.libraryName { LabeledContent("Library", value: l) }
             Button { choosing = true } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Backup Folder").foregroundStyle(Color.primary)
@@ -320,6 +354,8 @@ struct BackupFolderSection: View {
                 Text("No Folders").tag(BackupFolders.none)
             } label: { InfoLabel(title: "Sort into Folders", topic: .backupFolder) }
             .accessibilityIdentifier("backup.sort")
+        } footer: {
+            if !devices.others.isEmpty { Text("Also in this library: \(devices.others.map(\.name).formatted(.list(type: .and)))") }
         }
     }
 }

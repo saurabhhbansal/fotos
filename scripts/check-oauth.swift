@@ -67,7 +67,13 @@ final class FakeDrime: @unchecked Sendable {
             if offline { throw URLError(.notConnectedToInternet) }
             if let r = next { next = nil; return (r.0, Data(r.1.utf8)) }
             func fail(_ e: String) -> (Int, Data) { (400, Data("{\"error\":\"\(e)\",\"error_description\":\"x\"}".utf8)) }
-            if url == DrimeOAuth.revokeURL { revoked.append(f["token"] ?? ""); access = nil; refresh = nil; return (200, Data()) }
+            if url == DrimeOAuth.revokeURL { 
+                // as Drime documents it: an access token ends alone, a refresh token takes every sign-in with it
+                let t = f["token"] ?? ""
+                revoked.append(t)
+                if t == access { access = nil } else if t.hasPrefix("r") { access = nil; refresh = nil }
+                return (200, Data())
+            }
             if f["grant_type"] == "authorization_code" {
                 guard let c = challenges.removeValue(forKey: f["code"] ?? ""), DrimeOAuth.challenge(f["code_verifier"] ?? "", sha256: sha256) == c
                 else { return fail("invalid_grant") }
@@ -340,7 +346,7 @@ final class Clock: @unchecked Sendable { var now = Date(timeIntervalSince1970: 1
         try await Task.sleep(nanoseconds: 20_000_000)
         expect(k.remove(disconnecting: true)?.refresh == "r12", "what to revoke")
         expect(await thrown { try await late.value } == OAuthFailure.none, "late refresh")
-        expect(chain.item == nil && k.state == .none && drime.revoked == ["r13"], "fresh pair revoked")
+        expect(chain.item == nil && k.state == .none && drime.revoked == ["a13"], "fresh access ended, other devices stay signed in")
 
         // signed in again while an old refresh is under way: the old one changes nothing and revokes nothing
         expect(k.replace(drime.start()), "connected"); let old = Task { [k] in try await k.valid() }

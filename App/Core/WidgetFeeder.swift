@@ -119,11 +119,12 @@ enum WidgetFeeder {
         let c = ImmichClient.shared
         let api = DrimeAPI.shared, folder = "\(BackupPlace.shared.path)/Shared"
         let account = DrimeAccountStore.account?.id
-        if let u = c.baseURL, let t = c.token {
+        if let u = c.baseURL, let t = c.token, Devices.shared.claimed {
             AppGroup.saveAccess(.init(server: u.absoluteString, token: t, folder: folder,
                                       expires: api.signedIn ? (api.oauth.expires ?? .distantPast).timeIntervalSince1970 : nil, account: account, workspace: BackupPlace.shared.workspace))
-        } else if api.needsReconnect {
-            // no token: what is shared now waits in the inbox until the user signed in again
+        } else if api.needsReconnect || c.token != nil {
+            // No token: what is shared now waits in the inbox, until the user signed in again or for the app, which makes this device's
+            // folder first (never into one that may be another device's)
             AppGroup.saveAccess(.init(server: DrimeAPI.base.absoluteString, token: "", folder: folder, expires: 0, account: account, workspace: BackupPlace.shared.workspace))
         }
         else { AppGroup.saveAccess(nil) }

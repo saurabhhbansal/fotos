@@ -154,7 +154,7 @@ final class AppModel {
             try? FileManager.default.removeItem(at: support.appendingPathComponent(f))
         }
         DrimeLayout.shared.reset()
-        userID = ""; userName = ""
+        userID = ""; userName = ""; device = nil
         signOuts += 1
     }
     var tab: Tab = .library { didSet { if tab == .library { side = nil } } }
@@ -227,7 +227,9 @@ final class AppModel {
     var showScreenshots = UserDefaults.standard.object(forKey: "lib.showShots") as? Bool ?? true { didSet { save() } }
     var showShared = UserDefaults.standard.object(forKey: "lib.showShared") as? Bool ?? true { didSet { save() } }
     var columns = GridZoom.normalized(UserDefaults.standard.object(forKey: "lib.columns") as? Int ?? 3) { didSet { save() } }
-    var libraryCustomized: Bool { sortByAdded || filter != .all || !showScreenshots || !showShared }
+    /// Only the photos of one device (`Devices`). Not kept: with the next start everything is there again.
+    var device: Devices.Choice?
+    var libraryCustomized: Bool { sortByAdded || filter != .all || device != nil || !showScreenshots || !showShared }
     private func save() {
         let d = UserDefaults.standard
         d.set(sortByAdded, forKey: "lib.sortByAdded"); d.set(filter.rawValue, forKey: "lib.filter"); d.set(aspectGrid, forKey: "lib.aspect")

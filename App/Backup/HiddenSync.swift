@@ -151,7 +151,8 @@ enum HiddenSync {
 
     private struct Copy { let id: Int64; let written: Double; let manifest: HiddenManifest }
     private struct List {
-        var folder: DrimeEntry
+        /// nil: there is no "Camera uploads" yet
+        var folder: DrimeEntry?
         var files: [DrimeEntry]
         /// Newest first
         var readable: [Copy] = []
@@ -162,7 +163,7 @@ enum HiddenSync {
 
     private static func read() async throws -> List {
         let api = DrimeAPI.shared
-        let root = try await api.folder(named: BackupEngine.cameraUploads, in: nil)
+        guard let root = try await DrimeLayout.shared.findRoot() else { return List(folder: nil, files: []) }
         var list = List(folder: root, files: try await api.children(of: root).filter { !$0.isFolder && HiddenListFile.matches($0.name) }
             .sorted { ($0.clientLastModified ?? 0, $0.id) > ($1.clientLastModified ?? 0, $1.id) })
         // up to 2.0.11 every change left another copy behind; the older ones say nothing new
@@ -179,14 +180,15 @@ enum HiddenSync {
     /// Uploads the list as a new file. The copies it was made from go to the Drime trash only once Drime proves it holds
     /// the new one. A copy that can't be read stays, and so does one that was not read or was written meanwhile.
     private static func write(_ m: HiddenManifest, replacing list: List) async throws {
+        let folder = if let f = list.folder { f } else { try await DrimeLayout.shared.makeRoot() }
         let dir = FileManager.default.temporaryDirectory
         let file = dir.appendingPathComponent("hidden-\(UUID().uuidString).json")
         let body = dir.appendingPathComponent("hidden-body-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: file); try? FileManager.default.removeItem(at: body) }
         try JSONEncoder().encode(m).write(to: file, options: .atomic)
         let (sha, size) = try BackupEngine.sha256(of: file)
-        let u = DrimeAPI.Upload(file: file, name: HiddenListFile.name, size: size, mime: "application/json", parentID: list.folder.id,
-                                sha256: sha, lastModified: Int64(Date().timeIntervalSince1970 * 1000))
+        let u = DrimeAPI.Upload(file: file, name: HiddenListFile.name, size: size, mime: "application/json", parentID: folder.id,
+                                sha256: sha, lastModified: Int64(Date().timeIntervalSince1970 * 1000), workspace: folder.workspaceId ?? 0)
         var r = try DrimeAPI.shared.directUploadRequest(u, body: body)
         r.httpBody = try Data(contentsOf: body)
         let (d, resp) = try await DrimeAPI.shared.send(r, retries: 1)

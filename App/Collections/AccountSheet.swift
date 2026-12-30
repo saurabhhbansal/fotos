@@ -211,8 +211,7 @@ private struct DisconnectSection: View {
     private var text: String {
         var text = "Your files stay in Drime. Photos that are only in Drime disappear from this app until you connect again."
         if missing > 0 { text = "The originals of \(missing.formatted()) photos and videos are only in Drime. Use Restore Originals first if you want them back on this device.\n\n" + text }
-        guard DrimeConnection.shared.signedIn else { return text }
-        return text + " This also ends the sign-in of this app on your other devices."
+        return text + " Your other devices stay connected."
     }
 
     var body: some View {

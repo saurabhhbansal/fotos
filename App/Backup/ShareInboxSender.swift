@@ -61,21 +61,20 @@ final class ShareInboxSender {
         }
         if let e = try await api.existing(sha256: sha) {
             // known already with its real folder and dates: leave that as it is
-            return Ledger.shared.cloud[e.id] ?? item(e, i.folder)
+            return Ledger.shared.cloud[e.id] ?? item(e, LocationRules.shown(i.folder.split(separator: "/").map(String.init)))
         }
         let big = size >= DrimeAPI.multipartCutoff
         // Small ones go over mobile data too, as they did from the extension.
         if big, BackupEngine.shared.wifiOnly, !Connectivity.shared.previewNetworkOK { return nil }
-        var folder: DrimeEntry?
-        for part in i.folder.split(separator: "/") { folder = try await api.folder(named: String(part), in: folder, workspace: i.workspace ?? 0) }
-        guard let folder else { throw DrimeError.invalidResponse }
-        let u = DrimeAPI.Upload(file: file, name: i.name, size: size, mime: mime, parentID: folder.id, sha256: sha, lastModified: i.created, workspace: i.workspace ?? 0)
-        if big { return item(try await api.multipartUpload(u) { _ in }, i.folder) }
+        // (this device's folder as it is now: when the file was left here it may not have had one)
+        let folder = try await DrimeLayout.shared.sharedFolder()
+        let u = DrimeAPI.Upload(file: file, name: i.name, size: size, mime: mime, parentID: folder.entry.id, sha256: sha, lastModified: i.created, workspace: folder.entry.workspaceId ?? 0)
+        if big { return item(try await api.multipartUpload(u) { _ in }, folder.path) }
         let body = FileManager.default.temporaryDirectory.appendingPathComponent("shared-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: body) }
         var r = try api.directUploadRequest(u, body: body)
         r.allowsCellularAccess = true; r.allowsExpensiveNetworkAccess = true
         let (d, resp) = try await api.upload(r, body: body, on: .shared)
-        return item(try DrimeAPI.uploadResult(d, resp), i.folder)
+        return item(try DrimeAPI.uploadResult(d, resp), folder.path)
     }
 }

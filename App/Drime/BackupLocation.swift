@@ -34,6 +34,9 @@ struct LocationState: Codable, Equatable, Sendable {
     var chosen: BackupLocation?
     /// Every folder a backup ever went to, of all devices: they stay part of the library
     var known: [BackupLocation]?
+    /// The workspace the library is in, chosen before the first backup (0: the personal one). nil: from before there was a choice.
+    var library: Int64?
+    var libraryName: String?
 }
 
 /// The same list in Drime ("Camera uploads/drime-photos-folders.json"), for the other devices and after a reinstall.
@@ -74,7 +77,14 @@ enum LocationRules {
         return (names.first == standard ? Array(names.dropFirst()) : names).joined(separator: "/")
     }
 
-    /// Where files are looked for: always the personal workspace, first the one backups go to now.
+    /// One workspace is one library. nil: an install from before that rule, with backup folders in several of them. It goes on showing all,
+    /// so that nothing vanishes with an update.
+    static func library(_ s: LocationState) -> Int64? {
+        if let l = s.library { return l }
+        return ([s.chosen].compactMap { $0 } + (s.known ?? [])).allSatisfy { ($0.workspace ?? 0) == 0 } ? 0 : nil
+    }
+
+    /// Where such an install looks for files: always the personal workspace, first the one backups go to now.
     static func workspaces(chosen: BackupLocation?, known: [BackupLocation]) -> [Int64] {
         var out: [Int64] = chosen.map { [$0.workspace ?? 0] } ?? []
         let all: [Int64] = [0] + known.map { $0.workspace ?? 0 }
@@ -88,20 +98,6 @@ enum LocationRules {
 
     /// Drime's app (or somebody) sorts by month in this folder: new photos follow that.
     static func sortedByMonth(_ folders: [String]) -> Bool { folders.contains(where: isYear) }
-
-    /// Fotos for Android keeps this file in "Camera uploads": an Android phone backs up to this Drime as well.
-    static let android = "fotos-android.json"
-
-    /// This device's folder in "Camera uploads" where nobody chose one: the one that is there, if it is the only one.
-    /// With an Android phone in the same Drime (`files` has its file) only if it is an iPhone's or iPad's by its name, or `stored`,
-    /// the one this device uses already: else both would back up into the Android phone's folder.
-    static func device(_ folders: [String], files: [String] = [], stored: String = "", otherwise name: String) -> String {
-        let devices = folders.filter { !isYear($0) }
-        guard devices.count == 1, let only = devices.first else { return name }
-        guard files.contains(android), only != stored else { return only }
-        let apple = match(name, in: [only]) != nil || ["iPhone", "iPad"].contains { only.range(of: $0, options: .caseInsensitive) != nil }
-        return apple ? only : name
-    }
 
     /// ["2026", "09"]
     static func month(_ d: Date, zone: TimeZone = .current) -> [String] {
@@ -131,12 +127,13 @@ enum LocationRules {
         /// The top of the Drive and "Camera uploads" itself hold more than one device's photos
         case nowhere
     }
-    static func choice(id: Int64, names: [String], workspace: (id: Int64, name: String)? = nil) -> Choice {
+    /// `home`: the workspace the library is in
+    static func choice(id: Int64, names: [String], workspace: (id: Int64, name: String)? = nil, home: Int64 = 0) -> Choice {
         if names.isEmpty || names == [standard] { return .nowhere }
+        if names.count == 2, names[0] == standard, (workspace?.id ?? 0) == home { return .device(names[1]) }
         if let workspace {
             return .folder(BackupLocation(id: id, path: names.joined(separator: "/"), workspace: workspace.id, workspaceName: workspace.name))
         }
-        if names.count == 2, names[0] == standard { return .device(names[1]) }
         return .folder(BackupLocation(id: id, path: names.joined(separator: "/")))
     }
 }

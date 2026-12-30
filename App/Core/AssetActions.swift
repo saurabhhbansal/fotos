@@ -278,6 +278,16 @@ enum AssetActions {
                       : String(localized: "Diese \(n) Objekte werden ausgeblendet, sind aber weiterhin im Album „Ausgeblendet“ zu sehen.")
     }
 
+    /// Hiding works with Drime: what is not there yet goes there first, also with the backup off.
+    static func hideUploads(_ assets: [Asset]) -> String {
+        guard DrimeAPI.shared.isConnected else { return "" }
+        let n = assets.count { a in PhotoIndex.shared.item(a.id)?.localID.map { Ledger.shared.record(local: $0) == nil } ?? false }
+        if n == 0 { return "" }
+        if assets.count == 1 { return " It is uploaded to Drime first, so that it is hidden on all your devices." }
+        return n == 1 ? " One of them is uploaded to Drime first, so that it is hidden on all your devices."
+            : " \(n == assets.count ? "They" : "\(n) of them") are uploaded to Drime first, so that they are hidden on all your devices."
+    }
+
     static func setFavorite(_ assets: [Asset], _ on: Bool, timeline: TimelineStore) {
         for var a in assets { a.isFavorite = on; timeline.update(a) }
         Task { try? await ImmichClient.shared.update(assets.map(\.id), ["isFavorite": on]) }
@@ -1009,7 +1019,7 @@ private struct ConfirmDialogs: ViewModifier {
     private var title: String {
         switch item {
         case .confirmHide(let a, _):
-            return AssetActions.hideQuestion(a)
+            return AssetActions.hideQuestion(a) + AssetActions.hideUploads(a)
         default: return ""
         }
     }
