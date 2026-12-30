@@ -122,7 +122,7 @@ extension View {
     func sharedAlbumSteps(_ id: String, step: Binding<SharedAlbumStep?>, gone: @escaping () -> Void) -> some View {
         modifier(SharedAlbumSteps(id: id, step: step, gone: gone))
     }
-    /// Touch and hold on a shared album: manage, add, delete; one of somebody else: add, map, slideshow, leave.
+    /// Touch and hold on a shared album: manage, add, delete; one of somebody else: add, slideshow, leave.
     func sharedAlbumContextMenu(_ id: String) -> some View { modifier(SharedAlbumHold(id: id)) }
 }
 
@@ -130,9 +130,6 @@ private struct SharedAlbumHold: ViewModifier {
     let id: String
     @Environment(AppModel.self) private var app
     @State private var step: SharedAlbumStep?
-    @State private var places: Places?
-
-    private struct Places: Identifiable { let id = UUID(); let markers: [MapMarkerDTO] }
 
     func body(content: Content) -> some View {
         // an album from iCloud can't be changed by apps: only synced to Drime
@@ -140,27 +137,15 @@ private struct SharedAlbumHold: ViewModifier {
             content.contextMenu {
                 SharedAlbumMenu(id: id, step: $step)
                 if SharedAlbums.shared.album(id)?.mine == false {
-                    Button("Show Map", systemImage: "map", action: map)
+                    // (no map: Drime doesn't say where the photos in a shared album were taken)
                     Button("Start Slideshow", systemImage: "play.rectangle", action: slideshow)
                 }
                 SharedAlbumEnd(id: id, step: $step)
             }
             .modifier(SharedAlbumSteps(id: id, step: $step, refreshes: false, gone: {}))
-            .sheet(item: $places) { p in
-                NavigationStack {
-                    MapScreen(markers: p.markers)
-                        .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Close", systemImage: "xmark") { places = nil } } }
-                }
-            }
         } else { content }
     }
 
-    private func map() {
-        Task {
-            let found = (try? await ImmichClient.shared.albumMarkers(id)) ?? []
-            if found.isEmpty { app.toast(String(localized: "Keine Fotos mit Ort in diesem Album")) } else { places = Places(markers: found) }
-        }
-    }
     private func slideshow() {
         let index = PhotoIndex.shared
         let all = (index.sharedAlbum(id)?.members ?? []).compactMap { index.anyItem($0)?.asset }
@@ -369,6 +354,8 @@ struct SharedPeopleView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var app
     @State private var name = ""
+    /// what the field was filled with: only a change made here is a new name
+    @State private var filled = ""
     @FocusState private var naming: Bool
     /// the name Drime is being told
     @State private var renaming: String?
@@ -378,8 +365,12 @@ struct SharedPeopleView: View {
     /// where a switch is going while Drime is told
     @State private var adding: Bool?
     @State private var linking: Bool?
+    /// Has Drime said whether there is a link? nil: being asked, false: no answer
+    @State private var linkKnown: Bool?
     @State private var working = false
     @State private var message: String?
+    @State private var addProblem: String?
+    @State private var shown = true
     @State private var step: SharedAlbumStep?
 
     var body: some View {
@@ -406,9 +397,11 @@ struct SharedPeopleView: View {
             }
         }
         .disabled(working)
-        .onAppear { if name.isEmpty { name = album?.name ?? "" } }
+        .onAppear { shown = true; if name.isEmpty { fill(album?.name) } }
+        .onDisappear { shown = false }
+        .onChange(of: album?.name) { _, new in if !naming, renaming == nil { fill(new) } }
         .onChange(of: naming) { _, on in if !on { rename() } }
-        .task { if album?.mine == true { _ = try? await SharedAlbums.shared.readLink(id) } }
+        .task { if album?.mine == true { await askLink() } }
         .navigationDestination(isPresented: $inviting) { InvitePage(id: id) }
         .navigationDestination(item: $person) { ParticipantPage(album: id, person: $0) }
         .modifier(SharedAlbumSteps(id: id, step: $step, refreshes: false, gone: { dismiss() }))
@@ -436,41 +429,46 @@ struct SharedPeopleView: View {
         }
     }
 
+    private func fill(_ s: String?) { name = s ?? ""; filled = name }
+
     /// An empty name changes nothing. Goes on when the sheet is closed.
     private func rename() {
         guard let album = SharedAlbums.shared.album(id), album.mine else { return }
         let new = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !new.isEmpty, new != album.name else { name = album.name; return }
+        guard !new.isEmpty, new != filled, new != album.name else { fill(album.name); return }
         // the check mark also takes the keyboard away, which asks again
         guard new != renaming else { return }
         renaming = new
         let app = self.app
         Task {
             await SharedAlbumActions.run(app, busy: String(localized: "Renaming …"), done: nil) { try await SharedAlbums.shared.rename(id, to: new) }
-            name = SharedAlbums.shared.album(id)?.name ?? new
+            fill(SharedAlbums.shared.album(id)?.name ?? new)
             renaming = nil
         }
     }
 
     // MARK: Switches
 
-    private func everybodyAdds(_ a: SharedAlbums.Album) -> Bool {
-        a.people.isEmpty ? a.guestsAdd ?? false : a.people.allSatisfy { $0.canEdit == true }
-    }
-
     @ViewBuilder private func switches(_ a: SharedAlbums.Album) -> some View {
         Section {
-            Toggle("Participants Can Add Photos", isOn: Binding(get: { adding ?? everybodyAdds(a) }, set: { on in
+            Toggle("Participants Can Add Photos", isOn: Binding(get: { adding ?? a.letsAdd }, set: { on in
                 adding = on
-                change { try await SharedAlbums.shared.setGuestsAdd(on, in: id) } after: { adding = nil }
+                change { try await SharedAlbums.shared.setGuestsAdd(on, in: id) } after: { addProblem = $0; adding = nil }
             }))
+            .disabled(a.peopleKnown != true)
             .accessibilityIdentifier("sharedAlbum.canAdd")
+            if let addProblem { Text(addProblem).font(.footnote).foregroundStyle(.red) }
         } footer: { Text("People who can add photos can also remove them. Tap a participant to change it for one person.") }
         Section {
             Toggle("Public Website", isOn: Binding(get: { linking ?? (a.link != nil) }, set: { on in
                 if on { setLink(true) } else { confirmLinkOff = true }
             }))
+            .disabled(linkKnown != true)
             .accessibilityIdentifier("sharedAlbum.website")
+            if linkKnown == false {
+                Text("Couldn’t check with Drime whether this album has a link.").font(.footnote).foregroundStyle(.secondary)
+                Button("Try Again") { Task { await askLink() } }
+            }
             if let u = a.link?.url {
                 Button(String(localized: "Linkadresse teilen"), systemImage: "square.and.arrow.up") { ShareService.present([u]) }
                 Button(String(localized: "Linkadresse kopieren"), systemImage: "doc.on.doc") {
@@ -479,17 +477,27 @@ struct SharedPeopleView: View {
             }
             if let message { Text(message).font(.footnote).foregroundStyle(.red) }
         } footer: {
-            Text("Anyone who has the link can see and download this album in a browser, including where the photos were taken.")
+            if let l = a.link, l.locked == true || l.download == false || l.expires != nil {
+                Text("This link has a password, an end date or other settings of its own. They stay as they are.")
+            } else {
+                Text("Anyone who has the link can see and download this album in a browser, including where the photos were taken.")
+            }
         }
     }
 
+    /// Off is only shown once Drime has said so.
+    private func askLink() async {
+        linkKnown = nil
+        do { try await SharedAlbums.shared.readLink(id); linkKnown = true } catch { if !Task.isCancelled { linkKnown = false } }
+    }
+
     private func setLink(_ on: Bool) {
-        linking = on
+        if on { linking = true }
         change {
             // a link made elsewhere that this iPhone doesn't know of stays as it is, with its password and its end
             if on, try await SharedAlbums.shared.readLink(id) == nil { _ = try await SharedAlbums.shared.setLink(id, password: nil, expires: nil, download: true) }
             if !on { try await SharedAlbums.shared.removeLink(id) }
-        } after: { linking = nil }
+        } after: { message = $0; linking = nil }
     }
 
     // MARK: Participants
@@ -532,7 +540,7 @@ struct SharedPeopleView: View {
 
     private func endSection(_ a: SharedAlbums.Album) -> some View {
         Section {
-            if a.mine, !a.people.isEmpty || a.peopleKnown != true {
+            if a.mine, !a.people.isEmpty || a.peopleKnown != true || a.link != nil {
                 Button(String(localized: "Stop Sharing"), role: .destructive) { step = .stop }
             }
             Button(a.mine ? String(localized: "Delete Shared Album") : String(localized: "Leave Shared Album"), role: .destructive) {
@@ -542,11 +550,15 @@ struct SharedPeopleView: View {
         }
     }
 
-    private func change(_ work: @escaping @MainActor () async throws -> Void, after: @escaping @MainActor () -> Void) {
-        working = true; message = nil
+    /// `after`: with what went wrong. Goes on when the sheet is closed, and then says so on the page below.
+    private func change(_ work: @escaping @MainActor () async throws -> Void, after: @escaping @MainActor (String?) -> Void) {
+        working = true; message = nil; addProblem = nil
+        let app = self.app
         Task {
-            do { try await work(); Haptics.success() } catch { Haptics.error(); message = SharingError.text(error) }
-            after()
+            var problem: String?
+            do { try await work(); Haptics.success() } catch { Haptics.error(); problem = SharingError.text(error) }
+            after(problem)
+            if let problem, !shown { app.toast(problem) }
             working = false
         }
     }
@@ -682,7 +694,7 @@ private struct InvitePage: View {
         .navigationTitle("Invite Participants")
         .navigationBarTitleDisplayMode(.inline)
         .disabled(working)
-        .onAppear { canEdit = SharedAlbums.shared.album(id)?.guestsAdd ?? false }
+        .onAppear { canEdit = SharedAlbums.shared.album(id)?.letsAdd ?? false }
         .task { try? await Task.sleep(for: .milliseconds(450)); focused = true }
         .alert(String(localized: "Send this invitation?"), isPresented: $confirm) {
             Button(String(localized: "Abbrechen"), role: .cancel) {}

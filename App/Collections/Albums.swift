@@ -208,10 +208,12 @@ struct AlbumScreen: View {
             }
             .disabled(sorted.isEmpty || loadingRest)
             .accessibilityIdentifier("album.share")
-            Button("Show Map", systemImage: "map") {
-                Task {
-                    markers = (try? await ImmichClient.shared.albumMarkers(ref.id)) ?? []
-                    if markers.isEmpty { app.toast(String(localized: "Keine Fotos mit Ort in diesem Album")) } else { showMap = true }
+            if SharedAlbums.shared.album(ref.id) == nil {   // Drime doesn't say where the photos in a shared album were taken
+                Button("Show Map", systemImage: "map") {
+                    Task {
+                        markers = (try? await ImmichClient.shared.albumMarkers(ref.id)) ?? []
+                        if markers.isEmpty { app.toast(String(localized: "Keine Fotos mit Ort in diesem Album")) } else { showMap = true }
+                    }
                 }
             }
             Button("Start Slideshow", systemImage: "play.rectangle") { app.sheet = .slideshow(sorted) }.disabled(!sorted.contains(where: \.isImage))
