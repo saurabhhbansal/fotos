@@ -206,6 +206,7 @@ struct StoragePage: View {
         if left > 0 {
             if sync.lowSpace { return "\(left.formatted()) left – this iPhone is almost full" }
             if let wait = Connectivity.shared.networkWait { return "\(left.formatted()) left – " + wait }
+            if let wait = sync.powerWait { return "\(left.formatted()) left – " + wait }
             return "\(left.formatted()) left"
         }
         return bytes > 0 ? "Up to date · \(size)" : "Up to date"
