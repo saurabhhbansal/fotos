@@ -329,7 +329,7 @@ enum Pictures {
     static let places: [String: Any] = [kCGImagePropertyGPSDictionary as String: [kCGImagePropertyGPSLatitude as String: 12.5, kCGImagePropertyGPSLatitudeRef as String: "N"] as [String: Any],
                                         kCGImagePropertyExifDictionary as String: [kCGImagePropertyExifDateTimeOriginal as String: "2026:12:30 10:00:00"]]
     /// Neither place nor date is in what is sent.
-    static func bare(_ f: Data) {
+    static func noTraces(_ f: Data) {
         let all = CGImageSourceCreateWithData(f as CFData, nil).flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) } as? [String: Any] ?? [:]
         let exif = all[kCGImagePropertyExifDictionary as String] as? [String: Any]
         check(all[kCGImagePropertyGPSDictionary as String] == nil && exif?[kCGImagePropertyExifDateTimeOriginal as String] == nil, "no place and no date in what is sent")
@@ -351,7 +351,7 @@ enum Pictures {
             let known = photo.settingProperties(places)
             for j in [try AIPicture.job(known, strokes: [mark], text: nil, service: service, quality: .fast, key: "not-a-real-key-0123456789", own: mine(service), context: c),
                       try AIPicture.job(known, strokes: [], text: "darker", service: service, quality: .fast, key: "not-a-real-key-0123456789", own: mine(service), context: c)] {
-                for f in sent(try j.call(j.models.last!), service) { bare(f) }
+                for f in sent(try j.call(j.models.last!), service) { noTraces(f) }
             }
             let p = CIImage(data: files[0])!, m = CIImage(data: files[1])!
             check(p.extent.size == CGSize(width: job.region.width, height: job.region.height) && m.extent == p.extent, "same size \(p.extent) \(m.extent)")
@@ -441,7 +441,7 @@ enum Pictures {
                 let job = try AIPicture.job(photo, canvas: canvas, service: service, quality: .fast, key: "not-a-real-key-0123456789", own: mine(service), context: c)
                 let files = sent(try job.call(job.models.last!), service)
                 let placed = try AIPicture.job(photo.settingProperties(places), canvas: canvas, service: service, quality: .fast, key: "not-a-real-key-0123456789", own: mine(service), context: c)
-                for f in sent(try placed.call(placed.models.last!), service) { bare(f) }
+                for f in sent(try placed.call(placed.models.last!), service) { noTraces(f) }
                 check(files.count == 2, "photo and mask")
                 let p = CIImage(data: files[0])!, m = CIImage(data: files[1])!
                 check(p.extent == m.extent && p.extent.size == CGSize(width: job.region.width, height: job.region.height), "same size")
