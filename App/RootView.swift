@@ -21,6 +21,8 @@ struct RootView: View {
     @Environment(\.horizontalSizeClass) private var widthClass
     @AppStorage("pinned") private var pinnedRaw = PinItem.defaults
     @AppStorage("albumSort") private var albumSortRaw = AlbumSort.modified.rawValue
+    @AppStorage(CategoryList.mediaTypes.key) private var typesRaw = ""
+    @AppStorage(CategoryList.utilities.key) private var utilitiesRaw = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Hidden only for what happens on the tab itself. A tab that is not on screen keeps its bar as it was: iOS takes a change
@@ -360,8 +362,8 @@ struct RootView: View {
         [("Pinned", SideItem.pinned(pinnedRaw, model)),
          ("Albums", SideItem.albums((AlbumSort(rawValue: albumSortRaw) ?? .modified).apply(model.albums), shared: false, open: app.side)),
          ("Shared Albums", SideItem.albums(AlbumSort.modified.apply(model.sharedAlbums), shared: true, open: app.side)),
-         ("Media Types", SideItem.categories("types", Category.mediaTypes)),
-         ("Utilities", SideItem.categories("others", Category.others))]
+         ("Media Types", SideItem.categories("types", CategoryList.mediaTypes.items(typesRaw))),
+         ("Utilities", SideItem.categories("others", CategoryList.utilities.items(utilitiesRaw)))]
     }
     private func sideItem(_ key: SideItem.Key) -> SideItem? { sides.lazy.flatMap(\.items).first { $0.key == key } }
 

@@ -303,8 +303,8 @@ struct CollectionsView: View {
         case .featured: section(String(localized: "Empfohlene Fotos"), route: .featured) { featuredRow }
         case .recentDays: section(String(localized: "Letzte Tage"), route: model.days.isEmpty ? nil : .allDays) { recentDaysRow }
         case .trips: section(String(localized: "Reisen"), route: .allTrips) { tripsRow }
-        case .mediaTypes: section(String(localized: "Medienarten"), route: .allMediaTypes) { CategoryRows(items: Category.mediaTypes) }
-        case .others: section(String(localized: "Sonstige"), route: .allOthers) { CategoryRows(items: Category.others) }
+        case .mediaTypes: section(String(localized: "Medienarten"), route: .allMediaTypes) { CategoryRows(.mediaTypes) }
+        case .others: section(String(localized: "Sonstige"), route: .allOthers) { CategoryRows(.utilities) }
         }
     }
 

@@ -68,6 +68,8 @@ final class SharedAlbums {
         var link: DrimeLink?
         var source: String?
         var copied: [String]?
+        /// What the owner chose for people invited from now on: may they add photos? (nil = not chosen)
+        var guestsAdd: Bool?
         var id: String { SharedAlbums.albumID(folderID) }
         var folder: DrimeEntry {
             DrimeEntry(id: folderID, name: name, type: "folder", hash: hash, parentId: nil, fileSize: nil, fileHash: nil,
@@ -342,7 +344,7 @@ final class SharedAlbums {
                      canAdd: mine ? true : old?.canAdd, owner: users?.first { $0.owns == true }.flatMap(Self.label) ?? old?.owner,
                      people: users.map { Self.people($0, me: me, known: old?.people ?? []) } ?? old?.people ?? [],
                      peopleKnown: users != nil ? true : old?.peopleKnown, rows: rows,
-                     link: old?.link, source: old?.source, copied: old?.copied)
+                     link: old?.link, source: old?.source, copied: old?.copied, guestsAdd: old?.guestsAdd)
     }
 
     private static func label(_ u: DrimeUser) -> String? {
@@ -475,6 +477,13 @@ final class SharedAlbums {
             album.people = Self.people(users, me: me, known: album.people); album.peopleKnown = true
             if let i = album.people.firstIndex(where: { $0.userID == uid }) { album.people[i].canEdit = canEdit }
         }
+        save()
+    }
+
+    /// Everybody in the album at once, and whoever is invited later.
+    func setGuestsAdd(_ on: Bool, in id: String) async throws {
+        for p in try own(id).people where p.canEdit != on && p.userID != nil { try await setPermission(p, canEdit: on, in: id) }
+        change(id) { $0.guestsAdd = on }
         save()
     }
 

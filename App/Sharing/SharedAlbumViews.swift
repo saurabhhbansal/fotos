@@ -2,16 +2,16 @@ import SwiftUI
 
 /// What the album screen can show for an album shared through Drime, or for an iCloud one that can be synced there.
 enum SharedAlbumStep: Identifiable, Equatable {
-    case add, people, rename, stop, delete, leave, sync, unsync
+    case add, people, stop, delete, leave, sync, unsync
     case remove([String])
     var id: String {
         switch self {
-        case .add: "add"; case .people: "people"; case .rename: "rename"; case .stop: "stop"
+        case .add: "add"; case .people: "people"; case .stop: "stop"
         case .delete: "delete"; case .leave: "leave"; case .remove: "remove"
         case .sync: "sync"; case .unsync: "unsync"
         }
     }
-    var isSheet: Bool { self == .add || self == .people || self == .rename || self == .sync }
+    var isSheet: Bool { self == .add || self == .people || self == .sync }
 }
 
 /// One change to a shared album with the taps and words that belong to its outcome. true = it worked.
@@ -57,27 +57,20 @@ enum SharedAlbumActions {
 
 // MARK: - Hooks for the album screen
 
-/// Entries for the album's "…" menu; nothing for other albums.
+/// Entries for the album's "…" menu; nothing for other albums. As in Photos an own album and one of somebody else have
+/// their own: the name, the people and the link of an own one are on the sheet "Manage Shared Album".
+/// `SharedAlbumEnd` belongs below it.
 struct SharedAlbumMenu: View {
     let id: String
     @Binding var step: SharedAlbumStep?
 
     var body: some View {
         if let a = SharedAlbums.shared.album(id) {
-            Button(a.mine ? String(localized: "Manage People") : String(localized: "People"), systemImage: "person.2") { step = .people }
+            Button(a.mine ? String(localized: "Manage Shared Album") : String(localized: "Participants"), systemImage: "person.2") { step = .people }
+                .accessibilityIdentifier("sharedAlbum.manage")
             if SharedAlbums.shared.canAdd(id) {
                 Button(String(localized: "Fotos hinzufügen"), systemImage: "plus") { step = .add }
             }
-            if a.mine {
-                Button(String(localized: "Rename Shared Album"), systemImage: "pencil") { step = .rename }
-                if !a.people.isEmpty || a.peopleKnown != true {
-                    Button(String(localized: "Stop Sharing"), systemImage: "person.2.slash", role: .destructive) { step = .stop }
-                }
-                Button(String(localized: "Delete Shared Album"), systemImage: "trash", role: .destructive) { step = .delete }
-            } else {
-                Button(String(localized: "Leave Shared Album"), systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { step = .leave }
-            }
-            Divider()
         } else if AlbumSync.shared.offers(id) {
             // an album made in Apple's Photos
             if AlbumSync.shared.complete(id) {
@@ -86,7 +79,24 @@ struct SharedAlbumMenu: View {
                 Button(String(localized: "Sync to Drime"), systemImage: "icloud.and.arrow.up") { step = .sync }
                     .accessibilityIdentifier("album.sync")
             }
-            Divider()
+        }
+    }
+}
+
+/// The last entry: delete an own album, leave one of somebody else.
+struct SharedAlbumEnd: View {
+    let id: String
+    @Binding var step: SharedAlbumStep?
+
+    var body: some View {
+        if let a = SharedAlbums.shared.album(id) {
+            Section {
+                if a.mine {
+                    Button(String(localized: "Delete Shared Album"), systemImage: "trash", role: .destructive) { step = .delete }
+                } else {
+                    Button(String(localized: "Leave Shared Album"), systemImage: "minus.circle", role: .destructive) { step = .leave }
+                }
+            }
         }
     }
 }
@@ -112,20 +122,49 @@ extension View {
     func sharedAlbumSteps(_ id: String, step: Binding<SharedAlbumStep?>, gone: @escaping () -> Void) -> some View {
         modifier(SharedAlbumSteps(id: id, step: step, gone: gone))
     }
-    /// Touch and hold on a shared album: people, add, rename, delete (or leave).
+    /// Touch and hold on a shared album: manage, add, delete; one of somebody else: add, map, slideshow, leave.
     func sharedAlbumContextMenu(_ id: String) -> some View { modifier(SharedAlbumHold(id: id)) }
 }
 
 private struct SharedAlbumHold: ViewModifier {
     let id: String
+    @Environment(AppModel.self) private var app
     @State private var step: SharedAlbumStep?
+    @State private var places: Places?
+
+    private struct Places: Identifiable { let id = UUID(); let markers: [MapMarkerDTO] }
 
     func body(content: Content) -> some View {
         // an album from iCloud can't be changed by apps: only synced to Drime
         if SharedAlbums.shared.album(id) != nil || AlbumSync.shared.offers(id) || step != nil {
-            content.contextMenu { SharedAlbumMenu(id: id, step: $step) }
-                .modifier(SharedAlbumSteps(id: id, step: $step, refreshes: false, gone: {}))
+            content.contextMenu {
+                SharedAlbumMenu(id: id, step: $step)
+                if SharedAlbums.shared.album(id)?.mine == false {
+                    Button("Show Map", systemImage: "map", action: map)
+                    Button("Start Slideshow", systemImage: "play.rectangle", action: slideshow)
+                }
+                SharedAlbumEnd(id: id, step: $step)
+            }
+            .modifier(SharedAlbumSteps(id: id, step: $step, refreshes: false, gone: {}))
+            .sheet(item: $places) { p in
+                NavigationStack {
+                    MapScreen(markers: p.markers)
+                        .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Close", systemImage: "xmark") { places = nil } } }
+                }
+            }
         } else { content }
+    }
+
+    private func map() {
+        Task {
+            let found = (try? await ImmichClient.shared.albumMarkers(id)) ?? []
+            if found.isEmpty { app.toast(String(localized: "Keine Fotos mit Ort in diesem Album")) } else { places = Places(markers: found) }
+        }
+    }
+    private func slideshow() {
+        let index = PhotoIndex.shared
+        let all = (index.sharedAlbum(id)?.members ?? []).compactMap { index.anyItem($0)?.asset }
+        if all.contains(where: \.isImage) { app.sheet = .slideshow(all) } else { app.toast("No photos in this album") }
     }
 }
 
@@ -158,14 +197,6 @@ private struct SharedAlbumSteps: ViewModifier {
         switch s {
         case .add:
             PhotoPicker(exclude: []) { ids in Task { await SharedAlbumActions.add(ids, to: id, app: app) } }
-        case .rename:
-            TextPrompt(title: String(localized: "Rename Shared Album"), placeholder: String(localized: "Albumname"), text: name) { n in
-                Task {
-                    await SharedAlbumActions.run(app, busy: String(localized: "Renaming …"), done: nil) {
-                        try await SharedAlbums.shared.rename(id, to: n)
-                    }
-                }
-            }
         case .sync: AlbumSyncPage(id: id)
         default:
             NavigationStack { SharedPeopleView(id: id) }
@@ -326,18 +357,27 @@ struct NewSharedAlbumSheet: View {
     }
 }
 
-// MARK: - People
+// MARK: - Manage Shared Album
 
-/// Who can see an album. The owner invites, changes and removes people; members only see the list.
+/// The sheet of a shared album, in the order of Photos: its name, what people may do, the people, delete.
+/// The owner changes all of it; members see the people and can leave.
+/// (Photos' switch for activity notifications is left out: Drime sends the app none.)
 struct SharedPeopleView: View {
     let id: String
     /// Pushed inside a sheet that has its own "Done"
     var embedded = false
     @Environment(\.dismiss) private var dismiss
-    @State private var address = ""
-    @State private var canEdit = false
-    @State private var confirmInvite = false
-    @State private var removing: SharedAlbums.Person?
+    @Environment(AppModel.self) private var app
+    @State private var name = ""
+    @FocusState private var naming: Bool
+    /// the name Drime is being told
+    @State private var renaming: String?
+    @State private var inviting = false
+    @State private var person: SharedAlbums.Person?
+    @State private var confirmLinkOff = false
+    /// where a switch is going while Drime is told
+    @State private var adding: Bool?
+    @State private var linking: Bool?
     @State private var working = false
     @State private var message: String?
     @State private var step: SharedAlbumStep?
@@ -346,126 +386,326 @@ struct SharedPeopleView: View {
         let album = SharedAlbums.shared.album(id)
         List {
             if let album {
-                peopleSection(album)
-                if album.mine { inviteSection }
-                Section {
-                    Button(album.mine ? String(localized: "Delete Shared Album") : String(localized: "Leave Shared Album"), role: .destructive) {
-                        step = album.mine ? .delete : .leave
-                    }
-                    .accessibilityIdentifier("sharedAlbum.delete")
+                if album.mine {
+                    nameSection
+                    switches(album)
                 }
+                peopleSection(album)
+                endSection(album)
             } else {
                 Text(SharingError.unknownAlbum.localizedDescription).foregroundStyle(.secondary)
             }
         }
-        .navigationTitle(album?.name ?? String(localized: "People"))
+        .navigationTitle(album?.mine == false ? String(localized: "Participants") : String(localized: "Manage Shared Album"))
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { if !embedded { ToolbarItem(placement: .topBarTrailing) { Button(String(localized: "Fertig")) { dismiss() }.bold() } } }
+        .toolbar {
+            if !embedded {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done", systemImage: "checkmark") { rename(); dismiss() }.accessibilityIdentifier("sharedAlbum.done")
+                }
+            }
+        }
         .disabled(working)
+        .onAppear { if name.isEmpty { name = album?.name ?? "" } }
+        .onChange(of: naming) { _, on in if !on { rename() } }
+        .task { if album?.mine == true { _ = try? await SharedAlbums.shared.readLink(id) } }
+        .navigationDestination(isPresented: $inviting) { InvitePage(id: id) }
+        .navigationDestination(item: $person) { ParticipantPage(album: id, person: $0) }
         .modifier(SharedAlbumSteps(id: id, step: $step, refreshes: false, gone: { dismiss() }))
-        .alert(String(localized: "Send this invitation?"), isPresented: $confirmInvite) {
+        .alert(String(localized: "Turn off this link?"), isPresented: $confirmLinkOff) {
             Button(String(localized: "Abbrechen"), role: .cancel) {}
-            Button(String(localized: "Invite")) { invite() }
-        } message: { Text(inviteText(album?.name ?? "")) }
-        .alert(String(localized: "Remove this person?"), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-               presenting: removing) { p in
-            Button(String(localized: "Abbrechen"), role: .cancel) {}
-            Button(String(localized: "Remove"), role: .destructive) { change { try await SharedAlbums.shared.removePerson(p, from: id) } }
-        } message: { p in Text(String(localized: "\(p.name ?? p.email) can’t open this album any more. Photos they saved stay with them.")) }
+            Button(String(localized: "Turn Off Link"), role: .destructive) { setLink(false) }
+        } message: { Text("Nobody can open it any more. People you invited keep their access.") }
     }
 
-    // MARK: List
+    // MARK: Name
+
+    private var nameSection: some View {
+        Section {
+            HStack {
+                TextField(String(localized: "Albumname"), text: $name)
+                    .focused($naming)
+                    .submitLabel(.done)
+                    .accessibilityIdentifier("sharedAlbum.name")
+                if !name.isEmpty {
+                    Button { name = ""; naming = true } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear")
+                }
+            }
+        }
+    }
+
+    /// An empty name changes nothing. Goes on when the sheet is closed.
+    private func rename() {
+        guard let album = SharedAlbums.shared.album(id), album.mine else { return }
+        let new = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !new.isEmpty, new != album.name else { name = album.name; return }
+        // the check mark also takes the keyboard away, which asks again
+        guard new != renaming else { return }
+        renaming = new
+        let app = self.app
+        Task {
+            await SharedAlbumActions.run(app, busy: String(localized: "Renaming …"), done: nil) { try await SharedAlbums.shared.rename(id, to: new) }
+            name = SharedAlbums.shared.album(id)?.name ?? new
+            renaming = nil
+        }
+    }
+
+    // MARK: Switches
+
+    private func everybodyAdds(_ a: SharedAlbums.Album) -> Bool {
+        a.people.isEmpty ? a.guestsAdd ?? false : a.people.allSatisfy { $0.canEdit == true }
+    }
+
+    @ViewBuilder private func switches(_ a: SharedAlbums.Album) -> some View {
+        Section {
+            Toggle("Participants Can Add Photos", isOn: Binding(get: { adding ?? everybodyAdds(a) }, set: { on in
+                adding = on
+                change { try await SharedAlbums.shared.setGuestsAdd(on, in: id) } after: { adding = nil }
+            }))
+            .accessibilityIdentifier("sharedAlbum.canAdd")
+        } footer: { Text("People who can add photos can also remove them. Tap a participant to change it for one person.") }
+        Section {
+            Toggle("Public Website", isOn: Binding(get: { linking ?? (a.link != nil) }, set: { on in
+                if on { setLink(true) } else { confirmLinkOff = true }
+            }))
+            .accessibilityIdentifier("sharedAlbum.website")
+            if let u = a.link?.url {
+                Button(String(localized: "Linkadresse teilen"), systemImage: "square.and.arrow.up") { ShareService.present([u]) }
+                Button(String(localized: "Linkadresse kopieren"), systemImage: "doc.on.doc") {
+                    UIPasteboard.general.url = u; Haptics.success(); app.toast(String(localized: "Link kopiert"))
+                }
+            }
+            if let message { Text(message).font(.footnote).foregroundStyle(.red) }
+        } footer: {
+            Text("Anyone who has the link can see and download this album in a browser, including where the photos were taken.")
+        }
+    }
+
+    private func setLink(_ on: Bool) {
+        linking = on
+        change {
+            // a link made elsewhere that this iPhone doesn't know of stays as it is, with its password and its end
+            if on, try await SharedAlbums.shared.readLink(id) == nil { _ = try await SharedAlbums.shared.setLink(id, password: nil, expires: nil, download: true) }
+            if !on { try await SharedAlbums.shared.removeLink(id) }
+        } after: { linking = nil }
+    }
+
+    // MARK: Participants
 
     private func peopleSection(_ a: SharedAlbums.Album) -> some View {
         Section {
-            LabeledContent(a.mine ? String(localized: "You") : (a.owner ?? String(localized: "Another Drime account")), value: String(localized: "Owner"))
-            ForEach(a.people) { p in
-                if a.mine { managedRow(p) } else { row(p) }
+            if a.mine {
+                let me = DrimeAccountStore.account
+                PersonRow(name: "You", detail: me?.email, initials: me?.displayName ?? me?.email ?? "", value: String(localized: "Owner"))
+            } else {
+                PersonRow(name: a.owner ?? String(localized: "Another Drime account"), detail: nil, initials: a.owner ?? "", value: String(localized: "Owner"))
             }
-        } header: { Text(String(localized: "People")) } footer: {
+            ForEach(a.people) { p in
+                let row = PersonRow(name: p.name ?? p.email, detail: p.name == p.email ? nil : p.email, initials: p.name ?? p.email,
+                                    value: SharedPeopleView.permission(p.canEdit), more: a.mine)
+                if a.mine { Button { person = p } label: { row.contentShape(.rect) }.buttonStyle(.plain) } else { row }
+            }
+            if a.mine {
+                Button("Invite Participants") { inviting = true }.accessibilityIdentifier("sharedAlbum.invite")
+            }
+        } header: { Text("Participants") } footer: {
             if a.peopleKnown != true { Text(String(localized: "Drime didn’t say who else has access.")) }
-            else if a.people.isEmpty, a.mine { Text(String(localized: "Nobody else can see this album yet.")) }
+            else if a.mine, let from = sender { Text("Invitation will be sent from \(from).") }
         }
     }
 
-    private func permission(_ p: SharedAlbums.Person) -> String {
-        switch p.canEdit {
+    private var sender: String? {
+        guard let me = DrimeAccountStore.account, !me.email.isEmpty else { return nil }
+        guard let n = me.displayName, !n.isEmpty, n != me.email else { return me.email }
+        return "\(n) (\(me.email))"
+    }
+
+    static func permission(_ canEdit: Bool?) -> String {
+        switch canEdit {
         case true?: String(localized: "Can add")
         case false?: String(localized: "Can view")
-        case nil: "–"
+        case nil: ""
         }
     }
 
-    private func row(_ p: SharedAlbums.Person) -> some View {
-        HStack {
+    private func endSection(_ a: SharedAlbums.Album) -> some View {
+        Section {
+            if a.mine, !a.people.isEmpty || a.peopleKnown != true {
+                Button(String(localized: "Stop Sharing"), role: .destructive) { step = .stop }
+            }
+            Button(a.mine ? String(localized: "Delete Shared Album") : String(localized: "Leave Shared Album"), role: .destructive) {
+                step = a.mine ? .delete : .leave
+            }
+            .accessibilityIdentifier("sharedAlbum.delete")
+        }
+    }
+
+    private func change(_ work: @escaping @MainActor () async throws -> Void, after: @escaping @MainActor () -> Void) {
+        working = true; message = nil
+        Task {
+            do { try await work(); Haptics.success() } catch { Haptics.error(); message = SharingError.text(error) }
+            after()
+            working = false
+        }
+    }
+}
+
+/// Initials in a circle, the name with the address below it, what the person may do.
+private struct PersonRow: View {
+    let name: String
+    let detail: String?
+    let initials: String
+    let value: String
+    var more = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            let text = OwnerBadge.initials(initials)
+            Circle().fill(LinearGradient(colors: [Color(white: 0.66), Color(white: 0.5)], startPoint: .top, endPoint: .bottom))
+                .overlay {
+                    if text.isEmpty { Image(systemName: "person.fill").font(.system(size: 16)) }
+                    else { Text(text).font(.system(size: 15, weight: .semibold)) }
+                }
+                .foregroundStyle(.white)
+                .frame(width: 38, height: 38)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(p.name ?? p.email).foregroundStyle(.primary)
-                if p.name != nil, p.name != p.email, !p.email.isEmpty { Text(p.email).font(.footnote).foregroundStyle(.secondary) }
+                Text(name).foregroundStyle(.primary).lineLimit(1)
+                if let detail, !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
             }
             Spacer()
-            Text(permission(p)).foregroundStyle(.secondary)
+            Text(value).foregroundStyle(.secondary)
+            if more { Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.tertiary) }
         }
+        .accessibilityElement(children: .combine)
     }
+}
 
-    private func managedRow(_ p: SharedAlbums.Person) -> some View {
-        Menu {
-            Button(String(localized: "Can view"), systemImage: p.canEdit == false ? "checkmark" : "eye") { set(p, false) }
-            Button(String(localized: "Can add and remove photos"), systemImage: p.canEdit == true ? "checkmark" : "plus") { set(p, true) }
-            Divider()
-            Button(String(localized: "Remove"), systemImage: "person.badge.minus", role: .destructive) { removing = p }
-        } label: { row(p).contentShape(.rect) }
-    }
+/// One person of an own album: what they may do, or out.
+private struct ParticipantPage: View {
+    let album: String
+    let person: SharedAlbums.Person
+    @Environment(\.dismiss) private var dismiss
+    @State private var removing = false
+    @State private var working = false
+    @State private var message: String?
 
-    // MARK: Inviting
+    /// as Drime told it last
+    private var now: SharedAlbums.Person { SharedAlbums.shared.album(album)?.people.first { $0.id == person.id } ?? person }
 
-    private var inviteSection: some View {
-        Section {
-            TextField(String(localized: "E-mail address"), text: $address)
-                .keyboardType(.emailAddress)
-                .textContentType(.emailAddress)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Picker(String(localized: "Permission"), selection: $canEdit) {
-                Text(String(localized: "Can view")).tag(false)
-                Text(String(localized: "Can add and remove photos")).tag(true)
+    var body: some View {
+        List {
+            Section {
+                PersonRow(name: now.name ?? now.email, detail: now.name == now.email ? nil : now.email, initials: now.name ?? now.email, value: "")
             }
-            Button {
-                if SharedText.email(address) == nil { message = SharingError.noAddress.localizedDescription; Haptics.error() }
-                else { message = nil; confirmInvite = true }
-            } label: {
-                HStack { Text(String(localized: "Invite …")); Spacer(); if working { ProgressView() } }
+            Section {
+                choice(String(localized: "Can view"), false)
+                choice(String(localized: "Can add and remove photos"), true)
+            } header: { Text(String(localized: "Permission")) } footer: { if let message { Text(message).foregroundStyle(.red) } }
+            Section { Button("Remove Participant", role: .destructive) { removing = true } }
+        }
+        .navigationTitle(now.name ?? now.email)
+        .navigationBarTitleDisplayMode(.inline)
+        .disabled(working)
+        .alert(String(localized: "Remove this person?"), isPresented: $removing) {
+            Button(String(localized: "Abbrechen"), role: .cancel) {}
+            Button(String(localized: "Remove"), role: .destructive) {
+                change { try await SharedAlbums.shared.removePerson(now, from: album); dismiss() }
             }
-            .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
-            if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
-        } header: { Text(String(localized: "Invite")) } footer: {
-            Text(String(localized: "Use the address of their Drime account. People get the full-size files, including where a photo was taken."))
+        } message: { Text(String(localized: "\(now.name ?? now.email) can’t open this album any more. Photos they saved stay with them.")) }
+    }
+
+    private func choice(_ title: String, _ edit: Bool) -> some View {
+        Button {
+            guard now.canEdit != edit else { return }
+            change { try await SharedAlbums.shared.setPermission(now, canEdit: edit, in: album) }
+        } label: {
+            HStack {
+                Text(title).foregroundStyle(Color.primary)
+                Spacer()
+                if now.canEdit == edit { Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(.blue) }
+            }
+            .contentShape(.rect)
         }
-    }
-
-    private func inviteText(_ album: String) -> String {
-        let who = SharedText.email(address) ?? address
-        return canEdit ? String(localized: "\(who) will be able to view, save, add and remove photos in “\(album)”.")
-                       : String(localized: "\(who) will be able to view and save the photos in “\(album)”.")
-    }
-
-    private func invite() {
-        let to = address, edit = canEdit
-        change {
-            let listed = try await SharedAlbums.shared.invite(to, canEdit: edit, to: id)
-            address = ""
-            message = listed ? nil : String(localized: "Drime accepted the invitation but doesn’t list this person yet. Check that the address belongs to a Drime account.")
-        }
-    }
-
-    private func set(_ p: SharedAlbums.Person, _ edit: Bool) {
-        guard p.canEdit != edit else { return }
-        change { try await SharedAlbums.shared.setPermission(p, canEdit: edit, in: id) }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(now.canEdit == edit ? .isSelected : [])
     }
 
     private func change(_ work: @escaping @MainActor () async throws -> Void) {
         working = true; message = nil
         Task {
             do { try await work(); Haptics.success() } catch { Haptics.error(); message = SharingError.text(error) }
+            working = false
+        }
+    }
+}
+
+/// Inviting one person: nobody is invited without the question at the end.
+private struct InvitePage: View {
+    let id: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var address = ""
+    @State private var canEdit = false
+    @State private var confirm = false
+    @State private var working = false
+    @State private var message: String?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        List {
+            Section {
+                TextField(String(localized: "E-mail address"), text: $address)
+                    .focused($focused)
+                    .keyboardType(.emailAddress)
+                    .textContentType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Picker(String(localized: "Permission"), selection: $canEdit) {
+                    Text(String(localized: "Can view")).tag(false)
+                    Text(String(localized: "Can add and remove photos")).tag(true)
+                }
+            } footer: {
+                Text(String(localized: "Use the address of their Drime account. People get the full-size files, including where a photo was taken."))
+            }
+            Section {
+                Button {
+                    if SharedText.email(address) == nil { message = SharingError.noAddress.localizedDescription; Haptics.error() }
+                    else { message = nil; confirm = true }
+                } label: {
+                    HStack { Text(String(localized: "Invite …")); Spacer(); if working { ProgressView() } }
+                }
+                .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
+            } footer: { if let message { Text(message) } }
+        }
+        .navigationTitle("Invite Participants")
+        .navigationBarTitleDisplayMode(.inline)
+        .disabled(working)
+        .onAppear { canEdit = SharedAlbums.shared.album(id)?.guestsAdd ?? false }
+        .task { try? await Task.sleep(for: .milliseconds(450)); focused = true }
+        .alert(String(localized: "Send this invitation?"), isPresented: $confirm) {
+            Button(String(localized: "Abbrechen"), role: .cancel) {}
+            Button(String(localized: "Invite"), action: invite)
+        } message: { Text(question) }
+    }
+
+    private var question: String {
+        let who = SharedText.email(address) ?? address, album = SharedAlbums.shared.album(id)?.name ?? ""
+        return canEdit ? String(localized: "\(who) will be able to view, save, add and remove photos in “\(album)”.")
+                       : String(localized: "\(who) will be able to view and save the photos in “\(album)”.")
+    }
+
+    private func invite() {
+        working = true; message = nil
+        Task {
+            do {
+                let listed = try await SharedAlbums.shared.invite(address, canEdit: canEdit, to: id)
+                Haptics.success()
+                address = ""
+                if listed { dismiss() }
+                else { message = String(localized: "Drime accepted the invitation but doesn’t list this person yet. Check that the address belongs to a Drime account.") }
+            } catch { Haptics.error(); message = SharingError.text(error) }
             working = false
         }
     }

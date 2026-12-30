@@ -24,7 +24,6 @@ enum ActionSheet: Identifiable {
     case shareOptions([String])
     /// Rückfragen wie bei Apple; `done` läuft nach der Aktion (z. B. Einzelansicht weiterblättern).
     case confirmHide([Asset], done: () -> Void)
-    case confirmDeleteForever([Asset], done: () -> Void)
     var id: String {
         switch self {
         case .addToAlbum(let i): "album\(i)"
@@ -40,11 +39,10 @@ enum ActionSheet: Identifiable {
         case .shareAlbum(let r, _): "sharealbum\(r.id)"
         case .shareOptions(let i): "shareopts\(i)"
         case .confirmHide(let a, _): "hide\(a.map(\.id))"
-        case .confirmDeleteForever(let a, _): "forever\(a.map(\.id))"
         }
     }
     var isDialog: Bool {
-        switch self { case .confirmHide, .confirmDeleteForever: true; default: false }
+        switch self { case .confirmHide: true; default: false }
     }
 }
 
@@ -249,12 +247,12 @@ enum AssetActions {
         }
     }
 
-    static func restore(_ ids: [String], app: AppModel, timeline: TimelineStore) {
-        // Legacy viewer actions have library asset IDs, never Drime trash entry IDs.
+    /// Recently Deleted is a page of its own (`TrashStore`). These only say where to go: nothing is changed, so nothing may vanish either.
+    static func restore(app: AppModel) {
         app.toast(String(localized: "Open Recently Deleted to recover photos."))
     }
 
-    static func deleteForever(_ ids: [String], app: AppModel) {
+    static func deleteForever(app: AppModel) {
         app.toast(String(localized: "Manage permanent deletion in Apple Photos or Drime."))
     }
 
@@ -602,10 +600,10 @@ struct AssetMenu: View {
     /// In „Zuletzt gelöscht“ gibt es wie bei Apple nur Wiederherstellen und endgültiges Löschen.
     @ViewBuilder private var trashMenu: some View {
         Button(String(localized: "Wiederherstellen"), systemImage: "arrow.uturn.backward.circle") {
-            AssetActions.restore(ids, app: app, timeline: timeline); onDelete()
+            AssetActions.restore(app: app)
         }
         Button(String(localized: "Löschen"), systemImage: "trash", role: .destructive) {
-            present(.confirmDeleteForever(assets, done: onDelete))
+            AssetActions.deleteForever(app: app)
         }
     }
 
@@ -962,7 +960,7 @@ extension View {
                 case .albumLink(let id): ShareLinkSheet(ids: [], album: id).presentationDetents([.large])
                 case .shareAlbum(let ref, let ids): AlbumShareSheet(ref: ref, ids: ids)
                 case .shareOptions(let ids): ShareOptionsSheet(ids: ids).presentationDetents([.medium, .large])
-                case .slideshow, .confirmHide, .confirmDeleteForever: EmptyView()
+                case .slideshow, .confirmHide: EmptyView()
                 }
             }
             .fullScreenCover(item: Binding(get: { if case .slideshow = item.wrappedValue { item.wrappedValue } else { nil } },
@@ -1003,10 +1001,6 @@ private struct ConfirmDialogs: ViewModifier {
                 Button(String(localized: "\(AssetActions.noun(a)) ausblenden"), role: .destructive) {
                     AssetActions.setHidden(true, ids: a.map(\.id), app: app, timeline: timeline, done: done)
                 }
-            case .confirmDeleteForever(let a, let done):
-                Button(String(localized: "\(AssetActions.noun(a)) löschen"), role: .destructive) {
-                    AssetActions.deleteForever(a.map(\.id), app: app); done()
-                }
             default: EmptyView()
             }
         }
@@ -1016,9 +1010,6 @@ private struct ConfirmDialogs: ViewModifier {
         switch item {
         case .confirmHide(let a, _):
             return AssetActions.hideQuestion(a)
-        case .confirmDeleteForever(let a, _):
-            return a.count == 1 ? String(localized: "Dieses Objekt wird endgültig gelöscht. Dieser Vorgang kann nicht widerrufen werden.")
-                                : String(localized: "Diese \(a.count) Objekte werden endgültig gelöscht. Dieser Vorgang kann nicht widerrufen werden.")
         default: return ""
         }
     }

@@ -30,6 +30,19 @@ enum BackupRules {
         return timed.filter { $0.seconds <= 0 }.map(\.item) + videos.map(\.element.item)
     }
 
+    /// Does a run deserve iOS' longer time (`LongWork.carryOn`), which it shows as a Live Activity? Uploads do. The look for new
+    /// photos only when many are likely to follow: a large backup under way, or the first one (`waiting` nil: never counted).
+    static func deservesLongTime(uploading: Bool, waiting: Int?, enough: Int) -> Bool {
+        uploading || (waiting ?? .max) >= enough
+    }
+
+    /// The order compressed copies go into Photos: like the originals, oldest first. "Recently Saved" and other apps sort by when a
+    /// photo was added, and showed them shuffled. Without a date: first, as the oldest.
+    static func oldestFirst<T>(_ list: [T], date: (T) -> Date?, id: (T) -> String) -> [T] {
+        list.map { (item: $0, date: date($0) ?? .distantPast, id: id($0)) }
+            .sorted { ($0.date, $0.id) < ($1.date, $1.id) }.map(\.item)
+    }
+
     enum Change: Equatable { case upload, noteOnly }
     /// Photos moves the modification date for favorites, albums, places and its own analysis too: without a rendered
     /// edit there is nothing to upload. A file list without the original is not trusted (Photos could not read it now).

@@ -28,6 +28,15 @@ final class FileMarks {
         (mark ?? "").split(separator: " ").map { PhotoIndex.tagPrefix + $0 }
     }
 
+    /// Shot with an iPhone or iPad, as far as the file has told: the counterpart of Imports (`CategoryRules.isCaptured`)
+    nonisolated static func isCaptured(_ it: CatalogItem, mark: String?) -> Bool {
+        func has(_ names: [String]) -> Bool { !Set(names.map { PhotoIndex.tagPrefix + $0 }).isDisjoint(with: it.tags) }
+        return CategoryRules.isCaptured(screen: has(["Bildschirmfotos", "Bildschirmaufnahmen"]), camera: has(["Live Photos", "Panoramen", "Selfies"]), mark: mark,
+                                        worthLooking: FileMarkRules.worthLooking(name: it.filename, video: it.asset.isVideo, size: it.size,
+                                                                                 seconds: it.asset.durationMs.map { Double($0) / 1000 },
+                                                                                 pixels: it.width * it.height, inPhotos: it.isLocal))
+    }
+
     private var awake: Bool { UIApplication.shared.applicationState == .active }
 
     func kick() {

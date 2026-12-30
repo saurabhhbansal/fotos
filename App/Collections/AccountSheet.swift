@@ -62,7 +62,7 @@ enum PhotoStorage {
 /// Like the account sheet in Photos (tap on the avatar): large detent only, no title, a floating glass ✕, a header with
 /// the avatar, the name and "N Photos, M Videos". The Drime account stands under the name. Below it one row per subject, each with
 /// how it stands; every setting has exactly one place, and an ⓘ where its name doesn't say enough. What is about the app itself
-/// is on a page of its own; Disconnect comes last.
+/// is on a page of its own, whose row comes last, below Disconnect.
 struct AccountSheet: View {
     let name: String
     /// Reloads Collections and the timeline
@@ -107,9 +107,6 @@ struct AccountSheet: View {
                     AgentRow()
                 }
                 ViewOptionsSection()
-                Section {
-                    NavigationLink("About Fotos") { AboutPage() }.accessibilityIdentifier("account.about")
-                }
                 if inbox.waiting > 0 { Section { LabeledContent("Shared Items Waiting", value: inbox.waiting.formatted()) } }
                 if drime.connected || RestoreOriginals.shared.active || RestoreOriginals.isSample {
                     Section {
@@ -119,6 +116,9 @@ struct AccountSheet: View {
                 }
                 DrimeSignInSection()
                 if drime.connected || drime.needsReconnect || email != nil { DisconnectSection { dismiss() } }
+                Section {
+                    NavigationLink("About Fotos") { AboutPage() }.accessibilityIdentifier("account.about")
+                }
             }
             .listStyle(.insetGrouped)
             .toolbar {
@@ -199,7 +199,7 @@ struct AccountSheet: View {
     }
 }
 
-/// The last thing in the menu
+/// The last of the account, below it only About Fotos
 private struct DisconnectSection: View {
     let done: () -> Void
     @Environment(AppModel.self) private var app

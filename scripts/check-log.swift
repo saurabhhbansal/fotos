@@ -39,6 +39,11 @@ func check(_ ok: Bool, _ what: String) { if !ok { failed += 1; print("FAILED:", 
         check(lines.count == 3 && lines[1].contains("Fotos + 0x12345 (70B89F27)") && lines[2].contains("UIKitCore + 0x10"), "where: \(lines)")
         check(LogText.report(Data("no json".utf8)).isEmpty, "unreadable reports are left out")
 
+        check(LogText.energy(.init()) == nil, "a day without the app is no line")
+        check(LogText.energy(.init(front: 1260, background: 45, cpu: 88, gpu: 30, wifi: 512.4, cellular: 0, light: 41.6))
+              == "Energy: used 21 min · in the background 45 s · CPU 88 s · GPU 30 s · Wi-Fi 512 MB · cellular 0 MB · light 42 of 100", "a day in one line")
+        check(LogText.energy(.init(background: 300, cpu: 3))?.contains("light") == false, "nothing shown, no light")
+
         print(failed == 0 ? "Log: ok" : "Log: \(failed) failed")
         exit(failed == 0 ? 0 : 1)
     }

@@ -116,8 +116,12 @@ final class VisionIndexer {
 
     private var charging: Bool {
         let s = UIDevice.current.batteryState
-        // the simulator reports .unknown; a real iPhone never does once monitoring is on
-        return s == .charging || s == .full || s == .unknown
+        #if targetEnvironment(simulator)
+        return s == .charging || s == .full || s == .unknown      // the simulator knows no battery
+        #else
+        // .unknown for a moment after monitoring was switched on: the change that follows starts the full amount (`kick`)
+        return s == .charging || s == .full
+        #endif
     }
 
     /// Never in Low Power Mode or when the iPhone is hot.

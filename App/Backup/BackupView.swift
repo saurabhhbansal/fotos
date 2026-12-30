@@ -558,6 +558,7 @@ private struct BackupHeader: View {
 
     private var uploading: Status {
         let left = max(0, engine.total - engine.finished)
+        if left == 0 { return Status(state: .working(""), title: "Finishing Backup", detail: "\(engine.finished.formatted()) of \(engine.total.formatted())") }
         return Status(state: .working(""), title: left == 1 ? "Backing Up 1 Item" : "Backing Up \(left.formatted()) Items",
                       detail: rate.describe(remaining: left) ?? "\(engine.finished.formatted()) of \(engine.total.formatted())")
     }

@@ -76,9 +76,11 @@ final class LongWork {
 
     /// The backup looks for new photos or sends a few, and the app is being left or that takes longer than a moment: without
     /// this it ended after the half minute iOS gives any app. iOS takes such work only before the app is in the background.
+    /// Not for the short look every time the app is used: its Live Activity stood there until it was swiped away.
     func carryOn() {
-        guard enabled, BackupEngine.shared.enabled, BackupEngine.shared.running, task == nil,
-              UIApplication.shared.applicationState != .background else { return }
+        let engine = BackupEngine.shared
+        guard enabled, engine.enabled, engine.running, task == nil, UIApplication.shared.applicationState != .background,
+              BackupRules.deservesLongTime(uploading: engine.phase == .uploading, waiting: engine.pending, enough: Self.enough) else { return }
         ask()
         if watch == nil { quiet = true; watch = Task { await follow() } }
     }

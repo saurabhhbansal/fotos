@@ -137,7 +137,7 @@ final class WorkTests: XCTestCase {
     }
 
     /// The menu behind the profile picture: a newer version is said there and marked on the picture, the account under the name,
-    /// what is about the app on a page of its own, Disconnect at the very end
+    /// what is about the app on a page of its own at the very end, below Disconnect
     @MainActor
     func testMenuAndUpdate() throws {
         continueAfterFailure = false
@@ -158,9 +158,9 @@ final class WorkTests: XCTestCase {
         XCTAssertEqual(mail.frame.midY, again.frame.midY, accuracy: 3)
         sleep(1); shot("38-menu"); again.tap()
         let about = any["account.about"].firstMatch, end = app.buttons["drime.disconnect"]
-        for _ in 0..<4 where !(end.exists && end.isHittable) { app.swipeUp() }
-        XCTAssertTrue(end.isHittable); sleep(1); shot("39-menu-end")
-        XCTAssertGreaterThan(end.frame.minY, about.frame.maxY, "Disconnect comes last")
+        for _ in 0..<4 where !(about.exists && about.isHittable) { app.swipeUp() }
+        XCTAssertTrue(about.isHittable && end.exists); sleep(1); shot("39-menu-end")
+        XCTAssertGreaterThan(about.frame.minY, end.frame.maxY, "About Fotos comes last")
         about.tap()
         XCTAssertTrue(any["account.log"].firstMatch.waitForExistence(timeout: 20), "the log is ready")
         for id in ["settings.support", "about.star", "about.author", "about.privacy", "account.news"] { XCTAssertTrue(any[id].firstMatch.exists, id) }
@@ -169,6 +169,28 @@ final class WorkTests: XCTestCase {
         XCTAssertEqual(any["settings.support"].firstMatch.frame.midY, any["about.star"].firstMatch.frame.midY, accuracy: 2, "side by side")
         sleep(1); shot("40-about")
         any["account.news"].firstMatch.tap(); sleep(2); shot("41-news")
+    }
+
+    /// Utilities: Apple's list, and Edit with Reset and a ✓ in place of the way back
+    @MainActor
+    func testUtilitiesList() throws {
+        let app = XCUIApplication(), any = app.descendants(matching: .any)
+        app.launchArguments = ["-backup.consented", "YES", "-analysis.enabled", "<false/>", "-utilitiesOrder", ""]
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["Collections"].waitForExistence(timeout: 40)); sleep(2)
+        app.tabBars.buttons["Collections"].tap()
+        let title = app.buttons["section.others"]
+        XCTAssertTrue(app.buttons["section.albums"].waitForExistence(timeout: 20))
+        for _ in 0..<8 where !(title.exists && title.isHittable) { app.swipeUp() }
+        XCTAssertTrue(title.isHittable); shot("45-utilities-row"); title.tap()
+        let rows = ["favorites", "hidden", "trash", "duplicates", "capturedByMe", "identityDocuments", "handwriting"].map { any["collection.\($0)"].firstMatch }
+        XCTAssertTrue(app.buttons["categories.edit"].waitForExistence(timeout: 10)); sleep(1); shot("46-utilities")
+        for (a, b) in zip(rows, rows.dropFirst()) { XCTAssertLessThan(a.frame.minY, b.frame.minY, "Apple's order") }
+        app.buttons["categories.edit"].tap()
+        XCTAssertTrue(app.buttons["categories.done"].waitForExistence(timeout: 5)); sleep(1); shot("47-utilities-edit")
+        XCTAssertTrue(app.buttons["categories.reset"].exists)
+        app.buttons["categories.done"].tap()
+        XCTAssertTrue(app.buttons["categories.edit"].waitForExistence(timeout: 5))
     }
 
     /// A finger in the middle of it until that has an effect. iOS loses a touch now and then on a busy Mac: a second one is allowed.

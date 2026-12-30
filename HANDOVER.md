@@ -870,6 +870,16 @@ review at most 25 people can sign in; the access token has no such limit.
   iPhone photo that lost its camera data on the way counts.
 - **Checks**: `scripts/check-file-marks.swift`, on files Apple's own writers make. Not yet seen with a real ProRes video.
 
+## 30 Dec 2026: collection pages, shared albums, long press
+
+- **Media Types and Utilities** (`CategoryList`): Photos' own rows and order; the owner's order is kept in `mediaTypesOrder` and `utilitiesOrder`. Kinds that left the
+  lists stay in Search and can be pinned. Captured by Me and Identity Documents are rules in `FileMarkRules`.
+- **Long press** (`QuietFilm`, `PreviewController`): a video plays without sound until the menu closes, a Live Photo once.
+- **Manage Shared Album** (`SharedPeopleView`): name, Participants Can Add Photos (all people, and `guestsAdd` for later ones), Public Website (Drime's link without
+  password or end), participants. Drime has one permission for adding and removing, and tells the app nothing, so there is no switch for notifications.
+- **Activity of a shared album** (`SharedAlbumActivity`): from the dates and writers in the album. Likes and comments have no place in Drime yet.
+- Not tried yet with a second Drime account or on a real iPhone.
+
 ## 27 Dec 2026: What to Back Up (`BackupScope`, `BackupFilter`, `BackupScopePicker`)
 
 - Backup → What to Back Up, and before the first backup: everything except ticked albums, or only ticked albums. To tick are the owner's albums and the kinds
@@ -881,3 +891,13 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Kept** in UserDefaults (`backup.scope`), on this device only. Albums are found by ID, else by name (a new iPhone gives them other IDs). A choice that can't be read
   uploads nothing. A deleted album leaves nothing out; without access to all photos nobody can tell, so then nothing is uploaded and Backup says why.
 - **Checks**: `scripts/check-backup.swift`, the walkthrough (17-scope). Not seen on a real iPhone yet.
+
+## 30 Dec 2026: small open issues
+
+- **Watch for freezes** (`PerfLog`): twenty times a second only in test builds. On a person's iPhone once a second, and not in the background; freezes shorter than a second
+  may be missing in the log there, iOS reports them itself (`Diagnostics`). The log also gets a line `Energy: …` a day from iOS' own count, to compare versions with.
+- **Low Power Mode or heat**: no previews (`OfflineSync.kick`), spatial photos with 30 pictures a second. The assistants' check in the background waits in Low Power Mode only.
+  `.unknown` counts as charging only in the simulator.
+- **Live Activity** (`BackupRules.deservesLongTime`): for uploads, and for the look for new photos only when at least 10 items wait or nothing was counted yet.
+- **Compressed copies** go into Photos oldest first (`BackupRules.oldestFirst`). Those already there keep their order.
+- Not tried on a real iPhone yet: energy use, the Live Activity on leaving the app, the order in Recently Saved.

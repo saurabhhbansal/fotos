@@ -121,6 +121,7 @@ struct AlbumScreen: View {
             if SharedAlbums.shared.canAdd(id) { a.add = { sharing = .add } }
             else if AlbumPosts.icloud(id) != nil { a.add = { posting = true } }
             a.status = AlbumPosts.shared.status(id)
+            if SharedAlbums.shared.album(id) != nil { a.activity = id }
         }
         return a
     }
@@ -225,6 +226,7 @@ struct AlbumScreen: View {
         }
         Section {
             if readOnly {
+                SharedAlbumMenu(id: ref.id, step: $sharing)
                 if AlbumPosts.icloud(ref.id) != nil {
                     Button("Add Photos", systemImage: "plus") { posting = true }
                         .accessibilityIdentifier("album.post")
@@ -240,7 +242,7 @@ struct AlbumScreen: View {
                 ExcludeToggle(id: ref.id, app: app)
             }
         }
-        SharedAlbumMenu(id: ref.id, step: $sharing)
+        SharedAlbumEnd(id: ref.id, step: $sharing)
         if !readOnly {
             Section { Button("Delete Album", systemImage: "trash", role: .destructive) { confirmDelete = true } }
         }

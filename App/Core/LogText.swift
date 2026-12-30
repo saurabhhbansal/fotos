@@ -19,6 +19,23 @@ enum LogText {
         (#"\b(?=[A-Za-z0-9_\-+/=]*\d)(?=[A-Za-z0-9_\-+/=]*[A-Za-z])[A-Za-z0-9_\-+/=]{24,}"#, "<key>"),       // hashes, tokens
     ].compactMap { p, w in (try? NSRegularExpression(pattern: p)).map { ($0, w) } }
 
+    /// What the app used in a day, as iOS counted it (MetricKit): one line, to compare versions with. nil: nothing worth a line.
+    struct Energy {
+        var front = 0.0, background = 0.0           // seconds the app was used, and ran without being seen
+        var cpu = 0.0, gpu = 0.0                    // seconds of work
+        var wifi = 0.0, cellular = 0.0              // MB, both directions
+        /// How bright what it showed was, 0 … 100 (an OLED screen needs more for more)
+        var light: Double?
+    }
+    static func energy(_ e: Energy) -> String? {
+        guard e.front + e.background + e.cpu >= 1 else { return nil }
+        func time(_ s: Double) -> String { s < 90 ? "\(Int(s.rounded())) s" : "\(Int((s / 60).rounded())) min" }
+        var out = ["used \(time(e.front))", "in the background \(time(e.background))", "CPU \(time(e.cpu))", "GPU \(time(e.gpu))",
+                   "Wi-Fi \(Int(e.wifi.rounded())) MB", "cellular \(Int(e.cellular.rounded())) MB"]
+        if let l = e.light { out.append("light \(Int(l.rounded())) of 100") }
+        return "Energy: " + out.joined(separator: " · ")
+    }
+
     /// iOS' report (MetricKit) in a few lines: what happened, and where in the code. The addresses are read with the release's symbols.
     static func report(_ json: Data, frames most: Int = 24) -> [String] {
         guard let top = try? JSONSerialization.jsonObject(with: json) as? [String: Any] else { return [] }

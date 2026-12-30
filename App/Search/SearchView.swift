@@ -403,7 +403,8 @@ struct SearchView: View {
         }
         out += model.albums.filter { hit($0.albumName) }.prefix(3).map { .album(id: $0.id, name: $0.albumName) }
         out += FolderStore.shared.allDirectories.filter { hit(FolderStore.name($0)) }.prefix(3).map { .folder($0) }
-        out += Category.allCases.filter { c in !c.locked && c != .map && (hit(c.title) || c.synonyms.contains { $0.hasPrefix(q) }) }
+        // (the two that are worked out on opening are no filter for the search: found under Collections)
+        out += Category.allCases.filter { c in !c.locked && c != .map && c != .capturedByMe && c != .identityDocuments && (hit(c.title) || c.synonyms.contains { $0.hasPrefix(q) }) }
             .prefix(3).map { .category($0) }
         if q.allSatisfy(\.isNumber), q.count >= 2 {
             out += timeline.years.reversed().filter { String($0).hasPrefix(q) }.prefix(4).map { .year($0) }

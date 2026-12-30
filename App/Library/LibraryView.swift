@@ -1182,8 +1182,7 @@ private struct AssetContextMenu: ViewModifier {
             content.contextMenu {
                 AssetMenu(assets: [asset], style: .context, present: { app.sheet = $0 }, onDelete: onRemove)
             } preview: {
-                AssetThumb(id: asset.id, size: .preview)
-                    .aspectRatio(asset.ratio, contentMode: .fit)
+                AssetPreview(asset: asset)
                     .frame(width: 360, height: 360 / max(0.5, min(2, asset.ratio)))
             }
         } else { content }

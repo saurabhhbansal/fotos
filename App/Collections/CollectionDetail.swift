@@ -23,8 +23,8 @@ struct CollectionDetail: View {
         case .category(.hidden): LockGate(title: Category.hidden.title) { HiddenAlbum() }
         case .category(.trash): LockGate(title: Category.trash.title) { RecentlyDeletedAlbum() }.task { TrashStore.shared.prefetch() }
         case .allMemories: MemoriesScreen()
-        case .allMediaTypes: CategoryListScreen(title: String(localized: "Medienarten"), items: Category.mediaTypes)
-        case .allOthers: CategoryListScreen(title: String(localized: "Sonstige"), items: Category.others)
+        case .allMediaTypes: CategoryListScreen(.mediaTypes)
+        case .allOthers: CategoryListScreen(.utilities)
         case .allAlbums: AlbumsPage(model: model, tab: .personal)
         case .allSharedAlbums: AlbumsPage(model: model, tab: .shared)
         case .sharedActivity: AlbumsPage(model: model, tab: .activity)
