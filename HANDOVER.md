@@ -63,7 +63,8 @@ PhotoKit + Drime. No Immich server.
 | Backup engine (BG tasks, album-folder layout, reconcile, dedupe) | `App/Backup/BackupEngine.swift`, `BackgroundUploader.swift` |
 | Free Up Space + Optimize Automatically (card / notification / review → iOS prompt) | `App/Backup/FreeUp.swift`, `OptimizeStorage.swift` |
 | On-device analysis: Vision labels, Live Text, categories, faces, MobileCLIP | `App/Intelligence/*` |
-| Analysis copy in Drime (`analysis-v1.lzfse` in the app's folder, keyed by SHA-256) | `App/Intelligence/AnalysisFile.swift`, `VisionIndexer.swift` (VisionSync) |
+| Analysis copy in Drime (`analysis-v2-<device>-<number>.deflate` in the app's folder, keyed by SHA-256; `analysis-v1.lzfse` of older versions is read) | `App/Intelligence/AnalysisFile.swift`, `AnalysisParts.swift`, `VisionIndexer.swift` (VisionSync) |
+| Devices, their folders and the library (workspace) | `App/Drime/DeviceList.swift`, `App/Backup/Devices.swift`, `docs/devices-format.md` |
 
 Drime layout (from a live check of the owner's account: 7 365 files): `Camera uploads/<phone>/<Album>/…` for photos
 in a phone album (smallest album wins), `Camera uploads/<phone>/…` otherwise. Live Photos linked, edits as
@@ -533,8 +534,8 @@ review at most 25 people can sign in; the access token has no such limit.
   account → refused, "Disconnect first". That path never calls `logout` or `Ledger.reset`.
 - **The account changes while the app is open**: signing in and disconnecting post `.drimeAccountChanged`; `AppModel.followAccount` then moves
   `app.userID` and the timeline along. The app's own answers (`LocalServer`) name no owner: a photo with another owner's ID gets the sharing icon.
-- **Disconnect** revokes the refresh token (kept as `oauth-revocation` until Drime heard it). Drime then ends the sign-in on all
-  devices of that account that use this app. After a refused sign-in only the new access token is revoked, for that reason.
+- **Disconnect** signs out this device only (30 Dec 2026): it revokes the access token (kept as `oauth-revocation` until Drime heard it) and forgets the
+  refresh token. Never revoke a refresh token: Drime then ends the sign-in on all devices of that account that use this app.
   Both buttons clean up in `ImmichClient.logout`; Erase Previews (`AppModel.signOut`) also removes what is stored of the pictures.
 - Check: `scripts/check-oauth.swift` (fake server; on a Mac also the real listener).
 - Check on a device: the whole sign-in, also with a password manager and with Safari's "Not Secure Connection Warning" on; a night
@@ -811,12 +812,12 @@ review at most 25 people can sign in; the access token has no such limit.
   harmless. Deleted: the backup stops and says so, nothing goes elsewhere. Not offered: the app's own folder, folders of other people, the top of the Drive.
 - **An Android phone in the same Drime**: Fotos for Android keeps `fotos-android.json` in "Camera uploads" (the name is agreed with that app, don't change it). With it there,
   a newly set up iPhone takes over the only device folder only if its name is this device's or has "iPhone" or "iPad" in it, else it makes its own
-  (`LocationRules.device`). A folder in `backup.deviceFolder` already stays.
+  (since 30 Dec 2026 no device takes over a folder by itself, see the section on several devices). A folder in `backup.deviceFolder` already stays.
 - **Sorting** (`backup.folders`): by album (as before), by month (`2026/09`, Drime's "Organize by month") or none, for new files only. A first
   backup into a folder with year folders goes on by month.
 - **Listing**: "Camera uploads" and every folder ever used, any depth and layout. The list is also in Drime (`drime-photos-folders.json`) for other devices and
   reinstalls. A device with an older version lists "Camera uploads" only. The hidden list stays in "Camera uploads". `CloudItem.folder` is a path from the top of the Drive for files elsewhere.
-- **Workspaces**: the folder can be in another workspace (`BackupLocation.workspace`). `DrimeAPI.workspaces` holds the personal one and all with a backup folder; the search by
+- **Workspaces** (since 30 Dec 2026 a library is one workspace, chosen at setup; what follows holds for installs from before): the folder can be in another workspace (`BackupLocation.workspace`). `DrimeAPI.workspaces` holds the personal one and all with a backup folder; the search by
   content and the trash go through each (Free Up Space relies on that). Without a choice everything stays in the personal one. The list needs the scope `workspaces.read`, part of
   every sign-in; it has to be ticked for the app at Drime (Developers → Permissions). Until then Drime answers `invalid_scope` and the sign-in goes on without it (`DrimeOAuth.attempts`).
   Who signed in before gets a button in the picker to sign in once more. Access tokens can
@@ -917,3 +918,23 @@ review at most 25 people can sign in; the access token has no such limit.
   File names are read once in the background, so right after an update a photo without a backup may show twice until its name is known.
 - **For tests**: `HR_ASK_PEOPLE=new`, `HR_ASK_AI=new` forget the answer, `HR_PHOTO_ACCESS=some` or `none` plays limited access (the simulator can't be told to).
 - Not tried on a real iPhone yet.
+
+## 30 Dec 2026: several devices on one Drime account (#207, #208, #205 point 4, sign-out)
+
+- **The agreement with Android** is `docs/devices-format.md`: the files both apps share and how a further device behaves. Change it first, then both apps.
+- **A library is one workspace** (`BackupPlace.library`), chosen on the setup page (`BackupConsent`) if the account has more than one. Listing, trash, search by content,
+  hidden list, analysis and device list go by it. Installs from before with folders in several workspaces keep them (`mixed`) until they disconnect.
+  Shared albums, synced albums and the assistants stay in the personal workspace.
+- **Devices** (`Devices`, rules in `DeviceList`): every device has an ID and an entry. The folder is claimed and made with the first upload, not before; a name that is taken gets
+  ` (2)`. A folder no entry names is only offered. An installed app keeps its folder if its own backup has sent something there. If the list can't be read, nothing is written and
+  no folder that is there already is taken.
+- **A further device**: the backup is off until the owner switches it on ("Use Without Backup"). Everything else works. Hide says before that it uploads.
+- **Matching** (`NamedFiles`, `matchAlternates`): the same SHA-256 counts anywhere in the library. By name and size, a file in another device's folder also needs the same capture
+  time. An edit goes beside the original only in this device's own folder; a replaced one is trashed only when no other device is known.
+- **Browsing without backup** (`BackupEngine.Browsing`): says when Drime was last looked at and why it failed; "Check Drime Now" in Backup.
+- **Restore Originals** counts as its own only what is in this device's folder; with other devices known, hidden photos of theirs are not pulled in.
+- **Analysis in parts** (`AnalysisParts`, `VisionSync`): each device writes parts of its own, only what is new; after 20 they become one. `analysis-v1.lzfse` is read, not written, so
+  older versions of the app don't see what newer ones find.
+- **Settings moved to another iPhone** (without the Keychain and the ledger): the app takes itself for a new device and asks again.
+- **Checks**: `scripts/check-devices.swift`, `check-analysis-parts.swift`, `check-location.swift`, `HiddenSelfTest.severalDevices`, `SyncCheck` (two devices' parts, live).
+  Not tried on a real iPhone or with two of them yet.

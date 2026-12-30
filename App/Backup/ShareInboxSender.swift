@@ -27,7 +27,7 @@ final class ShareInboxSender {
     }
 
     private func pass() async {
-        guard let dir = AppGroup.shareInbox else { return }
+        guard let dir = AppGroup.shareInbox, !BackupEngine.shared.needsConsent else { return }     // which library is not known yet
         var added = false
         for i in ShareInbox.list(in: dir) {
             let api = DrimeAPI.shared

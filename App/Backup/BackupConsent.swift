@@ -24,7 +24,8 @@ struct BackupConsentView: View {
 
     private enum Folder: Hashable { case new, loose(String), of(String) }
     /// A choice only while this device knows nothing of any library
-    private var mayChoose: Bool { !spaces.isEmpty && Ledger.shared.records.isEmpty && Ledger.shared.cloud.isEmpty }
+    private var fresh: Bool { Ledger.shared.records.isEmpty && Ledger.shared.cloud.isEmpty }
+    private var mayChoose: Bool { !spaces.isEmpty && fresh }
     private var further: Bool { connected && devices.further }
 
     var body: some View {
@@ -154,8 +155,9 @@ struct BackupConsentView: View {
         defer { if !Task.isCancelled { looking = false } }
         do {
             if spaces.isEmpty, DrimeAPI.shared.mayReadWorkspaces { spaces = try await DrimeFolders.workspaces() }
-            // (what is known about a library that is there already never changes here)
-            if place.undecided || mayChoose && place.home != library {
+            // What is known about a library that is there already never changes here: an install from before libraries were chosen has not
+            // decided either, and would lose its folder and what it has in other workspaces
+            if fresh, place.undecided || place.home != library {
                 place.choose(library: library, name: spaces.first { $0.id == library }?.name)
             }
             folder = .new

@@ -58,6 +58,7 @@ final class BackupEngine {
         enabled = yes && connected
         if enabled { start() } else { browse() }
         schedule()
+        Task { await ShareInboxSender.shared.send() }   // waited for the answer
     }
 
     /// Disconnected, or the settings came to another device: nothing is uploaded or shown before the question was answered again.

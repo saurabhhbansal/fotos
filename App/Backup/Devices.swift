@@ -9,7 +9,7 @@ import UIKit
 final class Devices {
     static let shared = Devices()
     private enum Key {
-        static let id = "devices.id", name = "devices.name", list = "devices.list", loose = "devices.loose", scope = "devices.scope", settled = "devices.settled"
+        static let id = "devices.id", name = "devices.name", list = "devices.list", loose = "devices.loose", scope = "devices.scope", settled = "devices.settled", safe = "devices.inKeychain"
     }
     private static let secret = "device-id"
 
@@ -42,14 +42,15 @@ final class Devices {
         let (status, stored) = Self.stored()
         if status == errSecSuccess, let stored {
             if kept != stored { d.set(stored, forKey: Key.id) }
+            d.set(true, forKey: Key.safe)
             madeID = stored; return stored
         }
         if status == errSecInteractionNotAllowed { return kept }
         if let kept {
             // The settings came along to another iPhone, which the Keychain item and the library file never do: that is another
             // device. (Without a Keychain at all, as in an unsigned test build, the one in the settings counts.)
-            let moved = status == errSecItemNotFound && Ledger.shared.records.isEmpty && Ledger.shared.cloud.isEmpty
-            if !moved { Self.store(kept); madeID = kept; return kept }
+            let moved = d.bool(forKey: Key.safe) && status == errSecItemNotFound && Ledger.shared.records.isEmpty && Ledger.shared.cloud.isEmpty
+            if !moved { store(kept); madeID = kept; return kept }
             Log.note("devices: settings of another device, this one starts anew")
             BackupEngine.shared.startOver()
             list = DeviceList(); loose = []
@@ -57,7 +58,7 @@ final class Devices {
             name = DrimeLayout.defaultDeviceName
         }
         let new = UUID().uuidString.lowercased()
-        d.set(new, forKey: Key.id); Self.store(new)
+        d.set(new, forKey: Key.id); store(new)
         madeID = new
         return new
     }
@@ -72,11 +73,11 @@ final class Devices {
         let s = SecItemCopyMatching(q as CFDictionary, &out)
         return (s, (out as? Data).flatMap { String(data: $0, encoding: .utf8) })
     }
-    private static func store(_ id: String) {
-        var q = query()
+    private func store(_ id: String) {
+        var q = Self.query()
         q[kSecValueData as String] = Data(id.utf8)
         q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(q as CFDictionary, nil)
+        UserDefaults.standard.set(SecItemAdd(q as CFDictionary, nil) == errSecSuccess, forKey: Key.safe)
     }
 
     static var kind: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }

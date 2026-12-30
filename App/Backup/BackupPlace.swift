@@ -34,10 +34,13 @@ final class BackupPlace {
     var undecided: Bool { !current || state.library == nil }
     /// Before the first backup, and only then: with another library everything this device knows about Drime would be wrong.
     func choose(library: Int64, name: String?) {
+        let other = !current || home != library
         change {
             $0.library = library; $0.libraryName = library == 0 ? nil : name
             if let c = $0.chosen, (c.workspace ?? 0) != library { $0.chosen = nil }
         }
+        // a folder's name from another library or account says nothing here; this device's own is found by its entry (`Devices`)
+        if other { BackupEngine.shared.deviceFolder = "" }
         DrimeLayout.shared.reset(); Devices.shared.forget()
         Log.note("backup: the library is in \(library == 0 ? "the personal space" : "a workspace")")
     }
