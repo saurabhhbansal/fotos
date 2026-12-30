@@ -152,9 +152,11 @@ final class Ledger {
     private(set) var standIns: [String: String] = [:]           // stand-in localID → record's localID
     private(set) var cloud: [Int64: CloudItem] = [:]
     private(set) var extras: [String: ItemExtra] = [:]
-    /// Original file names of Photos items (localID → name) that could be compressed copies: reading them from
-    /// Photos is slow, and they never change.
+    /// Original file names of Photos items (localID → name) that have no backup yet or could be compressed copies: reading
+    /// them from Photos is slow, and they never change.
     private(set) var names: [String: String] = [:]
+    /// Sizes of files in Photos that had to be read for it (`FileSizes`, iOS 26 only)
+    private(set) var sizes: [String: Int64] = [:]
     /// Photos items that are compressed copies by their name, linked to a record or not
     private(set) var markedCopies: Set<String> = []
     /// Changes whenever records or the cloud index change (catalog rebuilds compare it).
@@ -182,6 +184,7 @@ final class Ledger {
             CREATE TABLE IF NOT EXISTS cloud (entry_id INTEGER PRIMARY KEY, value BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS extra (asset_id TEXT PRIMARY KEY, value BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS name (local_id TEXT PRIMARY KEY, value BLOB NOT NULL);
+            CREATE TABLE IF NOT EXISTS size (file TEXT PRIMARY KEY, value BLOB NOT NULL);
             """)
         let dec = JSONDecoder()
         for (k, v) in rows("SELECT local_id, value FROM backup") {
@@ -201,6 +204,7 @@ final class Ledger {
             names[k] = n
             if StandIn.isMarked(n) { markedCopies.insert(k) }
         }
+        for (k, v) in rows("SELECT file, value FROM size") { sizes[k] = String(data: v, encoding: .utf8).flatMap(Int64.init) }
     }
 
     // MARK: Backup records
@@ -219,6 +223,16 @@ final class Ledger {
                 names[lid] = n
                 if StandIn.isMarked(n) { markedCopies.insert(lid) }
                 write("INSERT OR REPLACE INTO name VALUES (?, ?)", lid, data: Data(n.utf8))
+            }
+        }
+    }
+
+    func saveSizes(_ new: [String: Int64]) {
+        guard !new.isEmpty else { return }
+        together {
+            for (file, n) in new {
+                sizes[file] = n
+                write("INSERT OR REPLACE INTO size VALUES (?, ?)", file, data: Data(String(n).utf8))
             }
         }
     }

@@ -832,7 +832,7 @@ enum PrivateHide {
         // the same bytes as in Drime: backed up and proven, nothing to upload again
         var back = r.shown(frame)
         back.localID = lid
-        if frame > 0, let found, let x = PHAssetResource.assetResources(for: found).first(where: { $0.type == .photo }) { back.size = FreeUp.size(of: [x]) }
+        if frame > 0, let found, let x = PHAssetResource.assetResources(for: found).first(where: { $0.type == .photo }), let n = x.bytes { back.size = n }
         back.freed = false
         back.snapshot = nil
         back.standIn = nil; back.standInSize = nil

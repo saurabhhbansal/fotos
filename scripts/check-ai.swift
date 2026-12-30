@@ -2,6 +2,7 @@ import Foundation
 #if RENDER
 import CoreGraphics
 import CoreImage
+import ImageIO
 #endif
 
 // Editing with an AI service: what is sent, what comes back.
@@ -325,6 +326,15 @@ enum Pictures {
         abs(p.r - r) < e && abs(p.g - g) < e && abs(p.b - b) < e
     }
 
+    static let places: [String: Any] = [kCGImagePropertyGPSDictionary as String: [kCGImagePropertyGPSLatitude as String: 12.5, kCGImagePropertyGPSLatitudeRef as String: "N"] as [String: Any],
+                                        kCGImagePropertyExifDictionary as String: [kCGImagePropertyExifDateTimeOriginal as String: "2026:12:30 10:00:00"]]
+    /// Neither place nor date is in what is sent.
+    static func noTraces(_ f: Data) {
+        let all = CGImageSourceCreateWithData(f as CFData, nil).flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) } as? [String: Any] ?? [:]
+        let exif = all[kCGImagePropertyExifDictionary as String] as? [String: Any]
+        check(all[kCGImagePropertyGPSDictionary as String] == nil && exif?[kCGImagePropertyExifDateTimeOriginal as String] == nil, "no place and no date in what is sent")
+    }
+
     static func run() throws {
         AIPatchStore.folder = FileManager.default.temporaryDirectory.appending(path: "check-ai-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: AIPatchStore.folder) }
@@ -337,6 +347,12 @@ enum Pictures {
             let job = try AIPicture.job(photo, strokes: [mark], text: nil, service: service, quality: .fast, key: "not-a-real-key-0123456789", own: mine(service), context: c)
             let files = sent(try job.call(job.models.last!), service)
             check(files.count == 2, "photo and mask")
+            // place, date and camera of the photo stay here
+            let known = photo.settingProperties(places)
+            for j in [try AIPicture.job(known, strokes: [mark], text: nil, service: service, quality: .fast, key: "not-a-real-key-0123456789", own: mine(service), context: c),
+                      try AIPicture.job(known, strokes: [], text: "darker", service: service, quality: .fast, key: "not-a-real-key-0123456789", own: mine(service), context: c)] {
+                for f in sent(try j.call(j.models.last!), service) { noTraces(f) }
+            }
             let p = CIImage(data: files[0])!, m = CIImage(data: files[1])!
             check(p.extent.size == CGSize(width: job.region.width, height: job.region.height) && m.extent == p.extent, "same size \(p.extent) \(m.extent)")
             func inPart(_ x: Double, _ y: Double) -> (Double, Double) {
@@ -424,6 +440,8 @@ enum Pictures {
                 let canvas = AICanvas(s), size = canvas.size(e.size)
                 let job = try AIPicture.job(photo, canvas: canvas, service: service, quality: .fast, key: "not-a-real-key-0123456789", own: mine(service), context: c)
                 let files = sent(try job.call(job.models.last!), service)
+                let placed = try AIPicture.job(photo.settingProperties(places), canvas: canvas, service: service, quality: .fast, key: "not-a-real-key-0123456789", own: mine(service), context: c)
+                for f in sent(try placed.call(placed.models.last!), service) { noTraces(f) }
                 check(files.count == 2, "photo and mask")
                 let p = CIImage(data: files[0])!, m = CIImage(data: files[1])!
                 check(p.extent == m.extent && p.extent.size == CGSize(width: job.region.width, height: job.region.height), "same size")

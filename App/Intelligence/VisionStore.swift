@@ -186,6 +186,19 @@ final class VisionStore: @unchecked Sendable {
         if let entry { write(id, sha: entry.1, entry.0) }
     }
 
+    /// Everything about faces goes, labels and text stay.
+    func forgetFaces() {
+        writing.withLock {
+            let changed = lock.withLock { () -> [(String, String?, ContentAnalysis)] in
+                let list = all.filter { $1 != $1.withoutFaces }.map { ($0.key, shas[$0.key], $0.value.withoutFaces) }
+                for (id, _, a) in list { all[id] = a }
+                return list
+            }
+            guard !changed.isEmpty else { return }
+            StoreDisk.transaction(db) { for (id, sha, a) in changed { write(id, sha: sha, a) } }
+        }
+    }
+
     /// Analyses for several items at once (import from Drime), only where there is none yet.
     func merge(_ items: [(id: String, sha: String, analysis: ContentAnalysis)]) -> Int {
         writing.withLock {

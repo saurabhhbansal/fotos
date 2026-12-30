@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 
 enum SharingError: LocalizedError {
     case notConnected, unknownAlbum, notOwner, noAddress, unknownPerson, holdsBackup, wrongFolder, listing, newerNotes, unknownPeople
+    /// Turning a link off didn't work. `sure`: Drime said that it is still there. `why`: its reason, if it gave one
+    case linkStillOn(sure: Bool, why: String?)
 
     var errorDescription: String? {
         switch self {
@@ -16,6 +18,10 @@ enum SharingError: LocalizedError {
         case .wrongFolder: String(localized: "Drime didn’t copy this item into the shared album.")
         case .listing: String(localized: "Drime didn’t return the albums shared with you.")
         case .unknownPeople: String(localized: "Drime didn’t say who has access, so sharing can’t be stopped here. Stop it on drime.cloud, or delete the album.")
+        case .linkStillOn(true, let why):
+            String(localized: "The link is still on: anyone who has it can open the album.") + " " + (why ?? String(localized: "Try again in a moment."))
+        case .linkStillOn(false, let why):
+            (why ?? String(localized: "Drime can’t be reached.")) + " " + String(localized: "The link is probably still on, and anyone who has it can open the album. Check your connection and try again.")
         case .newerNotes: String(localized: "This album was changed by a newer version of the app. Update to add photos.")
         }
     }
@@ -26,6 +32,8 @@ enum SharingError: LocalizedError {
         case DrimeError.http(403, let m): String(localized: "Drime didn’t allow this.") + (m.isEmpty ? "" : " (\(m))")
         case DrimeError.http(404, _): String(localized: "Drime can’t find this album, or it is no longer shared with you.")
         case DrimeError.http(422, let m): String(localized: "Drime didn’t accept this.") + (m.isEmpty ? "" : " (\(m))")
+        // (made by the app itself after a while, it has no text of its own but its number)
+        case let u as URLError where u.code != .cancelled: String(localized: "Drime can’t be reached. Check your connection and try again.")
         default: e.localizedDescription
         }
     }
@@ -441,10 +449,12 @@ final class SharedAlbums {
     func removeLink(_ id: String) async throws {
         let api = self.api, folder = try own(id).folderID
         do { if !isSample { try await DrimeAPI.within(25) { try await api.removeLink(of: folder) } } } catch let failure {
+            if failure is CancellationError { throw failure }
             // only the answer may have been lost
+            let why = failure is URLError ? nil : SharingError.text(failure)
             let left: DrimeLink?
-            do { left = try await readLink(id) } catch { throw failure }
-            if left != nil { throw failure }
+            do { left = try await readLink(id) } catch { throw SharingError.linkStillOn(sure: false, why: why) }
+            if left != nil { throw SharingError.linkStillOn(sure: true, why: why) }
         }
         change(id) { $0.link = nil }
         save()

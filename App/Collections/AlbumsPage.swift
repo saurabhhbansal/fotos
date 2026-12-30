@@ -24,10 +24,15 @@ struct AlbumsPage: View {
         _tab = State(initialValue: tab)
     }
 
+    @State private var access = PhotoAccess.shared
+    private var noAlbums: Bool { tab == .personal && model.loaded && model.albums.isEmpty && folders.folders.isEmpty && smart.albums.isEmpty }
     private var sort: AlbumSort { AlbumSort(rawValue: sortRaw) ?? .modified }
 
     var body: some View {
         ScrollView {
+            if tab != .activity, !noAlbums {
+                PhotoAccessNote(text: "Albums from the Photos app can only be seen with access to all photos.").padding(.horizontal, 20).padding(.top, 8)
+            }
             Group {
                 switch tab {
                 case .personal: AlbumTiles(asList: asList) { personal }
@@ -45,9 +50,16 @@ struct AlbumsPage: View {
         .overlay {
             if tab == .shared, model.sharedAlbums.isEmpty {
                 ContentUnavailableView(String(localized: "No Shared Albums"), systemImage: "person.2.crop.square.stack",
-                                       description: Text(String(localized: "Albums shared with you through Drime or iCloud appear here.")))
-            } else if tab == .personal, model.loaded, model.albums.isEmpty, folders.folders.isEmpty, smart.albums.isEmpty {
-                ContentUnavailableView("No Albums", systemImage: "rectangle.stack")
+                                       description: Text(access.missing ? "Albums shared with you through Drime appear here. Those from iCloud can only be seen with access to all photos."
+                                                         : "Albums shared with you through Drime or iCloud appear here."))
+            } else if noAlbums {
+                ContentUnavailableView {
+                    Label("No Albums", systemImage: "rectangle.stack")
+                } description: {
+                    if access.missing { Text("Albums from the Photos app can only be seen with access to all photos.") }
+                } actions: {
+                    if access.missing { Button("Allow All Photos in Settings") { access.openSettings() } }
+                }
             }
         }
         .navigationTitle(String(localized: "Alben"))

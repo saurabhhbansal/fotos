@@ -82,7 +82,7 @@ final class VisionIndexer {
     /// App became active, the library changed, or the charger was plugged in.
 
     func kick() {
-        if !FaceStore.usesApple, UserDefaults.standard.integer(forKey: "analysis.faceAlignment") < AnalysisFile.faceAlignment {
+        if !FaceStore.usesApple, FaceConsent.given, UserDefaults.standard.integer(forKey: "analysis.faceAlignment") < AnalysisFile.faceAlignment {
             UserDefaults.standard.set(AnalysisFile.faceAlignment, forKey: "analysis.faceAlignment")
             if FaceStore.shared.faceCount > 0 {
                 FaceStore.shared.resetAutomaticGrouping()
@@ -100,6 +100,7 @@ final class VisionIndexer {
             }
         }
         refreshCounts()
+        if FaceConsent.shared.erasing { Task { await FaceConsent.shared.finishErasing() } }
         guard enabled, !RestoreOriginals.shared.running, !regrouping, task == nil, UIApplication.shared.applicationState == .active, PhotoIndex.shared.ready else { return }
         task = Task {
             await VisionSync.importIfDue()
@@ -113,6 +114,23 @@ final class VisionIndexer {
     }
 
     func stop() { task?.cancel(); task = nil; rescanTask?.cancel() }
+
+    /// Stops and waits until nothing looks at photos any more.
+    func rest() async {
+        stop(); night?.cancel()
+        for _ in 0..<300 where running || regrouping || looking { try? await Task.sleep(for: .milliseconds(100)) }
+    }
+    /// What may be looked for has changed (`FaceConsent`).
+    func restart() { Task { await rest(); failed.removeAll(); kick() } }
+
+    /// Everything about people was deleted: a later yes starts from nothing.
+    func peopleErased() {
+        UserDefaults.standard.set(false, forKey: Self.groupedKey)
+        UserDefaults.standard.removeObject(forKey: "analysis.regrouped")
+        clusteredOnce = false; peopleProblem = nil; rescanNote = nil
+        revision += 1
+        refreshCounts()
+    }
 
     private var charging: Bool {
         let s = UIDevice.current.batteryState
@@ -162,7 +180,7 @@ final class VisionIndexer {
         defer { running = false; faceProgress = nil; refreshCounts() }
         let everything = background || charging
         // iOS 27: people first, Apple's way. The rest (labels, text, picture vectors) is as before.
-        if FaceStore.usesApple { await findPeople(background: background, everything: everything) }
+        if FaceStore.usesApple, FaceConsent.given { await findPeople(background: background, everything: everything) }
         let due = candidates()
         // Photos analysed before that only need their face vectors again (new alignment, face model added later):
         // a quick faces-only pass, first and also on battery, so People fills again without waiting for a night.
@@ -236,19 +254,21 @@ final class VisionIndexer {
             guard let picture = await Self.picture(it) else { failed.insert(id); continue }
             let (image, orientation) = picture
             let started = Date()
-            let known = FaceStore.shared.placed(in: id)
+            let known = FaceStore.shared.placed(in: id), people = FaceConsent.given
             let embedder = FaceStore.usesApple ? nil : FaceEmbedder.shared
-            let result = await VisionWork.run(everything ? .utility : .background) { try? VisionAnalyzer.analyze(image, orientation: orientation, known: known, embedder: embedder) }
+            let result = await VisionWork.run(everything ? .utility : .background) {
+                try? VisionAnalyzer.analyze(image, orientation: orientation, known: known, embedder: embedder, faces: people)
+            }
             guard let result else { failed.insert(id); continue }
             // the picture model gave no vector for this one: not again in this session (it would stay due)
             if result.clip == nil, CLIPEncoder.shared != nil { failed.insert(id) }
             let faces = result.faces
             var analysis = result.analysis
-            // without a face model the faces are due again when it comes
-            if Self.recognisesFaces { analysis.faceEdge = Self.faceEdge(it, image) } else { analysis.facePass = nil }
+            // without a face model, or a yes to People, the faces are due when it comes
+            if people, Self.recognisesFaces { analysis.faceEdge = Self.faceEdge(it, image) } else { analysis.facePass = nil }
             VisionStore.shared.put(id, sha: Self.sha(it), analysis)
             if let v = result.clip { VisionStore.shared.putCLIP(id, CLIPEncoder.pack(v)) }
-            if !FaceStore.usesApple {
+            if !FaceStore.usesApple, people, FaceConsent.given {
                 FaceStore.shared.put(asset: id, faces)
                 if FaceEmbedder.shared?.works ?? false { FaceStore.shared.markTried(id) }
             }
@@ -312,7 +332,7 @@ final class VisionIndexer {
     /// Explicit, local-only refresh of existing face crops. Skip small cloud
     /// thumbnails and never fetch an original or erase unmatched records.
     func rescanPeople() {
-        guard enabled, !running, !regrouping, rescanTask == nil else { return }
+        guard enabled, FaceConsent.given, !running, !regrouping, rescanTask == nil else { return }
         guard conditionsOK else { rescanNote = "Turn off Low Power Mode or let the iPhone cool down first."; return }
         regrouping = true
         rescanNote = nil
@@ -351,7 +371,7 @@ final class VisionIndexer {
     }
 
     func regroupPeople() async {
-        guard !running, !regrouping else { return }
+        guard FaceConsent.given, !running, !regrouping else { return }
         regrouping = true
         defer { regrouping = false }
         await cluster(regroup: true)
@@ -360,6 +380,7 @@ final class VisionIndexer {
     }
 
     private func cluster(regroup: Bool = false) async {
+        guard FaceConsent.given else { return }
         clusteredOnce = true
         if FaceStore.usesApple { return }   // `findPeople` groups them
         let library = Self.library()
@@ -377,15 +398,15 @@ final class VisionIndexer {
     /// The faces of this library have the current model's vectors (all but a few that cannot be read) and the
     /// groups were not formed with them yet.
     private func newModelReady() -> Bool {
-        guard FaceEmbedder.shared?.works ?? false, FaceStore.shared.faceCount > 0,
+        guard FaceConsent.given, FaceEmbedder.shared?.works ?? false, FaceStore.shared.faceCount > 0,
               UserDefaults.standard.string(forKey: "analysis.regrouped") != FaceModel.current.id else { return false }
         let library = Self.library()
         let waiting = FaceStore.shared.assetsNeedingEmbedding().intersection(library).subtracting(failed).count
         return waiting * 50 <= FaceStore.shared.faceCount
     }
 
-    /// This app's own face model does the recognising (before iOS 27).
-    nonisolated static var recognisesFaces: Bool { !FaceStore.usesApple && (FaceEmbedder.shared?.works ?? false) }
+    /// This app's own face model does the recognising (before iOS 27), and may (`FaceConsent`).
+    nonisolated static var recognisesFaces: Bool { !FaceStore.usesApple && FaceConsent.given && (FaceEmbedder.shared?.works ?? false) }
 
     // MARK: Apple's face grouping (iOS 27)
 
@@ -416,7 +437,10 @@ final class VisionIndexer {
             // Gone from the library or hidden: out of Apple's data, too (never on the word of a library that is suddenly empty).
             // Who is in a hidden photo stays known on this iPhone, shown nowhere: unhidden, it is with its people again,
             // with names and corrections, once it has been looked at anew.
-            let seen = store.seenAssets, gone = seen.subtracting(library)
+            // With access to some photos only, one that can't be seen may still be there: only the hidden ones go.
+            let full = PhotoAccess.full
+            let seen = store.seenAssets
+            let gone = full ? seen.subtracting(library) : seen.subtracting(library).intersection(PhotoIndex.shared.hiddenIDs)
             if !gone.isEmpty, gone.count * 2 < seen.count || gone.count < 200 {
                 try await ApplePeople.remove(Array(gone))
                 let hidden = gone.intersection(PhotoIndex.shared.hiddenIDs)
@@ -426,7 +450,7 @@ final class VisionIndexer {
             }
             // hidden first, deleted later
             let lost = store.faceAssets.subtracting(PhotoIndex.shared.items.keys)
-            if !lost.isEmpty, lost.count * 2 < store.faceAssets.count || lost.count < 200 { store.forget(Array(lost), faces: true) }
+            if full, !lost.isEmpty, lost.count * 2 < store.faceAssets.count || lost.count < 200 { store.forget(Array(lost), faces: true) }
             store.forget(try await ApplePeople.missing(store.seenAssets), faces: false)
 
             let hidden = Set(PhotoIndex.shared.hiddenIDs)
@@ -541,7 +565,7 @@ final class VisionIndexer {
     /// Apple tells where a face is and whose, not how good it is or whom it resembles. This app's own face model looks at a
     /// few faces of everybody: for a picture that shows the face, and to find people who may be the same (Review More Photos).
     func lookAtPeople(first: String? = nil, background: Bool = false, limit: Int = .max) async {
-        guard FaceStore.usesApple, !looking, limit > 0 else { return }
+        guard FaceStore.usesApple, FaceConsent.given, !looking, limit > 0 else { return }
         looking = true
         defer { looking = false }
         let store = FaceStore.shared, library = Self.library()
@@ -591,7 +615,7 @@ final class VisionIndexer {
 
     /// "Group Faces Now": all photos, also on battery.
     func findPeopleNow() {
-        guard enabled, FaceStore.usesApple, !running else { return }
+        guard enabled, FaceStore.usesApple, FaceConsent.given, !running else { return }
         guard conditionsOK else { peopleProblem = "Turn off Low Power Mode or let the iPhone cool down first."; return }
         failed.removeAll()
         peopleNow = true
@@ -600,7 +624,7 @@ final class VisionIndexer {
 
     /// Everything about people from nothing again: Apple's data, names and corrections.
     func startPeopleOver() async {
-        guard FaceStore.usesApple, !running, task == nil else { return }
+        guard FaceStore.usesApple, FaceConsent.given, !running, task == nil else { return }
         regrouping = true
         do { try await ApplePeople.startOver(); FaceStore.shared.reset() } catch { peopleProblem = error.localizedDescription }
         UserDefaults.standard.set(false, forKey: Self.groupedKey)
@@ -659,7 +683,9 @@ final class VisionIndexer {
         let local = ids.filter { PhotoIndex.shared.items[$0]?.isLocal == true }
         localTotal = local.count
         localAnalyzed = local.filter { VisionStore.shared.isDone($0) }.count
-        if FaceStore.usesApple {
+        if !FaceConsent.given {
+            facesDue = 0
+        } else if FaceStore.usesApple {
             facesDue = ids.filter { id in !failed.contains(id) && (PhotoIndex.shared.items[id].map(Self.peopleDue) ?? false) }.count
         } else if FaceEmbedder.shared?.works ?? false {
             let waiting = FaceStore.shared.assetsNeedingEmbedding()
@@ -803,8 +829,9 @@ enum VisionSync {
             await PhotoIndex.shared.settled()
             var bySHA: [String: [String]] = [:]
             for it in PhotoIndex.shared.items.values { if let s = VisionIndexer.sha(it) { bySHA[s, default: []].append(it.asset.id) } }
-            let library = VisionIndexer.library()
-            let n = await Task.detached(priority: .utility) { adopt(file, bySHA: bySHA, library: library) }.value
+            let library = VisionIndexer.library(), people = FaceConsent.keepsCopy
+            if file.people?.isEmpty == false || file.faces?.isEmpty == false { UserDefaults.standard.set(true, forKey: copyKey) }
+            let n = await Task.detached(priority: .utility) { adopt(file, bySHA: bySHA, library: library, people: people) }.value
             UserDefaults.standard.set(Date(), forKey: "analysis.imported")
             Log.note("analysis import: \(n) adopted of \(file.items.count)")
             if n > 0 { VisionIndexer.shared.refreshCounts() }
@@ -816,16 +843,17 @@ enum VisionSync {
     nonisolated static func decode(_ packed: Data) throws -> File { try AnalysisFile.decode(packed) }
 
     /// Takes over analysis, faces and people for the items this iPhone has (matched by content hash).
-    nonisolated static func adopt(_ file: File, bySHA: [String: [String]], library: Set<String>) -> Int {
+    /// `people`: the owner keeps them in Drime (`FaceConsent`); else nothing about faces is taken over.
+    nonisolated static func adopt(_ file: File, bySHA: [String: [String]], library: Set<String>, people: Bool) -> Int {
         var take: [(id: String, sha: String, analysis: ContentAnalysis)] = []
         for (sha, a) in file.items where a.version >= VisionAnalyzer.version {
-            for id in bySHA[sha] ?? [] { take.append((id, sha, a)) }
+            for id in bySHA[sha] ?? [] { take.append((id, sha, people ? a : a.withoutFaces)) }
         }
         let n = VisionStore.shared.merge(take)
         let faces = FaceStore.shared
         // people start from nothing with Apple's grouping: names and faces of the older one are not taken over
         var file = file
-        if FaceStore.usesApple { file.faces = nil; file.people = nil }
+        if FaceStore.usesApple || !people { file.faces = nil; file.people = nil }
         // faces from an older alignment are not taken over, nor the unnamed people only they made up
         let remoteFaces = (file.faceAlignment ?? 1) >= AnalysisFile.faceAlignment ? (file.faces ?? [:]) : [:]
         let remoteUsed = Set(remoteFaces.values.flatMap { $0.compactMap(\.p) })
@@ -858,6 +886,36 @@ enum VisionSync {
 
     private static func copies(in folder: DrimeEntry) async throws -> [DrimeEntry] { try await AnalysisFile.copies(in: folder) }
 
+    /// The copy in Drime holds something about people, as far as this iPhone knows.
+    private nonisolated static let copyKey = "people.copyInDrime"
+    static var hasPeopleCopy: Bool { UserDefaults.standard.bool(forKey: copyKey) }
+
+    /// Takes faces, people and their names out of the copy in Drime, and out of every older copy: those are deleted for good, also
+    /// in Drime's trash. Labels, text and picture vectors stay. Throws when Drime did not do all of it.
+    static func erasePeople() async throws {
+        exportTask?.cancel()
+        guard !exporting else { throw CancellationError() }     // tried again
+        exporting = true
+        defer { exporting = false }
+        let api = DrimeAPI.shared, folder = try await api.ownAppFolder(), old = try await copies(in: folder)
+        if let newest = old.first {
+            let packed = try await api.data(newest.hash)
+            let clean = try await Task.detached(priority: .utility) { () -> Data? in
+                guard var f = try? decode(packed) else { return nil }      // a broken one holds nothing to keep
+                f.faces = nil; f.people = nil; f.items = f.items.mapValues(\.withoutFaces)
+                return try AnalysisFile.encode(f)
+            }.value
+            if let clean { try await AnalysisFile.upload(clean, to: folder, replacing: []) }
+            try await api.trash(old.map(\.id))
+        }
+        let gone = Set(old.map(\.id)), stem = (AnalysisFile.fileName as NSString).deletingPathExtension
+        let trashed = try await api.trashedMedia(all: true).filter {
+            !$0.isFolder && $0.id > 0 && $0.name.hasPrefix(stem) && $0.name.hasSuffix(".lzfse") && (gone.contains($0.id) || $0.parentId == folder.id)
+        }
+        try await api.eraseTrashed(trashed.map(\.id))
+        UserDefaults.standard.set(false, forKey: copyKey)
+    }
+
     /// Upload this iPhone's analysis merged with what is already in Drime (other devices' work is kept).
     @discardableResult
     static func export() async -> Bool {
@@ -865,6 +923,10 @@ enum VisionSync {
         // the copy of a large library is tens of megabytes, down and up again
         let net = Connectivity.shared
         guard !net.checked || (!net.serverOffline && (!BackupEngine.shared.wifiOnly || net.previewNetworkOK)) else { return false }
+        if FaceConsent.shared.erasing {     // first what was asked for before
+            await FaceConsent.shared.finishErasing()
+            if FaceConsent.shared.erasing || exporting { return false }
+        }
         exporting = true
         defer { exporting = false }
         // Hashes learned after the analysis (backed up since) are filled in first.
@@ -876,7 +938,7 @@ enum VisionSync {
         }
         let mine = VisionStore.shared.exportable()
         guard !mine.isEmpty else { return false }
-        let ids = shaOf
+        let ids = shaOf, withPeople = FaceConsent.keepsCopy
         do {
             let api = DrimeAPI.shared
             let folder = try await api.ownAppFolder()
@@ -886,17 +948,22 @@ enum VisionSync {
                 // A copy that can't be loaded now is not an empty one: writing over it would lose what only it has
                 // (other devices' work; on iOS 27 all people and names of the app's own face model). Next time then.
                 let packed = try await api.data(o.hash)
-                if let f = try? decode(packed) { remote = f } else if FaceStore.usesApple { throw CocoaError(.fileReadCorruptFile) }
+                if let f = try? decode(packed) { remote = f } else if !withPeople { throw CocoaError(.fileReadCorruptFile) }
             }
             let fromDrime = remote
             let (packed, count) = try await Task.detached(priority: .utility) { () -> (Data, Int) in
                 var out = fromDrime
-                for (k, v) in mine { out.items[k] = v }
+                for (k, v) in mine {
+                    var a = v
+                    // nothing about faces from here without a yes; what another device wrote stays
+                    if !withPeople { a = v.withoutFaces; if let r = out.items[k] { a.faces = r.faces; a.facePass = r.facePass; a.faceEdge = r.faceEdge } }
+                    out.items[k] = a
+                }
                 var clip = out.clip ?? [:]
                 for (id, s) in ids { if let d = VisionStore.shared.clipData(id) { clip[s] = d.base64EncodedString() } }
                 out.clip = clip
                 // the copy's people were made by this app's own face model; Apple's groups stay on this iPhone
-                if FaceStore.usesApple { return (try AnalysisFile.encode(out), out.items.count) }
+                if !withPeople { return (try AnalysisFile.encode(out), out.items.count) }
                 // faces from the old alignment are dropped from the copy, this iPhone's new ones written
                 var faces = (out.faceAlignment ?? 1) >= AnalysisFile.faceAlignment ? (out.faces ?? [:]) : [:]
                 out.faceAlignment = AnalysisFile.faceAlignment
@@ -918,6 +985,7 @@ enum VisionSync {
             try await AnalysisFile.upload(packed, to: folder, replacing: old)
             Log.note("analysis export: \(count) items, \(packed.count) bytes")
             UserDefaults.standard.set(Date(), forKey: "analysis.exported")
+            if withPeople { UserDefaults.standard.set(true, forKey: copyKey) }
             return true
         } catch {
             Log.note("analysis export failed: \(error.localizedDescription)")

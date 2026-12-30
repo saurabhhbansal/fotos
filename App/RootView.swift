@@ -7,6 +7,7 @@ struct RootView: View {
     @State private var sampleSpace = false
     #endif
     @State private var backupConsent = false
+    @State private var askPeople = false
     @State private var news: WhatsNew?
     @State private var index = PhotoIndex.shared
     @Environment(AppModel.self) private var app
@@ -94,6 +95,11 @@ struct RootView: View {
                 })
     }
 
+    /// Once, after the other pages of a start; not over something that is open (then the next start asks)
+    private func askAboutPeople() {
+        if FaceConsent.shared.due, app.viewer == nil, app.memory == nil, app.sheet == nil, !app.showSettings { askPeople = true }
+    }
+
     private func selectBrowserTab(_ tab: Tab) {
         guard app.showSearch else { app.tab = tab; return }
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.26)) {
@@ -175,7 +181,7 @@ struct RootView: View {
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .actionSheets($app.sheet)
         .sheet(isPresented: $app.showSettings) { SettingsView() }
-        .sheet(item: $news, onDismiss: { if BackupEngine.shared.needsConsent { backupConsent = true } }) {
+        .sheet(item: $news, onDismiss: { if BackupEngine.shared.needsConsent { backupConsent = true } else { askAboutPeople() } }) {
             WhatsNewSheet(news: $0, welcome: BackupEngine.shared.needsConsent)
         }
         #if DEBUG && targetEnvironment(simulator)
@@ -188,7 +194,8 @@ struct RootView: View {
             }
         }
         #endif
-        .sheet(isPresented: Binding(get: { backupConsent }, set: { if !$0 { backupConsent = false } })) { BackupConsentView() }
+        .sheet(isPresented: Binding(get: { backupConsent }, set: { if !$0 { backupConsent = false } }), onDismiss: { askAboutPeople() }) { BackupConsentView() }
+        .sheet(isPresented: $askPeople) { FaceConsentPage() }
         .task {
             PhotoIndex.shared.start()
             await timeline.showCached()
@@ -235,6 +242,7 @@ struct RootView: View {
             if ProcessInfo.processInfo.environment["FOTOS_BACKUP_NOW"] != nil, BackupEngine.shared.needsConsent { BackupEngine.shared.consent(true) }
             #endif
             if BackupEngine.shared.needsConsent, news == nil { backupConsent = true }   // else after that page
+            else if news == nil { askAboutPeople() }
             UpdateCheck.shared.check()
             LongWork.shared.returned()
             LocalPending.shared.timeline = timeline

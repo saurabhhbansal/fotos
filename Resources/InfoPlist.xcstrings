@@ -32,7 +32,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "So you can name people in your photos from your contacts, also by their contact photos. This happens only on your iPhone."
+            "value": "So Fotos can suggest names for the people in your photos, also by comparing faces with contact photos. This happens on your iPhone. Names and birthdays you confirm are saved with the people, also in your Drime if you keep people there."
           }
         }
       }
@@ -68,7 +68,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fotos shows your library and backs it up to your Drime."
+            "value": "Fotos shows and edits your photos and videos, backs them up to your Drime, and finds text, things and, if you allow it, people in them on this iPhone. It deletes a photo only after asking you: Free Up Space removes backed-up originals and leaves small copies."
           }
         }
       }

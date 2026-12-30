@@ -488,10 +488,15 @@ struct NewAlbumSheet: View {
         let n = name.trimmingCharacters(in: .whitespaces).isEmpty ? String(localized: "Neues Album") : name.trimmingCharacters(in: .whitespaces)
         let chosen = ids
         Task {
-            if let a = try? await ImmichClient.shared.createAlbum(n, chosen) { onCreated(a) }
+            if let a = try? await ImmichClient.shared.createAlbum(n, chosen) {
+                onCreated(a)
+                app.toast(String(localized: "Album „\(n)“ erstellt"))
+            } else {
+                Haptics.error()
+                app.toast(PhotoAccess.full ? "The album was not created." : "Allow access to all photos in Settings first.")
+            }
             AlbumActions.changed()
         }
-        app.toast(String(localized: "Album „\(n)“ erstellt"))
         dismiss()
     }
 }

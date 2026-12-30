@@ -172,6 +172,7 @@ enum AIPicture {
             .transformed(by: CGAffineTransform(translationX: -r.minX, y: -(size.height - r.maxY)))
             .transformed(by: CGAffineTransform(scaleX: CGFloat(w) / r.width, y: CGFloat(h) / r.height), highQualityDownsample: true)
             .cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
+            .settingProperties([:])     // place, date and camera would go into the file
         let picture = service.maskIsPicture
             ? context.jpegRepresentation(of: part, colorSpace: sRGB, options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.95])
             : context.pngRepresentation(of: part, format: .RGBA8, colorSpace: sRGB)
@@ -258,7 +259,7 @@ enum AIPicture {
                 .transformed(by: CGAffineTransform(scaleX: all.width / r.width, y: all.height / r.height), highQualityDownsample: true)
                 .cropped(to: all)
         }
-        let picture = part(lies).composited(over: CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: all))
+        let picture = part(lies).composited(over: CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: all)).settingProperties([:])
         let covered = part(mask).composited(over: CIImage(color: .black).cropped(to: all))
         let q = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.95]
         let photoData = service.maskIsPicture ? context.jpegRepresentation(of: picture, colorSpace: sRGB, options: q)

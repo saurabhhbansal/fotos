@@ -9965,6 +9965,282 @@
           }
         }
       }
+    },
+    "Your photos are looked at on this iPhone only. A copy of the results goes to your Drime, for your other devices. People are only in it if you turned that on.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Your photos are looked at on this iPad only. A copy of the results goes to your Drime, for your other devices. People are only in it if you turned that on."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Your photos are looked at on this iPhone only. A copy of the results goes to your Drime, for your other devices. People are only in it if you turned that on."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Finds faces and puts photos of the same person together. That happens on this iPhone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Finds faces and puts photos of the same person together. That happens on this iPad."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Finds faces and puts photos of the same person together. That happens on this iPhone."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "The groups and the names you give stay on this iPhone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The groups and the names you give stay on this iPad."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The groups and the names you give stay on this iPhone."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "This happens on this iPhone. No photo is sent anywhere for it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This happens on this iPad. No photo is sent anywhere for it."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This happens on this iPhone. No photo is sent anywhere for it."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "iOS compares the faces. The groups and the names you give stay on this iPhone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "iOS compares the faces. The groups and the names you give stay on this iPad."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "iOS compares the faces. The groups and the names you give stay on this iPhone."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Deleting removes faces, groups, names and corrections on this iPhone and in your Drime, for good. Kept people stay as they are and get no new photos. Your photos are not touched.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Deleting removes faces, groups, names and corrections on this iPad and in your Drime, for good. Kept people stay as they are and get no new photos. Your photos are not touched."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Deleting removes faces, groups, names and corrections on this iPhone and in your Drime, for good. Kept people stay as they are and get no new photos. Your photos are not touched."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "People on this iPhone stay. Without the copy, a new installation has to find everyone again and doesn’t know their names.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "People on this iPad stay. Without the copy, a new installation has to find everyone again and doesn’t know their names."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "People on this iPhone stay. Without the copy, a new installation has to find everyone again and doesn’t know their names."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "People on this iPhone stay. Devices that use the copy have to find everyone again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "People on this iPad stay. Devices that use the copy have to find everyone again."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "People on this iPhone stay. Devices that use the copy have to find everyone again."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Faces, groups, names and corrections are removed on this iPhone and in your Drime, for good. Your photos are not touched.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Faces, groups, names and corrections are removed on this iPad and in your Drime, for good. Your photos are not touched."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Faces, groups, names and corrections are removed on this iPhone and in your Drime, for good. Your photos are not touched."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "A small server in your own Cloudflare account answers your assistants, also while your iPhone is off. First you are asked what they may read.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "A small server in your own Cloudflare account answers your assistants, also while your iPad is off. First you are asked what they may read."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "A small server in your own Cloudflare account answers your assistants, also while your iPhone is off. First you are asked what they may read."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Fotos can’t see the photos on this iPhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Fotos can’t see the photos on this iPad"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Fotos can’t see the photos on this iPhone"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Nothing from this iPhone is shown or backed up. What is in Drime can still be seen.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Nothing from this iPad is shown or backed up. What is in Drime can still be seen."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Nothing from this iPhone is shown or backed up. What is in Drime can still be seen."
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "version": "1.1"

@@ -77,6 +77,12 @@ struct AgentPage: View {
 /// What assistants may see and change, each switch for itself.
 struct AgentRightsPage: View {
     @State private var agents = AgentCenter.shared
+    @State private var asking: AgentQuestion?
+
+    /// On only after the question, off at once
+    private func shared(_ q: AgentQuestion, _ value: ReferenceWritableKeyPath<AgentCenter, Bool>) -> Binding<Bool> {
+        Binding(get: { agents[keyPath: value] }, set: { if $0 { asking = q } else { agents[keyPath: value] = false } })
+    }
 
     var body: some View {
         @Bindable var agents = agents
@@ -85,12 +91,20 @@ struct AgentRightsPage: View {
                 InfoToggle(title: "Allow Changes", topic: .allowChanges, id: "agents.allowChanges", isOn: $agents.allowChanges)
             }
             Section {
-                InfoToggle(title: "Share People", topic: .sharePeople, id: "agents.sharePeople", isOn: $agents.sharePeople)
-                InfoToggle(title: "Share Locations", topic: .shareLocations, id: "agents.shareLocations", isOn: $agents.shareLocations)
-                InfoToggle(title: "Share Originals", topic: .shareOriginals, id: "agents.shareOriginals", isOn: $agents.shareOriginals)
+                InfoToggle(title: "Share People", topic: .sharePeople, id: "agents.sharePeople", isOn: shared(.people, \.sharePeople))
+                InfoToggle(title: "Share Locations", topic: .shareLocations, id: "agents.shareLocations", isOn: shared(.locations, \.shareLocations))
+                InfoToggle(title: "Share Originals", topic: .shareOriginals, id: "agents.shareOriginals", isOn: shared(.originals, \.shareOriginals))
             } footer: {
                 // must be read before it is switched on: the place goes along
                 if agents.shareOriginals, agents.link != nil { Text("Originals contain the place where they were taken.") }
+            }
+        }
+        .agentQuestion($asking) { q in
+            switch q {
+            case .people: agents.sharePeople = true
+            case .locations: agents.shareLocations = true
+            case .originals: agents.shareOriginals = true
+            case .library: break
             }
         }
         .navigationTitle("What They May Do")
@@ -135,6 +149,12 @@ struct AgentLocalPage: View {
     @State private var agents = AgentCenter.shared
     @State private var address: String?
     @State private var confirmKey = false
+    @State private var asking: AgentQuestion?
+
+    private func turn(_ on: Bool) {
+        if on, !agents.allowed { asking = .library; return }
+        agents.setServer(on); address = AgentServer.wifiAddress()
+    }
 
     private var url: String { "http://\(address ?? "—"):\(AgentConfig.port)/mcp" }
     private var command: String { "claude mcp add --transport http fotos \(url) --header \"Authorization: Bearer \(agents.serverKey)\"" }
@@ -142,7 +162,7 @@ struct AgentLocalPage: View {
     var body: some View {
         List {
             Section {
-                Toggle("Allow Connections", isOn: Binding(get: { agents.serverWanted }, set: { agents.setServer($0); address = AgentServer.wifiAddress() }))
+                Toggle("Allow Connections", isOn: Binding(get: { agents.serverWanted }, set: { turn($0) }))
                     .accessibilityIdentifier("agents.server")
                 if agents.serverWanted { status }
             } footer: {
@@ -155,6 +175,7 @@ struct AgentLocalPage: View {
                 }
             }
         }
+        .agentQuestion($asking) { _ in agents.allow(); turn(true) }
         .navigationTitle("On This iPhone")
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Make a new key?", isPresented: $confirmKey, titleVisibility: .visible) {

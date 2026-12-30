@@ -27,6 +27,7 @@ enum ContactLinks {
         if on { l.insert(person) } else { l.remove(person) }
         UserDefaults.standard.set(Array(l), forKey: photoKey)
     }
+    static func forgetAll() { for k in [key, photoKey] { UserDefaults.standard.removeObject(forKey: k) } }
 }
 
 /// A contact offered while a person's name is typed.

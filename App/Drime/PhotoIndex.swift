@@ -285,7 +285,8 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
     @ObservationIgnored private var naming: Task<Void, Never>?
 
     /// Reads the names a build left out (the first run after an update or a restore), a few at a time and only once
-    /// per item. Rebuilds when compressed copies turned up.
+    /// per item. Rebuilds once at the end when compressed copies turned up, or a name of an item without a backup: it may be in
+    /// Drime by that name, and would show twice.
     private func readNames(_ lids: [String]) {
         guard naming == nil, !lids.isEmpty else { return }
         naming = Task {
@@ -293,8 +294,9 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             for start in stride(from: 0, to: lids.count, by: 200) {
                 let part = Array(lids[start..<min(lids.count, start + 200)])
                 let names = await Task.detached(priority: .utility) { Self.originalNames(part) }.value
-                Ledger.shared.saveNames(names)
-                if !found { found = names.values.contains(where: StandIn.isMarked) }
+                let ledger = Ledger.shared
+                ledger.saveNames(names)
+                if !found { found = names.contains { StandIn.isMarked($1) || !$1.isEmpty && ledger.record(local: $0) == nil && !ledger.cloud.isEmpty } }
             }
             naming = nil
             if found { rebuild() }
@@ -513,11 +515,12 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
     /// Compressed copies exist since this day (with a margin); Photos stamps an item it adds as modified now.
     nonisolated static let copiesSince = Date(timeIntervalSince1970: 1_797_465_600)   // 17 Dec 2026
 
-    /// Reading the original file name takes about a millisecond: only for items that could be a compressed copy
-    /// (added since there are any, and small) or the returned original of a freed one (new and not backed up).
+    /// Reading the original file name takes about a millisecond: only for items without a backup (they are compared by name with
+    /// what is in Drime, and may be the returned original of a freed one) and those that could be a compressed copy (added since
+    /// there are any, and small).
     nonisolated static func needsName(_ a: PHAsset, backedUp: Bool) -> Bool {
-        if let m = a.modificationDate, m < copiesSince { return false }
         guard backedUp else { return true }
+        if let m = a.modificationDate, m < copiesSince { return false }
         if a.mediaSubtypes.contains(.photoLive) { return false }
         let short = min(a.pixelWidth, a.pixelHeight), long = max(a.pixelWidth, a.pixelHeight)
         return a.mediaType == .video ? long <= 1300 : long <= 2050 || short <= 1610
@@ -714,7 +717,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
                 // Free Up removed the original and the app ended before it noted that, or the noted copy is gone
                 r.freed = true
                 if r.snapshot == nil { r.snapshot = PhotoIndex.snapshot(ofCopy: a, filename: r.name, live: r.liveEntryID != nil) }
-                r.standIn = lid; r.standInSize = FreeUp.size(of: a)
+                r.standIn = lid; r.standInSize = FreeUp.known(FreeUp.size(of: a))
                 change(r)
             case .cloud(let e):
                 guard full, let c = cloud[e], let taken = a.creationDate else { extra[ref, default: []].append(lid); break }
@@ -740,7 +743,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             r.editedModified = edited != nil ? r.modified : nil
             r.verified = true; r.freed = true
             r.snapshot = PhotoIndex.snapshot(ofCopy: a, filename: main.name, live: live != nil)
-            r.standIn = lid; r.standInSize = FreeUp.size(of: a)
+            r.standIn = lid; r.standInSize = FreeUp.known(FreeUp.size(of: a))
             flags[key] = (a.isFavorite, a.isHidden)
             change(r)
         }
@@ -848,9 +851,9 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
                     }
                     links.present.insert(lid)
                     let video = a.mediaType == .video
-                    // every name it goes by: in Drime, in Photos, and the one it was imported with
+                    // every name it goes by: in Drime, and the one it was taken or imported with
                     var stems = Set<String>()
-                    for n in [rec?.name, rec == nil ? a.value(forKey: "filename") as? String : nil, original] {
+                    for n in [rec?.name, original] {
                         guard let n, !n.isEmpty, stems.insert(CatalogRules.stem(n)).inserted else { continue }
                         links.originals.append(.init(ref: .local(lid), name: n, video: video, date: a.creationDate,
                                                      ratio: ratio(a.pixelWidth, a.pixelHeight), length: a.duration))

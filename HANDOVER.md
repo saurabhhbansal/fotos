@@ -902,3 +902,18 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Live Activity** (`BackupRules.deservesLongTime`): for uploads, and for the look for new photos only when at least 10 items wait or nothing was counted yet.
 - **Compressed copies** go into Photos oldest first (`BackupRules.oldestFirst`). Those already there keep their order.
 - Not tried on a real iPhone yet: energy use, the Live Activity on leaving the app, the order in Recently Saved.
+
+## 30 Dec 2026: questions before data is used
+
+- **One page** (`ConsentPage`): what, for what, where it goes, two answers of the same size. No answer means no.
+- **People** (`FaceConsent`): no face is looked for without `people.allowed`; the copy in Drime needs `people.inDrime` as well. Who used the app before is asked once;
+  their groups stay until they answer, and "No" alone deletes nothing. Deleting is its own button (`people.eraseInDrime` remembers it until Drime has done it).
+- **AI services** (`AIConsent`, `ai.allowed`): one yes for each receiver: the service, with OpenRouter also the maker of the model, a server of one's own by its address.
+  `AIClient.picture` refuses without it. The picture sent holds no place and no date (`AIPatches`, `scripts/check-ai.swift`).
+- **Assistants** (`AgentQuestion`, `agents.allowed`): asked before the first connection, and for people, places and original files. Connections from before count as allowed.
+- **Some photos only** (`PhotoAccess`): anything that concludes something from a photo that is *not* there has to ask `PhotoAccess.full` first. Free Up Space and merging
+  duplicates wait for access to all photos: a photo's albums can't be seen without it.
+- **Photos is asked in documented ways only** (`scripts/check-photos-keys.py`): file sizes come from iOS 27 (`ResourceSize`) or are measured and kept in the ledger's `size` table.
+  File names are read once in the background, so right after an update a photo without a backup may show twice until its name is known.
+- **For tests**: `HR_ASK_PEOPLE=new`, `HR_ASK_AI=new` forget the answer, `HR_PHOTO_ACCESS=some` or `none` plays limited access (the simulator can't be told to).
+- Not tried on a real iPhone yet.

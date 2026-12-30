@@ -320,7 +320,9 @@ final class RestoreOriginals {
         let copies = Set([it.standIn, r.standIn].compactMap { $0 } + it.copies).subtracting(state.copies)
         if !copies.isEmpty {
             state.copies += copies.sorted()
-            state.copyBytes = (state.copyBytes ?? 0) + copies.compactMap(PhotoParts.photo).reduce(0) { $0 + FreeUp.size(of: $1) }
+            state.copyBytes = (state.copyBytes ?? 0) + copies.compactMap(PhotoParts.photo).reduce(0) {
+                $0 + (FreeUp.known(FreeUp.size(of: $1)) ?? ($1.localIdentifier == r.standIn ? r.standInSize : nil) ?? 0)
+            }
         }
         return true
     }

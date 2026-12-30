@@ -158,6 +158,7 @@ enum HiddenSelfTest {
                 return write(done: true)
             }
             await browseOnly()
+            memories()
             await hideAndBack()
             await declined()
             await many()
@@ -184,6 +185,44 @@ enum HiddenSelfTest {
             try await otherFolder()
         } catch { expect(false, "stopped: \(error.localizedDescription)") }
         write(done: true)
+    }
+
+    /// A memory that is open while one of its photos leaves the library, and one that is saved
+    static func memories() {
+        begin("Memories")
+        let all = Array(index.items.values.map(\.asset).filter { $0.isImage && !$0.isHidden }.sorted { ($0.date, $0.id) < ($1.date, $1.id) }.prefix(5))
+        guard all.count == 5 else { return expect(false, "five photos to begin with: \(all.count)") }
+        let m = Memory(id: "album-test", title: "Test", subtitle: "", assets: all, key: all[0], date: Date())
+        expect(MemoryCenter.current(m) == m, "nothing changed: the same memory")
+        // (put back before anybody else runs)
+        ledger.updateExtra(all[0].id) { $0.hidden = true }
+        let four = MemoryCenter.current(m)
+        ledger.updateExtra(all[1].id) { $0.hidden = true }; ledger.updateExtra(all[2].id) { $0.hidden = true }
+        let two = MemoryCenter.current(m)
+        for a in all.prefix(3) { ledger.updateExtra(a.id) { $0.hidden = nil } }
+        expect(four?.assets == Array(all.dropFirst()) && four?.key.id != all[0].id, "what is no longer shown is out at once, also as the picture")
+        expect(two == nil, "too little is left to play")
+        let gone = Asset(id: "gone", isImage: true, isFavorite: false, date: all[0].date, ratio: 1, durationMs: nil, livePhotoVideoId: nil, city: nil, country: nil)
+        expect(MemoryCenter.current(Memory(id: "album-test", title: "", subtitle: "", assets: [gone] + all, key: gone, date: Date()))?.assets == all, "nor what was deleted")
+
+        // 40 screenshots: none of them is among "the best"
+        let shots = (0..<40).map { n in
+            Asset(id: "shot-\(n)", isImage: true, isFavorite: false, date: Date(timeIntervalSince1970: 1_600_000_000 + Double(n) * 60), ratio: 0.462, durationMs: nil,
+                  livePhotoVideoId: nil, city: nil, country: nil)
+        }
+        expect(MemoryEngine.curate(shots, max: 30).isEmpty && MemoryEngine.best(shots, max: 30).count == 30, "a memory of screenshots plays them")
+        // two photos within a minute: saved both, and both are there after the next start
+        let near = (0..<6).map { n in
+            Asset(id: "near-\(n)", isImage: true, isFavorite: false, date: Date(timeIntervalSince1970: 1_600_000_000 + Double(n) * 30), ratio: 1.33, durationMs: nil,
+                  livePhotoVideoId: nil, city: nil, country: nil)
+        }
+        for (name, list) in [("screenshots", shots), ("photos close together", near)] {
+            var p = MemoryPrefs()
+            p.custom = [.init(id: "custom-test", title: "Test", ids: list.map(\.id), created: Date())]
+            p.order["custom-test"] = list.map(\.id)
+            let built = MemoryEngine.build(all: [], own: list, server: [], prefs: p).first { $0.id == "custom-test" }
+            expect(built?.assets.map(\.id) == list.map(\.id), "saved with \(name): all of them come back, \(built?.assets.count ?? 0) of \(list.count)")
+        }
     }
 
     /// Backup off, as on an iPad: the photos of the iPhone show, nothing of this device is sent

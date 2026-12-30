@@ -25,6 +25,16 @@ final class AgentCenter {
 
     // MARK: Switches
 
+    /// The owner said that assistants may read the library. Asked before the first way in is opened; who had one before the
+    /// question existed opened it by hand. Over as soon as no way in is left: then the next one asks again.
+    private(set) var allowed: Bool = UserDefaults.standard.object(forKey: "agents.allowed") as? Bool
+        ?? (UserDefaults.standard.bool(forKey: "agents.server") || UserDefaults.standard.data(forKey: "agents.link") != nil)
+    func allow() { allowed = true; Self.d.set(true, forKey: "agents.allowed") }
+    private func closed() {
+        guard !serverWanted, link == nil else { return }
+        allowed = false; Self.d.set(false, forKey: "agents.allowed")
+    }
+
     var allowChanges = UserDefaults.standard.bool(forKey: "agents.allowChanges") { didSet { switched("agents.allowChanges", allowChanges, oldValue) } }
     var sharePeople = UserDefaults.standard.bool(forKey: "agents.sharePeople") { didSet { switched("agents.sharePeople", sharePeople, oldValue) } }
     var shareLocations = UserDefaults.standard.bool(forKey: "agents.shareLocations") { didSet { switched("agents.shareLocations", shareLocations, oldValue) } }
@@ -259,6 +269,7 @@ final class AgentCenter {
             done(ids.count)
             return .done
         case "free_up":
+            guard PhotoAccess.full else { return .open(FreeUp.needsAll) }
             guard let plan = await freePlan(ids) else { return .open(String(localized: "None of these items can be freed: they have to be backed up and unchanged.")) }
             await FreeUp.shared.delete(plan)
             guard case .done(let n, _) = FreeUp.shared.phase, n > 0 else { return .open(String(localized: "Nothing was removed from the iPhone.")) }
@@ -286,16 +297,16 @@ final class AgentCenter {
         }
         guard !records.isEmpty else { return nil }
         let known = records
-        let plan = await Task.detached(priority: .userInitiated) { () -> FreeUp.Plan in
+        let found = await Task.detached(priority: .userInitiated) { () -> [PHAsset] in
             var ok: [PHAsset] = []
             PHAsset.fetchAssets(withLocalIdentifiers: Array(known.keys), options: PhotoIndex.fetchOptions(hidden: false)).enumerateObjects { a, _, _ in
                 guard let m = known[a.localIdentifier], (a.modificationDate?.timeIntervalSince1970 ?? 0) <= m + 1,
                       FreeUp.complete(a, PHAssetResource.assetResources(for: a)) else { return }
                 ok.append(a)
             }
-            return FreeUp.Plan(assets: ok, bytes: ok.reduce(Int64(0)) { $0 + FreeUp.size(of: $1) })
+            return ok
         }.value
-        return plan.assets.isEmpty ? nil : plan
+        return found.isEmpty ? nil : FreeUp.Plan(assets: found, bytes: await FreeUp.total(of: found))
     }
 
     // MARK: In-app server
@@ -307,13 +318,14 @@ final class AgentCenter {
     @ObservationIgnored private var core: MCPCore?
 
     func setServer(_ on: Bool) {
+        guard !on || allowed else { return }
         serverWanted = on
         Self.d.set(on, forKey: "agents.server")
         if on {
             Self.d.set(true, forKey: "agents.used")
             adoptAccount()
             if serverKey.isEmpty { newServerKey() }
-        }
+        } else { closed() }
         updateServer()
     }
 
@@ -325,7 +337,7 @@ final class AgentCenter {
         if let core { Task { await core.change(key: key) } }
     }
 
-    private var allowed: AgentAllowed { AgentAllowed(changes: allowChanges, originals: shareOriginals) }
+    private var rights: AgentAllowed { AgentAllowed(changes: allowChanges, originals: shareOriginals) }
     @ObservationIgnored private var cleaned = false
 
     /// Listens only while wanted and the app is not in the background.
@@ -346,7 +358,7 @@ final class AgentCenter {
         }
         let tools = AgentTools(host: AgentAppHost())
         let c = MCPCore(tools: set, version: AppInfo.version, port: Int(AgentConfig.port), key: serverKey,
-                        allowed: { await AgentCenter.shared.allowed },
+                        allowed: { await AgentCenter.shared.rights },
                         run: { tool, arguments, caller in await tools.run(tool, arguments, caller) },
                         file: { wish in await AgentCenter.shared.file(wish) })
         let made = AgentServer(core: c, port: AgentConfig.port) { status in
@@ -484,6 +496,7 @@ final class AgentCenter {
     private func forget() {
         polling?.cancel(); polling = nil
         AgentKeys.remove(); keys = nil; link = nil
+        closed()
         for k in ["agents.fingerprint", "agents.lastExport", "agents.due", "agents.urgent", "agents.linksEnd", "agents.renewed"] { Self.d.removeObject(forKey: k) }
         exported = nil; serverSignedOut = false
         try? FileManager.default.removeItem(at: Self.exportedFile)
@@ -534,6 +547,11 @@ final class AgentCenter {
     static let every: TimeInterval = 3 * 3600
     static let everyLeaving: TimeInterval = 30 * 60
 
+    static func peopleErased() {
+        AgentLibraryAdapter.forgetPeople()
+        if inUse { shared.exportSoon(urgent: true) }
+    }
+
     /// `now`: do not wait for the usual time. `urgent`: nor for Wi-Fi.
     private func exportSoon(urgent u: Bool, now: Bool = false) {
         guard link != nil else { return }
@@ -563,7 +581,7 @@ final class AgentCenter {
 
     private func run(interval: TimeInterval) async {
         let net = Connectivity.shared
-        guard let link, DrimeAPI.shared.isConnected, PhotoIndex.shared.ready, net.checked, !net.serverOffline else { return }
+        guard allowed, let link, DrimeAPI.shared.isConnected, PhotoIndex.shared.ready, net.checked, !net.serverOffline else { return }
         keepSignIn()
         do {
             let folder = try await DrimeAPI.shared.entry(link.folder)

@@ -21,6 +21,9 @@ struct ContentAnalysis: Codable, Sendable, Equatable {
     /// nil: before small faces were looked for in a bigger picture.
     var facePass: Int?
     var faceEdge: Int?
+
+    /// The same without anything about faces
+    var withoutFaces: ContentAnalysis { var a = self; a.faces = 0; a.facePass = nil; a.faceEdge = nil; return a }
 }
 
 enum VisionAnalyzer {
@@ -44,7 +47,7 @@ enum VisionAnalyzer {
 
     /// `known`: faces somebody or the grouping gave to a person before; they are looked at even if not found again.
     static func analyze(_ source: CGImage, orientation: CGImagePropertyOrientation = .up, known: [DetectedFace] = [],
-                        embedder: FaceEmbedder? = FaceEmbedder.shared, clip: CLIPEncoder? = CLIPEncoder.shared) throws -> Output {
+                        embedder: FaceEmbedder? = FaceEmbedder.shared, clip: CLIPEncoder? = CLIPEncoder.shared, faces: Bool = true) throws -> Output {
         let big = upright(source, orientation)
         let image = scaled(big, edge)
         let classify = VNClassifyImageRequest()
@@ -65,9 +68,12 @@ enum VisionAnalyzer {
         for o in classify.results ?? [] where keep(o) { a.labels[o.identifier] = (o.confidence * 1000).rounded() / 1000 }
         let lines = (text.results ?? []).compactMap { $0.topCandidates(1).first }.filter { $0.confidence >= 0.3 }.map(\.string)
         a.text = lines.joined(separator: "\n")
-        let found = try findFaces(in: big, known: known, embedder: embedder)
-        a.faces = found.filter { $0.w >= 0.04 }.count
-        a.facePass = facePass; a.faceEdge = max(big.width, big.height)
+        // (without a yes to People nobody looks for faces: `FaceConsent`)
+        let found = faces ? try findFaces(in: big, known: known, embedder: embedder) : []
+        if faces {
+            a.faces = found.filter { $0.w >= 0.04 }.count
+            a.facePass = facePass; a.faceEdge = max(big.width, big.height)
+        }
         let pets = (animals.results ?? []).filter { $0.confidence >= 0.6 }.flatMap { $0.labels.prefix(1).map(\.identifier) }
         let qr = !(codes.results ?? []).isEmpty
         a.categories = categories(labels: a.labels, lines: lines, qr: qr, pets: !pets.isEmpty)

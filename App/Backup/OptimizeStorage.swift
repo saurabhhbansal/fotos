@@ -78,7 +78,7 @@ final class OptimizeStorage {
     }
 
     var due: Bool {
-        auto && !RestoreOriginals.shared.active && !ready.isEmpty && readyBytes >= Int64(minimumMB) * 1_000_000 && (snoozedUntil ?? .distantPast) < Date()
+        auto && PhotoAccess.full && !RestoreOriginals.shared.active && !ready.isEmpty && readyBytes >= Int64(minimumMB) * 1_000_000 && (snoozedUntil ?? .distantPast) < Date()
     }
     /// The card in the library.
     var showsCard: Bool { due && reminder != .notification && FreeUp.shared.phase != .checking }
@@ -90,7 +90,7 @@ final class OptimizeStorage {
     /// `limit` keeps a run short on battery.
     @ObservationIgnored private var failed: Set<String> = []
     func prepare(limit: Int) async {
-        guard auto, !preparing, !RestoreOriginals.shared.active, DrimeAPI.shared.token != nil else { return }
+        guard auto, !preparing, PhotoAccess.full, !RestoreOriginals.shared.active, DrimeAPI.shared.token != nil else { return }
         preparing = true
         defer { preparing = false }
         guard let plan = await FreeUp.shared.plan(olderThan: days, keepFavorites: keepFavorites, quiet: true) else { return }
@@ -108,7 +108,7 @@ final class OptimizeStorage {
         let set = Set(list)
         let assets = plan.assets.filter { set.contains($0.localIdentifier) }
         ready = assets.map(\.localIdentifier)
-        readyBytes = await Task.detached(priority: .utility) { assets.reduce(Int64(0)) { $0 + FreeUp.size(of: $1) } }.value
+        readyBytes = await FreeUp.total(of: assets)
         if due, UIApplication.shared.applicationState != .active { notify() }
     }
 
@@ -160,13 +160,7 @@ final class OptimizeStorage {
         return Batch(locals: locals, ids: ids, bytes: bytes)
     }
 
-    nonisolated private static func size(_ locals: [String]) async -> Int64 {
-        await Task.detached(priority: .userInitiated) {
-            var bytes: Int64 = 0
-            PHAsset.fetchAssets(withLocalIdentifiers: locals, options: PhotoIndex.fetchOptions(hidden: true)).enumerateObjects { a, _, _ in bytes += FreeUp.size(of: a) }
-            return bytes
-        }.value
-    }
+    private static func size(_ locals: [String]) async -> Int64 { await FreeUp.total(of: await PhotoIndex.assets(locals)) }
 
     /// Review → iOS' prompt, for what was reviewed. Everything is checked again right before (still unchanged, still in Drime).
     func freeUp(_ batch: Batch) async {
@@ -284,6 +278,7 @@ struct OptimizeReviewPage: View {
             if let batch {
                 if batch.locals.isEmpty {
                     ContentUnavailableView(String(localized: "Nothing to Remove"), systemImage: "checkmark.icloud").padding(.top, 60)
+                    PhotoAccessNote(text: "Free Up Space needs access to all photos: without it a photo’s albums can’t be seen, and its compressed copy would be missing there.").padding(.horizontal, 30)
                 } else { summary(batch) }
             }
         }

@@ -121,6 +121,7 @@ struct StorageCard: View {
                 return n
             }.value
             info.note = String(localized: "An extra compressed copy is in your Photos library (\(text(bytes))).")
+            if bytes == 0 { info.note = String(localized: "An extra compressed copy is in your Photos library.") }
         }
         return info
     }
@@ -130,7 +131,7 @@ struct StorageCard: View {
         switch it.source {
         case .local(let lid):
             let a = MediaSource.shared.phAsset(id)
-            let bytes = await Task.detached(priority: .utility) { a.map { FreeUp.size(of: $0) } }.value
+            let bytes = await FreeUp.sizes(of: [a].compactMap { $0 })[lid]
             let record = Ledger.shared.record(local: lid)
             var drime = Place(symbol: "icloud", title: text(bytes), detail: original)
             if let p = BackupEngine.shared.uploading[lid] {

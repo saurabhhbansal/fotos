@@ -720,7 +720,7 @@ final class EditSession {
             guard let key = ai.key else { throw AIFailure(kind: .key, text: ai.missing) }
             let full = try await fullPicture(s).image
             let job = try await EditWork.run { Result { try AIPicture.job(r.patched(full, s, d), strokes: strokes, text: wish, service: service, quality: quality, key: key, own: own, context: r.context) } }.get()
-            let picture = try await AIClient.picture(service, job, base: own?.base)
+            let picture = try await AIClient.picture(service, job, own: own)
             try Task.checkCancellation()
             let patch = try await EditWork.run { Result { try AIPicture.patch(picture, job, context: r.context) } }.get()
             made.insert(patch.id); new = [patch]
@@ -754,7 +754,7 @@ final class EditSession {
         let full = try await fullPicture(s).image
         let job = try await EditWork.run { Result { try AIPicture.job(s.isExtended ? r.patched(full, s, d) : r.portrait(r.patched(full, s), s, d), canvas: canvas, service: service, quality: quality, key: key, own: own, context: r.context) } }.get()
         try Task.checkCancellation()
-        let picture = try await AIClient.picture(service, job, base: own?.base)
+        let picture = try await AIClient.picture(service, job, own: own)
         try Task.checkCancellation()
         let patch = try await EditWork.run { Result { try AIPicture.patch(picture, job, context: r.context) } }.get()
         made.insert(patch.id)
