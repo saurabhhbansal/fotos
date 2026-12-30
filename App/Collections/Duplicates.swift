@@ -57,6 +57,8 @@ enum Duplicates {
                     var sha = known(records[lid]) ?? read[key]
                     // (not loaded from iCloud only to look for copies)
                     if sha == nil { sha = try? await FreeUp.localHash(main, network: false); read[key] = sha }
+                    // Photos doesn't say how large the files are: the motion and the edit are compared by their content, too
+                    if let one = sha, !PHAssetResource.sizesKnown { sha = one + (await others(files[lid]!, but: main, records[lid], key)) }
                     if let sha { same["\(it.asset.isVideo) \(it.width) \(it.height) \(size) \(sha)", default: []].append(id) }
                 }
             }
@@ -145,6 +147,21 @@ enum Duplicates {
             }
             return out
         }.value
+    }
+    /// The content of the files beside the photo or video, from the backup or read here; "?" for one that lies in iCloud
+    private static func others(_ files: [PHAssetResource], but main: PHAssetResource, _ r: BackupRecord?, _ key: String) async -> String {
+        var out: [String] = []
+        for f in files where f.type != main.type {
+            let entry: Int64? = switch f.type {
+            case .pairedVideo: r?.liveEntryID
+            case .fullSizePhoto, .fullSizeVideo: r?.editedEntryID
+            default: nil
+            }
+            var sha = entry.flatMap { Ledger.shared.cloud[$0]?.fileHash } ?? read["\(key) \(f.type.rawValue)"]
+            if sha == nil { sha = try? await FreeUp.localHash(f, network: false); read["\(key) \(f.type.rawValue)"] = sha }
+            out.append(" \(f.type.rawValue):\(sha ?? "?")")
+        }
+        return out.sorted().joined()
     }
     private static func sizes(_ files: [PHAssetResource]) -> String {
         files.map { "\($0.type.rawValue):\($0.bytes ?? -1)" }.sorted().joined(separator: " ")

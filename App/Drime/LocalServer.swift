@@ -384,19 +384,10 @@ final class LocalServer {
         return d
     }
 
-    /// File names of the iPhone's items (one PhotoKit pass, kept until the library changes).
-    private var names: (version: Int, map: [String: String]) = (-1, [:])
+    /// The name an item on the iPhone was taken or imported with, once it was read (`PhotoIndex.readNames`)
     private func filename(_ it: CatalogItem) -> String? {
-        guard case .local = it.source else { return nil }
-        if names.version != index.version {
-            var map: [String: String] = [:]
-            let byLocal = index.byLocal
-            PHAsset.fetchAssets(with: PhotoIndex.fetchOptions(hidden: true)).enumerateObjects { a, _, _ in
-                if let id = byLocal[a.localIdentifier], let n = a.value(forKey: "filename") as? String { map[id] = n }
-            }
-            names = (index.version, map)
-        }
-        return names.map[it.asset.id]
+        guard case .local(let lid) = it.source else { return nil }
+        return Ledger.shared.names[lid]
     }
 
     /// GET /assets/{id}: list fields plus EXIF (camera, lens, exposure) read from the file header, cached.

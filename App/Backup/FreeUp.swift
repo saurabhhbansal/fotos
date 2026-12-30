@@ -27,8 +27,8 @@ final class FreeUp {
         // compressed copies are what Free Up leaves behind: never removed for another one
         let copies = ledger.markedCopies.union(ledger.standIns.keys)
         let limit = Calendar.current.date(byAdding: .day, value: -days, to: Date()) ?? Date()
-        let plan = await Task.detached(priority: .utility) { () -> Plan in
-            var ok: [PHAsset] = [], bytes: Int64 = 0
+        let ok = await Task.detached(priority: .utility) { () -> [PHAsset] in
+            var ok: [PHAsset] = []
             PHAsset.fetchAssets(withLocalIdentifiers: Array(records.keys), options: PhotoIndex.fetchOptions(hidden: true)).enumerateObjects { a, _, _ in
                 guard let r = records[a.localIdentifier], !copies.contains(a.localIdentifier) else { return }
                 if days > 0, (a.creationDate ?? Date()) > limit { return }
@@ -41,10 +41,11 @@ final class FreeUp {
                 if (a.modificationDate?.timeIntervalSince1970 ?? 0) > r.modified + 1 { return }   // current version not in Drime
                 let res = PHAssetResource.assetResources(for: a)
                 guard Self.complete(a, res) else { return }   // a burst or RAW + JPEG: not everything is in Drime
-                ok.append(a); bytes += Self.size(of: res)
+                ok.append(a)
             }
-            return Plan(assets: ok, bytes: bytes)
+            return ok
         }.value
+        let plan = Plan(assets: ok, bytes: await Self.total(of: ok))
         if !quiet { phase = .idle }
         return plan
     }
@@ -241,10 +242,7 @@ final class FreeUp {
         dropLeftovers(chosen.prefix(seen).filter { there.contains($0.localIdentifier) && !leaving.contains($0.localIdentifier) })
         guard !going.isEmpty else { return (0, 0, seen, .done) }
         // what they take on this iPhone (motion and edit, too): can't be asked once they are gone
-        let leavers = going
-        let sizes = await Task.detached(priority: .userInitiated) {
-            Dictionary(leavers.map { ($0.localIdentifier, Self.size(of: $0)) }, uniquingKeysWith: { a, _ in a })
-        }.value
+        let sizes = await Self.sizes(of: going)
         do {
             try await Self.deleteFromLibrary(going)
         } catch {
@@ -311,18 +309,20 @@ final class FreeUp {
             // a burst that was hidden before has another ID in Photos than in Drime
             HideWatch.shared.now(a.localIdentifier, .photos)
             let key = entry == r.entryID ? r.entryHash : entry == r.liveEntryID ? r.liveEntryHash : r.editedEntryHash
-            let known = r.sent?.first(where: { $0.entry == entry })?.sha, size = Self.size(of: [file])
+            let sent = r.sent?.first(where: { $0.entry == entry })?.sha
+            // (the size of the file in Drime does as well: what counts is the content, compared below)
+            let size = known(Self.size(of: [file])) ?? Ledger.shared.cloud[entry]?.size ?? (entry == r.entryID ? r.size : 0)
             // (read when it was sent: then Drime's server is asked first, and nothing has to be read, or loaded from iCloud)
-            let first = known == nil || size >= serverLimit || tooLarge.contains(entry)
-            if first, let sha = try await compared(file, entry, key, of: a) { proofs.append(FileProof(entry: entry, sha: sha)); continue }
+            let first = sent == nil || size >= serverLimit || tooLarge.contains(entry)
+            if first, let sha = try await compared(file, size, entry, key, of: a) { proofs.append(FileProof(entry: entry, sha: sha)); continue }
             let sha: String
-            if let known { sha = known }
+            if let sent { sha = sent }
             else { sha = try await localHash(file, burst: a.burstIdentifier, as: r.burstIDs?.first) { HideWatch.shared.moved(a.localIdentifier, $0, part: $1) } }
             HideWatch.shared.now(a.localIdentifier, .drime)
             do {
                 guard try await confirmed(entry, key, sha, size, of: a.localIdentifier, hiding: hiding, given: first) else { damaged.insert(entry); return nil }
             } catch is TooLarge {
-                if let sha = try await compared(file, entry, key, of: a) { proofs.append(FileProof(entry: entry, sha: sha)); continue }
+                if let sha = try await compared(file, size, entry, key, of: a) { proofs.append(FileProof(entry: entry, sha: sha)); continue }
                 guard try await confirmed(entry, key, sha, size, of: a.localIdentifier, hiding: hiding, given: true) else { damaged.insert(entry); return nil }
             }
             proofs.append(FileProof(entry: entry, sha: sha))
@@ -343,8 +343,8 @@ final class FreeUp {
     /// A large file: Drime's server needs minutes to read it, and gives up from about 5 GB on. Its storage keeps a checksum
     /// of what it has received, which is made here from the original in Photos: nothing is sent or loaded.
     /// The SHA-256 of the file if both are the same. nil: no such checksum, or another one – Drime's server is asked then.
-    private static func compared(_ file: PHAssetResource, _ entry: Int64, _ hash: String?, of a: PHAsset) async throws -> String? {
-        let size = Self.size(of: [file]), lid = a.localIdentifier
+    private static func compared(_ file: PHAssetResource, _ size: Int64, _ entry: Int64, _ hash: String?, of a: PHAsset) async throws -> String? {
+        let lid = a.localIdentifier
         guard size >= large, a.burstIdentifier == nil, let hash, !hash.isEmpty, let stored = try? await DrimeAPI.shared.storedTag(hash), stored.size == size else { return nil }
         let parts = StoredSum.parts(stored.tag, size: size)
         guard !parts.isEmpty else { return nil }
@@ -507,7 +507,23 @@ final class FreeUp {
         try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.deleteAssets(list) }
     }
 
-    /// Size of the files on the iPhone (photo, motion, edit)
+    nonisolated static func known(_ bytes: Int64) -> Int64? { bytes > 0 ? bytes : nil }
+
+    /// Size of every item on the iPhone. Before iOS 27 Photos doesn't say it: what was sent to Drime has the same size.
+    static func sizes(of assets: [PHAsset]) async -> [String: Int64] {
+        guard PHAssetResource.sizesKnown else { return Dictionary(assets.map { ($0.localIdentifier, inDrime($0)) }, uniquingKeysWith: { a, _ in a }) }
+        return await Task.detached(priority: .userInitiated) {
+            Dictionary(assets.map { ($0.localIdentifier, size(of: $0)) }, uniquingKeysWith: { a, _ in a })
+        }.value
+    }
+    static func total(of assets: [PHAsset]) async -> Int64 { await sizes(of: assets).values.reduce(0, +) }
+    /// The backed-up files of an item together (0: none, or Drime has another form of it)
+    private static func inDrime(_ a: PHAsset) -> Int64 {
+        guard let r = Ledger.shared.record(local: a.localIdentifier), r.alternateOnly != true else { return 0 }
+        return r.size + [r.liveEntryID, r.editedEntryID].compactMap { $0 }.reduce(Int64(0)) { $0 + (Ledger.shared.cloud[$1]?.size ?? 0) }
+    }
+
+    /// Size of the files on the iPhone (photo, motion, edit), as far as Photos says it (iOS 27; else 0)
     nonisolated static func size(of a: PHAsset) -> Int64 { size(of: PHAssetResource.assetResources(for: a)) }
     nonisolated static func size(of res: [PHAssetResource]) -> Int64 {
         res.reduce(Int64(0)) { $0 + ($1.bytes ?? 0) }

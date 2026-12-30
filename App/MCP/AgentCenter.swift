@@ -286,16 +286,16 @@ final class AgentCenter {
         }
         guard !records.isEmpty else { return nil }
         let known = records
-        let plan = await Task.detached(priority: .userInitiated) { () -> FreeUp.Plan in
+        let found = await Task.detached(priority: .userInitiated) { () -> [PHAsset] in
             var ok: [PHAsset] = []
             PHAsset.fetchAssets(withLocalIdentifiers: Array(known.keys), options: PhotoIndex.fetchOptions(hidden: false)).enumerateObjects { a, _, _ in
                 guard let m = known[a.localIdentifier], (a.modificationDate?.timeIntervalSince1970 ?? 0) <= m + 1,
                       FreeUp.complete(a, PHAssetResource.assetResources(for: a)) else { return }
                 ok.append(a)
             }
-            return FreeUp.Plan(assets: ok, bytes: ok.reduce(Int64(0)) { $0 + FreeUp.size(of: $1) })
+            return ok
         }.value
-        return plan.assets.isEmpty ? nil : plan
+        return found.isEmpty ? nil : FreeUp.Plan(assets: found, bytes: await FreeUp.total(of: found))
     }
 
     // MARK: In-app server

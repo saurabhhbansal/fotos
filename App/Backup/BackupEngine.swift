@@ -1096,38 +1096,84 @@ final class BackupEngine {
         Ledger.shared.replaceCloud(items)
         lastListing = Date(); UserDefaults.standard.set(lastListing, forKey: "backup.lastListing")
         await adoptStandIns()
-        await matchByNameAndSize(items)
-        await matchAlternates(items)
+        let unsized = await matchByNameAndSize(items)
+        await matchAlternates(items, except: unsized)
         await HiddenSync.sync()   // with the records matched above
         PhotoIndex.shared.ledgerChanged()
         current = ""
     }
 
-    /// Name + exact byte size, like Drime's app recognises its own uploads – no file reads, no uploads.
+    /// Name + exact byte size, like Drime's app recognises its own uploads – no uploads.
     /// The hash is still checked against Drime before "Free Up Space" removes anything.
-    private func matchByNameAndSize(_ items: [CloudItem]) async {
-        let account = DrimeAccountStore.account?.id
+    /// Returns the items that could not be compared, because Photos doesn't say the size and the file isn't on the iPhone.
+    private func matchByNameAndSize(_ items: [CloudItem]) async -> Set<String> {
+        // Drime's own app may have uploaded compressed copies: never a photo's original
+        var files: [String: CloudItem] = [:]
+        for c in items where !StandIn.isMarked(c.name) { files["\(c.name.lowercased())|\(c.size)"] = c }
+        let byKey = files, byName = Set(files.values.map { $0.name.lowercased() })
+        var open = await matchByNameAndSize(nil, byKey, byName)
+        guard !open.isEmpty else { return [] }
+        // iOS 26: read once where it lies, a few at a time, and compared as they come
+        Log.note("reconcile: \(open.count) items are measured")
+        for start in stride(from: 0, to: open.count, by: 60) {
+            guard !Task.isCancelled else { break }
+            let part = Array(open[start..<min(open.count, start + 60)])
+            var found: [String: Int64] = [:]
+            await withTaskGroup(of: [String: Int64].self) { g in
+                for some in stride(from: 0, to: part.count, by: 15).map({ Array(part[$0..<min(part.count, $0 + 15)]) }) {
+                    let known = Ledger.shared.sizes
+                    g.addTask(priority: .utility) { await Self.measured(some, byName, known) }
+                }
+                for await f in g { found.merge(f) { a, _ in a } }
+            }
+            Ledger.shared.saveSizes(found)
+            _ = await matchByNameAndSize(part, byKey, byName)
+        }
+        open = await matchByNameAndSize(open, byKey, byName)
+        return Set(open)
+    }
+
+    nonisolated private static func measured(_ lids: [String], _ byName: Set<String>, _ known: [String: Int64]) async -> [String: Int64] {
+        var out: [String: Int64] = [:]
+        for lid in lids {
+            guard !Task.isCancelled else { break }
+            guard let a = PHAsset.fetchAssets(withLocalIdentifiers: [lid], options: PhotoIndex.fetchOptions(hidden: true)).firstObject else { continue }
+            for r in PHAssetResource.assetResources(for: a) where [.photo, .video, .pairedVideo].contains(r.type) && byName.contains(r.originalFilename.lowercased()) {
+                let key = FileSizes.key(lid, r)
+                if known[key] == nil { out[key] = await FileSizes.measure(r) }
+            }
+        }
+        return out
+    }
+
+    /// `only`: these items (nil: all). Returns those with a file of that name in Drime whose size is still unknown.
+    private func matchByNameAndSize(_ only: [String]?, _ byKey: [String: CloudItem], _ byName: Set<String>) async -> [String] {
+        let account = DrimeAccountStore.account?.id, sizes = Ledger.shared.sizes
         let known = Set(Ledger.shared.records.keys).union(Ledger.shared.standIns.keys).union(Ledger.shared.markedCopies)
-        let found = await Task.detached(priority: .utility) { () -> [(record: BackupRecord, burst: Bool)] in
-            var byKey: [String: CloudItem] = [:]
-            // Drime's own app may have uploaded compressed copies: never a photo's original
-            for c in items where !StandIn.isMarked(c.name) { byKey["\(c.name.lowercased())|\(c.size)"] = c }
-            var out: [(record: BackupRecord, burst: Bool)] = []
-            PHAsset.fetchAssets(with: PhotoIndex.fetchOptions(hidden: true)).enumerateObjects { a, _, _ in
+        let (found, open) = await Task.detached(priority: .utility) { () -> ([(record: BackupRecord, burst: Bool)], [String]) in
+            var out: [(record: BackupRecord, burst: Bool)] = [], open: [String] = []
+            let all = PhotoIndex.fetchOptions(hidden: true)
+            (only.map { PHAsset.fetchAssets(withLocalIdentifiers: $0, options: all) } ?? PHAsset.fetchAssets(with: all)).enumerateObjects { a, _, _ in
                 guard !known.contains(a.localIdentifier) else { return }
                 autoreleasepool {
                     let res = PHAssetResource.assetResources(for: a)
                     let mainType: PHAssetResourceType = a.mediaType == .video ? .video : .photo
-                    guard let main = res.first(where: { $0.type == mainType }), !StandIn.isMarked(main.originalFilename),
-                          let size = main.bytes,
-                          let c = byKey["\(main.originalFilename.lowercased())|\(size)"] else { return }
+                    func bytes(_ r: PHAssetResource) -> Int64? { r.bytes ?? sizes[FileSizes.key(a.localIdentifier, r)] }
+                    func isOpen(_ r: PHAssetResource) -> Bool { !PHAssetResource.sizesKnown && bytes(r) == nil && byName.contains(r.originalFilename.lowercased()) }
+                    guard let main = res.first(where: { $0.type == mainType }), !StandIn.isMarked(main.originalFilename) else { return }
+                    guard let size = bytes(main) else {
+                        if isOpen(main) { open.append(a.localIdentifier) }
+                        return
+                    }
+                    guard let c = byKey["\(main.originalFilename.lowercased())|\(size)"] else { return }
                     var r = BackupRecord(localID: a.localIdentifier, assetID: PhotoIndex.assetID(forLocal: a.localIdentifier),
                                          modified: (a.modificationDate ?? a.creationDate ?? Date()).timeIntervalSince1970,
                                          entryID: c.entryID, entryHash: c.hash, sha256: c.fileHash, size: c.size, name: c.name)
                     if a.mediaSubtypes.contains(.photoLive) {
                         // motion not in Drime yet → back up normally (the still is then found by its hash)
-                        guard let pv = res.first(where: { $0.type == .pairedVideo }),
-                              let ps = pv.bytes,
+                        guard let pv = res.first(where: { $0.type == .pairedVideo }) else { return }
+                        if isOpen(pv) { open.append(a.localIdentifier); return }
+                        guard let ps = bytes(pv),
                               let v = byKey["\(pv.originalFilename.lowercased())|\(ps)"] else { return }
                         r.liveEntryID = v.entryID; r.liveEntryHash = v.hash
                     }
@@ -1137,13 +1183,14 @@ final class BackupEngine {
                     out.append((r, a.burstIdentifier != nil))
                 }
             }
-            return out
+            return (out, open)
         }.value
         // Reading the library took a while: what was recorded meanwhile (hidden, freed, uploaded) is newer than this
         await inPortions(found, of: account) { f in
             guard Ledger.shared.record(local: f.record.localID) == nil else { return }
             if f.burst { PhotoParts.save(new: f.record) } else { Ledger.shared.save(f.record) }
         }
+        return open
     }
 
     /// Thousands of records: a few hundred at a time as one write, and the app stays usable in between.
@@ -1163,7 +1210,9 @@ final class BackupEngine {
     /// Drime files that are an iPhone photo in another form – same name stem (IMG_E1234 → IMG_1234, any extension)
     /// and taken at the same moment (time-zone offsets allowed: some uploaders store local time as UTC) – belong to
     /// that photo. Without this they showed as a second item, and the photo's original was uploaded again.
-    private func matchAlternates(_ items: [CloudItem]) async {
+    /// `except`: a file of exactly their name is there, and whether it is the original isn't known yet. The backup finds out by the
+    /// content (`existing(sha256:)`); taken for another form here, the photo would never count as backed up in full.
+    private func matchAlternates(_ items: [CloudItem], except: Set<String> = []) async {
         let claimed = Ledger.shared.claimedEntries
         let loose = items.filter { !claimed.contains($0.entryID) && $0.captured != nil }
         guard !loose.isEmpty else { return }
@@ -1174,7 +1223,7 @@ final class BackupEngine {
             var out: [String: [Int64]] = [:]
             var used = Set<Int64>()
             PHAsset.fetchAssets(with: PhotoIndex.fetchOptions(hidden: true)).enumerateObjects { a, _, _ in
-                guard let taken = a.creationDate else { return }
+                guard let taken = a.creationDate, !except.contains(a.localIdentifier) else { return }
                 autoreleasepool {
                     let res = PHAssetResource.assetResources(for: a)
                     let mainType: PHAssetResourceType = a.mediaType == .video ? .video : .photo

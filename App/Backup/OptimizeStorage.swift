@@ -108,7 +108,7 @@ final class OptimizeStorage {
         let set = Set(list)
         let assets = plan.assets.filter { set.contains($0.localIdentifier) }
         ready = assets.map(\.localIdentifier)
-        readyBytes = await Task.detached(priority: .utility) { assets.reduce(Int64(0)) { $0 + FreeUp.size(of: $1) } }.value
+        readyBytes = await FreeUp.total(of: assets)
         if due, UIApplication.shared.applicationState != .active { notify() }
     }
 
@@ -160,13 +160,7 @@ final class OptimizeStorage {
         return Batch(locals: locals, ids: ids, bytes: bytes)
     }
 
-    nonisolated private static func size(_ locals: [String]) async -> Int64 {
-        await Task.detached(priority: .userInitiated) {
-            var bytes: Int64 = 0
-            PHAsset.fetchAssets(withLocalIdentifiers: locals, options: PhotoIndex.fetchOptions(hidden: true)).enumerateObjects { a, _, _ in bytes += FreeUp.size(of: a) }
-            return bytes
-        }.value
-    }
+    private static func size(_ locals: [String]) async -> Int64 { await FreeUp.total(of: await PhotoIndex.assets(locals)) }
 
     /// Review → iOS' prompt, for what was reviewed. Everything is checked again right before (still unchanged, still in Drime).
     func freeUp(_ batch: Batch) async {
