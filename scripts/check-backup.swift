@@ -235,6 +235,16 @@ import Foundation
         expect(!long(true, 0, left: 0), "not for the moment after the last one")
         expect(long(false, 1, listing: true) && !long(false, 0, listing: true), "a full listing goes on when a photo waits")
 
+        // what the Lock Screen says at the end
+        func end(_ waiting: Int?, sending: Int = 0, failed: Bool = false, backup: Bool = true) -> BackupRules.Ending {
+            BackupRules.ending(backup: backup, failed: failed, waiting: waiting, sending: sending)
+        }
+        expect(end(0) == .done && end(nil) == .done, "everything is in Drime: done")
+        expect(end(3) == .paused, "Wi-Fi or the charger went away with items left: paused, not done")
+        expect(end(3, sending: 3) == .done && end(4, sending: 3) == .paused, "what iOS sends by itself is not waiting for the app")
+        expect(end(3, failed: true) == .stopped && end(0, failed: true) == .stopped, "a backup that failed is never done")
+        expect(end(3, failed: true, backup: false) == .done, "hiding is done, whatever the backup does")
+
         // compressed copies: the order they are added in
         let made: [(String, Date?)] = [("c", now), ("b", now.addingTimeInterval(-60)), ("a", now), ("d", nil), ("e", now.addingTimeInterval(-3600))]
         expect(BackupRules.oldestFirst(made, date: \.1, id: \.0).map(\.0) == ["d", "e", "b", "a", "c"], "copies oldest first, the same order every time")

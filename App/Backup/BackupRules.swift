@@ -37,6 +37,15 @@ enum BackupRules {
         uploading && left > 0 || (waiting ?? .max) >= (listing ? 1 : enough)
     }
 
+    enum Ending: Equatable { case done, paused, stopped }
+    /// What the Lock Screen says once nothing goes on any more. "Done" only if nothing is left that could be sent now: `waiting` still
+    /// counts what iOS is `sending` by itself. `backup`: the work was a backup, not hiding or restoring.
+    static func ending(backup: Bool, failed: Bool, waiting: Int?, sending: Int) -> Ending {
+        guard backup else { return .done }
+        if failed { return .stopped }
+        return (waiting ?? 0) > sending ? .paused : .done
+    }
+
     /// The order compressed copies go into Photos: like the originals, oldest first. "Recently Saved" and other apps sort by when a
     /// photo was added, and showed them shuffled. Without a date: first, as the oldest.
     static func oldestFirst<T>(_ list: [T], date: (T) -> Date?, id: (T) -> String) -> [T] {

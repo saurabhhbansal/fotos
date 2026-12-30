@@ -143,24 +143,42 @@ final class LongWork {
             WorkStatus.publish()
             try? await Task.sleep(for: .seconds(1))
         }
-        finish(true)
+        finish(true, backup: kind == nil || kind == .uploading || kind == .checking)
     }
 
-    private func finish(_ success: Bool) {
+    /// The last words on the Lock Screen: a backup that ended with something left was called "Done"
+    private func lastState(backup: Bool) -> WorkAttributes.ContentState {
+        let engine = BackupEngine.shared, sending = engine.background
+        var failed = false
+        if case .failed = engine.phase { failed = true }
+        switch BackupRules.ending(backup: backup && engine.enabled && engine.connected, failed: failed, waiting: engine.waiting, sending: sending) {
+        case .done:
+            return .init(title: String(localized: "Done"), detail: sending > 0 ? String(localized: "iOS is sending \(sending) more.") : "", symbol: "checkmark.circle", fraction: 1)
+        case .paused:
+            let why = engine.paused ? "" : engine.waitingForPower ? String(localized: "Waiting for the charger")
+                : engine.blocked ? String(localized: "Waiting for Wi-Fi") : String(localized: "Open the app to continue")
+            return .init(title: String(localized: "Paused"), detail: why, symbol: "pause.circle", fraction: nil, paused: true)
+        case .stopped:
+            var why = ""
+            if case .failed(let reason) = engine.phase { why = String(reason.prefix(120)) }
+            return .init(title: String(localized: "Backup Stopped"), detail: why, symbol: "exclamationmark.circle", fraction: nil, paused: true)
+        }
+    }
+
+    private func finish(_ success: Bool, backup: Bool = true) {
         watch?.cancel(); watch = nil
+        let last = lastState(backup: backup)
         if submitted { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.taskID); submitted = false }
         if let t = task {
             if success {
-                t.progress.completedUnitCount = t.progress.totalUnitCount
-                t.updateTitle(String(localized: "Done"), subtitle: "")   // the last step it told of may stay on the Lock Screen for a while
+                if !last.paused { t.progress.completedUnitCount = t.progress.totalUnitCount }
+                t.updateTitle(last.title, subtitle: last.detail)   // the last step it told of may stay on the Lock Screen for a while
             }
             task = nil; granted = false
             note(.continued)
             t.setTaskCompleted(success: success)
         }
-        let left = BackupEngine.shared.pending ?? 0, sending = BackupEngine.shared.background
-        endActivity(left > 0 && !success ? nil : WorkAttributes.ContentState(title: String(localized: "Done"), detail: sending > 0 ? String(localized: "iOS is sending \(sending) more.") : "",
-                                                       symbol: "checkmark.circle", fraction: 1))
+        endActivity((BackupEngine.shared.pending ?? 0) > 0 && !success ? nil : last)
         WorkStatus.publish()
     }
 
