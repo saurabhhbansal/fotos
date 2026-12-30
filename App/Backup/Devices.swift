@@ -214,8 +214,12 @@ final class Devices {
 
     /// Disconnected, or another library: the devices of that one are none of this one. Who this device is stays.
     func forget() {
-        list = DeviceList(); loose = []; met = .distantPast
         claiming?.cancel(); claiming = nil
+        clear()
+    }
+    /// (also in the middle of taking a folder, which must go on: the first upload into an empty library)
+    private func clear() {
+        list = DeviceList(); loose = []; met = .distantPast
         for k in [Key.list, Key.loose, Key.scope] { UserDefaults.standard.removeObject(forKey: k) }
     }
     func lookAgain() { met = .distantPast }
@@ -227,7 +231,7 @@ final class Devices {
 
     /// Before the first question about the backup: who else is there. Writes nothing.
     func look() async throws {
-        guard let root = try await DrimeLayout.shared.findRoot() else { forget(); return }
+        guard let root = try await DrimeLayout.shared.findRoot() else { clear(); return }
         _ = try await gather(in: root)
         met = .distantPast
     }
@@ -260,7 +264,7 @@ final class Devices {
         var incomplete = false
     }
     private func gather(in root: DrimeEntry) async throws -> ([DrimeEntry], There) {
-        if UserDefaults.standard.string(forKey: Key.scope) != scope { forget(); UserDefaults.standard.set(scope, forKey: Key.scope) }
+        if UserDefaults.standard.string(forKey: Key.scope) != scope { clear(); UserDefaults.standard.set(scope, forKey: Key.scope) }
         let asked = scope, api = DrimeAPI.shared, all = try await api.children(of: root)
         let folders = all.filter(\.isFolder), files = all.filter { !$0.isFolder && DeviceList.matches($0.name) }
         var there = There(), broken = false
