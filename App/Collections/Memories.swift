@@ -596,6 +596,12 @@ enum MemoryEngine {
         return (Array(favs) + spread(others, need)).sorted { $0.date < $1.date }
     }
 
+    /// The best of them, and where hardly any passes for that (screenshots, short videos) simply some, evenly over the whole time
+    nonisolated static func best(_ list: [Asset], max: Int) -> [Asset] {
+        let picked = curate(list, max: max)
+        return picked.count >= 3 ? picked : spread(list.sorted { $0.date < $1.date }, max)
+    }
+
     /// `n` of them, evenly over the list
     nonisolated private static func spread(_ list: [Asset], _ n: Int) -> [Asset] {
         guard list.count > n else { return list }
@@ -606,8 +612,7 @@ enum MemoryEngine {
     /// A page as a memory ("Play Memory Video"): its best, and where nothing passes for that (Screenshots, videos whose length Drime
     /// doesn't tell) simply some of it. nil: fewer than 3
     static func ofPage(_ list: [Asset], id: String, title: String, key wanted: String? = nil) -> Memory? {
-        var picked = curate(list, max: 60)
-        if picked.count < 3 { picked = spread(list.sorted { $0.date < $1.date }, 60) }
+        let picked = best(list, max: 60)
         guard picked.count >= 3, let key = picked.first(where: { $0.id == wanted }) ?? keyPhoto(picked) ?? picked.first else { return nil }
         return Memory(id: id, title: title, subtitle: range(picked), assets: picked, key: key, date: picked.last?.date ?? Date())
     }

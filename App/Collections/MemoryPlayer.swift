@@ -230,7 +230,7 @@ struct MemoryPlayer: View {
         let ready = memory.assets.filter { ImageCache.shared.hash($0.id) != nil }
         let src = ready.isEmpty ? memory.assets : ready
         guard src.count > n else { return src }
-        let picked = MemoryEngine.curate(src, max: n)
+        let picked = MemoryEngine.best(src, max: n)   // (of 31 screenshots nothing was left but the title)
         // eigene Reihenfolge (GitHub #62) auch bei kurzer Fassung beibehalten
         guard MemoryPrefs.shared.order[memory.id] != nil else { return picked }
         let pos = Dictionary(src.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
