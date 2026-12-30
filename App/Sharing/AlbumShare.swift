@@ -154,6 +154,8 @@ private struct AlbumCopyPage: View {
     @State private var confirmEnd = false
     @State private var working = false
     @State private var problem: String?
+    /// Has Drime said whether the album has a link, and which? nil: being asked, false: no answer
+    @State private var known: Bool?
 
     private var shared: SharedAlbums { .shared }
     private var job: AlbumShare { .shared }
@@ -166,7 +168,8 @@ private struct AlbumCopyPage: View {
             SharedPeopleView(id: album.id, embedded: true)
         } else {
             List {
-                if busy { progress } else if page == .link, let link = album?.link, !editing { made(link) } else { ask }
+                if busy { progress } else if page == .link, let link = album?.link, !editing { made(link) }
+                else if page == .link, known != true { asking } else { ask }
                 if let p = problem ?? (job.problem?.source == ref.id ? job.problem?.text : nil), !busy {
                     Section { Text(p).foregroundStyle(.red) }
                 }
@@ -174,11 +177,29 @@ private struct AlbumCopyPage: View {
             .navigationTitle(page == .link ? String(localized: "Share a Link") : String(localized: "Invite People"))
             .navigationBarTitleDisplayMode(.inline)
             .disabled(working)
-            .task { if page == .link, let album { _ = try? await shared.readLink(album.id) } }
+            .task { await look() }
             .alert(String(localized: "Turn off this link?"), isPresented: $confirmEnd) {
                 Button(String(localized: "Abbrechen"), role: .cancel) {}
                 Button(String(localized: "Turn Off Link"), role: .destructive) { change(failed: SharedAlbumActions.linkNotOff) { try await shared.removeLink($0) } }
             } message: { Text(String(localized: "Nobody can open it any more. The copies stay in your Shared Albums until you delete the album there.")) }
+        }
+    }
+
+    /// A new album has none. For all others Drime is asked before there is a form: a link made elsewhere would be set anew with it.
+    private func look() async {
+        guard page == .link, let album else { known = true; return }
+        known = nil
+        do { try await shared.readLink(album.id); known = true } catch { if !Task.isCancelled { known = false } }
+    }
+
+    @ViewBuilder private var asking: some View {
+        Section {
+            if known == false {
+                Text("Couldn’t check with Drime whether this album has a link.").foregroundStyle(.secondary)
+                Button("Try Again") { Task { await look() } }
+            } else {
+                HStack(spacing: 12) { ProgressView(); Text("Asking Drime …").foregroundStyle(.secondary) }
+            }
         }
     }
 
@@ -246,6 +267,7 @@ private struct AlbumCopyPage: View {
                 if let d = link.expires { expiry = .custom; customDate = d } else { expiry = .never }
                 problem = nil; editing = true
             }
+            .disabled(known != true)
             Button(String(localized: "Turn Off Link"), systemImage: "xmark.circle", role: .destructive) { confirmEnd = true }
         }
     }
