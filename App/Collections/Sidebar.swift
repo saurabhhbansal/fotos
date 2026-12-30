@@ -108,7 +108,7 @@ struct CollectionsFeed: ViewModifier {
                 }
             }
             .task(id: Turn(on: on, version: timeline.version)) { if on { await model.rebuildDerived(timeline) } }
-            .task(id: [on ? 1 : 0, timeline.version, PhotoIndex.shared.version]) { if on { await FilledCategories.shared.refresh(timeline) } }
+            .onChange(of: [on ? 1 : 0, PhotoIndex.shared.version, FilledCategories.shared.changes], initial: true) { if on { FilledCategories.shared.refresh() } }
             .onChange(of: PhotoIndex.shared.version) {
                 guard on else { return }
                 model.featured.removeAll { !CollectionsModel.offers($0.id) }
@@ -128,7 +128,7 @@ struct CollectionsFeed: ViewModifier {
             }
             // people found by the on-device analysis show up while the app is open
             .onReceive(NotificationCenter.default.publisher(for: .peopleChanged)) { _ in
-                if on { Task { await model.reloadPeople() } }
+                if on { Task { await model.reloadPeople() }; FilledCategories.shared.refresh() }
             }
             .onReceive(NotificationCenter.default.publisher(for: .notFeaturedChanged)) { _ in
                 guard on else { return }

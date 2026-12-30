@@ -5,7 +5,7 @@ import LocalAuthentication
 /// - `tag`: Server-Dienst `immich-kategorien` (server/kategorien.py) bzw. später der Backup-Motor der App setzt Tags „Kategorie/<tag>“
 /// - sonst: direkt aus Immich (Typ, Favorit, Papierkorb …) oder lokal auf dem Gerät (zuletzt angesehen/geteilt)
 enum Category: String, CaseIterable, Hashable, Identifiable {
-    case videos, selfies, livePhotos, portrait, panoramas, timelapse, slomo, cinematic, bursts,
+    case videos, selfies, livePhotos, portrait, spatial, longExposure, panoramas, timelapse, slomo, cinematic, bursts,
          screenshots, screenRecordings, animated, raw, prores
     case favorites, hidden, trash, duplicates, receipts, handwriting, illustrations, qrCodes,
          recentlySaved, recentlyViewed, recentlyEdited, recentlyShared, documents, imports, map, pets, largeVideos,
@@ -16,7 +16,7 @@ enum Category: String, CaseIterable, Hashable, Identifiable {
     /// What Apple's Photos has (iOS 26), in its order; the owner can change the order (`CategoryList`). As there, a kind is only
     /// shown when something is in it (`FilledCategories`). What only this app knows (Pets, Large Videos) is found with Search and
     /// can be pinned.
-    static let mediaTypes: [Category] = [.videos, .selfies, .livePhotos, .portrait, .panoramas, .timelapse, .slomo, .cinematic, .bursts,
+    static let mediaTypes: [Category] = [.videos, .selfies, .livePhotos, .portrait, .spatial, .longExposure, .panoramas, .timelapse, .slomo, .cinematic, .bursts,
                                          .screenshots, .screenRecordings, .animated, .raw, .prores]
     static let others: [Category] = [.favorites, .hidden, .trash, .duplicates, .capturedByMe, .identityDocuments, .receipts, .handwriting,
                                      .illustrations, .qrCodes, .recentlySaved, .recentlyViewed, .recentlyEdited, .recentlyShared, .documents,
@@ -25,6 +25,7 @@ enum Category: String, CaseIterable, Hashable, Identifiable {
     var title: String {
         switch self {
         case .videos: String(localized: "Videos"); case .selfies: String(localized: "Selfies"); case .livePhotos: String(localized: "Live Photos"); case .portrait: String(localized: "Porträt")
+        case .spatial: String(localized: "Spatial"); case .longExposure: String(localized: "Langzeitbelichtung")
         case .panoramas: String(localized: "Panoramen"); case .timelapse: String(localized: "Zeitraffer"); case .slomo: String(localized: "Slo-Mo"); case .cinematic: String(localized: "Kino")
         case .bursts: String(localized: "Serien"); case .screenshots: String(localized: "Bildschirmfotos"); case .screenRecordings: String(localized: "Bildschirmaufnahmen")
         case .animated: String(localized: "Animiert"); case .raw: "RAW"; case .prores: "ProRes"
@@ -42,6 +43,7 @@ enum Category: String, CaseIterable, Hashable, Identifiable {
         switch self {
         case .videos: "video"; case .selfies: "person.crop.square"; case .livePhotos: "livephoto"
         case .portrait: "f.cursive.circle"; case .panoramas: "pano"; case .timelapse: "timelapse"
+        case .spatial: "visionpro"; case .longExposure: "plusminus.circle"
         case .slomo: "slowmo"; case .cinematic: "film"; case .bursts: "square.stack.3d.down.right"
         case .screenshots: "camera.viewfinder"; case .screenRecordings: "record.circle"
         case .animated: "square.stack.3d.forward.dottedline"; case .raw: "r.square.on.square"; case .prores: "p.circle"
@@ -63,6 +65,7 @@ enum Category: String, CaseIterable, Hashable, Identifiable {
         case .screenshots: "Bildschirmfotos"; case .screenRecordings: "Bildschirmaufnahmen"; case .animated: "Animiert"
         case .receipts: "Belege"; case .handwriting: "Handschrift"; case .illustrations: "Illustrationen"; case .documents: "Dokumente"
         case .portrait: "Porträt"; case .timelapse: "Zeitraffer"; case .slomo: "Slo-Mo"; case .cinematic: "Kino"
+        case .spatial: "Spatial"; case .longExposure: "Long Exposure"
         case .raw: "RAW"; case .prores: "ProRes"; case .qrCodes: "QR-Codes"; case .imports: "Importe"
         case .recentlyEdited: "Bearbeitet"   // setzt der Editor der App
         case .pets: "Haustiere"              // Bildanalyse auf dem iPhone
@@ -118,10 +121,15 @@ enum RecentStore {
             recent.append(id)
             if recent.count == 300 { break }
         }
+        let first = ids(c).isEmpty
         UserDefaults.standard.set(recent, forKey: "recent.\(c.rawValue)")
+        if first { Task { @MainActor in FilledCategories.shared.changed() } }
     }
     /// „Verlauf löschen“ wie bei Apple (nur die Liste, die Fotos bleiben)
-    static func clear(_ c: Category) { UserDefaults.standard.removeObject(forKey: "recent.\(c.rawValue)") }
+    static func clear(_ c: Category) {
+        UserDefaults.standard.removeObject(forKey: "recent.\(c.rawValue)")
+        Task { @MainActor in FilledCategories.shared.changed() }
+    }
 }
 
 /// Lädt die Objekte einer Kategorie.
@@ -129,11 +137,10 @@ enum RecentStore {
 enum CategoryLoader {
     private static var tagIDs: [String: String] = [:]
 
-    /// `most`: 1 is enough to know whether there is anything
-    static func load(_ c: Category, timeline: TimelineStore, most: Int = 5000) async -> [Asset] {
+    static func load(_ c: Category, timeline: TimelineStore) async -> [Asset] {
         let api = ImmichClient.shared
         func s(_ f: [String: Any], _ size: Int = 5000) async -> [Asset] {
-            ((try? await api.search(filter: f, size: min(size, most))) ?? []).map(\.asset)
+            ((try? await api.search(filter: f, size: size)) ?? []).map(\.asset)
         }
         switch c {
         case .videos: return await s(["type": ["eq": "VIDEO"]])
@@ -149,7 +156,7 @@ enum CategoryLoader {
             let since = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-30 * 86400))
             return await s(["createdAt": ["gte": since]], 1000)
         case .recentlyViewed, .recentlyShared:
-            return RecentStore.ids(c).compactMap { timeline.asset($0) }
+            return RecentStore.ids(c).compactMap { PhotoIndex.shared.item($0)?.asset ?? timeline.asset($0) }.filter { !$0.isHidden }
         case .duplicates, .map, .largeVideos: return []
         case .capturedByMe:
             let items = PhotoIndex.shared.items, marks = FileMarks.shared.all

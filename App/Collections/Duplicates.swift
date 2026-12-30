@@ -36,7 +36,8 @@ enum Duplicates {
         }.value
     }
 
-    static func find() async -> [Group] {
+    /// `first`: one group is enough to know that there are any
+    static func find(first: Bool = false) async -> [Group] {
         #if DEBUG && targetEnvironment(simulator)
         await DuplicateSample.add()
         #endif
@@ -46,6 +47,7 @@ enum Duplicates {
         // the same number of files of the same sizes, then the same content
         var same: [String: [String]] = [:]
         for group in suspects {
+            if first, same.values.contains(where: { $0.count > 1 }) { break }
             let bySize = Dictionary(grouping: group.filter { items[$0]?.localID.flatMap { files[$0] } != nil }) { sizes(files[items[$0]!.localID!]!) }
             for (size, ids) in bySize where ids.count > 1 {
                 for id in ids {
@@ -62,7 +64,7 @@ enum Duplicates {
         let groups = same.values.filter { $0.count > 1 }.compactMap { ids in
             DuplicateRules.choose(ids.compactMap { items[$0].map(copy) }).map { Group(keep: $0.keep, go: $0.go) }
         }
-        Log.note("duplicates: \(suspects.count) looked into, \(groups.count) found")
+        if !first { Log.note("duplicates: \(suspects.count) looked into, \(groups.count) found") }
         return groups.sorted { (items[$0.keep]!.taken, $0.keep) > (items[$1.keep]!.taken, $1.keep) }
     }
 

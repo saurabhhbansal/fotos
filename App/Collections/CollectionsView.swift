@@ -234,7 +234,7 @@ struct CollectionsView: View {
         // Recently Deleted opens with its list ready (metadata only, shown after the unlock)
         .onAppear { TrashStore.shared.prefetch() }
         // the first photo looked at or shared brings its row
-        .onAppear { Task { await FilledCategories.shared.refresh(timeline) } }
+        .onAppear { FilledCategories.shared.refresh() }
         .onChange(of: app.privateUnlocked) { _, open in if !open { TrashStore.shared.forgetPictures() } }
     }
 
