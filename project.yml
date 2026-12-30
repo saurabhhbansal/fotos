@@ -51,10 +51,10 @@ targets:
         UIBackgroundModes: [fetch, processing]
         BGTaskSchedulerPermittedIdentifiers: [org.homeroll.drime.backup, org.homeroll.drime.refresh, org.homeroll.drime.analyze, org.homeroll.drime.work, org.homeroll.drime.*]
         NSSupportsLiveActivities: true
-        NSPhotoLibraryUsageDescription: "Fotos shows your library and backs it up to your Drime."
+        NSPhotoLibraryUsageDescription: "Fotos shows and edits your photos and videos, backs them up to your Drime, and finds text, things and, if you allow it, people in them on this iPhone. It deletes a photo only after asking you: Free Up Space removes backed-up originals and leaves small copies."
         NSPhotoLibraryAddUsageDescription: "So edited photos and photos from Drime can be saved to this iPhone."
         NSFaceIDUsageDescription: "So only you can open “Hidden” and “Recently Deleted”."
-        NSContactsUsageDescription: "So you can name people in your photos from your contacts, also by their contact photos. This happens only on your iPhone."
+        NSContactsUsageDescription: "So Fotos can suggest names for the people in your photos, also by comparing faces with contact photos. This happens on your iPhone. Names and birthdays you confirm are saved with the people, also in your Drime if you keep people there."
         NSSpeechRecognitionUsageDescription: "So spoken words in your videos can be shown as captions. This happens only on your iPhone."
         NSLocalNetworkUsageDescription: "So this app can use your own AI server, and an AI assistant on your own computer can reach this app while you have switched that on."
         CFBundleURLTypes:
