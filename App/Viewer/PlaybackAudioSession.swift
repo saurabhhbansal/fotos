@@ -26,6 +26,17 @@ import AVFoundation
         }
     }
 
+    /// For a film without sound outside the viewer: the first player of an app otherwise stops other apps' music, even a muted one.
+    /// `then`: once that is settled
+    static func quiet(_ then: @escaping @MainActor @Sendable () -> Void) {
+        guard active == nil else { return then() }
+        queue.async {
+            let session = AVAudioSession.sharedInstance()
+            if !session.categoryOptions.contains(.mixWithOthers), session.category != .ambient { try? session.setCategory(.ambient) }
+            DispatchQueue.main.async { then() }
+        }
+    }
+
     static func release() {
         guard active != nil else { return }
         active = nil

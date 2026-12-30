@@ -226,10 +226,14 @@ import Foundation
         expect(BackupRules.forShortTime([("v", 900)], hurried: false) { $0.1 }.count == 1, "nothing is forgotten")
 
         // the longer time, with its Live Activity
-        func long(_ uploading: Bool, _ waiting: Int?) -> Bool { BackupRules.deservesLongTime(uploading: uploading, waiting: waiting, enough: 10) }
+        func long(_ uploading: Bool, _ waiting: Int?, left: Int = 1, listing: Bool = false) -> Bool {
+            BackupRules.deservesLongTime(uploading: uploading, left: left, waiting: waiting, listing: listing, enough: 10)
+        }
         expect(!long(false, 0) && !long(false, 9), "a look for new photos needs none")
         expect(long(false, 10) && long(false, nil), "a large backup and the first one go on")
         expect(long(true, 1) && long(true, 0), "uploads go on")
+        expect(!long(true, 0, left: 0), "not for the moment after the last one")
+        expect(long(false, 1, listing: true) && !long(false, 0, listing: true), "a full listing goes on when a photo waits")
 
         // compressed copies: the order they are added in
         let made: [(String, Date?)] = [("c", now), ("b", now.addingTimeInterval(-60)), ("a", now), ("d", nil), ("e", now.addingTimeInterval(-3600))]

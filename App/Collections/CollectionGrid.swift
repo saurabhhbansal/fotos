@@ -50,8 +50,8 @@ struct AssetGridScreen: View {
         }
         .background(Color.appBackground)
         .overlay(alignment: .top) {
-            // behind the title and the status bar once the header has scrolled away
-            TopBlur().frame(height: 24).opacity(titleShown ? 1 : 0)
+            // behind the title and the status bar once the header has scrolled away, or while photos are chosen
+            TopBlur().frame(height: 24).opacity(titleShown || app.selecting ? 1 : 0)
                 .ignoresSafeArea(edges: app.barsAtSide ? .horizontal : [])
         }
         .overlay(alignment: .bottom) {
@@ -233,12 +233,10 @@ struct AssetGridScreen: View {
 
     /// The best of this page as a memory with music; not saved among the memories.
     private func playMemory(_ list: [Asset]) {
-        let picked = MemoryEngine.curate(list, max: 60)
-        guard let key = MemoryEngine.keyPhoto(picked) ?? picked.first else {
+        guard let m = MemoryEngine.ofPage(list, id: "collection-\(title)", title: title) else {
             return app.toast(String(localized: "Zu wenige Fotos für einen Rückblick"))
         }
-        app.memory = Memory(id: "collection-\(title)", title: title, subtitle: MemoryEngine.range(picked), assets: picked,
-                            key: key, date: picked.last?.date ?? Date())
+        app.memory = m
     }
 
     /// Order, filter and tile size, built like the Library's menu.

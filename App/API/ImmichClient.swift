@@ -35,7 +35,7 @@ final class ImmichClient: @unchecked Sendable {
         DrimeAccountStore.account = nil
         Task { @MainActor in
             AlbumShare.shared.stop()   // its copies and link were meant for this account
-            BackupEngine.shared.cancel()
+            BackupEngine.shared.cancel(); BackupEngine.shared.forgetCount()
             BackupPlace.shared.accountChanged()
             AgentCenter.signedOut()
             Self.clearTraces()

@@ -24,22 +24,37 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber, @unchecked Sendabl
         // iOS hands out the last days again at every start: each only once
         let key = "log.energy", d = UserDefaults.standard
         let known = d.object(forKey: key) as? Date ?? .distantPast
-        for p in payloads.sorted(by: { $0.timeStampEnd < $1.timeStampEnd }) where p.timeStampEnd > known {
+        let new = payloads.filter { $0.timeStampEnd > known }.sorted { $0.timeStampEnd < $1.timeStampEnd }
+        guard let last = new.last else { return }
+        d.set(last.timeStampEnd, forKey: key)   // first: whatever is in them, they are read once
+        for p in new {
             var e = LogText.Energy()
-            if let t = p.applicationTimeMetrics {
-                e.front = t.cumulativeForegroundTime.converted(to: .seconds).value
-                e.background = t.cumulativeBackgroundTime.converted(to: .seconds).value
+            e.front = Self.value(p, "applicationTimeMetrics", "cumulativeForegroundTime", unit: UnitDuration.seconds)
+            e.background = Self.value(p, "applicationTimeMetrics", "cumulativeBackgroundTime", unit: UnitDuration.seconds)
+            e.cpu = Self.value(p, "cpuMetrics", "cumulativeCPUTime", unit: UnitDuration.seconds)
+            e.gpu = Self.value(p, "gpuMetrics", "cumulativeGPUTime", unit: UnitDuration.seconds)
+            func both(_ up: String, _ down: String) -> Double? {
+                let parts = [up, down].compactMap { Self.value(p, "networkTransferMetrics", $0, unit: UnitInformationStorage.megabytes) }
+                return parts.isEmpty ? nil : parts.reduce(0, +)
             }
-            e.cpu = p.cpuMetrics?.cumulativeCPUTime.converted(to: .seconds).value ?? 0
-            e.gpu = p.gpuMetrics?.cumulativeGPUTime.converted(to: .seconds).value ?? 0
-            if let n = p.networkTransferMetrics {
-                e.wifi = (n.cumulativeWifiUpload + n.cumulativeWifiDownload).converted(to: .megabytes).value
-                e.cellular = (n.cumulativeCellularUpload + n.cumulativeCellularDownload).converted(to: .megabytes).value
-            }
-            e.light = p.displayMetrics?.averagePixelLuminance?.averageMeasurement.value
+            e.wifi = both("cumulativeWifiUpload", "cumulativeWifiDownload")
+            e.cellular = both("cumulativeCellularUpload", "cumulativeCellularDownload")
+            e.light = Self.value(p, "displayMetrics", "averagePixelLuminance", "averageMeasurement", unit: nil)
             if let line = LogText.energy(e) { PerfLog.mark("\(line) (version \(p.latestApplicationVersion))") }
-            d.set(p.timeStampEnd, forKey: key)
         }
+    }
+
+    /// iOS 27 leaves out values that MetricKit's Swift interface says are always there; reading such a one the usual way ends the app
+    /// (developer.apple.com/forums/thread/865420). So they are asked for by name.
+    private static func value(_ p: NSObject, _ path: String..., unit: Unit?) -> Double? {
+        var o: NSObject? = p
+        for key in path {
+            guard let now = o, now.responds(to: NSSelectorFromString(key)) else { return nil }
+            o = now.value(forKey: key) as? NSObject
+        }
+        guard let m = o as? NSMeasurement else { return nil }
+        guard let unit else { return m.doubleValue }
+        return m.canBeConverted(to: unit) ? m.converting(to: unit).value : nil
     }
 
     func didReceive(_ payloads: [MXDiagnosticPayload]) { store(payloads) }

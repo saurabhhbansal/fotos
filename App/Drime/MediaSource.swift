@@ -447,15 +447,7 @@ final class MediaSource: @unchecked Sendable {
         switch it.source {
         case .local:
             guard let a = phAsset(id), a.mediaType == .video else { return nil }
-            let o = PHVideoRequestOptions()
-            o.version = .current
-            o.deliveryMode = .highQualityFormat
-            o.isNetworkAccessAllowed = true
-            return await PhotosAnswer<AVURLAsset>.to(quiet: 60) { w in
-                o.progressHandler = { _, _, _, _ in w.moved() }
-                let id = PHImageManager.default().requestAVAsset(forVideo: a, options: o) { av, _, _ in w.give(av as? AVURLAsset) }
-                return { PHImageManager.default().cancelImageRequest(id) }
-            }
+            return await fromPhotos(a, .current)
         case .freed, .cloud:
             guard let hash = it.entryHash else { return nil }
             let ext = ((it.filename ?? "") as NSString).pathExtension
@@ -470,6 +462,18 @@ final class MediaSource: @unchecked Sendable {
         }
     }
 
+    private func fromPhotos(_ a: PHAsset, _ version: PHVideoRequestOptionsVersion) async -> AVURLAsset? {
+        let o = PHVideoRequestOptions()
+        o.version = version
+        o.deliveryMode = .highQualityFormat
+        o.isNetworkAccessAllowed = true
+        return await PhotosAnswer<AVURLAsset>.to(quiet: 60) { w in
+            o.progressHandler = { _, _, _, _ in w.moved() }
+            let id = PHImageManager.default().requestAVAsset(forVideo: a, options: o) { av, _, _ in w.give(av as? AVURLAsset) }
+            return { PHImageManager.default().cancelImageRequest(id) }
+        }
+    }
+
     /// For watching: the small copy Free Up kept on this iPhone plays at once and offline;
     /// editing, sharing and exporting still use the original (`avAsset`, `originalFile`).
     func playbackAsset(_ id: String) async -> AVURLAsset? {
@@ -477,7 +481,11 @@ final class MediaSource: @unchecked Sendable {
         if let it = item(id), !it.isLocal, FileManager.default.fileExists(atPath: VideoCopies.url(id).path) {
             return AVURLAsset(url: VideoCopies.url(id))
         }
-        return await avAsset(id)
+        if let av = await avAsset(id) { return av }
+        // Photos hands over a slow-motion video put together, not as a file (`AVComposition`): the recording itself, which the app slows down
+        // on its own (`SlowMo`)
+        guard let it = item(id), it.isLocal, !Task.isCancelled, let a = phAsset(id), a.mediaType == .video else { return nil }
+        return await fromPhotos(a, .original)
     }
 
     /// `playbackAsset` for the viewer: a video that is only in Drime is loaded in pieces into the originals cache while
@@ -519,7 +527,7 @@ final class MediaSource: @unchecked Sendable {
     /// Video or Live Photo motion ("live-<id>"), ready for AVPlayer.
     func playable(_ videoID: String) async -> AVURLAsset? {
         if videoID.hasPrefix("live-") { return await liveFile(videoID).map { AVURLAsset(url: $0) } }
-        return await avAsset(videoID)
+        return await playbackAsset(videoID)
     }
 
     /// Motion part of a Live Photo ("live-<id>") as a local file.

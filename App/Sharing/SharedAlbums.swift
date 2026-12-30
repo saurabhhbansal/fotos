@@ -70,6 +70,8 @@ final class SharedAlbums {
         var copied: [String]?
         /// What the owner chose for people invited from now on: may they add photos? (nil = not chosen)
         var guestsAdd: Bool?
+        /// Anybody invited can add photos (nobody there yet: whoever comes)
+        var letsAdd: Bool { people.isEmpty ? guestsAdd ?? false : people.contains { $0.canEdit == true } }
         var id: String { SharedAlbums.albumID(folderID) }
         var folder: DrimeEntry {
             DrimeEntry(id: folderID, name: name, type: "folder", hash: hash, parentId: nil, fileSize: nil, fileHash: nil,
@@ -259,7 +261,7 @@ final class SharedAlbums {
             let now = Set(albums.map(\.folderID)), read = Set(list.map(\.folderID))
             list.removeAll { known.contains($0.folderID) && !now.contains($0.folderID) }
             list += albums.filter { !known.contains($0.folderID) && !read.contains($0.folderID) }
-            albums = list
+            albums = list.map(keepingOwn)
             folders.formUnion(list.map(\.folderID))
             refreshed = Date()
             publish()
@@ -347,6 +349,14 @@ final class SharedAlbums {
                      link: old?.link, source: old?.source, copied: old?.copied, guestsAdd: old?.guestsAdd)
     }
 
+    /// Reading takes a while, and what was done here meanwhile counts: the link, the choice for guests, the copied items.
+    private func keepingOwn(_ read: Album) -> Album {
+        guard let now = albums.first(where: { $0.folderID == read.folderID }) else { return read }
+        var a = read
+        a.link = now.link; a.guestsAdd = now.guestsAdd; a.source = now.source; a.copied = now.copied
+        return a
+    }
+
     private static func label(_ u: DrimeUser) -> String? {
         let n = SharedText.title(u.name ?? u.email, fallback: "")
         return n.isEmpty ? nil : n
@@ -407,24 +417,35 @@ final class SharedAlbums {
         return ids.filter { !there.contains($0) }
     }
 
-    /// Asks Drime, which may have been told something else in the meantime.
+    /// Asks Drime, which may have been told something else in the meantime. Like all calls for the link it gives up after a while:
+    /// the session would wait for a connection for up to a day.
+    @discardableResult
     func readLink(_ id: String) async throws -> DrimeLink? {
-        let a = try own(id)
-        var l = try await api.link(of: a.folderID)
+        let a = try own(id), api = self.api, folder = a.folderID
+        if isSample { return a.link }
+        var l = try await DrimeAPI.within(20) { try await api.link(of: folder) }
         if l?.hash == a.link?.hash, l?.locked == nil { l?.locked = a.link?.locked }   // not told: what was set here
         change(id) { $0.link = l }
         save()
         return l
     }
     func setLink(_ id: String, password: String?, expires: Date?, download: Bool) async throws -> DrimeLink {
-        let a = try own(id)
-        let l = try await api.setLink(of: a.folderID, exists: try await api.link(of: a.folderID) != nil, password: password, expires: expires, download: download)
+        let api = self.api, folder = try own(id).folderID
+        let there = try await DrimeAPI.within(20) { try await api.link(of: folder) } != nil
+        let l = try await DrimeAPI.within(30) { try await api.setLink(of: folder, exists: there, password: password, expires: expires, download: download) }
         change(id) { $0.link = l }
         save()
         return l
     }
+    /// Returns when Drime has said that it is off.
     func removeLink(_ id: String) async throws {
-        try await api.removeLink(of: try own(id).folderID)
+        let api = self.api, folder = try own(id).folderID
+        do { if !isSample { try await DrimeAPI.within(25) { try await api.removeLink(of: folder) } } } catch let failure {
+            // only the answer may have been lost
+            let left: DrimeLink?
+            do { left = try await readLink(id) } catch { throw failure }
+            if left != nil { throw failure }
+        }
         change(id) { $0.link = nil }
         save()
     }
@@ -482,7 +503,9 @@ final class SharedAlbums {
 
     /// Everybody in the album at once, and whoever is invited later.
     func setGuestsAdd(_ on: Bool, in id: String) async throws {
-        for p in try own(id).people where p.canEdit != on && p.userID != nil { try await setPermission(p, canEdit: on, in: id) }
+        let others = try own(id).people.filter { $0.canEdit != on }
+        for p in others where p.userID != nil { try await setPermission(p, canEdit: on, in: id) }
+        if others.contains(where: { $0.userID == nil }) { throw SharingError.unknownPerson }
         change(id) { $0.guestsAdd = on }
         save()
     }
@@ -497,8 +520,9 @@ final class SharedAlbums {
         if users.contains(where: { $0.id == uid }) { throw DrimeError.invalidResponse }   // still has access
     }
 
-    /// Takes everybody's access away; the album stays with its owner.
+    /// Takes everybody's access away, also that of the public link; the album stays with its owner.
     func stopSharing(_ id: String) async throws {
+        try await removeLink(id)
         guard try own(id).peopleKnown == true else { throw SharingError.unknownPeople }
         // Drime's answer to each removal is the list of who is left
         var steps = 0
@@ -777,7 +801,10 @@ final class SharedAlbums {
 
     private func reload(_ id: String) async {
         guard let a = album(id), let me = account else { return }
-        if let fresh = try? await read(a.folder, mine: a.mine, me: me) { change(id) { $0 = fresh } }
+        if let fresh = try? await read(a.folder, mine: a.mine, me: me) {
+            let whole = keepingOwn(fresh)
+            change(id) { $0 = whole }
+        }
         publish()
     }
 }

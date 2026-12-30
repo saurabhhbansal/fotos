@@ -19,6 +19,8 @@ struct ItemSnapshot: Codable, Sendable, Hashable {
     /// nil: saved before this was noted; the name tells then (`CatalogRules.isScreenRecording`)
     var screenRecording: Bool? = nil
     var albums: [String] = []
+    /// Its media types as Photos told them (`PhotoIndex.tags`), which nobody can tell once it has left. nil: freed before this was noted
+    var tags: [String]? = nil
 }
 
 /// One iPhone asset and where its files are in Drime.

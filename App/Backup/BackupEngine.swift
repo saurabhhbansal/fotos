@@ -69,6 +69,14 @@ final class BackupEngine {
     private(set) var pendingItems: [String] = []
     @ObservationIgnored private var remaining: Set<String> = []
     @ObservationIgnored private(set) var planned = false
+    /// Those that would be sent now: failed ones wait for their next try. nil: never counted
+    var waiting: Int? {
+        guard planned else { return pending }
+        let issues = BackupIssues.shared.all, now = Date()
+        return remaining.count { issues[$0]?.due(now) ?? true }
+    }
+    /// All of Drime is being listed (`reconcileIfDue`)
+    @ObservationIgnored private(set) var listing = false
     @ObservationIgnored private var plain: Set<String> = []
 
     var phase: Phase = .idle { didSet { keepAwake() } }
@@ -405,6 +413,9 @@ final class BackupEngine {
                 deviceFolder = DrimeLayout.shared.device
                 try await BackupPlace.shared.adoptFolders()
             }
+            // Listing all of Drime can take longer than iOS leaves an app that is not in front: first count what waits, which decides
+            // whether to ask for more time (`LongWork.carryOn`)
+            if listingDue, pending != nil { await apply(await makePlan()) }
             try await reconcileIfDue()
             if DrimeLayout.shared.missing { throw BackupError.folderGone }
         } catch is CancellationError {
@@ -520,6 +531,13 @@ final class BackupEngine {
         let plan = await makePlan()
         guard !running else { return }
         await apply(plan)
+    }
+
+    /// Disconnected: what waited, and when Drime was listed, was about this account.
+    func forgetCount() {
+        planned = false; pending = nil; pendingItems = []; remaining = []
+        UserDefaults.standard.removeObject(forKey: "backup.pending")
+        invalidateListing()
     }
 
     private func publishPending() {
@@ -1055,9 +1073,15 @@ final class BackupEngine {
         UserDefaults.standard.removeObject(forKey: "backup.lastListing")
     }
 
+    private var listingDue: Bool {
+        relist || HiddenSync.due || lastListing.map { Date().timeIntervalSince($0) >= 6 * 3600 } ?? true
+    }
+
     /// List "Camera uploads" (every phone's folder) and every other folder backups went to at most every 6 hours and link iPhone items to the files there.
     func reconcileIfDue(force: Bool = false) async throws {
-        if !force, !relist, !HiddenSync.due, let l = lastListing, Date().timeIntervalSince(l) < 6 * 3600 { return }
+        guard force || listingDue else { return }
+        listing = true
+        defer { listing = false }
         current = String(localized: "Checking what is already in Drime …")
         relist = false
         let items: [CloudItem]
