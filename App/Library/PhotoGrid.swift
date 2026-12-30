@@ -179,6 +179,16 @@ struct FitGrid<Content: View>: View {
 final class GridLayout: UICollectionViewLayout {
     /// Zoomstufe (gleiche Werte wie auf dem iPhone)
     var columns = 3
+    /// Some photos four times as large (`Mosaic`), at the usual step only
+    var mosaic = false
+    private var pattern: Mosaic? { mosaic && columns == 3 && cols >= 3 ? Mosaic(cols: cols, count: n) : nil }
+    func isLarge(_ i: Int) -> Bool { pattern?.place(i).span == 2 }
+    /// The first item that begins in the row at this height
+    func top(at y: CGFloat) -> Int? {
+        let all = items(in: CGRect(x: 0, y: y, width: 1, height: 1))
+        guard let pattern, pitch > 0 else { return all?.lowerBound }
+        return all?.first { pattern.place($0).row == Int(y / pitch) } ?? all?.lowerBound
+    }
     /// Tatsächliche Spalten: auf breiten Bildschirmen (iPad, Querformat) mehr, damit Kacheln etwa iPhone-groß
     /// bleiben (GitHub #47) – 3 Spalten ≈ 130 pt pro Kachel. 1 Spalte bleibt 1 Foto in voller Breite.
     private(set) var cols = 3
@@ -222,12 +232,16 @@ final class GridLayout: UICollectionViewLayout {
     }
 
     override var collectionViewContentSize: CGSize {
-        let h = columns == 1 ? (tops.last ?? 0) : CGFloat((n + cols - 1) / cols) * pitch
+        let h = columns == 1 ? (tops.last ?? 0) : CGFloat(pattern?.rows ?? (n + cols - 1) / cols) * pitch
         return CGSize(width: width, height: max(0, h - spacing))
     }
 
     private func frame(_ i: Int) -> CGRect {
         if columns == 1, i + 1 < tops.count { return CGRect(x: 0, y: tops[i], width: width, height: tops[i + 1] - tops[i] - spacing) }
+        if let p = pattern?.place(i), p.col + p.span <= xs.count {
+            let last = xs[p.col + p.span - 1]
+            return CGRect(x: xs[p.col].0, y: CGFloat(p.row) * pitch, width: last.0 + last.1 - xs[p.col].0, height: CGFloat(p.span) * pitch - spacing)
+        }
         let (x, w) = xs.isEmpty ? (0, width) : xs[i % cols]
         return CGRect(x: x, y: CGFloat(i / cols) * pitch, width: w, height: pitch - spacing)
     }
@@ -255,6 +269,7 @@ final class GridLayout: UICollectionViewLayout {
             return lo...last
         } else {
             let first = max(0, Int(rect.minY / pitch)), lastRow = max(0, Int(rect.maxY / pitch))
+            if let pattern { return pattern.items(first...max(first, lastRow)) }
             let lo = first * cols, hi = min(n - 1, (lastRow + 1) * cols - 1)
             guard lo <= hi else { return nil }
             return lo...hi
@@ -576,6 +591,8 @@ struct PhotoGrid: UIViewRepresentable {
     let controller: GridController
     /// Seitenverhältnisraster (ganzes Bild in der Kachel)
     let fit: Bool
+    /// Collections: some photos large
+    var mosaic = false
     /// nil = keine Auswahl aktiv, sonst die ausgewählten IDs
     let selection: Set<String>?
     let highlight: String?
@@ -660,14 +677,14 @@ struct PhotoGrid: UIViewRepresentable {
             v.addSubview(s)
             c.scrubber = s
         }
-        c.columns = columns; layout.columns = columns
+        c.columns = columns; layout.columns = columns; layout.mosaic = mosaic
         layout.ratio = { [weak c] i in
             guard let c, i < c.parent.items.count else { return 1 }
             return c.parent.items[i].rowRatio
         }
         c.registration = UICollectionView.CellRegistration<AssetCell, Int> { [weak c] cell, _, i in
             guard let c, i < c.parent.items.count else { return }
-            c.configure(cell, c.parent.items[i])
+            c.configure(cell, c.parent.items[i], at: i)
         }
         c.placeholderRegistration = UICollectionView.CellRegistration<UICollectionViewCell, Int> { cell, _, _ in
             cell.contentView.backgroundColor = .systemGray6
@@ -724,8 +741,15 @@ struct PhotoGrid: UIViewRepresentable {
             $0.item < items.count && old.items[$0.item].id != items[$0.item].id
         } : []
         if columns != c.columns {
-            // von außen geändert (Menü „Vergrößern/Verkleinern“) – ohne Fingerposition: Mitte halten
-            c.apply(columns: columns, anchorIndex: c.centerIndex(), anchorY: v.bounds.height / 2)
+            // von außen geändert (Menü „Vergrößern/Verkleinern“) – ohne Fingerposition: Mitte halten (asked before the layout changes)
+            let anchor = c.centerIndex()
+            c.layout?.mosaic = mosaic
+            c.apply(columns: columns, anchorIndex: anchor, anchorY: v.bounds.height / 2)
+        } else if old.mosaic != mosaic {
+            let anchor = v.contentOffset.y <= 1 - topInset ? nil : c.centerIndex()
+            c.layout?.mosaic = mosaic
+            c.keepPictures()
+            c.apply(columns: columns, anchorIndex: anchor, anchorY: v.bounds.height / 2)
         } else if !sameCount || old.fit != fit {
             // Abstand zum Ende halten (man schaut meist auf das Neueste unten); Neueste oben: Position oben halten
             let fromBottom = v.contentSize.height - v.contentOffset.y
@@ -823,10 +847,16 @@ struct PhotoGrid: UIViewRepresentable {
             for case let cell as AssetCell in view?.visibleCells ?? [] where cell.id == id { cell.loadImage(keep: true) }
         }
 
-        func configure(_ cell: AssetCell, _ item: GridItemRef) {
+        /// A large tile's sharp picture of a photo that is only in Drime is its original: on Wi-Fi, or if it is here already
+        private func largeOK(_ id: String) -> Bool {
+            guard case .cloud? = PhotoIndex.shared.anyItem(id)?.source else { return true }
+            return Connectivity.shared.previewNetworkOK || OfflineStore.shared.has(.preview, id) || ImageCache.shared.get("\(id)-\(ImmichClient.Size.preview.rawValue)") != nil
+        }
+
+        func configure(_ cell: AssetCell, _ item: GridItemRef, at i: Int) {
             guard case .asset(let a, _) = item else { return }
             let p = parent!
-            cell.show(a, size: columns == 1 ? .preview : .thumbnail, fit: p.fit && columns > 1,
+            cell.show(a, size: columns == 1 || layout?.isLarge(i) == true && largeOK(a.id) ? .preview : .thumbnail, fit: p.fit && columns > 1,
                       selected: p.selection.map { $0.contains(a.id) }, highlighted: p.highlight == a.id,
                       sharedFromOther: !p.me.isEmpty && a.ownerId != nil && a.ownerId != p.me, hidden: p.hiddenID == a.id,
                       later: rushing)
@@ -854,7 +884,7 @@ struct PhotoGrid: UIViewRepresentable {
             guard let v = view, columns < GridZoom.dense else { return }
             for ip in v.indexPathsForVisibleItems where ip.item < parent.items.count {
                 guard let cell = v.cellForItem(at: ip) as? AssetCell, case .asset(let a, _) = parent.items[ip.item] else { continue }
-                if content { configure(cell, parent.items[ip.item]) }
+                if content { configure(cell, parent.items[ip.item], at: ip.item) }
                 else { cell.update(selected: parent.selection.map { $0.contains(a.id) }, highlighted: parent.highlight == a.id,
                                    hidden: parent.hiddenID == a.id) }
             }
@@ -883,7 +913,7 @@ struct PhotoGrid: UIViewRepresentable {
             }
             guard columns < GridZoom.dense else { return }
             if let c = cell as? AssetCell {
-                if c.id != a.id { configure(c, item) } else if !rushing { c.ensure() }
+                if c.id != a.id { configure(c, item, at: ip.item) } else if !rushing { c.ensure() }
             } else {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, let v = self.view, ip.item < v.numberOfItems(inSection: 0),
@@ -1196,7 +1226,7 @@ struct PhotoGrid: UIViewRepresentable {
             guard let v = view else { return nil }
             // Reihe direkt unter der Überschrift (≈ 120 pt ab Oberkante, unabhängig vom oberen Abstand)
             let y = max(0, v.contentOffset.y + 120)
-            return layout?.items(in: CGRect(x: 0, y: y, width: 1, height: 1))?.lowerBound
+            return layout?.top(at: y)
                 ?? v.indexPathsForVisibleItems.map(\.item).min()
         }
 
