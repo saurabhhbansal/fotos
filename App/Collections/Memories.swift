@@ -326,6 +326,17 @@ final class MemoryCenter {
         }
     }
 
+    /// The memory as it can be shown now: without what left the library since it was made. nil: fewer than 3 are left.
+    /// (Not by `visibleIDs`: photos of shared albums can be in one that was made for the moment.)
+    static func current(_ m: Memory) -> Memory? {
+        guard PhotoIndex.shared.ready else { return m }
+        let out = ([m.key] + m.assets).map(\.id).filter { id in
+            // the ledger knows at once, the index after its next build
+            Ledger.shared.extra(id).hidden == true || PhotoIndex.shared.anyItem(id)?.asset.isHidden ?? true
+        }
+        return without(Set(out), [m]).first
+    }
+
     /// Geburtstage wie Apple (BirthdayPeople): Fotos einer Person rund um ihren Geburtstag aus allen Jahren.
     /// Steht der Geburtstag bevor (±3 Tage), kommt der Rückblick nach vorn.
     private func addBirthdays(skip: Set<String>, prefs: MemoryPrefs, gen: Int) async {

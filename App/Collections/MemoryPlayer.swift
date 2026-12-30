@@ -181,6 +181,10 @@ struct MemoryPlayer: View {
     @State private var drag: CGFloat = 0
     @State private var countdown: Int?
     @State private var next: Memory?
+    /// too little of it is left to play
+    @State private var over = false
+    /// on the way back, or to the next one: changes no longer count
+    @State private var closed = false
 
     init(memory: Memory) {
         _memory = State(initialValue: memory)
@@ -251,6 +255,7 @@ struct MemoryPlayer: View {
                 .ignoresSafeArea()
                 if ended { endOverlay(size: geo.size) }
                 else if chrome { controls(size: geo.size) }
+                if over { Color.black.ignoresSafeArea() }
             }
             .contentShape(Rectangle())
             .gesture(SpatialTapGesture().onEnded { v in tap(at: v.location, width: geo.size.width) })
@@ -268,12 +273,17 @@ struct MemoryPlayer: View {
         .preferredColorScheme(.dark)
         .overlay(alignment: .top) { BusyBadge().padding(.top, 50) }
         .onAppear {
+            guard let m = MemoryCenter.current(memory) else { over = true; Task { refresh() }; return }
+            memory = m
             rebuild()
             music.play(mood); clock.play()
             MemoryRecent.add(memory)
             preload(from: 0)
-            next = MemoryCenter.shared.items.drop(while: { $0.id != memory.id }).dropFirst().first
+            next = following()
         }
+        // the library changed, also from the viewer that lies over the player
+        .onChange(of: PhotoIndex.shared.version) { refresh() }
+        .onChange(of: viewer == nil) { _, closed in if closed { refresh(leaving: false) } }
         .onDisappear { music.stop(); videos.stop(); BackupEngine.shared.memoryPlaying = false }
         // the screen stays on while it plays, and it doesn't run on where nobody sees it
         .onChange(of: clock.playing, initial: true) { _, on in BackupEngine.shared.memoryPlaying = on }
@@ -332,7 +342,7 @@ struct MemoryPlayer: View {
             .overlay(alignment: .top) { ToastBadge() }
         }
         .overlay(alignment: .top) { ToastBadge() }
-        .fullScreenCover(item: $viewer) { r in ViewerView(assets: r.assets, start: r.index).preferredColorScheme(.dark) }
+        .fullScreenCover(item: $viewer, onDismiss: { refresh() }) { r in ViewerView(assets: r.assets, start: r.index).preferredColorScheme(.dark) }
         .sheet(isPresented: $renaming, onDismiss: { if !chrome && !ended { resume() } }) {
             TextPrompt(title: String(localized: "Titel bearbeiten"), placeholder: String(localized: "Titel"), text: title) { t in
                 title = t; MemoryCenter.shared.update { $0.titles[memory.id] = t }
@@ -474,7 +484,7 @@ struct MemoryPlayer: View {
         }
         onward = false; countdown = nil; pause(); asking = true
     }
-    private func leave() { music.stop(); videos.stop(); dismiss(); app.memory = nil }
+    private func leave() { closed = true; music.stop(); videos.stop(); dismiss(); app.memory = nil }
     private func goOn() { if onward { startNext() } else { leave() } }
 
     /// "Save to Memories": the changes, and a memory made for the moment as one of its own
@@ -486,7 +496,6 @@ struct MemoryPlayer: View {
                     kept = settings
                     return app.toast(String(localized: "Zu wenige Fotos für einen Rückblick"))
                 }
-                saved = m
                 // the same memory as the one just seen: all its photos, their order and its picture
                 saved = MemoryCenter.shared.saveEdits(m, assets: MemoryCenter.keepable(memory.assets))
                 MemoryCenter.shared.setKey(memory.key.id, for: m.id)
@@ -495,6 +504,48 @@ struct MemoryPlayer: View {
         }
         kept = settings
         app.toast(String(localized: "Rückblick gesichert"))
+    }
+
+    /// The memory after this one
+    private func following() -> Memory? {
+        for m in MemoryCenter.shared.items.drop(while: { $0.id != memory.id }).dropFirst() {
+            if let now = MemoryCenter.current(m) { return now }
+        }
+        return nil
+    }
+
+    /// Takes over what changed in the library, and goes on at the same place. false: too little is left, and the player closes
+    /// (`leaving`: at once).
+    @discardableResult
+    private func refresh(leaving: Bool = true) -> Bool {
+        guard !closed, !over || leaving else { return false }
+        guard let m = MemoryCenter.current(memory) else {
+            over = true; countdown = nil; asking = false; pause()
+            guard leaving, viewer == nil else { return false }   // (closes with the viewer)
+            grid = false; looks = false; renaming = false
+            app.toast(String(localized: "Zu wenige Fotos für einen Rückblick"))
+            leave()
+            return false
+        }
+        over = false
+        if let n = next {
+            let now = MemoryCenter.current(n) ?? following()
+            if now != n { next = now; if now == nil { countdown = nil } }
+        }
+        guard m != memory else { return true }
+        let t = clock.time(), i = scenes.lastIndex { $0.start <= t } ?? 0, left = Set(m.assets.map(\.id))
+        let old = scenes.indices.contains(i) ? scenes[i] : nil
+        let stay = scenes.dropFirst(i).lazy.flatMap(\.assets).first { left.contains($0.id) }
+        memory = m
+        rebuild()
+        if ended { clock.seek(max(0, total - 0.01)) }
+        else if i > 0 {
+            if let stay, let s = scenes.first(where: { $0.assets.contains { $0.id == stay.id } }) {
+                let same = old?.assets.contains { $0.id == stay.id } == true
+                clock.seek(s.start + (same ? min(t - (old?.start ?? t), s.duration - 0.01) : StoryTimeline.fade))
+            } else { clock.seek(max(0, total - 0.01)) }
+        }
+        return true
     }
 
     private func rebuild() { scenes = StoryTimeline.build(curated, mood: mood, transition: transition) }
@@ -521,7 +572,8 @@ struct MemoryPlayer: View {
         onward = true; countdown = nil; asking = true
     }
     private func startNext() {
-        guard let n = next else { return leave() }
+        guard let n = next.flatMap({ MemoryCenter.current($0) }) ?? following() else { return leave() }
+        closed = true
         countdown = nil
         app.memory = nil
         Task { try? await Task.sleep(for: .milliseconds(700)); app.memory = n   /* after the way back into the card */ }
@@ -590,6 +642,7 @@ struct MemoryPlayer: View {
                     Button("Start Over", systemImage: "arrow.counterclockwise") { restart() }
                     Button(String(localized: "Titel bearbeiten"), systemImage: "pencil") { pause(); renaming = true }
                     Button(String(localized: "Als Video teilen"), systemImage: "square.and.arrow.up") {
+                        guard refresh() else { return }
                         let s = curated, t = title, st = style, m = mood
                         pause()
                         Task { await MemoryExport.share(memory, slides: s, title: t, style: st, mood: m, app: app) }
@@ -666,6 +719,7 @@ struct MemoryPlayer: View {
                     VStack(spacing: 6) {
                         circle("square.and.arrow.up", size: 60) {
                             countdown = nil
+                            guard refresh() else { return }
                             let s = curated, t = title, st = style, m = mood
                             Task { await MemoryExport.share(memory, slides: s, title: t, style: st, mood: m, app: app) }
                         }
