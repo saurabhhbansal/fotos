@@ -149,6 +149,7 @@ final class SmokeTests: XCTestCase {
         try? FileManager.default.removeItem(atPath: "\(dir)/face-crop-1.png")
         let app = XCUIApplication()
         app.launchEnvironment["HR_TEST_AI"] = "sample"      // the answer of the AI service comes from the app itself
+        app.launchArguments = ["-people.allowed", "<true/>"]      // the question itself: WorkTests
         app.launch()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         func applyAuto() {
@@ -489,7 +490,7 @@ final class SmokeTests: XCTestCase {
 
         // Pin both protected albums so these checks do not depend on scroll position.
         app.terminate()
-        app.launchArguments = ["-pinned", "hidden,trash,recentlySaved,favorites"]
+        app.launchArguments = ["-people.allowed", "<true/>", "-pinned", "hidden,trash,recentlySaved,favorites"]
         app.launchEnvironment["HR_TEST_AI"] = "key"      // no key yet; the check of a new one is answered by the app itself
         app.launchEnvironment["HR_TEST_ALBUM_AUTH"] = "manual"
         app.launchEnvironment["HR_TEST_TRASH"] = "sample"

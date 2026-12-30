@@ -70,6 +70,12 @@ final class PeopleGroups {
         save()
     }
 
+    /// Everything about people was deleted.
+    func forgetAll() {
+        made = []; suggested = []; removed = []; covers = [:]
+        for k in [Self.madeKey, Self.removedKey, "people.groups", "people.groups.removed"] { UserDefaults.standard.removeObject(forKey: k) }
+    }
+
     private func save() {
         let d = UserDefaults.standard
         if let data = try? JSONEncoder().encode(made) { d.set(data, forKey: Self.madeKey) }
@@ -204,6 +210,7 @@ struct PeopleScreen: View {
             VStack(alignment: .leading, spacing: 0) {
                 if !groups.all.isEmpty { groupsRow.padding(.bottom, 28) }
                 PersonQuestionCard().padding(.horizontal, 16).padding(.bottom, 16)
+                if FaceConsent.shared.allowed != true, VisionIndexer.shared.enabled { PeopleOffer().padding(.bottom, 20) }
                 HStack {
                     Text("People").font(.system(size: 22, weight: .bold)).accessibilityAddTraits(.isHeader)
                     Spacer()

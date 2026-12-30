@@ -600,6 +600,16 @@ final class FaceStore: @unchecked Sendable {
         }
     }
 
+    /// `reset`, and nothing of it is left in the file
+    func erase() { reset(); writing.withLock { exec("VACUUM"); exec("PRAGMA wal_checkpoint(TRUNCATE)") } }
+
+    /// People from before iOS 27, in the file Apple's grouping doesn't read. Only when the owner deletes everything about people.
+    static func eraseOlder() {
+        let old = "faces.sqlite", dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        guard usesApple, FileManager.default.fileExists(atPath: dir.appendingPathComponent("Drime/" + old).path) else { return }
+        FaceStore(file: old).erase()
+    }
+
     // MARK: SQLite
 
     private func exec(_ sql: String) { StoreDisk.exec(db, sql) }

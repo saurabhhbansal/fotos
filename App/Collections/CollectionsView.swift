@@ -547,7 +547,7 @@ struct CollectionsView: View {
 
     @ViewBuilder private var peopleRow: some View {
         if model.people.isEmpty {
-            EmptyCard(icon: "person.crop.circle", title: String(localized: "Noch keine Personen"))
+            PeopleOffer()
         } else { peopleList }
     }
 

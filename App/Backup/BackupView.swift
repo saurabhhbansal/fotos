@@ -255,15 +255,16 @@ struct SearchAnalysisPage: View {
             }
             if indexer.enabled {
                 Section {
+                    PeopleSwitches()
                     HStack {
-                        InfoLabel(title: "People Found", topic: .people)
+                        Text("People Found")
                         Spacer(minLength: 8)
                         HStack(spacing: 8) {
                             if indexer.grouping || indexer.regrouping { ProgressView() }
                             Text(indexer.peopleShown.formatted()).foregroundStyle(.secondary).monospacedDigit()
                         }
                     }
-                    if FaceStore.usesApple { applePeople } else { ownPeople }
+                    if FaceConsent.shared.allowed == true { if FaceStore.usesApple { applePeople } else { ownPeople } }
                 }
             }
         }

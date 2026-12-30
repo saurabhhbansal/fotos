@@ -610,6 +610,16 @@ final class DrimeAPI: @unchecked Sendable {
         let _: Response? = try? await json("file-entries/delete", method: "POST", body: ["entryIds": sure, "deleteForever": true], retries: 0)
     }
 
+    /// Deletes files that lie in the trash for good. Throws unless Drime says it did.
+    func eraseTrashed(_ ids: [Int64]) async throws {
+        struct Response: Decodable { let status: String }
+        for start in stride(from: 0, to: ids.count, by: 100) {
+            let r: Response = try await json("file-entries/delete", method: "POST",
+                                             body: ["entryIds": Array(ids[start..<min(ids.count, start + 100)]), "deleteForever": true], retries: 0)
+            guard r.status == "success" else { throw DrimeError.invalidResponse }
+        }
+    }
+
     /// The trash of all `workspaces`. It spans an entire workspace, including files outside Camera uploads.
     /// `all`: every file, not only photos and videos.
     func trashedMedia(all: Bool = false) async throws -> [DrimeEntry] {

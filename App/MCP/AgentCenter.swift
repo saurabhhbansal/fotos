@@ -534,6 +534,11 @@ final class AgentCenter {
     static let every: TimeInterval = 3 * 3600
     static let everyLeaving: TimeInterval = 30 * 60
 
+    static func peopleErased() {
+        AgentLibraryAdapter.forgetPeople()
+        if inUse { shared.exportSoon(urgent: true) }
+    }
+
     /// `now`: do not wait for the usual time. `urgent`: nor for Wi-Fi.
     private func exportSoon(urgent u: Bool, now: Bool = false) {
         guard link != nil else { return }

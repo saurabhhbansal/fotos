@@ -136,6 +136,50 @@ final class WorkTests: XCTestCase {
         sleep(1); shot("36-backup-asks")
     }
 
+    /// Before the first face is looked for: one page, nothing ticked, two answers. No leaves an offer, yes can be taken back.
+    @MainActor
+    func testPeopleAreAskedFor() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication(), any = app.descendants(matching: .any)
+        app.launchArguments = ["-backup.consented", "YES", "-analysis.enabled", "<true/>"]
+        app.launchEnvironment = ["HR_ASK_PEOPLE": "new"]
+        app.launch()
+        let yes = app.buttons["people.ask.yes"], no = app.buttons["people.ask.no"], copy = app.switches["people.ask.copy"]
+        XCTAssertTrue(yes.waitForExistence(timeout: 60), "asked by itself, once")
+        XCTAssertTrue(no.exists)
+        XCTAssertEqual(yes.frame.width, no.frame.width, accuracy: 2, "both answers are equally big")
+        XCTAssertEqual(yes.frame.height, no.frame.height, accuracy: 2)
+        sleep(1); shot("48-people-ask")
+        for _ in 0..<3 where !copy.exists { app.swipeUp() }
+        XCTAssertEqual(copy.value as? String, "0", "the copy in Drime is not ticked")
+        no.tap()
+        XCTAssertTrue(no.waitForNonExistence(timeout: 8))
+        app.tabBars.buttons["Collections"].tap()
+        XCTAssertTrue(app.buttons["collections.account"].waitForExistence(timeout: 20))
+        let offer = app.buttons["Turn On…"].firstMatch
+        for _ in 0..<8 where !(offer.exists && offer.isHittable) { app.swipeUp() }
+        XCTAssertTrue(offer.isHittable, "People offers it"); shot("49-people-offer")
+        for _ in 0..<8 where !app.buttons["collections.account"].isHittable { app.swipeDown() }
+        app.buttons["collections.account"].tap()
+        XCTAssertTrue(any["account.search"].firstMatch.waitForExistence(timeout: 10)); any["account.search"].firstMatch.tap()
+        let group = app.switches["people.allowed"]
+        XCTAssertTrue(group.waitForExistence(timeout: 10))
+        XCTAssertEqual(group.value as? String, "0")
+        group.switches.firstMatch.exists ? group.switches.firstMatch.tap() : group.tap()
+        XCTAssertTrue(yes.waitForExistence(timeout: 8), "turning it on asks first"); sleep(1); yes.tap()
+        XCTAssertTrue(yes.waitForNonExistence(timeout: 8))
+        XCTAssertEqual(group.value as? String, "1"); sleep(1); shot("50-people-on")
+        group.switches.firstMatch.exists ? group.switches.firstMatch.tap() : group.tap()
+        XCTAssertTrue(app.buttons["Turn Off and Delete People"].waitForExistence(timeout: 8), "turning it off offers to delete everything")
+        sleep(1); shot("51-people-off")
+        app.buttons["Turn Off, Keep People"].tap(); sleep(1)
+        XCTAssertEqual(group.value as? String, "0")
+        // asked and answered: the next start doesn't ask again
+        app.terminate(); app.launchEnvironment = ["HR_ASK_PEOPLE": "1"]; app.launch()
+        XCTAssertTrue(app.buttons["library.select"].waitForExistence(timeout: 40)); sleep(5)
+        XCTAssertFalse(yes.exists, "once")
+    }
+
     /// The menu behind the profile picture: a newer version is said there and marked on the picture, the account under the name,
     /// what is about the app on a page of its own at the very end, below Disconnect
     @MainActor

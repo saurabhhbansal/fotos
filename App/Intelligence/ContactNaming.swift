@@ -168,6 +168,12 @@ final class ContactNaming {
 
     // MARK: Contacts
 
+    /// The vectors of the contacts' photos go, too.
+    func forgetFaces() {
+        cards = nil; questions = []
+        try? FileManager.default.removeItem(at: Self.file)
+    }
+
     /// Face vectors of the contacts' photos, kept so a contact is read once per photo (this iPhone only, not backed up).
     private struct Stored: Codable { var hash: String; var model: String; var vector: String? }
 

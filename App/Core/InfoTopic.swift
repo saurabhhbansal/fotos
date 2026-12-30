@@ -89,11 +89,14 @@ enum InfoTopic: String, CaseIterable, Identifiable {
             Point("icloud", "Nothing is deleted in Drime.")]
         case .search: [
             Point("text.magnifyingglass", "Finds things, places, pets and text in your photos."),
-            Point("lock.iphone", "Your photos are looked at on this iPhone only. A copy of the results goes to your Drime, for your other devices."),
+            Point("lock.iphone", "Your photos are looked at on this iPhone only. A copy of the results goes to your Drime, for your other devices. People are only in it if you turned that on."),
             Point("bolt", "The whole library is done while the iPhone is charging, recent photos at any time.")]
         case .people: [
-            Point("person.crop.rectangle.stack", "Puts photos of the same person together, on this iPhone only."),
-            Point("eye.slash", "Hidden photos are left out.")]
+            Point("person.crop.rectangle.stack", "Finds faces and puts photos of the same person together. That happens on this iPhone."),
+            FaceStore.usesApple ? Point("lock", "The groups and the names you give stay on this iPhone.")
+                : Point("icloud", "With Keep People in Drime, faces, groups, names and birthdays are also saved in your Drime, for your other devices."),
+            Point("eye.slash", "Hidden photos are left out."),
+            Point("trash", "Turn it off to delete everything about people.")]
         case .startOver: [
             Point("arrow.counterclockwise", "Finds and groups all faces again from the beginning."),
             Point("exclamationmark.triangle", "Names, merged people and corrections are removed."),

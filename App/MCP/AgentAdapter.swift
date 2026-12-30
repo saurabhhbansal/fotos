@@ -128,6 +128,11 @@ final class AgentLibraryAdapter: AgentLibrary {
         return id
     }
 
+    /// Everything about people was deleted: how they were before a change goes, too.
+    nonisolated static func forgetPeople() {
+        for f in (try? FileManager.default.contentsOfDirectory(at: undoFolder, includingPropertiesForKeys: nil)) ?? [] { try? FileManager.default.removeItem(at: f) }
+    }
+
     private func edit(_ people: [String], _ work: @escaping @Sendable () -> PeopleEdits.Outcome) async -> AgentPeopleResult {
         let r = await Task.detached(priority: .userInitiated) { () -> AgentPeopleResult in
             let o = work()
