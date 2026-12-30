@@ -362,8 +362,8 @@ struct RootView: View {
         [("Pinned", SideItem.pinned(pinnedRaw, model)),
          ("Albums", SideItem.albums((AlbumSort(rawValue: albumSortRaw) ?? .modified).apply(model.albums), shared: false, open: app.side)),
          ("Shared Albums", SideItem.albums(AlbumSort.modified.apply(model.sharedAlbums), shared: true, open: app.side)),
-         ("Media Types", SideItem.categories("types", CategoryList.mediaTypes.items(typesRaw))),
-         ("Utilities", SideItem.categories("others", CategoryList.utilities.items(utilitiesRaw)))]
+         ("Media Types", SideItem.categories("types", .mediaTypes, typesRaw, open: app.side)),
+         ("Utilities", SideItem.categories("others", .utilities, utilitiesRaw, open: app.side))]
     }
     private func sideItem(_ key: SideItem.Key) -> SideItem? { sides.lazy.flatMap(\.items).first { $0.key == key } }
 

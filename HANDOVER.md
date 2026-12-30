@@ -78,11 +78,11 @@ Without the models the app still builds; People / sentence search stay off.
 
 ## CI (GitHub Actions, macOS 26 runners, Xcode 26.4.1)
 
-- **Build IPA** (`build.yml`): every push; artifact; attaches to `v*` releases.
+- **Build IPA** (`build.yml`): every push to `main`, artifact; attaches to `v*` releases. Of another branch only by hand (*Run workflow*): on every push it took one of the five free Macs for ten minutes and a test had to wait for it.
 - **Does it compile** (`compile.yml`, `scripts/compile.sh`): only builds the app and its test code, once as the simulator tests do and once with
-  Xcode 27 for a real iPhone; minutes instead of a whole test run. By hand for any branch (`branch`), meant for code pushed with `[skip ci]`
+  Xcode 27 for a real iPhone; minutes instead of a whole test run. By hand for any branch (`branch`), or for several at once, merged only there (`branch="a b c"`), meant for code pushed with `[skip ci]`
   before it joins a combined test. Runs no check and no test. `codemagic.yaml` is the same on Codemagic, by hand only (250 free minutes a month).
-- **Simulator tests** (`smoke.yml`): one build, then five Macs at the same time: `checks` (rules and pictures without a simulator), `walkthrough`
+- **Simulator tests** (`smoke.yml`): one build, with Xcode 27's for a real iPhone beside it, then five Macs at the same time, each with its photos going in while the app is downloaded (`scripts/fill-simulator.sh`): `checks` (rules and pictures without a simulator), `walkthrough`
   (`UITests/SmokeTests.swift`: seeds photos incl. a receipt and face photos, walks the app, prints screenshots as base64 between `=====BEGIN name`
   / `=====END` and a `=====summary`) and `tests` in four parts (`WorkTests`, `SyncedHiddenTests`, `StressTests`: the app used fast, interrupted and at
   random). The app writes memory, hangs and living objects to `/tmp/hr-stress.json` (`App/Testing/StressReport.swift`, debug + simulator only; `Alive`
@@ -872,8 +872,9 @@ review at most 25 people can sign in; the access token has no such limit.
 
 ## 30 Dec 2026: collection pages, shared albums, long press
 
-- **Media Types and Utilities** (`CategoryList`): Photos' own rows and order; the owner's order is kept in `mediaTypesOrder` and `utilitiesOrder`. Kinds that left the
-  lists stay in Search and can be pinned. Captured by Me and Identity Documents are rules in `FileMarkRules`.
+- **Media Types and Utilities** (`CategoryList`): Photos' own rows and order; the owner's order is kept in `mediaTypesOrder` and `utilitiesOrder`. A row shows only
+  with something in it (`FilledCategories`, the owner's rule; Hidden and Recently Deleted always, so that their absence tells nothing); empty ones keep their place in
+  the saved order. Pets and Large Videos, which Photos doesn't have, stay in Search and can be pinned. Captured by Me and Identity Documents are rules in `FileMarkRules`.
 - **Long press** (`QuietFilm`, `PreviewController`): a video plays without sound until the menu closes, a Live Photo once.
 - **Manage Shared Album** (`SharedPeopleView`): name, Participants Can Add Photos (all people, and `guestsAdd` for later ones), Public Website (Drime's link without
   password or end), participants. Drime has one permission for adding and removing, and tells the app nothing, so there is no switch for notifications.

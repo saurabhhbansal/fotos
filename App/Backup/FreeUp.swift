@@ -490,13 +490,15 @@ final class FreeUp {
         var albums: [String] = []
         PHAssetCollection.fetchAssetCollectionsContaining(a, with: .album, options: nil).enumerateObjects { c, _, _ in albums.append(c.localIdentifier) }
         let loc = a.location?.coordinate
+        // (ProRes and Imports are kept with the file marks)
+        let tags = PhotoIndex.shared.item(r.assetID)?.tags.filter { !FileMarks.tags("\(FileMarkRules.proRes) \(FileMarkRules.imported)").contains($0) }
         return ItemSnapshot(date: taken, offset: TimeZone.current.secondsFromGMT(for: taken), isVideo: a.mediaType == .video,
                             width: a.pixelWidth, height: a.pixelHeight,
                             durationMs: a.mediaType == .video ? Int(a.duration * 1000) : nil, favorite: a.isFavorite,
                             latitude: loc?.latitude, longitude: loc?.longitude, filename: r.name,
                             live: a.mediaSubtypes.contains(.photoLive), screenshot: a.mediaSubtypes.contains(.photoScreenshot),
                             screenRecording: a.mediaSubtypes.contains(.videoScreenRecording),
-                            albums: albums)
+                            albums: albums, tags: tags)
     }
 
     /// Photos runs the change block on its own queue – hence without MainActor isolation.

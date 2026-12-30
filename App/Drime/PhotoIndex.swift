@@ -430,13 +430,14 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         return out
     }
 
-    nonisolated static func tags(_ a: PHAsset, selfies: Set<String>, animated: Set<String>, raw: Set<String>) -> [String] {
+    nonisolated static func tags(_ a: PHAsset, selfies: Set<String>, animated: Set<String>, raw: Set<String>, exposed: Set<String> = []) -> [String] {
         var t: [String] = []
         let s = a.mediaSubtypes
         if s.contains(.photoScreenshot) { t.append("Bildschirmfotos") }
         if s.contains(.photoPanorama) { t.append("Panoramen") }
         if s.contains(.photoDepthEffect) { t.append("Porträt") }
         if s.contains(.photoLive) { t.append("Live Photos") }
+        if s.contains(.spatialMedia) { t.append("Spatial") }
         if s.contains(.videoTimelapse) { t.append("Zeitraffer") }
         if s.contains(.videoHighFrameRate) { t.append("Slo-Mo") }
         if s.contains(.videoCinematic) { t.append("Kino") }
@@ -446,6 +447,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         if selfies.contains(lid) { t.append("Selfies") }
         if animated.contains(lid) { t.append("Animiert") }
         if raw.contains(lid) { t.append("RAW") }
+        if exposed.contains(lid) { t.append("Long Exposure") }
         return t.map { tagPrefix + $0 }
     }
 
@@ -816,11 +818,12 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         let selfies = canRead ? smartAlbum(.smartAlbumSelfPortraits) : []
         let animated = canRead ? smartAlbum(.smartAlbumAnimated) : []
         let raw = canRead ? smartAlbum(.smartAlbumRAW) : []
+        let exposed = canRead ? smartAlbum(.smartAlbumLongExposures) : []
         var bursts: [PHAsset] = [], moved: [String: BackupRecord] = [:]
         func row(_ a: PHAsset) -> CatalogItem {
             let rec = records[a.localIdentifier]
             return localItem(a, id: rec?.assetID ?? a.burstIdentifier.flatMap { moved[$0]?.assetID } ?? assetID(forLocal: a.localIdentifier), record: rec,
-                             tags: tags(a, selfies: selfies, animated: animated, raw: raw))
+                             tags: tags(a, selfies: selfies, animated: animated, raw: raw, exposed: exposed))
         }
         if canRead {
             var budget = 150   // names read right away (new copies never flash up); more are read after the build
@@ -890,6 +893,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             var t: [String] = s.screenshot ? [tagPrefix + "Bildschirmfotos"] : []
             if s.isVideo, s.screenRecording == true || CatalogRules.isScreenRecording(s.filename) { t.append(tagPrefix + "Bildschirmaufnahmen") }
             if s.live && r.liveEntryHash != nil { t.append(tagPrefix + "Live Photos") }
+            for x in s.tags ?? [] where !t.contains(x) && x != tagPrefix + "Live Photos" { t.append(x) }
             add(CatalogItem(asset: asset, source: .freed(r.localID), token: token(modified: r.modified), taken: s.date,
                             offset: s.offset, width: s.width, height: s.height, latitude: s.latitude, longitude: s.longitude,
                             filename: s.filename, size: r.size, mime: nil, entryID: r.entryID, entryHash: r.editedEntryHash ?? r.entryHash,

@@ -94,6 +94,8 @@ final class FileMarks {
         }
         if unsaved > 0 { save() }
         Log.note("file marks: \(found) of \(asked) files are ProRes or imported, \(list.count - asked) left")
+        // (looked into and nothing found also counts: Captured by Me)
+        if asked > 0 { FilledCategories.shared.changed() }
         return found > 0
     }
 

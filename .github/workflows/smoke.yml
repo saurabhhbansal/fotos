@@ -8,7 +8,7 @@ on:
   push:
     branches: ["**"]
     # what cannot change the app; worker/test/fixture is compared with what the app writes
-    paths: ["**", "!**.md", "!docs/**", "!LICENSE", "!worker/**", "!codemagic.yaml", "!scripts/compile.sh", "!.github/workflows/compile.yml", "worker/test/fixture/**"]
+    paths: ["**", "!**.md", "!docs/**", "!LICENSE", "!worker/**", "!codemagic.yaml", "!.github/workflows/compile.yml", "worker/test/fixture/**"]
   workflow_dispatch:
 
 permissions:
@@ -206,8 +206,16 @@ jobs:
           xcodebuild -project Fotos.xcodeproj -scheme Fotos -configuration Debug \
             -destination "generic/platform=iOS Simulator" -derivedDataPath build-sim ARCHS=arm64 CODE_SIGNING_ALLOWED=NO \
             build-for-testing > compile.log 2>&1 || { grep -E 'error:|BUILD FAILED' compile.log | tail -60; exit 1; }
-          tar -cf - build-sim/Build/Products media hr-tall.png | gzip -1 > simulator-build.tar.gz
-          ls -lh simulator-build.tar.gz
+          tar -cf - build-sim/Build/Products | gzip -1 > simulator-build.tar.gz
+          tar -czf media.tar.gz media hr-tall.png
+          ls -lh simulator-build.tar.gz media.tar.gz
+      # on their own, because they go into the simulator while the app is still on its way (scripts/fill-simulator.sh)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: media
+          path: media.tar.gz
+          compression-level: 0
+          retention-days: 1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: simulator-build
@@ -215,9 +223,23 @@ jobs:
           compression-level: 0
           retention-days: 1
 
+  # What only real iPhones have, and what iOS 27 brings, is only seen by Xcode 27. The IPA itself is made on main and for a tag
+  # (build.yml): it takes three times as long, and one of the five Macs had to wait for it.
+  iphone:
+    needs: needed
+    if: needs.needed.outputs.run == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: brew install -q xcodegen
+      - run: scripts/compile.sh iphone
+
   # both wait for the checks as well (as long as the build): a broken rule used to keep five Macs busy for half an hour for nothing
   walkthrough:
-    needs: [build, checks]
+    needs: [build, checks, iphone]
     runs-on: macos-26
     timeout-minutes: 55
     env:
@@ -233,15 +255,21 @@ jobs:
           xcrun simctl boot "$UDID" || true
       - uses: actions/download-artifact@v4
         with:
+          name: media
+      - name: Fill the library meanwhile
+        run: |
+          tar -xzf media.tar.gz && rm media.tar.gz
+          mv hr-tall.png /tmp/
+          nohup scripts/fill-simulator.sh start few >/dev/null 2>&1 &
+      - uses: actions/download-artifact@v4
+        with:
           name: simulator-build
-      - name: Unpack the app, fill the library
+      - name: Unpack the app, wait for the library
+        timeout-minutes: 20
         run: |
           tar -xzf simulator-build.tar.gz && rm simulator-build.tar.gz
           echo "XCTESTRUN=$(ls "$PWD"/build-sim/Build/Products/*.xctestrun)" >> "$GITHUB_ENV"
-          mv hr-tall.png /tmp/
-          xcrun simctl bootstatus "$UDID" -b
-          xcrun simctl ui "$UDID" appearance dark
-          xcrun simctl addmedia "$UDID" media/few/*
+          scripts/fill-simulator.sh wait
       - name: Walk through the app
         # Keep time for screenshot upload even if a simulator service hangs.
         timeout-minutes: 45
@@ -363,7 +391,7 @@ jobs:
           done
 
   tests:
-    needs: [build, checks]
+    needs: [build, checks, iphone]
     name: tests (${{ matrix.part }})
     runs-on: macos-26
     timeout-minutes: 45
@@ -399,15 +427,21 @@ jobs:
           xcrun simctl boot "$UDID" || true
       - uses: actions/download-artifact@v4
         with:
+          name: media
+      - name: Fill the library meanwhile
+        run: |
+          tar -xzf media.tar.gz && rm media.tar.gz
+          mv hr-tall.png /tmp/
+          nohup scripts/fill-simulator.sh start ${{ matrix.photos }} >/dev/null 2>&1 &
+      - uses: actions/download-artifact@v4
+        with:
           name: simulator-build
-      - name: Unpack the app, fill the library
+      - name: Unpack the app, wait for the library
+        timeout-minutes: 20
         run: |
           tar -xzf simulator-build.tar.gz && rm simulator-build.tar.gz
           echo "XCTESTRUN=$(ls "$PWD"/build-sim/Build/Products/*.xctestrun)" >> "$GITHUB_ENV"
-          mv hr-tall.png /tmp/
-          xcrun simctl bootstatus "$UDID" -b
-          xcrun simctl ui "$UDID" appearance dark
-          xcrun simctl addmedia "$UDID" media/${{ matrix.photos }}/*
+          scripts/fill-simulator.sh wait
       - name: Test
         timeout-minutes: 35
         run: |

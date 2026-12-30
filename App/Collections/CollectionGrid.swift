@@ -28,9 +28,11 @@ struct AssetGridScreen: View {
     @Environment(TimelineStore.self) private var timeline
     @AppStorage("collections.newestFirst") private var newestFirstAll = true
     @AppStorage("collections.columns") private var columns = 3
+    @AppStorage("collections.mosaic") private var mosaic = false
     @State private var filter: LibraryFilter = .all
     @State private var grid = GridController()
     @State private var titleShown = false
+    @State private var gridWidth: CGFloat = 0
     @State private var showMap = false
     @State private var showActivity = false
     @State private var places: [MapMarkerDTO] = []
@@ -48,10 +50,11 @@ struct AssetGridScreen: View {
         GeometryReader { geo in
             if assets.isEmpty && !loading { empty } else { gridView(photos, geo) }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
         .background(Color.appBackground)
         .overlay(alignment: .top) {
-            // behind the title and the status bar once the header has scrolled away
-            TopBlur().frame(height: 24).opacity(titleShown ? 1 : 0)
+            // behind the title and the status bar once the header has scrolled away, or while photos are chosen
+            TopBlur().frame(height: 24).opacity(titleShown || app.selecting ? 1 : 0)
                 .ignoresSafeArea(edges: app.barsAtSide ? .horizontal : [])
         }
         .overlay(alignment: .bottom) {
@@ -92,11 +95,10 @@ struct AssetGridScreen: View {
         let sides = app.barsAtSide ? geo.safeAreaInsets : EdgeInsets()
         let width = geo.size.width + sides.leading + sides.trailing, bar = geo.safeAreaInsets.top
         let height = headerHeight(width: width, bar: bar, screen: geo.size.height + bar + geo.safeAreaInsets.bottom)
-        let perRow = GridLayout.effective(columns, width: width)
         return PhotoGrid(items: photos.items, columns: columns, topInset: height, controller: grid,
-                         fit: false, selection: app.selecting ? app.selected : nil, highlight: nil,
+                         fit: false, mosaic: hero && mosaic, selection: app.selecting ? app.selected : nil, highlight: nil,
                          hiddenID: app.viewer != nil ? app.zoomID : nil, me: app.userID,
-                         onTop: { i in showTitle(i >= perRow) }, onShow: { _ in },
+                         onTop: { i in showTitle(i > 0) }, onShow: { _ in },
                          onColumns: { columns = $0 },
                          onOpen: { i, rect in open(list, i, rect) },
                          onToggle: { app.toggle($0) }, onSelect: { app.selected = $0 },
@@ -126,7 +128,19 @@ struct AssetGridScreen: View {
     private func header(_ list: [Asset], sides: EdgeInsets) -> some View {
         CollectionHeader(title: title, detail: detail(list), cover: hero ? cover ?? list.first(where: \.isImage)?.id ?? list.first?.id : nil,
                          hero: hero, symbol: symbol, sides: sides, play: !hero || !list.contains(where: \.isImage) ? nil : { app.sheet = .slideshow(list) },
-                         activity: album?.activity == nil ? nil : { showActivity = true })
+                         activity: album?.activity == nil ? nil : { showActivity = true },
+                         layout: !canSwitch(list) ? nil : (isMosaic ? "square.grid.3x3" : "rectangle.3.group", switchLayout))
+    }
+
+    /// Large and small photos, or all the same size (the mosaic has the usual step of the grid)
+    private var isMosaic: Bool { mosaic && columns == 3 }
+    /// (fewer photos than one turn of the mosaic look the same either way)
+    private func canSwitch(_ list: [Asset]) -> Bool { list.count >= max(4, 2 * (GridLayout.effective(3, width: gridWidth) - 2) + 1) }
+    private func switchLayout() {
+        Haptics.selection()
+        let on = !isMosaic
+        columns = 3
+        mosaic = on
     }
 
     private func detail(_ list: [Asset]) -> String {
@@ -195,6 +209,13 @@ struct AssetGridScreen: View {
         } else {
             // (Hidden while it loads: no buttons that go again if there is nothing in it)
             if !assets.isEmpty || loading && hero {
+                // the switch in the header moves into the bar with the title
+                if hero, titleShown, canSwitch(list) {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(isMosaic ? "All the Same Size" : "Mosaic", systemImage: isMosaic ? "square.grid.3x3" : "rectangle.3.group", action: switchLayout)
+                            .accessibilityIdentifier("collection.layout.bar")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) { viewMenu }
             }
             if let menu {
@@ -233,12 +254,10 @@ struct AssetGridScreen: View {
 
     /// The best of this page as a memory with music; not saved among the memories.
     private func playMemory(_ list: [Asset]) {
-        let picked = MemoryEngine.curate(list, max: 60)
-        guard let key = MemoryEngine.keyPhoto(picked) ?? picked.first else {
+        guard let m = MemoryEngine.ofPage(list, id: "collection-\(title)", title: title) else {
             return app.toast(String(localized: "Zu wenige Fotos für einen Rückblick"))
         }
-        app.memory = Memory(id: "collection-\(title)", title: title, subtitle: MemoryEngine.range(picked), assets: picked,
-                            key: key, date: picked.last?.date ?? Date())
+        app.memory = m
     }
 
     /// Order, filter and tile size, built like the Library's menu.
@@ -365,6 +384,8 @@ private struct CollectionHeader: View {
     let play: (() -> Void)?
     /// the speech bubble of a shared album
     var activity: (() -> Void)? = nil
+    /// mosaic or even tiles: the symbol of the other one
+    var layout: (icon: String, action: () -> Void)? = nil
 
     var body: some View {
         if hero { keyPhoto } else { plain }
@@ -390,6 +411,10 @@ private struct CollectionHeader: View {
                 if let activity {
                     round("bubble.left.and.bubble.right.fill", activity)
                         .accessibilityLabel("Activity").accessibilityIdentifier("collection.activity")
+                }
+                if let layout {
+                    round(layout.icon, layout.action)
+                        .accessibilityLabel(layout.icon == "square.grid.3x3" ? "All the Same Size" : "Mosaic").accessibilityIdentifier("collection.layout")
                 }
                 if let play {
                     round("play.fill", play).accessibilityLabel(String(localized: "Diashow"))

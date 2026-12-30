@@ -185,6 +185,7 @@ struct CollectionsView: View {
         case .sharedAlbums: !model.sharedAlbums.isEmpty || DrimeAPI.shared.isConnected
         case .featured: !model.featured.isEmpty
         case .trips: !model.trips.isEmpty
+        case .mediaTypes: !CategoryList.mediaTypes.shown("").isEmpty
         default: true
         }
     }
@@ -232,6 +233,8 @@ struct CollectionsView: View {
         .onDisappear { if reordering { endReorder() } }
         // Recently Deleted opens with its list ready (metadata only, shown after the unlock)
         .onAppear { TrashStore.shared.prefetch() }
+        // the first photo looked at or shared brings its row
+        .onAppear { FilledCategories.shared.refresh() }
         .onChange(of: app.privateUnlocked) { _, open in if !open { TrashStore.shared.forgetPictures() } }
     }
 

@@ -193,7 +193,7 @@ enum StandIn {
         guard auth == .authorized else { return false }
         let todo = BackupRules.oldestFirst(waiting(only), date: { $0.snapshot?.date }, id: \.localID)
         guard !todo.isEmpty else { return false }
-        var prepared: [Prepared] = []
+        var prepared: [Prepared] = [], tried = false
         var byLocal: [String: BackupRecord] = [:]
         for r in todo.prefix(limit) {
             guard !Task.isCancelled, let s = r.snapshot else { break }
@@ -205,7 +205,12 @@ enum StandIn {
                 if FileManager.default.fileExists(atPath: small.path) {
                     p = await prepare(videoFile: small, record: r, hidden: hidden)
                 } else {
-                    guard videos, let f = try? await MediaSource.shared.originalFile(r.assetID) else { continue }
+                    guard videos else { continue }
+                    guard let f = try? await MediaSource.shared.originalFile(r.assetID) else {
+                        // not again and again in this session (without a connection the same one came up for ever)
+                        if !Task.isCancelled { failed.insert(r.localID); tried = true }
+                        continue
+                    }
                     p = await prepare(videoFile: f, record: r, hidden: hidden)
                 }
             } else if let d = OfflineStore.shared.data(.preview, r.assetID) {
@@ -213,6 +218,7 @@ enum StandIn {
             } else if let it = PhotoIndex.shared.item(r.assetID), let d = await MediaSource.shared.remotePreview(it, edge: edge) {
                 p = await Task.detached(priority: .utility) { prepare(previewData: d, record: r, hidden: hidden) }.value
             }
+            tried = true
             if let p { prepared.append(p); byLocal[r.localID] = r } else { failed.insert(r.localID) }
         }
         // linked, unhidden or removed while the files were made
@@ -223,7 +229,7 @@ enum StandIn {
         let dueIDs = Set(due.map(\.localID))
         for p in prepared where !dueIDs.contains(p.localID) { try? FileManager.default.removeItem(at: p.file) }
         prepared = due
-        guard !prepared.isEmpty else { return true }   // this batch failed; the next one tries others
+        guard !prepared.isEmpty else { return tried }   // this batch failed; the next one tries others
         let added = await add(prepared)
         for p in prepared where added[p.localID] == nil { failed.insert(p.localID) }
         for (local, made) in added {

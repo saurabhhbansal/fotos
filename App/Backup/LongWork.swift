@@ -80,7 +80,8 @@ final class LongWork {
     func carryOn() {
         let engine = BackupEngine.shared
         guard enabled, engine.enabled, engine.running, task == nil, UIApplication.shared.applicationState != .background,
-              BackupRules.deservesLongTime(uploading: engine.phase == .uploading, waiting: engine.pending, enough: Self.enough) else { return }
+              BackupRules.deservesLongTime(uploading: engine.phase == .uploading, left: engine.total - engine.finished, waiting: engine.waiting,
+                                           listing: engine.listing, enough: Self.enough) else { return }
         ask()
         if watch == nil { quiet = true; watch = Task { await follow() } }
     }
@@ -149,7 +150,10 @@ final class LongWork {
         watch?.cancel(); watch = nil
         if submitted { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.taskID); submitted = false }
         if let t = task {
-            if success { t.progress.completedUnitCount = t.progress.totalUnitCount }
+            if success {
+                t.progress.completedUnitCount = t.progress.totalUnitCount
+                t.updateTitle(String(localized: "Done"), subtitle: "")   // the last step it told of may stay on the Lock Screen for a while
+            }
             task = nil; granted = false
             note(.continued)
             t.setTaskCompleted(success: success)

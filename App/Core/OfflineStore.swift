@@ -378,14 +378,23 @@ final class OfflineSync {
     @ObservationIgnored private var idSet: Set<String> = []
 
     /// Nothing waits for these downloads: not in Low Power Mode or when the iPhone is hot. The app coming to the front starts them again.
-    private var conditionsOK: Bool {
+    private var conditionsOK: Bool { powerWait == nil }
+    var powerWait: String? {
         let p = ProcessInfo.processInfo
-        return !p.isLowPowerModeEnabled && p.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+        if p.isLowPowerModeEnabled { return String(localized: "Paused in Low Power Mode") }
+        return p.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue ? nil : String(localized: "Paused while the iPhone is hot")
+    }
+    /// Goes on as soon as Low Power Mode or the heat is over
+    @ObservationIgnored private lazy var powerWatch = [Notification.Name.NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification].map {
+        NotificationCenter.default.addObserver(forName: $0, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { if UIApplication.shared.applicationState == .active { OfflineSync.shared.kick() } }
+        }
     }
 
     /// Bei Bedarf starten (WLAN da, eingeschaltet, Zeitleiste geladen); stoppt selbst ohne WLAN.
     func kick() {
         tidy()
+        _ = powerWatch
         guard enabled, conditionsOK, !RestoreOriginals.shared.running, Connectivity.shared.previewNetworkOK, task == nil,
               let t = timeline, !t.allLoaded.isEmpty, !t.restoring, OfflineStore.shared.ready else { return }
         let id = UUID()
@@ -419,7 +428,7 @@ final class OfflineSync {
         await t.loadAll()
         guard id == runID, !Task.isCancelled else { return }
         // items freed by an earlier version: their previews move into Photos as compressed copies
-        while !Task.isCancelled, id == runID, enabled, Connectivity.shared.onWiFi,
+        while !Task.isCancelled, id == runID, enabled, conditionsOK, Connectivity.shared.onWiFi,
               Ledger.shared.records.values.contains(where: { $0.freed && $0.standIn == nil }) {
             guard await StandIn.migrate(limit: 100, videos: true) else { break }   // nothing left to try this session
         }
@@ -440,7 +449,7 @@ final class OfflineSync {
         await withTaskGroup(of: String?.self) { group in
             var active = 0, finished = 0
             while next < todo.count || active > 0 {
-                guard id == runID, !Task.isCancelled, enabled, Connectivity.shared.previewNetworkOK else {
+                guard id == runID, !Task.isCancelled, enabled, conditionsOK, Connectivity.shared.previewNetworkOK else {
                     group.cancelAll(); return
                 }
                 if finished % 32 == 0, freeSpace() < Self.minFree {

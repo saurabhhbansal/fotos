@@ -183,14 +183,52 @@ final class WorkTests: XCTestCase {
         XCTAssertTrue(app.buttons["section.albums"].waitForExistence(timeout: 20))
         for _ in 0..<8 where !(title.exists && title.isHittable) { app.swipeUp() }
         XCTAssertTrue(title.isHittable); shot("45-utilities-row"); title.tap()
-        let rows = ["favorites", "hidden", "trash", "duplicates", "capturedByMe", "identityDocuments", "handwriting"].map { any["collection.\($0)"].firstMatch }
         XCTAssertTrue(app.buttons["categories.edit"].waitForExistence(timeout: 10)); sleep(1); shot("46-utilities")
+        // as in Photos a kind shows only with something in it; what stands behind a lock is always there
+        for id in ["hidden", "trash", "recentlySaved"] {
+            XCTAssertTrue(any["collection.\(id)"].firstMatch.waitForExistence(timeout: 20), "\(id) belongs in the list")
+        }
+        let rows = ["favorites", "hidden", "trash", "duplicates", "capturedByMe", "recentlySaved"].map { any["collection.\($0)"].firstMatch }.filter(\.exists)
+        XCTAssertFalse(any["collection.identityDocuments"].firstMatch.exists, "an empty kind is not shown")
         for (a, b) in zip(rows, rows.dropFirst()) { XCTAssertLessThan(a.frame.minY, b.frame.minY, "Apple's order") }
         app.buttons["categories.edit"].tap()
         XCTAssertTrue(app.buttons["categories.done"].waitForExistence(timeout: 5)); sleep(1); shot("47-utilities-edit")
         XCTAssertTrue(app.buttons["categories.reset"].exists)
         app.buttons["categories.done"].tap()
         XCTAssertTrue(app.buttons["categories.edit"].waitForExistence(timeout: 5))
+    }
+
+    /// A collection as a memory: the controls of the player, Customize, Memory Looks, and the question on leaving
+    @MainActor
+    func testMemoryPlayer() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-backup.consented", "YES", "-analysis.enabled", "<false/>"]
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["Collections"].waitForExistence(timeout: 40)); sleep(2)
+        app.tabBars.buttons["Collections"].tap()
+        XCTAssertTrue(app.buttons["pin.recentlySaved"].waitForExistence(timeout: 20))
+        app.buttons["pin.recentlySaved"].tap()
+        XCTAssertTrue(app.buttons["collection.more"].waitForExistence(timeout: 10)); sleep(1)
+        app.buttons["collection.more"].tap()
+        let video = app.buttons["Play Memory Video"]
+        XCTAssertTrue(video.waitForExistence(timeout: 5)); video.tap()
+        sleep(3)
+        let play = app.buttons["memory.play"], middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+        for _ in 0..<3 where !play.exists { middle.tap(); _ = play.waitForExistence(timeout: 3) }
+        XCTAssertTrue(play.exists, "a tap shows the controls")
+        play.tap(); sleep(1); shot("48-memory-player")
+        app.buttons["memory.customize"].tap()
+        let look = app.buttons["Customize Look"]
+        XCTAssertTrue(look.waitForExistence(timeout: 5)); sleep(1); shot("49-memory-customize"); look.tap()
+        let done = app.buttons["looks.done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5)); sleep(1); shot("50-memory-looks")
+        app.swipeLeft(); sleep(1)
+        done.tap()
+        XCTAssertTrue(app.buttons["memory.back"].waitForExistence(timeout: 5)); sleep(1)
+        app.buttons["memory.back"].tap()
+        let discard = app.buttons["Discard Changes"]
+        XCTAssertTrue(discard.waitForExistence(timeout: 5), "another look is not kept without a question"); shot("51-memory-save"); discard.tap()
+        XCTAssertTrue(app.buttons["collection.more"].waitForExistence(timeout: 8), "back on the page")
     }
 
     /// A finger in the middle of it until that has an effect. iOS loses a touch now and then on a busy Mac: a second one is allowed.

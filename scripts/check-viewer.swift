@@ -306,5 +306,24 @@ enum CheckViewer {
         for _ in 0..<60 { r.step(dt: 1.0 / 60, finger: (-0.5, 0.2)) }
         precondition(r.x < -0.9 && r.y > 0.3)
         print("Passed tilt and spatial camera checks")
+        // the mosaic: every item has its place, none lies on another, and a row knows its items
+        for cols in 3...11 {
+            for count in 0..<140 {
+                let m = Mosaic(cols: cols, count: count)
+                var taken = Set<Int>()
+                for i in 0..<count {
+                    let p = m.place(i)
+                    for x in p.col..<p.col + p.span {
+                        for y in p.row..<p.row + p.span {
+                            precondition(x < cols && y < m.rows && taken.insert(y * cols + x).inserted, "\(cols) \(count) \(i)")
+                            precondition(m.items(y...y)!.contains(i))
+                        }
+                    }
+                }
+                precondition(taken.isEmpty || taken.max()! / cols == m.rows - 1)
+            }
+        }
+        precondition(Mosaic(cols: 3, count: 12).place(0).span == 2 && Mosaic(cols: 3, count: 2).place(0).span == 1)
+        print("Passed mosaic checks")
     }
 }
