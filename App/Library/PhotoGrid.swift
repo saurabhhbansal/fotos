@@ -183,6 +183,12 @@ final class GridLayout: UICollectionViewLayout {
     var mosaic = false
     private var pattern: Mosaic? { mosaic && columns == 3 && cols >= 3 ? Mosaic(cols: cols, count: n) : nil }
     func isLarge(_ i: Int) -> Bool { pattern?.place(i).span == 2 }
+    /// The first item that begins in the row at this height
+    func top(at y: CGFloat) -> Int? {
+        let all = items(in: CGRect(x: 0, y: y, width: 1, height: 1))
+        guard let pattern, pitch > 0 else { return all?.lowerBound }
+        return all?.first { pattern.place($0).row == Int(y / pitch) } ?? all?.lowerBound
+    }
     /// Tatsächliche Spalten: auf breiten Bildschirmen (iPad, Querformat) mehr, damit Kacheln etwa iPhone-groß
     /// bleiben (GitHub #47) – 3 Spalten ≈ 130 pt pro Kachel. 1 Spalte bleibt 1 Foto in voller Breite.
     private(set) var cols = 3
@@ -735,13 +741,15 @@ struct PhotoGrid: UIViewRepresentable {
             $0.item < items.count && old.items[$0.item].id != items[$0.item].id
         } : []
         if columns != c.columns {
+            // von außen geändert (Menü „Vergrößern/Verkleinern“) – ohne Fingerposition: Mitte halten (asked before the layout changes)
+            let anchor = c.centerIndex()
             c.layout?.mosaic = mosaic
-            // von außen geändert (Menü „Vergrößern/Verkleinern“) – ohne Fingerposition: Mitte halten
-            c.apply(columns: columns, anchorIndex: c.centerIndex(), anchorY: v.bounds.height / 2)
+            c.apply(columns: columns, anchorIndex: anchor, anchorY: v.bounds.height / 2)
         } else if old.mosaic != mosaic {
+            let anchor = v.contentOffset.y <= 1 - topInset ? nil : c.centerIndex()
             c.layout?.mosaic = mosaic
             c.keepPictures()
-            c.apply(columns: columns, anchorIndex: v.contentOffset.y <= 1 - topInset ? nil : c.centerIndex(), anchorY: v.bounds.height / 2)
+            c.apply(columns: columns, anchorIndex: anchor, anchorY: v.bounds.height / 2)
         } else if !sameCount || old.fit != fit {
             // Abstand zum Ende halten (man schaut meist auf das Neueste unten); Neueste oben: Position oben halten
             let fromBottom = v.contentSize.height - v.contentOffset.y
@@ -839,10 +847,16 @@ struct PhotoGrid: UIViewRepresentable {
             for case let cell as AssetCell in view?.visibleCells ?? [] where cell.id == id { cell.loadImage(keep: true) }
         }
 
+        /// A large tile's sharp picture of a photo that is only in Drime is its original: on Wi-Fi, or if it is here already
+        private func largeOK(_ id: String) -> Bool {
+            guard case .cloud? = PhotoIndex.shared.anyItem(id)?.source else { return true }
+            return Connectivity.shared.previewNetworkOK || OfflineStore.shared.has(.preview, id) || ImageCache.shared.get("\(id)-\(ImmichClient.Size.preview.rawValue)") != nil
+        }
+
         func configure(_ cell: AssetCell, _ item: GridItemRef, at i: Int) {
             guard case .asset(let a, _) = item else { return }
             let p = parent!
-            cell.show(a, size: columns == 1 || layout?.isLarge(i) == true ? .preview : .thumbnail, fit: p.fit && columns > 1,
+            cell.show(a, size: columns == 1 || layout?.isLarge(i) == true && largeOK(a.id) ? .preview : .thumbnail, fit: p.fit && columns > 1,
                       selected: p.selection.map { $0.contains(a.id) }, highlighted: p.highlight == a.id,
                       sharedFromOther: !p.me.isEmpty && a.ownerId != nil && a.ownerId != p.me, hidden: p.hiddenID == a.id,
                       later: rushing)
@@ -1212,7 +1226,7 @@ struct PhotoGrid: UIViewRepresentable {
             guard let v = view else { return nil }
             // Reihe direkt unter der Überschrift (≈ 120 pt ab Oberkante, unabhängig vom oberen Abstand)
             let y = max(0, v.contentOffset.y + 120)
-            return layout?.items(in: CGRect(x: 0, y: y, width: 1, height: 1))?.lowerBound
+            return layout?.top(at: y)
                 ?? v.indexPathsForVisibleItems.map(\.item).min()
         }
 

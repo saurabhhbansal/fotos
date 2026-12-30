@@ -253,7 +253,12 @@ final class ImageLoader: @unchecked Sendable {
             var data: Data?
             if j.size == .thumbnail { data = OfflineStore.shared.data(.thumbnail, j.id) }
             if data == nil { data = OfflineStore.shared.data(.preview, j.id) }
-            if let data, let img = MediaSource.downscale(data, edge: edge) { finish(j, run, img) } else { ask(j, run) }
+            if let data, let img = MediaSource.downscale(data, edge: edge) { finish(j, run, img) } else {
+                // the small one that is here shows until the large one has come
+                if j.size != .thumbnail, let small = OfflineStore.shared.data(.thumbnail, j.id),
+                   let img = MediaSource.downscale(small, edge: MediaSource.pixels(.thumbnail)) { deliverSoft(j, run, img) }
+                ask(j, run)
+            }
         }
         op.queuePriority = lock.withLock { j.urgent } ? .high : .normal
         disk.addOperation(op)

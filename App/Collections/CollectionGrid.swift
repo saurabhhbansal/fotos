@@ -32,6 +32,7 @@ struct AssetGridScreen: View {
     @State private var filter: LibraryFilter = .all
     @State private var grid = GridController()
     @State private var titleShown = false
+    @State private var gridWidth: CGFloat = 0
     @State private var showMap = false
     @State private var showActivity = false
     @State private var places: [MapMarkerDTO] = []
@@ -49,6 +50,7 @@ struct AssetGridScreen: View {
         GeometryReader { geo in
             if assets.isEmpty && !loading { empty } else { gridView(photos, geo) }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
         .background(Color.appBackground)
         .overlay(alignment: .top) {
             // behind the title and the status bar once the header has scrolled away
@@ -93,11 +95,10 @@ struct AssetGridScreen: View {
         let sides = app.barsAtSide ? geo.safeAreaInsets : EdgeInsets()
         let width = geo.size.width + sides.leading + sides.trailing, bar = geo.safeAreaInsets.top
         let height = headerHeight(width: width, bar: bar, screen: geo.size.height + bar + geo.safeAreaInsets.bottom)
-        let perRow = GridLayout.effective(columns, width: width)
         return PhotoGrid(items: photos.items, columns: columns, topInset: height, controller: grid,
                          fit: false, mosaic: hero && mosaic, selection: app.selecting ? app.selected : nil, highlight: nil,
                          hiddenID: app.viewer != nil ? app.zoomID : nil, me: app.userID,
-                         onTop: { i in showTitle(i >= perRow) }, onShow: { _ in },
+                         onTop: { i in showTitle(i > 0) }, onShow: { _ in },
                          onColumns: { columns = $0 },
                          onOpen: { i, rect in open(list, i, rect) },
                          onToggle: { app.toggle($0) }, onSelect: { app.selected = $0 },
@@ -128,11 +129,13 @@ struct AssetGridScreen: View {
         CollectionHeader(title: title, detail: detail(list), cover: hero ? cover ?? list.first(where: \.isImage)?.id ?? list.first?.id : nil,
                          hero: hero, symbol: symbol, sides: sides, play: !hero || !list.contains(where: \.isImage) ? nil : { app.sheet = .slideshow(list) },
                          activity: album?.activity == nil ? nil : { showActivity = true },
-                         layout: list.count < 4 ? nil : (isMosaic ? "square.grid.3x3" : "rectangle.3.group", switchLayout))
+                         layout: !canSwitch(list) ? nil : (isMosaic ? "square.grid.3x3" : "rectangle.3.group", switchLayout))
     }
 
     /// Large and small photos, or all the same size (the mosaic has the usual step of the grid)
     private var isMosaic: Bool { mosaic && columns == 3 }
+    /// (fewer photos than one turn of the mosaic look the same either way)
+    private func canSwitch(_ list: [Asset]) -> Bool { list.count >= max(4, 2 * (GridLayout.effective(3, width: gridWidth) - 2) + 1) }
     private func switchLayout() {
         Haptics.selection()
         let on = !isMosaic
@@ -207,7 +210,7 @@ struct AssetGridScreen: View {
             // (Hidden while it loads: no buttons that go again if there is nothing in it)
             if !assets.isEmpty || loading && hero {
                 // the switch in the header moves into the bar with the title
-                if hero, titleShown, list.count > 3 {
+                if hero, titleShown, canSwitch(list) {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button(isMosaic ? "All the Same Size" : "Mosaic", systemImage: isMosaic ? "square.grid.3x3" : "rectangle.3.group", action: switchLayout)
                             .accessibilityIdentifier("collection.layout.bar")
