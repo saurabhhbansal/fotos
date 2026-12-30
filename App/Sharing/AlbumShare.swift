@@ -177,7 +177,7 @@ private struct AlbumCopyPage: View {
             .task { if page == .link, let album { _ = try? await shared.readLink(album.id) } }
             .alert(String(localized: "Turn off this link?"), isPresented: $confirmEnd) {
                 Button(String(localized: "Abbrechen"), role: .cancel) {}
-                Button(String(localized: "Turn Off Link"), role: .destructive) { change { try await shared.removeLink($0) } }
+                Button(String(localized: "Turn Off Link"), role: .destructive) { change(failed: SharedAlbumActions.linkNotOff) { try await shared.removeLink($0) } }
             } message: { Text(String(localized: "Nobody can open it any more. The copies stay in your Shared Albums until you delete the album there.")) }
         }
     }
@@ -269,11 +269,16 @@ private struct AlbumCopyPage: View {
         if editing { change(set) } else { job.start(ref, ids, plain: true, after: set) }
     }
 
-    private func change(_ work: @escaping @MainActor (String) async throws -> Void) {
+    /// `failed`: the title of an alert, also when this page is closed by then
+    private func change(failed: String? = nil, _ work: @escaping @MainActor (String) async throws -> Void) {
         guard let id = album?.id else { return }
         working = true; problem = nil
         Task {
-            do { try await work(id); editing = false; Haptics.success() } catch { problem = SharingError.text(error); Haptics.error() }
+            do { try await work(id); editing = false; Haptics.success() } catch {
+                let text = SharingError.text(error)
+                if let failed { SharedAlbumActions.tell(failed, text) } else { problem = text }
+                Haptics.error()
+            }
             working = false
         }
     }
