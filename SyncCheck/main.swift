@@ -100,6 +100,36 @@ do {
     let back3 = try await AnalysisFile.download(copies[0])
     check("big copy round trip", copies.count == 1 && copies[0].id == third.id && back3.items.count == 30_000, "\(back3.items.count)")
 
+    // 4. Parts of two devices: only what is new travels, and what a later part says counts
+    let one = "0b7c1c0e-6f0e-4a53-9a55-6c1f0e6f5a11", two = "1b7c1c0e-6f0e-4a53-9a55-6c1f0e6f5a11", shas = (0..<3).map(hex)
+    func item(_ text: String, faces: Int = 0) -> ContentAnalysis { var a = ContentAnalysis(); a.text = text; a.faces = faces; return a }
+    func face(_ p: String) -> [AnalysisFile.SyncFace] { [.init(x: 0.1, y: 0.1, w: 0.1, h: 0.1, q: 1, e: AnalysisFile.pack(unit(128)), p: p, m: nil, r: nil)] }
+    var base = AnalysisFile.File(version: 2, items: [shas[0]: item("a", faces: 1), shas[1]: item("b", faces: 1)], faces: [shas[0]: face("p1"), shas[1]: face("p2")],
+                                 people: [PersonRecord(id: "p1", name: "One"), PersonRecord(id: "p2")], clip: [shas[0]: "AAAA"], faceAlignment: AnalysisFile.faceAlignment)
+    base.device = one; base.part = 1; base.base = true
+    // no yes to people: nothing about faces is said, and nothing changes about them
+    var quiet = AnalysisFile.File(version: 2, items: [shas[0]: item("a2"), shas[2]: item("c")], clip: [shas[2]: "BBBB"])
+    quiet.device = one; quiet.part = 2
+    var told = AnalysisFile.File(version: 2, items: [shas[1]: item("b2")], faces: [:], people: [PersonRecord(id: "p1", name: "One More")], faceAlignment: AnalysisFile.faceAlignment)
+    told.device = one; told.part = 3
+    let partSize = try AnalysisFile.encodePart(quiet).count
+    for f in [base, quiet, told] { try await AnalysisFile.upload(try AnalysisFile.encodePart(f), as: AnalysisParts.name(one, f.part ?? 0), to: dir, replacing: [], proven: true) }
+    try await AnalysisFile.upload(try AnalysisFile.encodePart(base), as: AnalysisParts.name(two, 1), to: dir, replacing: [], proven: true)
+    let listed = try await api.children(of: dir).compactMap { e in AnalysisParts.parse(e.name).map { (e, $0.device, $0.part) } }
+    check("parts found by device", listed.filter { $0.1 == one }.count == 3 && listed.filter { $0.1 == two }.count == 1, "\(listed.count), a small one has \(partSize) bytes")
+    var sum: AnalysisFile.File?
+    for (e, _, _) in listed.filter({ $0.1 == one }).sorted(by: { $0.2 < $1.2 }) {
+        let f = try AnalysisFile.decode(try await api.data(e.hash), name: e.name)
+        if sum == nil { sum = f } else { sum?.add(f) }
+    }
+    check("later parts count", sum?.items[shas[0]]?.text == "a2" && sum?.items[shas[1]]?.text == "b2" && sum?.items.count == 3 && sum?.clip?.count == 2)
+    check("faces stay where nothing is said about them", sum?.items[shas[0]]?.faces == 1 && sum?.faces?[shas[0]]?.first?.p == "p1")
+    check("and go where a later part finds nobody", sum?.items[shas[1]]?.faces == 0 && sum?.faces?[shas[1]] == nil)
+    check("people of the newest list", sum?.people?.map(\.name) == ["One More"])
+    check("nothing about people is left", sum.map { !$0.withoutPeople.hasPeople && $0.withoutPeople.items.values.allSatisfy { $0.faces == 0 } } == true)
+    var foreign = base; foreign.finds = ["text", "faces"]; foreign.clipModel = "laion"
+    check("another kind of analysis", foreign.usable.items.isEmpty && foreign.usable.clip == nil && foreign.usable.faces?.count == 2 && base.usable.items.count == 2)
+
     try await api.trash([dir.id])
     folder = nil
     check("temp folder moved to trash", true)

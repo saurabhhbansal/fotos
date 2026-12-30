@@ -2,7 +2,7 @@ name: Drime live check
 on:
   push:
     branches-ignore: [main]
-    paths: ["App/Drime/DrimeAPI.swift", "App/Drime/OAuthCore.swift", "App/Sharing/DrimeSharing.swift", "App/Drime/AppFolder.swift", "App/Intelligence/AnalysisFile.swift", "LiveCheck/**", "SyncCheck/**", ".github/workflows/drime-live.yml"]
+    paths: ["App/Drime/DrimeAPI.swift", "App/Drime/OAuthCore.swift", "App/Sharing/DrimeSharing.swift", "App/Drime/AppFolder.swift", "App/Intelligence/AnalysisFile.swift", "App/Intelligence/AnalysisParts.swift", "LiveCheck/**", "SyncCheck/**", ".github/workflows/drime-live.yml"]
   workflow_dispatch:
 
 permissions:
@@ -26,7 +26,7 @@ jobs:
         run: ./drime-live-check
       - name: Build the analysis sync check with the app's code
         run: |
-          swiftc -O -o drime-sync-check App/Drime/DrimeAPI.swift App/Drime/OAuthCore.swift App/Intelligence/AnalysisFile.swift \
+          swiftc -O -o drime-sync-check App/Drime/DrimeAPI.swift App/Drime/OAuthCore.swift App/Intelligence/AnalysisFile.swift App/Intelligence/AnalysisParts.swift \
             App/Intelligence/VisionAnalyzer.swift App/Intelligence/Processors.swift App/Intelligence/FaceEmbedder.swift App/Intelligence/FaceStore.swift App/Intelligence/ApplePeople.swift App/Intelligence/AppleGroups.swift \
             App/Intelligence/DetectedFace.swift App/Intelligence/FaceGrouping.swift \
             App/Intelligence/PeopleClusterer.swift App/Intelligence/CLIPEncoder.swift App/Intelligence/CLIPTokenizer.swift \

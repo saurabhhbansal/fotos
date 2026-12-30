@@ -54,7 +54,7 @@ final class FaceConsent {
     func keepCopy(_ on: Bool) {
         inDrime = on; UserDefaults.standard.set(on, forKey: Self.copyKey)
         guard on, !FaceStore.usesApple else { return }
-        UserDefaults.standard.removeObject(forKey: "analysis.imported")
+        VisionSync.readAgain()
         VisionSync.exportSoon()
     }
 
