@@ -1,7 +1,8 @@
 name: Build IPA
 on:
   push:
-    branches: ["**"]
+    # another branch: its simulator tests compile it for the iPhone as well. An IPA of it: "Run workflow", or gh workflow run build.yml --ref <branch>
+    branches: [main]
     tags: ["v*"]
     # what cannot change the app (a tag always builds)
     paths: ["**", "!**.md", "!docs/**", "!LICENSE", "!worker/**", "!codemagic.yaml", "!scripts/compile.sh", "!.github/workflows/compile.yml"]
@@ -17,7 +18,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The same files were built already (a merge to main): that run has the IPA. A tag and "Run workflow" always build.
+  # The same files were built already (by hand, before the merge to main): that run has the IPA. A tag and "Run workflow" always build.
   needed:
     runs-on: ubuntu-latest
     timeout-minutes: 5

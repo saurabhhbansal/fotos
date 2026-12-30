@@ -1,12 +1,13 @@
 name: Does it compile
 # Minutes on two Macs instead of an hour and a half on five: before code that was pushed with [skip ci] goes into a combined test.
 # By hand, for any branch: gh workflow run compile.yml -f branch=<branch>  (or "Run workflow" on the Actions page)
+# Several at once, on the same two Macs: -f branch="<branch> <branch> …" merges them into the first one, only here.
 # A pushed branch does not need it: its simulator tests start with the same build.
 on:
   workflow_dispatch:
     inputs:
       branch:
-        description: Branch or commit to compile (empty = the one chosen above)
+        description: Branch or commit to compile, or several branches to compile together (empty = the one chosen above)
         default: ""
   push:
     paths: [".github/workflows/compile.yml"]     # tries itself when it was changed
@@ -43,8 +44,20 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          ref: ${{ inputs.branch }}
-      - run: git log -1 --format='%h %s' && brew install -q xcodegen
+          fetch-depth: 0
+      - name: The branches together
+        env:
+          BRANCHES: ${{ inputs.branch }}
+        run: |
+          git config user.name compile && git config user.email compile@localhost
+          first=1
+          for b in $BRANCHES; do
+            [[ "$b" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || { echo "not a branch: $b"; exit 1; }
+            c=$(git rev-parse -q --verify "origin/$b^{commit}" || git rev-parse -q --verify "$b^{commit}") || { echo "there is no $b"; exit 1; }
+            if [ $first = 1 ]; then git checkout -q --detach "$c"; first=0; else git merge -q --no-edit "$c" || { echo "$b clashes with those before it"; git diff --name-only --diff-filter=U; exit 1; }; fi
+          done
+          git log -1 --format='%h %s'
+      - run: brew install -q xcodegen
       - name: Compile the app and its tests
         env:
           XCODE: ${{ matrix.xcode }}

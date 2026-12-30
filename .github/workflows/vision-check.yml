@@ -7,9 +7,33 @@ on:
 
 permissions:
   contents: read
+  actions: read
+
+# a newer push makes the run of the one before pointless
+concurrency:
+  group: vision-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
+  # the same files that have passed once pass again
+  needed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.look.outputs.run }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TREE: ${{ github.event.head_commit.tree_id }}
+        run: scripts/tested-already.sh vision-check.yml
+
   vision:
+    needs: needed
+    if: needs.needed.outputs.run == 'true'
     runs-on: macos-26
     timeout-minutes: 30
     env:
