@@ -337,7 +337,7 @@ final class AgentCenter {
         if let core { Task { await core.change(key: key) } }
     }
 
-    private var allowed: AgentAllowed { AgentAllowed(changes: allowChanges, originals: shareOriginals) }
+    private var rights: AgentAllowed { AgentAllowed(changes: allowChanges, originals: shareOriginals) }
     @ObservationIgnored private var cleaned = false
 
     /// Listens only while wanted and the app is not in the background.
@@ -358,7 +358,7 @@ final class AgentCenter {
         }
         let tools = AgentTools(host: AgentAppHost())
         let c = MCPCore(tools: set, version: AppInfo.version, port: Int(AgentConfig.port), key: serverKey,
-                        allowed: { await AgentCenter.shared.allowed },
+                        allowed: { await AgentCenter.shared.rights },
                         run: { tool, arguments, caller in await tools.run(tool, arguments, caller) },
                         file: { wish in await AgentCenter.shared.file(wish) })
         let made = AgentServer(core: c, port: AgentConfig.port) { status in
