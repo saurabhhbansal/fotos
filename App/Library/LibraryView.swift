@@ -649,7 +649,7 @@ final class LibraryQuery {
         case .screenshots: let s = await ids(.screenshots); all = all.filter { s.contains($0.id) }
         case .edited: let s = await ids(.recentlyEdited); all = all.filter { s.contains($0.id) }
         case .shared: all = all.filter { $0.ownerId != nil && $0.ownerId != app.userID }
-        case .capturedByMe: let s = await ids(.screenshots); all = all.filter { !s.contains($0.id) && LibraryFilter.fromCamera($0) }
+        case .capturedByMe: let s = await ids(.capturedByMe); all = all.filter { s.contains($0.id) }
         case .notInAlbum:
             let inAlbum = Set(((try? await ImmichClient.shared.search(filter: ["hasAlbums": ["eq": true]], size: 100_000)) ?? []).map(\.id))
             all.removeAll { inAlbum.contains($0.id) }

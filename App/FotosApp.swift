@@ -117,12 +117,6 @@ enum LibraryFilter: String, CaseIterable, Identifiable {
     static let main: [LibraryFilter] = [.all, .favorites, .edited, .shared, .capturedByMe, .notInAlbum]
     static let media: [LibraryFilter] = [.photos, .videos, .screenshots, .livePhotos, .portrait]
 
-    /// Taken with the camera, as far as the file tells (Photos doesn't tell apps): the camera's own name, and its own
-    /// format or a place. Saved pictures get such a name too, but are JPEG or PNG without a place.
-    @MainActor static func fromCamera(_ a: Asset) -> Bool {
-        guard let i = PhotoIndex.shared.anyItem(a.id), let name = i.filename?.uppercased(), name.hasPrefix("IMG_") else { return false }
-        return a.isLivePhoto || i.latitude != nil || ["HEIC", "HEIF", "DNG", "MOV"].contains((name as NSString).pathExtension)
-    }
     var icon: String {
         switch self {
         case .all: "square.grid.3x3"; case .favorites: "heart"; case .edited: "slider.horizontal.3"; case .photos: "photo"

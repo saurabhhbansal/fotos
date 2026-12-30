@@ -5,7 +5,7 @@ import LocalAuthentication
 /// - `tag`: Server-Dienst `immich-kategorien` (server/kategorien.py) bzw. später der Backup-Motor der App setzt Tags „Kategorie/<tag>“
 /// - sonst: direkt aus Immich (Typ, Favorit, Papierkorb …) oder lokal auf dem Gerät (zuletzt angesehen/geteilt)
 enum Category: String, CaseIterable, Hashable, Identifiable {
-    case videos, selfies, livePhotos, portrait, panoramas, timelapse, slomo, cinematic, bursts,
+    case videos, selfies, livePhotos, portrait, spatial, longExposure, panoramas, timelapse, slomo, cinematic, bursts,
          screenshots, screenRecordings, animated, raw, prores
     case favorites, hidden, trash, duplicates, receipts, handwriting, illustrations, qrCodes,
          recentlySaved, recentlyViewed, recentlyEdited, recentlyShared, documents, imports, map, pets, largeVideos,
@@ -13,15 +13,19 @@ enum Category: String, CaseIterable, Hashable, Identifiable {
 
     var id: String { rawValue }
 
-    /// The two lists hold exactly what Apple's Photos has (iOS 26), in its order; the owner can change the order (`CategoryList`).
-    /// What only this app knows (Panoramas, Bursts, Receipts, Pets, Imports, Large Videos …) is found with Search and can be pinned.
-    static let mediaTypes: [Category] = [.videos, .selfies, .livePhotos, .portrait, .slomo, .cinematic, .screenshots, .screenRecordings, .raw]
-    static let others: [Category] = [.favorites, .hidden, .trash, .duplicates, .capturedByMe, .identityDocuments, .handwriting, .illustrations,
-                                     .qrCodes, .recentlySaved, .recentlyViewed, .recentlyEdited, .recentlyShared, .documents, .map]
+    /// What Apple's Photos has (iOS 26), in its order; the owner can change the order (`CategoryList`). As there, a kind is only
+    /// shown when something is in it (`FilledCategories`). What only this app knows (Pets, Large Videos) is found with Search and
+    /// can be pinned.
+    static let mediaTypes: [Category] = [.videos, .selfies, .livePhotos, .portrait, .spatial, .longExposure, .panoramas, .timelapse, .slomo, .cinematic, .bursts,
+                                         .screenshots, .screenRecordings, .animated, .raw, .prores]
+    static let others: [Category] = [.favorites, .hidden, .trash, .duplicates, .capturedByMe, .identityDocuments, .receipts, .handwriting,
+                                     .illustrations, .qrCodes, .recentlySaved, .recentlyViewed, .recentlyEdited, .recentlyShared, .documents,
+                                     .imports, .map]
 
     var title: String {
         switch self {
         case .videos: String(localized: "Videos"); case .selfies: String(localized: "Selfies"); case .livePhotos: String(localized: "Live Photos"); case .portrait: String(localized: "Porträt")
+        case .spatial: String(localized: "Spatial"); case .longExposure: String(localized: "Langzeitbelichtung")
         case .panoramas: String(localized: "Panoramen"); case .timelapse: String(localized: "Zeitraffer"); case .slomo: String(localized: "Slo-Mo"); case .cinematic: String(localized: "Kino")
         case .bursts: String(localized: "Serien"); case .screenshots: String(localized: "Bildschirmfotos"); case .screenRecordings: String(localized: "Bildschirmaufnahmen")
         case .animated: String(localized: "Animiert"); case .raw: "RAW"; case .prores: "ProRes"
@@ -39,6 +43,7 @@ enum Category: String, CaseIterable, Hashable, Identifiable {
         switch self {
         case .videos: "video"; case .selfies: "person.crop.square"; case .livePhotos: "livephoto"
         case .portrait: "f.cursive.circle"; case .panoramas: "pano"; case .timelapse: "timelapse"
+        case .spatial: "visionpro"; case .longExposure: "plusminus.circle"
         case .slomo: "slowmo"; case .cinematic: "film"; case .bursts: "square.stack.3d.down.right"
         case .screenshots: "camera.viewfinder"; case .screenRecordings: "record.circle"
         case .animated: "square.stack.3d.forward.dottedline"; case .raw: "r.square.on.square"; case .prores: "p.circle"
@@ -60,6 +65,7 @@ enum Category: String, CaseIterable, Hashable, Identifiable {
         case .screenshots: "Bildschirmfotos"; case .screenRecordings: "Bildschirmaufnahmen"; case .animated: "Animiert"
         case .receipts: "Belege"; case .handwriting: "Handschrift"; case .illustrations: "Illustrationen"; case .documents: "Dokumente"
         case .portrait: "Porträt"; case .timelapse: "Zeitraffer"; case .slomo: "Slo-Mo"; case .cinematic: "Kino"
+        case .spatial: "Spatial"; case .longExposure: "Long Exposure"
         case .raw: "RAW"; case .prores: "ProRes"; case .qrCodes: "QR-Codes"; case .imports: "Importe"
         case .recentlyEdited: "Bearbeitet"   // setzt der Editor der App
         case .pets: "Haustiere"              // Bildanalyse auf dem iPhone
@@ -115,10 +121,15 @@ enum RecentStore {
             recent.append(id)
             if recent.count == 300 { break }
         }
+        let first = ids(c).isEmpty
         UserDefaults.standard.set(recent, forKey: "recent.\(c.rawValue)")
+        if first { Task { @MainActor in FilledCategories.shared.changed() } }
     }
     /// „Verlauf löschen“ wie bei Apple (nur die Liste, die Fotos bleiben)
-    static func clear(_ c: Category) { UserDefaults.standard.removeObject(forKey: "recent.\(c.rawValue)") }
+    static func clear(_ c: Category) {
+        UserDefaults.standard.removeObject(forKey: "recent.\(c.rawValue)")
+        Task { @MainActor in FilledCategories.shared.changed() }
+    }
 }
 
 /// Lädt die Objekte einer Kategorie.
@@ -145,7 +156,7 @@ enum CategoryLoader {
             let since = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-30 * 86400))
             return await s(["createdAt": ["gte": since]], 1000)
         case .recentlyViewed, .recentlyShared:
-            return RecentStore.ids(c).compactMap { timeline.asset($0) }
+            return RecentStore.ids(c).compactMap { PhotoIndex.shared.item($0)?.asset ?? timeline.asset($0) }.filter { !$0.isHidden }
         case .duplicates, .map, .largeVideos: return []
         case .capturedByMe:
             let items = PhotoIndex.shared.items, marks = FileMarks.shared.all
@@ -208,7 +219,7 @@ struct CategoryRows: View {
     var body: some View {
         ScrollView(.horizontal) {
             LazyHGrid(rows: Array(repeating: GridItem(.fixed(CategoryTile.height), spacing: 6), count: 3), spacing: 8) {
-                ForEach(list.items(raw)) { c in
+                ForEach(list.shown(raw)) { c in
                     NavigationLink(value: CollectionRoute.category(c)) { CategoryTile(category: c, width: width) }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("collection.\(c.rawValue)")
@@ -231,6 +242,8 @@ enum CategoryList {
     var key: String { self == .mediaTypes ? "mediaTypesOrder" : "utilitiesOrder" }
     private var known: [Category] { self == .mediaTypes ? Category.mediaTypes : Category.others }
     func items(_ raw: String) -> [Category] { SectionOrder.all(raw, known: known.map(\.rawValue)).compactMap(Category.init(rawValue:)) }
+    /// Those with something in them
+    @MainActor func shown(_ raw: String) -> [Category] { items(raw).filter(FilledCategories.shared.shows) }
 }
 
 /// Komplette Liste (Tippen auf „Medienarten >“ / „Sonstige >“). Edit as in Photos: handles on every row, Reset, ✓.
@@ -242,7 +255,7 @@ struct CategoryListScreen: View {
 
     var body: some View {
         List {
-            ForEach(list.items(raw)) { c in
+            ForEach(list.shown(raw)) { c in
                 Group {
                     if editing { label(c) } else { NavigationLink(value: CollectionRoute.category(c)) { label(c) } }
                 }
@@ -274,10 +287,11 @@ struct CategoryListScreen: View {
     }
 
     private func move(_ from: IndexSet, _ to: Int) {
-        var l = list.items(raw)
+        var l = list.shown(raw)
         l.move(fromOffsets: from, toOffset: to)
         Haptics.light()
-        raw = l.map(\.rawValue).joined(separator: ",")
+        // (the empty ones, not on the page, keep their places)
+        raw = SectionOrder.merge(list.items(raw).map(\.rawValue), shown: l.map(\.rawValue)).joined(separator: ",")
     }
 
     private func label(_ c: Category) -> some View {
