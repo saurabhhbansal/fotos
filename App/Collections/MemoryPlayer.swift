@@ -148,6 +148,7 @@ struct MemoryPlayer: View {
     @State var memory: Memory
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var phase
     @State private var clock = StoryClock()
     @State private var mood: MemoryMood
     @State private var style: MemoryStyle
@@ -164,6 +165,8 @@ struct MemoryPlayer: View {
     /// the song before "Off"
     @State private var song: MemoryMood
     @State private var looks = false
+    /// the memory "Save to Memories" made of an album or a collection
+    @State private var saved: Memory?
     @State private var asking = false
     /// where to go once "Save to Memories?" is answered: the next memory, or back
     @State private var onward = false
@@ -218,7 +221,7 @@ struct MemoryPlayer: View {
     /// Made for the moment, from an album or a collection: not among the memories yet
     private var passing: Bool { memory.id.hasPrefix("album-") || memory.id.hasPrefix("collection-") }
     /// (a memory of videos alone can't be kept: memories are made of photos)
-    private var asks: Bool { settings != kept && (!passing || memory.assets.filter(\.isImage).count >= 3) }
+    private var asks: Bool { settings != kept && (!passing || MemoryCenter.keepable(memory.assets).filter(\.isImage).count >= 3) }
 
     private var total: Double { scenes.last?.end ?? 0 }
 
@@ -271,7 +274,13 @@ struct MemoryPlayer: View {
             preload(from: 0)
             next = MemoryCenter.shared.items.drop(while: { $0.id != memory.id }).dropFirst().first
         }
-        .onDisappear { music.stop(); videos.stop() }
+        .onDisappear { music.stop(); videos.stop(); BackupEngine.shared.memoryPlaying = false }
+        // the screen stays on while it plays, and it doesn't run on where nobody sees it
+        .onChange(of: clock.playing, initial: true) { _, on in BackupEngine.shared.memoryPlaying = on }
+        .onChange(of: phase) { _, p in
+            if p == .active { if looks, !muted { music.resume() } }
+            else { countdown = nil; if clock.playing { chrome = true }; pause() }
+        }
         .onChange(of: mood) { _, m in
             if m != .none { song = m }
             // neues Tempo → Szenen neu auf den Takt legen, an derselben Stelle (Anteil) weiter
@@ -458,7 +467,11 @@ struct MemoryPlayer: View {
 
     /// Schließen (X oder nach unten wischen) – auch über die App, falls dismiss nicht greift.
     private func close() {
-        guard asks else { return leave() }
+        guard asks else {
+            // nothing to ask, but the album's own look and music are kept
+            if passing, settings != kept { settings.keep(for: memory.id) }
+            return leave()
+        }
         onward = false; countdown = nil; pause(); asking = true
     }
     private func leave() { music.stop(); videos.stop(); dismiss(); app.memory = nil }
@@ -466,9 +479,20 @@ struct MemoryPlayer: View {
 
     /// "Save to Memories": the changes, and a memory made for the moment as one of its own
     private func keep() {
-        var id = memory.id
-        if passing, let m = MemoryCenter.shared.addCustom(title: title, assets: memory.assets) { id = m.id }
-        settings.keep(for: id)
+        settings.keep(for: memory.id)
+        if passing {
+            if saved == nil {
+                guard let m = MemoryCenter.shared.addCustom(title: title, assets: memory.assets) else {
+                    kept = settings
+                    return app.toast(String(localized: "Zu wenige Fotos für einen Rückblick"))
+                }
+                saved = m
+                // the same memory as the one just seen: its order and its picture
+                if MemoryPrefs.shared.order[memory.id] != nil { _ = MemoryCenter.shared.saveEdits(m, assets: MemoryCenter.keepable(memory.assets)) }
+                MemoryCenter.shared.setKey(memory.key.id, for: m.id)
+            }
+            if let saved { settings.keep(for: saved.id) }
+        }
         kept = settings
         app.toast(String(localized: "Rückblick gesichert"))
     }
@@ -582,7 +606,7 @@ struct MemoryPlayer: View {
     /// Photos' menu: Customize Look, Transition & Duration, Music, Loop
     private var customize: some View {
         Menu {
-            Button("Customize Look", systemImage: "camera.filters") { clock.pause(); looks = true; if !muted { music.resume() } }
+            Button("Customize Look", systemImage: "camera.filters") { pause(); looks = true; if !muted { music.resume() } }
             Menu("Transition & Duration", systemImage: "timer") {
                 Section("Transition") {
                     Picker("Transition", selection: $transition) { ForEach(MemoryTransition.allCases) { Text($0.title).tag($0) } }
