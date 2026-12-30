@@ -95,7 +95,7 @@ struct BackupScopePicker: View {
                 }
                 ForEach(gone, id: \.self) { p in row(p, p.name ?? L("Untitled Album"), nil, id: "scope.gone") }
             } header: { Text("Albums") } footer: {
-                if !full { Text("Your albums can only be seen with access to all photos. You can allow it in Settings.") }
+                if !full { PhotoAccessNote(text: "Your albums can only be seen with access to all photos.") }
             }
         }
     }

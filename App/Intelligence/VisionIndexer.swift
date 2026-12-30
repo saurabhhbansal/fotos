@@ -437,7 +437,10 @@ final class VisionIndexer {
             // Gone from the library or hidden: out of Apple's data, too (never on the word of a library that is suddenly empty).
             // Who is in a hidden photo stays known on this iPhone, shown nowhere: unhidden, it is with its people again,
             // with names and corrections, once it has been looked at anew.
-            let seen = store.seenAssets, gone = seen.subtracting(library)
+            // With access to some photos only, one that can't be seen may still be there: only the hidden ones go.
+            let full = PhotoAccess.full
+            let seen = store.seenAssets
+            let gone = full ? seen.subtracting(library) : seen.subtracting(library).intersection(PhotoIndex.shared.hiddenIDs)
             if !gone.isEmpty, gone.count * 2 < seen.count || gone.count < 200 {
                 try await ApplePeople.remove(Array(gone))
                 let hidden = gone.intersection(PhotoIndex.shared.hiddenIDs)
@@ -447,7 +450,7 @@ final class VisionIndexer {
             }
             // hidden first, deleted later
             let lost = store.faceAssets.subtracting(PhotoIndex.shared.items.keys)
-            if !lost.isEmpty, lost.count * 2 < store.faceAssets.count || lost.count < 200 { store.forget(Array(lost), faces: true) }
+            if full, !lost.isEmpty, lost.count * 2 < store.faceAssets.count || lost.count < 200 { store.forget(Array(lost), faces: true) }
             store.forget(try await ApplePeople.missing(store.seenAssets), faces: false)
 
             let hidden = Set(PhotoIndex.shared.hiddenIDs)

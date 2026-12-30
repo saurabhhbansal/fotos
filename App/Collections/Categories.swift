@@ -519,6 +519,8 @@ struct DuplicatesScreen: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 26) {
+                PhotoAccessNote(text: "Only the photos you allowed are compared. Merging needs access to all photos, because a photo’s albums can’t be seen without it.")
+                    .padding(.horizontal, 20)
                 if let groups, !groups.isEmpty {
                     Text(groups.count == 1 ? String(localized: "1 group") : String(localized: "\(groups.count) Gruppen"))
                         .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)

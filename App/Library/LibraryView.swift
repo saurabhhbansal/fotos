@@ -20,6 +20,9 @@ struct LibraryView: View {
     @State private var settle = 0
 
     private var current: LibraryScale { shown ?? app.scale }
+    @State private var access = PhotoAccess.shared
+    /// (not where the month of the dense steps stands, and not under the buttons of a selection)
+    private var showsAccess: Bool { access.some && !app.selecting && app.columns < GridZoom.dense && !timeline.shownBuckets.isEmpty }
 
     /// The stack is there for the system's own bar: beside the tab bar on iPad, at the side of an iPhone Duo. On other
     /// iPhones it stays hidden and `LibraryHeader` draws the title.
@@ -76,6 +79,9 @@ struct LibraryView: View {
                     }
                     else { LibraryHeader(caption: caption) }
                 }
+                .overlay(alignment: .top) {
+                    if showsAccess { PhotoAccessBar().padding(.top, app.freeScale ? 4 : 66) }
+                }
                     .transition(AnyTransition.asymmetric(insertion: AnyTransition.opacity.animation(.easeOut(duration: 0.2)),
                                                          removal: AnyTransition.opacity.animation(.linear(duration: 0.05))))
             }
@@ -110,7 +116,14 @@ struct LibraryView: View {
                         Button(String(localized: "Abmelden / anderer Server")) { app.signOut(timeline) }
                     }
                 } else {
-                    ContentUnavailableView(String(localized: "Noch keine Fotos"), systemImage: "photo.on.rectangle")
+                    ContentUnavailableView {
+                        Label(String(localized: "Noch keine Fotos"), systemImage: "photo.on.rectangle")
+                    } description: {
+                        if access.missing { Text(verbatim: access.title) }
+                    } actions: {
+                        if access.some { Button("Choose More") { access.choose() }.buttonStyle(.glassProminent) }
+                        if access.missing { Button("Allow All Photos in Settings") { access.openSettings() } }
+                    }
                 }
             }
         }
@@ -460,6 +473,7 @@ struct AllGrid: View {
         }
     }
 
+    @State private var access = PhotoAccess.shared
     @State private var grid = GridController()
     /// Rahmen der Kachel, aus der die Einzelansicht aufzoomt (und in die sie beim Schließen zurückzoomt)
     @State private var zoomRect: CGRect?
@@ -473,7 +487,7 @@ struct AllGrid: View {
         PhotoGrid(items: items, columns: app.columns,
                   // (with the system's bar the first row starts behind the title, as in Photos)
                   // and the last row ends at the edge of the screen, with Years/Months/All over it; only while selecting it can go above the bar
-                  topInset: app.freeScale ? 0 : 120, bottomInset: !app.freeScale ? 95 : app.selecting ? insets.bottom + 76 : 0, topFade: !app.freeScale, controller: grid,
+                  topInset: app.freeScale ? 0 : access.some ? 124 + PhotoAccessBar.height : 120, bottomInset: !app.freeScale ? 95 : app.selecting ? insets.bottom + 76 : 0, topFade: !app.freeScale, controller: grid,
                   fit: app.aspectGrid, selection: app.selecting ? app.selected : nil, highlight: highlight,
                   hiddenID: app.viewer != nil ? app.zoomID : nil, me: app.userID,
                   onTop: { i in

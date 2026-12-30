@@ -499,7 +499,10 @@ struct CollectionsView: View {
     // MARK: Alben / Personen / Empfohlen
 
     @ViewBuilder private var albumsRow: some View {
-        if model.albums.isEmpty {
+        if model.albums.isEmpty, PhotoAccess.shared.missing {
+            EmptyCard(icon: "rectangle.stack", title: L("Your albums can only be seen with access to all photos."),
+                      action: (L("Allow All"), { PhotoAccess.shared.openSettings() }))
+        } else if model.albums.isEmpty {
             EmptyCard(icon: "rectangle.stack", title: String(localized: "Keine Alben verfügbar"),
                       action: (String(localized: "Erstellen"), { albumName = ""; newAlbum = true }))
         } else { albumsList }

@@ -30,6 +30,7 @@ struct BackupPage: View {
     var body: some View {
         List {
             BackupHeader(connected: connected)
+            PhotoAccessSection()
             if !connected { connect }
             backup
             if connected || DrimeFolders.isSample { BackupFolderSection() }

@@ -10195,6 +10195,52 @@
           }
         }
       }
+    },
+    "Fotos can’t see the photos on this iPhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Fotos can’t see the photos on this iPad"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Fotos can’t see the photos on this iPhone"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Nothing from this iPhone is shown or backed up. What is in Drime can still be seen.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Nothing from this iPad is shown or backed up. What is in Drime can still be seen."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Nothing from this iPhone is shown or backed up. What is in Drime can still be seen."
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "version": "1.1"

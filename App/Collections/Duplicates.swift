@@ -12,11 +12,12 @@ enum Duplicates {
     }
 
     enum Failure: LocalizedError {
-        case changed, unread
+        case changed, unread, access
         var errorDescription: String? {
             switch self {
             case .changed: String(localized: "These items are no longer the same. Nothing was removed.")
             case .unread: String(localized: "Couldn’t compare these items. Nothing was removed.")
+            case .access: String(localized: "Allow access to all photos in Settings first.")
             }
         }
     }
@@ -76,6 +77,8 @@ enum Duplicates {
         let index = PhotoIndex.shared
         let go = others.filter { $0 != keep }
         guard !go.isEmpty else { return }
+        // with some photos only, the albums the one that stays should take over can't be seen
+        guard PhotoAccess.full else { throw Failure.access }
         let items = ([keep] + go).compactMap { index.item($0) }
         guard items.count == go.count + 1, items.allSatisfy({ $0.isLocal && !$0.asset.isHidden }) else { throw Failure.changed }
         // (versions in Drime that only a removed copy has would go with it)

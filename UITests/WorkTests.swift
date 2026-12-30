@@ -180,6 +180,32 @@ final class WorkTests: XCTestCase {
         XCTAssertFalse(yes.exists, "once")
     }
 
+    /// Access to some photos only: the library and Backup say how many, both ways to change it are there, and pages that need more say so.
+    func testSomePhotosAllowed() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication(), any = app.descendants(matching: .any)
+        app.launchArguments = ["-backup.consented", "YES", "-people.allowed", "<false/>"]
+        app.launchEnvironment = ["HR_PHOTO_ACCESS": "some"]
+        app.launch()
+        let count = app.staticTexts["access.count"]
+        XCTAssertTrue(count.waitForExistence(timeout: 60), "the library says that it shows some photos only")
+        let said = expectation(for: NSPredicate(format: "label MATCHES %@", "Fotos sees [1-9][0-9.,]* photos?"), evaluatedWith: count)
+        wait(for: [said], timeout: 20)
+        XCTAssertTrue(app.buttons["access.choose"].isHittable && app.buttons["access.all"].isHittable)
+        XCTAssertLessThanOrEqual(count.frame.maxX, app.buttons["access.choose"].frame.minX + 1, "nothing lies over the other")
+        XCTAssertTrue(app.buttons["library.select"].isHittable); shot("52-access-library")
+        app.tabBars.buttons["Collections"].tap()
+        XCTAssertTrue(app.buttons["collections.account"].waitForExistence(timeout: 20)); app.buttons["collections.account"].tap()
+        XCTAssertTrue(any["account.backup"].firstMatch.waitForExistence(timeout: 10)); any["account.backup"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Backup"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["access.choose"].waitForExistence(timeout: 10)); XCTAssertTrue(app.buttons["access.all"].exists); shot("53-access-backup")
+        app.navigationBars["Backup"].buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(any["account.storage"].firstMatch.waitForExistence(timeout: 10)); any["account.storage"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["storage.freeup"].waitForExistence(timeout: 10)); app.buttons["storage.freeup"].tap()
+        XCTAssertTrue(any["access.note"].firstMatch.waitForExistence(timeout: 10), "why nothing can be freed"); shot("54-access-freeup")
+        XCTAssertFalse(app.buttons["Check All Eligible Items"].isEnabled)
+    }
+
     /// The menu behind the profile picture: a newer version is said there and marked on the picture, the account under the name,
     /// what is about the app on a page of its own at the very end, below Disconnect
     @MainActor

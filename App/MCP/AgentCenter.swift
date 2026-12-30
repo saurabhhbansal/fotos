@@ -269,6 +269,7 @@ final class AgentCenter {
             done(ids.count)
             return .done
         case "free_up":
+            guard PhotoAccess.full else { return .open(FreeUp.needsAll) }
             guard let plan = await freePlan(ids) else { return .open(String(localized: "None of these items can be freed: they have to be backed up and unchanged.")) }
             await FreeUp.shared.delete(plan)
             guard case .done(let n, _) = FreeUp.shared.phase, n > 0 else { return .open(String(localized: "Nothing was removed from the iPhone.")) }

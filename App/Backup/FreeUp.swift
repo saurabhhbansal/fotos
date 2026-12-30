@@ -15,9 +15,13 @@ final class FreeUp {
     var phase: Phase = .idle
     var progress = ""
 
+    /// With some photos only, an original's albums can't be seen and no compressed copy can be put in its place there: it stays.
+    static let needsAll = "Allow access to all photos in Settings first."
+
     /// Candidates: older than `days` days (0 = all), favorites optionally kept, current version backed up.
     /// `quiet`: the background check, not shown as activity. The library is read off the main thread.
     func plan(olderThan days: Int, keepFavorites: Bool, quiet: Bool = false) async -> Plan? {
+        guard PhotoAccess.full else { if !quiet { phase = .failed(Self.needsAll) }; return nil }
         if !quiet { phase = .checking }
         let ledger = Ledger.shared
         let records = ledger.records.filter { !$0.value.freed }
@@ -176,6 +180,7 @@ final class FreeUp {
     func remove(_ chosen: [PHAsset]) async -> Int {
         left = []
         guard !chosen.isEmpty else { phase = .done(0, 0); return 0 }
+        guard PhotoAccess.full else { phase = .failed(Self.needsAll); left = chosen.map(\.localIdentifier); return 0 }
         guard !RestoreOriginals.shared.active else { phase = .failed(String(localized: "Originals are being restored.")); left = chosen.map(\.localIdentifier); return 0 }
         phase = .checking
         removing = true
@@ -538,9 +543,13 @@ struct FreeUpPage: View {
     @AppStorage("freeup.keepFavorites") private var keepFavorites = true
     @State private var plan: FreeUp.Plan?
     @State private var optimize = OptimizeStorage.shared
+    @State private var access = PhotoAccess.shared
 
     var body: some View {
         List {
+            if access.missing {
+                Section { PhotoAccessNote(text: "Free Up Space needs access to all photos: without it a photo’s albums can’t be seen, and its compressed copy would be missing there.") }
+            }
             filters
             if optimize.auto { reminders }
             checkNow
@@ -578,7 +587,7 @@ struct FreeUpPage: View {
             Button {
                 Task {
                     let p = await free.plan(olderThan: days, keepFavorites: keepFavorites)
-                    if let p, !p.assets.isEmpty { plan = p } else { free.phase = .done(0, 0) }
+                    if let p { if p.assets.isEmpty { free.phase = .done(0, 0) } else { plan = p } }
                 }
             } label: {
                 HStack {
@@ -586,7 +595,7 @@ struct FreeUpPage: View {
                     if free.phase == .checking { Spacer(); LoadingIndicator(diameter: 22) }
                 }
             }
-            .disabled(free.phase == .checking || optimize.preparing || RestoreOriginals.shared.active)
+            .disabled(access.missing || free.phase == .checking || optimize.preparing || RestoreOriginals.shared.active)
             .confirmationDialog(confirmTitle, isPresented: Binding(get: { plan != nil }, set: { if !$0 { plan = nil } }),
                                 titleVisibility: .visible) {
                 Button(String(localized: "Vom iPhone löschen"), role: .destructive) {
