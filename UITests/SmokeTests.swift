@@ -1078,12 +1078,12 @@ final class SmokeTests: XCTestCase {
             XCTFail("Expected the Hide action for the synthetic Drime photo")
             return
         }
-        let left = more.waitForNonExistence(timeout: 12)
-        if !left {
+        let hideLeft = more.waitForNonExistence(timeout: 12)
+        if !hideLeft {
             shot("16-still-open")
             note("Hide: the question is \(app.buttons["Hide Photo"].exists ? "still open" : "gone, the photo still there")")
         }
-        XCTAssertTrue(left, "A hidden photo leaves the viewer")
+        XCTAssertTrue(hideLeft, "A hidden photo leaves the viewer")
         XCTAssertTrue(select.waitForExistence(timeout: 10))
         // Photos are being analysed while Collections opens: Vision used up by both once froze the app here for good.
         app.launchEnvironment["HR_TEST_ANALYSIS"] = "busy"
