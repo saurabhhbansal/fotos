@@ -149,6 +149,7 @@ final class SmokeTests: XCTestCase {
         try? FileManager.default.removeItem(atPath: "\(dir)/face-crop-1.png")
         let app = XCUIApplication()
         app.launchEnvironment["HR_TEST_AI"] = "sample"      // the answer of the AI service comes from the app itself
+        app.launchEnvironment["HR_ASK_AI"] = "new"
         app.launchArguments = ["-people.allowed", "<true/>"]      // the question itself: WorkTests
         app.launch()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -316,7 +317,17 @@ final class SmokeTests: XCTestCase {
                 sleep(3)
                 shot("5d-marked")
                 XCTAssertEqual(photo.value as? String, "2 marked", "A tap marks too")
-                go.tap(); usleep(700_000)
+                go.tap()
+                // before the first photo goes to a service: who gets it, asked once
+                let ask = app.buttons["ai.ask.yes"]
+                if ask.waitForExistence(timeout: 5) {
+                    XCTAssertTrue(app.staticTexts["ai.ask.title"].label.contains("Google"), "the company is named")
+                    XCTAssertTrue(app.buttons["ai.ask.no"].exists)
+                    sleep(1); shot("5d-ask"); app.buttons["ai.ask.no"].tap(); sleep(1)
+                    XCTAssertTrue(go.exists && !app.buttons["editor.clean.cancel"].exists, "after a no nothing is sent and the marks stay")
+                    go.tap(); XCTAssertTrue(ask.waitForExistence(timeout: 5)); sleep(1); ask.tap()
+                } else { XCTFail("Clean Up must ask before the first photo is sent") }
+                usleep(900_000)
                 shot("5d-cleaning")
                 let keep = app.buttons["editor.tool.done"]
                 // the checkmark is there all the time, grey while it works

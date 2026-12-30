@@ -26,6 +26,14 @@ final class AIEditor {
     }
     /// Who gets the photo, as the owner knows them
     var who: String { service == .custom ? address?.host ?? "your server" : service.company }
+    /// The same for the question whether photos may go there: with OpenRouter also the company behind the model
+    var receiver: String { service == .openRouter ? "OpenRouter and \(AIConsent.maker(routed))" : who }
+    private var consents = AIConsent.all
+    /// The owner said that photos may go to this service (`AIConsent`).
+    var allowed: Bool {
+        get { consents.contains(AIConsent.id(service, own)) }
+        set { AIConsent.set(newValue, AIConsent.id(service, own)); consents = AIConsent.all }
+    }
     var missing: String { service == .custom ? "Add the address of your server and a model first." : "Add your key first." }
     /// Who cleans up: the model on this iPhone, or the service. Not chosen yet: the iPhone, unless there is a key.
     var here: Bool {
@@ -49,6 +57,9 @@ final class AIEditor {
         routed = d.data(forKey: "ai.openRouter.model").flatMap { try? JSONDecoder().decode(AIModel.self, from: $0) } ?? .suggested
         address = d.string(forKey: "ai.custom.address").flatMap(AIAddress.parse)
         customModel = d.string(forKey: "ai.custom.model") ?? ""
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["HR_ASK_AI"] == "new" { d.removeObject(forKey: "ai.allowed"); consents = [] }     // nobody was asked yet
+        #endif
         look()
     }
     private func keep(_ v: Any?, _ name: String) {
@@ -125,7 +136,10 @@ enum AIClient {
     }
 
     /// Asks until there is a picture: again when the service is overloaded, then the next model.
-    static func picture(_ service: AIService, _ job: AIJob, base: URL? = nil) async throws -> Data {
+    /// The one way a photo leaves this device for an AI service: not without the owner's yes to this one.
+    static func picture(_ service: AIService, _ job: AIJob, own: AIOwn?) async throws -> Data {
+        guard AIConsent.given(service, own) else { throw AIFailure(kind: .other, text: "Allow first that photos go to this service, under AI Editing.") }
+        let base = own?.base
         var first: AIFailure?
         for (i, model) in job.models.enumerated() {
             var tried = 0
@@ -181,6 +195,7 @@ struct AIEditingPage: View {
     @State private var busy = false
     @State private var message: String?
     @State private var removing = false
+    @State private var asking = false
     @FocusState private var typing: Field?
     private enum Field { case key, address, model }
 
@@ -192,6 +207,15 @@ struct AIEditingPage: View {
                 if ai.service == .custom { server; serverModel; serverKey } else { key }
                 if ai.service == .openRouter { routedModel }
             } footer: { about }
+            if ai.hasKey {
+                Section {
+                    Toggle(isOn: Binding(get: { ai.allowed }, set: { if $0 { asking = true } else { ai.allowed = false } })) {
+                        Text("Send Photos to \(ai.receiver)")
+                    }
+                    .accessibilityIdentifier("ai.allowed")
+                    .sheet(isPresented: $asking) { AIConsentPage { _ in } }
+                } footer: { Text("Off: no photo goes there. You are asked again at the next edit.") }
+            }
         }
         .navigationTitle("AI Editing")
         .navigationBarTitleDisplayMode(.inline)

@@ -52,7 +52,7 @@ final class StressTests: XCTestCase {
                                 .merging(more) { $1 }
         // Analysing the sample photos keeps all three cores of the Mac busy (no Neural Engine: load 150 to 330). Touches got lost and
         // looking for a button took seconds. What the analysis does to the app is the walkthrough's to test (HR_TEST_ANALYSIS).
-        app.launchArguments = (more["HR_TEST_HIDDEN"] == nil ? ["-analysis.enabled", "<false/>"] : []) + arguments
+        app.launchArguments = (more["HR_TEST_HIDDEN"] == nil ? ["-analysis.enabled", "<false/>"] : []) + ["-ai.allowed", "(google)"] + arguments      // (asked in the walkthrough)
         app.launch()
         // The question for the photos can take half a minute to come on a busy Mac; once answered it never comes again.
         let allow = ["Allow Full Access", "Allow Access to All Photos"].map { springboard.buttons[$0] }

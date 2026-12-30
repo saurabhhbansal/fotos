@@ -10172,6 +10172,29 @@
           }
         }
       }
+    },
+    "A small server in your own Cloudflare account answers your assistants, also while your iPhone is off. First you are asked what they may read.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "A small server in your own Cloudflare account answers your assistants, also while your iPad is off. First you are asked what they may read."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "A small server in your own Cloudflare account answers your assistants, also while your iPhone is off. First you are asked what they may read."
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "version": "1.1"

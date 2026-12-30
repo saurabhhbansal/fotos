@@ -25,6 +25,16 @@ final class AgentCenter {
 
     // MARK: Switches
 
+    /// The owner said that assistants may read the library. Asked before the first way in is opened; who had one before the
+    /// question existed opened it by hand. Over as soon as no way in is left: then the next one asks again.
+    private(set) var allowed: Bool = UserDefaults.standard.object(forKey: "agents.allowed") as? Bool
+        ?? (UserDefaults.standard.bool(forKey: "agents.server") || UserDefaults.standard.data(forKey: "agents.link") != nil)
+    func allow() { allowed = true; Self.d.set(true, forKey: "agents.allowed") }
+    private func closed() {
+        guard !serverWanted, link == nil else { return }
+        allowed = false; Self.d.set(false, forKey: "agents.allowed")
+    }
+
     var allowChanges = UserDefaults.standard.bool(forKey: "agents.allowChanges") { didSet { switched("agents.allowChanges", allowChanges, oldValue) } }
     var sharePeople = UserDefaults.standard.bool(forKey: "agents.sharePeople") { didSet { switched("agents.sharePeople", sharePeople, oldValue) } }
     var shareLocations = UserDefaults.standard.bool(forKey: "agents.shareLocations") { didSet { switched("agents.shareLocations", shareLocations, oldValue) } }
@@ -307,13 +317,14 @@ final class AgentCenter {
     @ObservationIgnored private var core: MCPCore?
 
     func setServer(_ on: Bool) {
+        guard !on || allowed else { return }
         serverWanted = on
         Self.d.set(on, forKey: "agents.server")
         if on {
             Self.d.set(true, forKey: "agents.used")
             adoptAccount()
             if serverKey.isEmpty { newServerKey() }
-        }
+        } else { closed() }
         updateServer()
     }
 
@@ -484,6 +495,7 @@ final class AgentCenter {
     private func forget() {
         polling?.cancel(); polling = nil
         AgentKeys.remove(); keys = nil; link = nil
+        closed()
         for k in ["agents.fingerprint", "agents.lastExport", "agents.due", "agents.urgent", "agents.linksEnd", "agents.renewed"] { Self.d.removeObject(forKey: k) }
         exported = nil; serverSignedOut = false
         try? FileManager.default.removeItem(at: Self.exportedFile)
@@ -568,7 +580,7 @@ final class AgentCenter {
 
     private func run(interval: TimeInterval) async {
         let net = Connectivity.shared
-        guard let link, DrimeAPI.shared.isConnected, PhotoIndex.shared.ready, net.checked, !net.serverOffline else { return }
+        guard allowed, let link, DrimeAPI.shared.isConnected, PhotoIndex.shared.ready, net.checked, !net.serverOffline else { return }
         keepSignIn()
         do {
             let folder = try await DrimeAPI.shared.entry(link.folder)

@@ -37,6 +37,8 @@ struct EditToolPage: View {
     @State private var text = ""
     @State private var settings = false
     @State private var discard = false
+    @State private var asking = false
+    @State private var agreed = false
     @State private var failure: AIFailure?
     /// A picture from Image Playground was saved
     @State private var playground = false
@@ -70,6 +72,7 @@ struct EditToolPage: View {
                 AIEditingPage().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { settings = false } } }
             }
         }
+        .sheet(isPresented: $asking, onDismiss: { if agreed { agreed = false; start() } }) { AIConsentPage { agreed = $0 } }
         .alert("AI Editing", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             if failure?.kind == .key || failure?.kind == .refused { Button("Open Settings") { settings = true } }
             // the service is down, the marks are still there: this iPhone can do it
@@ -236,9 +239,14 @@ struct EditToolPage: View {
             if session.marks.isEmpty { return wish.isEmpty ? nil : "The whole photo is sent to \(who)." }
             return "The part you mark and what is around it are sent to \(who)." + (session.asset.isLivePhoto ? " The Live Photo is saved as a still photo." : "")
         case .extend, .reframe:
-            guard let draft, moved, !touching, draft.cropSpace(session.photoSize).beyond(draft.cropFrame(session.photoSize)).contains(where: { $0 > 0.5 }) else { return nil }
+            guard moved, !touching, reachesOver else { return nil }
             return "The photo is sent to \(who) to fill in the edges." + (session.asset.isLivePhoto ? " The Live Photo is saved as a still photo." : "")
         }
+    }
+
+    /// Extend and Reframe: the frame reaches over the edge of the photo, and what is there comes from the service.
+    private var reachesOver: Bool {
+        draft.map { $0.cropSpace(session.photoSize).beyond($0.cropFrame(session.photoSize)).contains { $0 > 0.5 } } ?? false
     }
 
     private var goButton: some View {
@@ -270,6 +278,8 @@ struct EditToolPage: View {
     private func start() {
         typing = false
         Haptics.light()
+        // asked once for each service, before the first photo goes there
+        if tool == .clean ? !ai.here : reachesOver, ai.hasKey, !ai.allowed { asking = true; return }
         let wish = wish
         work = Task {
             do {

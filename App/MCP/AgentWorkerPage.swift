@@ -5,6 +5,7 @@ import SwiftUI
 struct AgentWorkerPage: View {
     @State private var agents = AgentCenter.shared
     @State private var maker = AgentCloudflare.shared
+    @State private var asking: AgentQuestion?
     @State private var busy = false
     @State private var message: String?
     @State private var updateFound = false
@@ -16,12 +17,18 @@ struct AgentWorkerPage: View {
 
     var body: some View {
         List {
-            if agents.link != nil { connection } else { AgentServerSetup() }
+            if agents.link != nil { connection } else if agents.allowed { AgentServerSetup() } else {
+                Section {
+                    Button("Continue…") { asking = .library }.accessibilityIdentifier("agents.own.start")
+                } footer: { Text("A small server in your own Cloudflare account answers your assistants, also while your iPhone is off. First you are asked what they may read.") }
+            }
         }
+        .agentQuestion($asking) { _ in agents.allow() }
         .navigationTitle("Your Own Cloudflare")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: agents.link) {
+        .task(id: [agents.link?.host ?? "", agents.allowed ? "1" : "0"]) {
             guard let l = agents.link else {
+                guard agents.allowed else { return }
                 maker.resume()   // a setup that was interrupted goes on
                 return await maker.look()
             }
