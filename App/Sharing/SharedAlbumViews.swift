@@ -17,8 +17,10 @@ enum SharedAlbumStep: Identifiable, Equatable {
 /// One change to a shared album with the taps and words that belong to its outcome. true = it worked.
 @MainActor
 enum SharedAlbumActions {
+    /// `failed`: the title of an alert that stays, for what must not be missed. A line at the edge is gone after a moment, and it
+    /// can't be seen behind a sheet.
     @discardableResult
-    static func run(_ app: AppModel, busy: String, done: String?, _ work: @MainActor () async throws -> Void) async -> Bool {
+    static func run(_ app: AppModel, busy: String, done: String?, failed: String? = nil, _ work: @MainActor () async throws -> Void) async -> Bool {
         app.busy = busy
         defer { app.busy = nil }
         do {
@@ -28,10 +30,21 @@ enum SharedAlbumActions {
             return true
         } catch {
             Haptics.error()
-            app.toast(SharingError.text(error))
+            if let failed { tell(failed, SharingError.text(error)) } else { app.toast(SharingError.text(error)) }
             return false
         }
     }
+
+    /// An alert over whatever is on screen: the sheet it is about may be closed by now.
+    static func tell(_ title: String, _ text: String) {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        var top = scene?.windows.first(where: \.isKeyWindow)?.rootViewController
+        while let p = top?.presentedViewController, !p.isBeingDismissed { top = p }
+        let alert = UIAlertController(title: title, message: text, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
+        top?.present(alert, animated: true)
+    }
+    static var linkNotOff: String { String(localized: "The Link Was Not Turned Off") }
 
     static func add(_ ids: [String], to album: String, app: AppModel) async {
         guard !ids.isEmpty else { return }
@@ -226,7 +239,8 @@ private struct SharedAlbumSteps: ViewModifier {
         let shared = SharedAlbums.shared
         switch s {
         case .stop:
-            await SharedAlbumActions.run(app, busy: String(localized: "Stopping …"), done: String(localized: "Sharing stopped")) {
+            await SharedAlbumActions.run(app, busy: String(localized: "Stopping …"), done: String(localized: "Sharing stopped"),
+                                         failed: String(localized: "Sharing Was Not Stopped")) {
                 try await shared.stopSharing(id)
             }
         case .delete:
@@ -493,11 +507,14 @@ struct SharedPeopleView: View {
 
     private func setLink(_ on: Bool) {
         if on { linking = true }
-        change {
+        change(told: !on) {
             // a link made elsewhere that this iPhone doesn't know of stays as it is, with its password and its end
             if on, try await SharedAlbums.shared.readLink(id) == nil { _ = try await SharedAlbums.shared.setLink(id, password: nil, expires: nil, download: true) }
             if !on { try await SharedAlbums.shared.removeLink(id) }
-        } after: { message = $0; linking = nil }
+        } after: { problem in
+            linking = nil
+            if on { message = problem } else if let problem { SharedAlbumActions.tell(SharedAlbumActions.linkNotOff, problem) }
+        }
     }
 
     // MARK: Participants
@@ -551,14 +568,15 @@ struct SharedPeopleView: View {
     }
 
     /// `after`: with what went wrong. Goes on when the sheet is closed, and then says so on the page below.
-    private func change(_ work: @escaping @MainActor () async throws -> Void, after: @escaping @MainActor (String?) -> Void) {
+    /// `told`: `after` has said it in an alert.
+    private func change(told: Bool = false, _ work: @escaping @MainActor () async throws -> Void, after: @escaping @MainActor (String?) -> Void) {
         working = true; message = nil; addProblem = nil
         let app = self.app
         Task {
             var problem: String?
             do { try await work(); Haptics.success() } catch { Haptics.error(); problem = SharingError.text(error) }
             after(problem)
-            if let problem, !shown { app.toast(problem) }
+            if let problem, !shown, !told { app.toast(problem) }
             working = false
         }
     }

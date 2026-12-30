@@ -240,9 +240,13 @@ final class MemoryCenter {
             skip.formUnion(await CategoryLoader.load(c, timeline: timeline).map(\.id))
         }
         skip.formUnion(await SensitiveFilter.ids())
-        skip.formUnion(await NotFeatured.assetIDs())   // „Diese Person nicht vorschlagen“ (GitHub #65)
+        // what somebody put into a memory of their own stays in it, also screenshots and receipts
+        let named = Set(MemoryPrefs.shared.custom.flatMap(\.ids))
+        let kinds = skip.intersection(named)
+        let people = await NotFeatured.assetIDs()   // „Diese Person nicht vorschlagen“ (GitHub #65)
+        skip.formUnion(people)
         // photos of albums excluded from All Photos: only in memories somebody made
-        let own = all.filter { !skip.contains($0.id) }
+        let own = all.filter { !skip.contains($0.id) || kinds.contains($0.id) && !people.contains($0.id) }
         skip.formUnion(PhotoIndex.shared.leftOut.ids)
         let serverSets = server.map { ($0.data.year, $0.assets.map(\.asset).filter { visible.contains($0.id) && !skip.contains($0.id) }) }
         let prefs = MemoryPrefs.shared
@@ -320,6 +324,17 @@ final class MemoryCenter {
             return Memory(id: m.id, title: m.title, subtitle: m.subtitle, assets: rest, key: key, date: m.date, custom: m.custom,
                           place: m.place, personID: m.personID, personName: m.personName)
         }
+    }
+
+    /// The memory as it can be shown now: without what left the library since it was made. nil: fewer than 3 are left.
+    /// (Not by `visibleIDs`: photos of shared albums can be in one that was made for the moment.)
+    static func current(_ m: Memory) -> Memory? {
+        guard PhotoIndex.shared.ready else { return m }
+        let out = ([m.key] + m.assets).map(\.id).filter { id in
+            // the ledger knows at once, the index after its next build
+            Ledger.shared.extra(id).hidden == true || PhotoIndex.shared.anyItem(id)?.asset.isHidden ?? true
+        }
+        return without(Set(out), [m]).first
     }
 
     /// Geburtstage wie Apple (BirthdayPeople): Fotos einer Person rund um ihren Geburtstag aus allen Jahren.
@@ -463,7 +478,7 @@ final class MemoryCenter {
     func addCustom(title: String, assets all: [Asset]) -> Memory? {
         let assets = Self.keepable(all)
         guard assets.filter(\.isImage).count >= 3 else { return nil }
-        let picked = MemoryEngine.curate(assets, max: 60)
+        let picked = MemoryEngine.best(assets, max: 60)
         guard let key = MemoryEngine.keyPhoto(picked) else { return nil }
         let id = "custom-\(UUID().uuidString)"
         update { $0.custom.insert(.init(id: id, title: title, ids: assets.map(\.id), created: Date()), at: 0) }
@@ -554,7 +569,9 @@ enum MemoryEngine {
         var custom: [Memory] = []
         for c in prefs.custom where !prefs.deleted.contains(c.id) {
             let list = c.ids.compactMap { byID[$0] }.filter { !(prefs.removed[c.id]?.contains($0.id) ?? false) }
-            let picked = curate(list, max: 60)
+            // (all that was in it when it was saved: choosing anew must not lose any)
+            let chosen = Set(best(list, max: 60).map(\.id)).union(prefs.order[c.id] ?? [])
+            let picked = list.filter { chosen.contains($0.id) }.sorted { $0.date < $1.date }
             if let key = prefs.keys[c.id].flatMap({ k in picked.first { $0.id == k } }) ?? keyPhoto(picked) {
                 custom.append(Memory(id: c.id, title: prefs.titles[c.id] ?? c.title, subtitle: range(picked), assets: picked,
                                      key: key, date: c.created, custom: true))
@@ -596,6 +613,12 @@ enum MemoryEngine {
         return (Array(favs) + spread(others, need)).sorted { $0.date < $1.date }
     }
 
+    /// The best of them, and where hardly any passes for that (screenshots, short videos) simply some, evenly over the whole time
+    nonisolated static func best(_ list: [Asset], max: Int) -> [Asset] {
+        let picked = curate(list, max: max)
+        return picked.count >= 3 ? picked : spread(list.sorted { $0.date < $1.date }, max)
+    }
+
     /// `n` of them, evenly over the list
     nonisolated private static func spread(_ list: [Asset], _ n: Int) -> [Asset] {
         guard list.count > n else { return list }
@@ -606,8 +629,7 @@ enum MemoryEngine {
     /// A page as a memory ("Play Memory Video"): its best, and where nothing passes for that (Screenshots, videos whose length Drime
     /// doesn't tell) simply some of it. nil: fewer than 3
     static func ofPage(_ list: [Asset], id: String, title: String, key wanted: String? = nil) -> Memory? {
-        var picked = curate(list, max: 60)
-        if picked.count < 3 { picked = spread(list.sorted { $0.date < $1.date }, 60) }
+        let picked = best(list, max: 60)
         guard picked.count >= 3, let key = picked.first(where: { $0.id == wanted }) ?? keyPhoto(picked) ?? picked.first else { return nil }
         return Memory(id: id, title: title, subtitle: range(picked), assets: picked, key: key, date: picked.last?.date ?? Date())
     }
