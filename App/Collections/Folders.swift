@@ -298,6 +298,9 @@ struct FolderScreen: View {
         if subs.isEmpty {
             AssetGridScreen(title: title, assets: assets ?? [], loading: assets == nil)
                 .task { let now = await store.assets(path); if !Task.isCancelled, now != assets { assets = now } }
+                .onChange(of: PhotoIndex.shared.version) { _, _ in
+                    if let now = assets { assets = now.compactMap { PhotoIndex.shared.anyItem($0.id)?.asset }.filter { !$0.isHidden } }
+                }
         } else {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], spacing: 18) {

@@ -143,6 +143,10 @@ struct AlbumScreen: View {
         .task { await load() }
         .onReceive(NotificationCenter.default.publisher(for: .albumsChanged)) { _ in Task { await load() } }
         .onChange(of: app.selecting) { _, on in if !on { Task { await load() } } }
+        // deleted or hidden meanwhile: gone here too
+        .onChange(of: PhotoIndex.shared.version) { _, _ in
+            if let now = assets { assets = now.compactMap { PhotoIndex.shared.anyItem($0.id)?.asset }.filter { !$0.isHidden } }
+        }
         .onChange(of: app.viewer == nil) { _, closed in if closed { Task { await load() } } }
         .sheet(isPresented: $picker) {
             PhotoPicker(exclude: Set((assets ?? []).map(\.id))) { ids in
@@ -217,14 +221,11 @@ struct AlbumScreen: View {
                 }
             }
             Button("Start Slideshow", systemImage: "play.rectangle") { app.sheet = .slideshow(sorted) }.disabled(!sorted.contains(where: \.isImage))
-            Button("Play as Memory", systemImage: "play.rectangle.on.rectangle") {
-                let picked = MemoryEngine.curate(sorted, max: 60)
-                if let key = info?.albumThumbnailAssetId.flatMap({ id in picked.first { $0.id == id } }) ?? MemoryEngine.keyPhoto(picked) {
-                    app.memory = Memory(id: "album-\(ref.id)", title: name, subtitle: MemoryEngine.range(picked), assets: picked,
-                                        key: key, date: picked.last?.date ?? Date())
-                } else { app.toast(String(localized: "Zu wenige Fotos für einen Rückblick")) }
+            Button("Play Memory Video", systemImage: "play.rectangle.on.rectangle") {
+                if let m = MemoryEngine.ofPage(sorted, id: "album-\(ref.id)", title: name, key: info?.albumThumbnailAssetId) { app.memory = m }
+                else { app.toast(String(localized: "Zu wenige Fotos für einen Rückblick")) }
             }
-            .disabled(sorted.filter(\.isImage).count < 3)
+            .disabled(sorted.count < 3)
         }
         Section {
             if readOnly {

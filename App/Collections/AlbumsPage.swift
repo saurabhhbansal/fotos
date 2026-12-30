@@ -366,7 +366,7 @@ struct SharedActivityList: View {
                 if let w = key.who, w == me || (key.who == nil && a.mine) { who = "You" }
                 else if let p = a.people.first(where: { $0.userID != nil && $0.userID == key.who }) { who = p.name ?? p.email }
                 else if key.who == nil, a.mine { who = "You" }
-                else { who = a.owner ?? "Someone" }
+                else { who = list.lazy.compactMap(\.writerName).first ?? (a.mine ? "Someone" : a.owner ?? "Someone") }
                 let sorted = list.sorted { $0.file.created! > $1.file.created! }
                 out.append(Event(id: "\(a.id)/\(key.who ?? 0)/\(key.day.timeIntervalSince1970)", album: AlbumRef(id: a.id, name: a.name), who: who,
                                  day: sorted[0].file.created!, items: sorted.map { SharedAlbums.itemID($0.file.id) }))

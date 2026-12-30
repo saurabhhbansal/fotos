@@ -890,6 +890,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             var t: [String] = s.screenshot ? [tagPrefix + "Bildschirmfotos"] : []
             if s.isVideo, s.screenRecording == true || CatalogRules.isScreenRecording(s.filename) { t.append(tagPrefix + "Bildschirmaufnahmen") }
             if s.live && r.liveEntryHash != nil { t.append(tagPrefix + "Live Photos") }
+            for x in s.tags ?? [] where !t.contains(x) && x != tagPrefix + "Live Photos" { t.append(x) }
             add(CatalogItem(asset: asset, source: .freed(r.localID), token: token(modified: r.modified), taken: s.date,
                             offset: s.offset, width: s.width, height: s.height, latitude: s.latitude, longitude: s.longitude,
                             filename: s.filename, size: r.size, mime: nil, entryID: r.entryID, entryHash: r.editedEntryHash ?? r.entryHash,

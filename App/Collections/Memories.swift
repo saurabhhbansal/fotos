@@ -552,9 +552,20 @@ enum MemoryEngine {
         var kept: [Asset] = []
         // Fotos und Videos ab 2 s (wie Apple), keine Bildschirmfotos/-aufnahmen
         let usable = list.filter { !looksLikeScreenshot($0) && ($0.isImage || ($0.durationMs ?? 0) >= 2000) }
-        var videos = 0
-        for a in usable.sorted(by: { $0.date < $1.date }) {
-            if a.isVideo { if videos >= Swift.max(1, max / 5) { continue }; videos += 1 }
+        // Among photos at most a fifth are videos: not the first ones, but from the whole time
+        let sorted = usable.sorted { $0.date < $1.date }, most = Swift.max(1, max / 5)
+        var chosen: Set<String>?
+        if sorted.contains(where: \.isImage) {
+            var last: Date?
+            let videos = sorted.filter { a in
+                guard a.isVideo, a.isFavorite || last.map({ a.date.timeIntervalSince($0) >= 45 }) ?? true else { return false }
+                last = a.date
+                return true
+            }
+            if videos.count > most { chosen = Set(spread(videos, most).map(\.id)) }
+        }
+        for a in sorted {
+            if a.isVideo, let chosen, !chosen.contains(a.id) { continue }
             if let last = kept.last, a.date.timeIntervalSince(last.date) < 45, !a.isFavorite { continue }
             kept.append(a)
         }
@@ -563,9 +574,23 @@ enum MemoryEngine {
         let others = kept.filter { !$0.isFavorite }
         guard !others.isEmpty else { return Array(kept.prefix(max)) }   // nur Favoriten
         let need = max - favs.count
-        let step = Double(others.count) / Double(Swift.max(1, need))
-        let sampled = (0..<need).map { others[Swift.min(others.count - 1, Int(Double($0) * step))] }
-        return (Array(favs) + sampled).sorted { $0.date < $1.date }
+        return (Array(favs) + spread(others, need)).sorted { $0.date < $1.date }
+    }
+
+    /// `n` of them, evenly over the list
+    nonisolated private static func spread(_ list: [Asset], _ n: Int) -> [Asset] {
+        guard list.count > n else { return list }
+        let step = Double(list.count) / Double(Swift.max(1, n))
+        return (0..<n).map { list[Swift.min(list.count - 1, Int(Double($0) * step))] }
+    }
+
+    /// A page as a memory ("Play Memory Video"): its best, and where nothing passes for that (Screenshots, videos whose length Drime
+    /// doesn't tell) simply some of it. nil: fewer than 3
+    static func ofPage(_ list: [Asset], id: String, title: String, key wanted: String? = nil) -> Memory? {
+        var picked = curate(list, max: 60)
+        if picked.count < 3 { picked = spread(list.sorted { $0.date < $1.date }, 60) }
+        guard picked.count >= 3, let key = picked.first(where: { $0.id == wanted }) ?? keyPhoto(picked) ?? picked.first else { return nil }
+        return Memory(id: id, title: title, subtitle: range(picked), assets: picked, key: key, date: picked.last?.date ?? Date())
     }
 
     /// Titelbild: Favorit mit fertiger Vorschau, sonst ein Foto mit Vorschau (sonst bliebe die Karte schwarz).

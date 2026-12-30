@@ -177,6 +177,8 @@ struct SharedRow: Codable, Equatable, Sendable {
     var liveHash: String?
     /// Drime user who added it, as far as the notes say
     var writer: Int64?
+    /// and their name in the notes: they may have left the album since
+    var writerName: String? = nil
 
     /// The album's photos, oldest first. Only what is really in the folder counts; notes about anything else are ignored.
     static func build(_ files: [SharedFile], notes: [Int64: SharedMerge.Note]) -> [SharedRow] {
@@ -199,7 +201,7 @@ struct SharedRow: Codable, Equatable, Sendable {
                 ?? f.captured ?? f.modified ?? f.created ?? Date(timeIntervalSince1970: 0)
             return SharedRow(file: f, taken: taken, offset: n?.item.offset, ratio: n?.item.ratio,
                              durationMs: f.isVideo ? n?.item.durationMs : nil,
-                             liveID: motion[f.id]?.id, liveHash: motion[f.id]?.hash, writer: n?.writer)
+                             liveID: motion[f.id]?.id, liveHash: motion[f.id]?.hash, writer: n?.writer, writerName: n?.writerName)
         }
         .sorted { ($0.taken, $0.file.id) < ($1.taken, $1.file.id) }
     }

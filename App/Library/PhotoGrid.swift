@@ -1326,11 +1326,11 @@ final class QuietFilm {
             end = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.stop() }
             }
-            p.play()
+            PlaybackAudioSession.quiet { [weak p] in p?.play() }
             return
         }
         looper = AVPlayerLooper(player: p, templateItem: item)
-        p.play()
+        PlaybackAudioSession.quiet { [weak p] in p?.play() }
         // Zeitlupen wie in der Einzelansicht verlangsamt (Erkennung lädt nur die Spur-Infos)
         Task { [weak self] in
             guard let s = await SlowMo.detect(av), let comp = try? await s.composition(av, audio: false) else { return }
@@ -1365,6 +1365,7 @@ final class PreviewController: UIViewController {
     private let asset: Asset
     private let image = UIImageView()
     private var film: QuietFilm?
+    private var loading: Task<Void, Never>?
     private var seen = false
 
     override func viewDidAppear(_ animated: Bool) {
@@ -1372,7 +1373,7 @@ final class PreviewController: UIViewController {
         guard !seen else { return }
         seen = true
         guard let id = asset.isVideo ? asset.id : asset.livePhotoVideoId else { return }
-        Task { [weak self] in
+        loading = Task { [weak self] in
             guard let av = await MediaSource.shared.playable(id), let self, self.seen, self.film == nil else { return }
             let f = QuietFilm(av, once: !self.asset.isVideo)
             f.layer.frame = self.view.bounds
@@ -1383,6 +1384,7 @@ final class PreviewController: UIViewController {
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         seen = false
+        loading?.cancel(); loading = nil   // nothing more is fetched for a menu that is closed
         film?.stop(); film = nil
     }
     override func viewDidLayoutSubviews() {
