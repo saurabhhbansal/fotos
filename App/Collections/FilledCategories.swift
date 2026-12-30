@@ -41,6 +41,8 @@ final class FilledCategories {
     }
 
     private func look() async {
+        // Before the library is read everything looks empty, and the rows went away at each start. Its first build asks again.
+        guard PhotoIndex.shared.ready else { return }
         let now = "\(PhotoIndex.shared.version) \(changes) \(VisionStore.shared.revision)"
         // (Recently Saved ends with time)
         guard now != state || Date().timeIntervalSince(lookedAt) > 3600 else { return }
