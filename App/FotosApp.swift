@@ -24,6 +24,9 @@ struct FotosApp: App {
         BackgroundUploader.shared.reconnect()   // Ergebnisse von Übertragungen aus früheren Sitzungen abholen
         DrimeAPI.shared.allowsCellular = !(UserDefaults.standard.object(forKey: "backup.wifiOnly") as? Bool ?? true)
         PerfLog.start()
+        #if APPSTORE
+        TipJar.shared.listen()
+        #endif
         // iOS' reports about freezes and crashes. Loading MetricKit took up to a second of the first start: not on the main thread
         DispatchQueue.global(qos: .utility).async { Diagnostics.shared.start() }
         #if DEBUG
@@ -79,19 +82,19 @@ enum AppInfo {
     static var beta: Int? { Int(info("FotosBeta")) }
     static var current: AppVersion? { AppVersion(info("CFBundleShortVersionString") + (beta.map { "-beta.\($0)" } ?? "")) }
 
+    // Two builds (project.yml, `FOTOS_STORE`): what the App Store build must not have is not compiled into it, so it isn't in there switched off
+    // either. `scripts/check-store-build.sh` looks for these addresses in the finished app.
+    #if APPSTORE
+    /// The policy on a page of its own, without the website around it
+    static let privacy = "https://fotos.saurabhbansal.dev/app/privacy/"
+    #else
+    static let privacy = "https://fotos.saurabhbansal.dev/privacy/"
     static let repo = "https://github.com/saurabhhbansal/fotos"
     static let author = "https://github.com/saurabhhbansal"
     static let releases = "https://api.github.com/repos/saurabhhbansal/fotos/releases?per_page=20"
     /// How to get and update the app
     static let getPage = "https://fotos.saurabhbansal.dev/setup/"
-    static let privacy = "https://fotos.saurabhbansal.dev/privacy/"
-
-    /// Installed by Apple (TestFlight, App Store): there Apple brings the updates, and an app may not link to a donation page. Such an install
-    /// has Apple's receipt and no profile. Signed with a certificate, by SideStore, AltStore or a signer app, it is never both.
-    static let fromApple: Bool = {
-        guard Bundle.main.path(forResource: "embedded", ofType: "mobileprovision") == nil, let receipt = Bundle.main.appStoreReceiptURL else { return false }
-        return FileManager.default.fileExists(atPath: receipt.path)
-    }()
+    #endif
 }
 
 enum Tab: Hashable { case library, collections }

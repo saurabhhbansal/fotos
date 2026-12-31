@@ -42,3 +42,5 @@ build-inpaint/
 # agent worktrees
 .claude/
 __pycache__/
+build-store/
+build-compile/

@@ -14,6 +14,9 @@ settings:
     FOTOS_BETA: ""                 # the number of a beta ("2" → "1.2 beta 2", released as v1.2-beta.2); empty: a finished version
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
+    # Which build: empty = the IPA for signer apps, APPSTORE = the one for TestFlight and the App Store (scripts/store-build.sh). What Apple's
+    # rules don't allow (donation page, update check, ways to install the app elsewhere) is then not compiled in: `#if APPSTORE`.
+    FOTOS_STORE: ""
     SWIFT_EMIT_LOC_STRINGS: YES
     LOCALIZATION_PREFERS_STRING_CATALOGS: YES
 targets:
@@ -42,6 +45,8 @@ targets:
         CFBundleDisplayName: Fotos
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en]
+        # HTTPS of the system, the Keychain and checksums only: reasons in docs/app-store/encryption.md
+        ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
         # iPhone Pro: without it iOS holds every animation of an app's own (viewer, bars, springs) at 60 Hz
         CADisableMinimumFrameDurationOnPhone: true
@@ -72,16 +77,22 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(FOTOS_STORE)"
 
   FotosUITests:
     type: bundle.ui-testing
     platform: iOS
-    sources: [UITests]
+    sources:
+      - path: UITests
+        excludes: ["*.storekit"]
+      - path: UITests/Tips.storekit
+        buildPhase: resources
     dependencies:
       - target: Fotos
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.homeroll.drime.uitests
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(FOTOS_STORE)"
         GENERATE_INFOPLIST_FILE: YES
         TARGETED_DEVICE_FAMILY: "1,2"
 
@@ -103,6 +114,8 @@ targets:
         CFBundleDisplayName: Fotos
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en]
+        # HTTPS of the system, the Keychain and checksums only: reasons in docs/app-store/encryption.md
+        ITSAppUsesNonExemptEncryption: false
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
@@ -135,6 +148,8 @@ targets:
         CFBundleDisplayName: Fotos
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en]
+        # HTTPS of the system, the Keychain and checksums only: reasons in docs/app-store/encryption.md
+        ITSAppUsesNonExemptEncryption: false
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:

@@ -42,6 +42,7 @@ if ! xcodebuild -project Fotos.xcodeproj -scheme Fotos -configuration Release \
 fi
 APP="build-ipa/Build/Products/Release-iphoneos/Fotos.app"
 [ -d "$APP" ] || { echo "FEHLER: $APP nicht gefunden"; exit 1; }
+scripts/check-store-build.sh ipa "$APP"
 rm -rf Payload; mkdir Payload; cp -R "$APP" Payload/
 # Ad-hoc mit Berechtigungen signieren: Sideload-Werkzeuge lesen daraus die App-Gruppe (Widget + Teilen-Erweiterung)
 P=Payload/Fotos.app

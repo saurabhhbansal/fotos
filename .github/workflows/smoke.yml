@@ -57,6 +57,7 @@ jobs:
           python3 scripts/check-photos-keys.py
           python3 scripts/ipad-words.py --check
           python3 scripts/check-whats-new.py
+          python3 scripts/check-acknowledgements.py
           swiftc App/Sharing/SharedManifest.swift scripts/check-sharing.swift -o /tmp/check-sharing && /tmp/check-sharing
           swiftc -parse-as-library App/Sharing/AlbumSyncRules.swift scripts/check-album-sync.swift -o /tmp/check-album-sync && /tmp/check-album-sync
           swiftc -parse-as-library App/Sharing/SharedManifest.swift App/Sharing/AlbumTalkRules.swift scripts/check-album-talk.swift -o /tmp/check-album-talk && /tmp/check-album-talk
@@ -233,13 +234,14 @@ jobs:
     needs: needed
     if: needs.needed.outputs.run == 'true'
     runs-on: xcode-27
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - run: brew install -q xcodegen
       - run: scripts/compile.sh iphone
+      - run: scripts/compile.sh store
 
   # both wait for the checks as well (as long as the build): a broken rule used to keep five Macs busy for half an hour for nothing
   walkthrough:
