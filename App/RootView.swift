@@ -203,6 +203,7 @@ struct RootView: View {
         .task {
             PhotoIndex.shared.start()
             await timeline.showCached()
+            MoveIn.shared.goOn()     // the answer about the backup was given before the start, with the settings of the earlier install
             // nothing else is open yet, unless a widget or a notification led here: then the next start shows it
             if app.viewer == nil, app.memory == nil, app.sheet == nil { news = WhatsNew.afterUpdate(newHere: BackupEngine.shared.needsConsent) }
             Task { await ImmichClient.shared.prepareVideo() }

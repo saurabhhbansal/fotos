@@ -125,6 +125,11 @@ struct AccountSheet: View {
                         NavigationLink("Delete Drime Account…") { DeleteAccountPage() }.accessibilityIdentifier("drime.delete")
                     }
                 }
+                #if !APPSTORE
+                if MovePage.offered, drime.connected {
+                    Section { NavigationLink("Move to TestFlight") { MovePage() }.accessibilityIdentifier("account.move") }
+                }
+                #endif
                 Section {
                     NavigationLink("About Fotos") { AboutPage() }.accessibilityIdentifier("account.about")
                 }

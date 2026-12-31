@@ -5,6 +5,8 @@ import SwiftUI
 @main
 struct FotosApp: App {
     @UIApplicationDelegateAdaptor(FotosAppDelegate.self) private var delegate
+    /// Before anything reads a setting: those of the install this one takes the place of
+    private let moved: Void = MoveIn.settle()
     @State private var app = AppModel()
     @State private var timeline = TimelineStore()
 
@@ -94,6 +96,8 @@ enum AppInfo {
     static let releases = "https://api.github.com/repos/saurabhhbansal/fotos/releases?per_page=20"
     /// How to get and update the app
     static let getPage = "https://fotos.saurabhbansal.dev/setup/"
+    /// The public link to Fotos in TestFlight. nil: there is none yet, and nothing in the app speaks of moving there (`MovePage`)
+    static let testFlight: String? = nil
     #endif
 }
 
