@@ -10,9 +10,9 @@ enum CollectionRoute: Hashable {
     case allAlbums, allSharedAlbums, sharedActivity, allPeople, allGroups, allTrips, allDays, allMemories, allMediaTypes, allOthers, allPinned
     case group(PeopleGroup)
     case albumFolder(String)
-    /// Server-Ordner (GitHub #42): Übersicht eines Ordners bzw. nur seine Fotos
+    /// A folder in Drime with what is in it, or only the photos lying in it (by path)
     case folder(String), folderPhotos(String)
-    /// intelligentes Album (ID)
+    /// A smart album, by its ID
     case smart(String)
     case trip(Trip), day(DayGroup)
 }
@@ -52,13 +52,18 @@ final class CollectionsModel {
         featured.removeAll { $0.id == id }
     }
 
-    /// Empfohlene Fotos vom letzten Mal sofort zeigen (GitHub #69); `load()` ersetzt sie.
+    private static func featuredKey(_ account: String) -> String { "featured.cache.\(account)" }
+
+    /// Featured Photos of the last time are there at once, `load()` brings new ones.
     func restore(account: String) {
-        guard featured.isEmpty, !account.isEmpty,
-              let d = UserDefaults.standard.data(forKey: "featured.cache.\(account)"),
-              let saved = try? JSONDecoder().decode([Asset].self, from: d) else { return }
-        let removed = Set(UserDefaults.standard.stringArray(forKey: "featured.removed") ?? [])
-        featured = saved.filter { !removed.contains($0.id) && Self.offers($0.id) }
+        let d = UserDefaults.standard
+        guard !account.isEmpty, featured.isEmpty, let kept = d.data(forKey: Self.featuredKey(account)) else { return }
+        let out = Set(d.stringArray(forKey: "featured.removed") ?? [])
+        featured = ((try? JSONDecoder().decode([Asset].self, from: kept)) ?? []).filter { Self.offers($0.id) && !out.contains($0.id) }
+    }
+    private func remember(account: String) {
+        guard !account.isEmpty else { return }
+        if let now = try? JSONEncoder().encode(featured) { UserDefaults.standard.set(now, forKey: Self.featuredKey(account)) }
     }
 
     /// Neither hidden nor in an album excluded from All Photos
@@ -83,7 +88,7 @@ final class CollectionsModel {
         async let r = try? c.random(size: 12)
         async let mk = try? c.mapMarkers()
         async let me = try? c.me()
-        async let folders: Void = FolderStore.shared.load()
+        async let folders: Void = DrimeFolders.shared.load()
         memories = (await m ?? []).filter { !$0.assets.isEmpty }
         if let a = await a { albums = a; AlbumNames.update(a); AlbumNames.position = Albums.positions() }
         if let s = await sa { sharedAlbums = s; AlbumNames.remember(s) }
@@ -91,7 +96,7 @@ final class CollectionsModel {
         let account = (await me)?.id ?? ""
         let random = (await r ?? []).map(\.asset)
         var sensitive = await SensitiveFilter.ids()
-        sensitive.formUnion(await NotFeatured.assetIDs())   // „Diese Person nicht vorschlagen“
+        await sensitive.formUnion(NotFeatured.photos())
         sensitive.formUnion(SensitiveFilter.known(random.map(\.id), account: account))
         var picks: [Asset] = []
         let removed = Set(UserDefaults.standard.stringArray(forKey: "featured.removed") ?? [])
@@ -106,25 +111,30 @@ final class CollectionsModel {
         // danach einzeln prüfen (Fotos ohne KI-Merkmale fängt die Suche oben nicht)
         let bad = await SensitiveFilter.flagged(picks, account: account)
         if !bad.isEmpty { featured.removeAll { bad.contains($0.id) } }
-        if !account.isEmpty, let d = try? JSONEncoder().encode(featured) {
-            UserDefaults.standard.set(d, forKey: "featured.cache.\(account)")
+        remember(account: account)
+    }
+
+    /// The newest days, by the time the photos were taken: the months come in any order. A camera whose clock is wrong doesn't
+    /// put next year on top.
+    nonisolated private static func lastDays(_ photos: [Asset]) -> [DayGroup] {
+        let day = 86_400.0, soon = Date().addingTimeInterval(2 * day)
+        var byDay: [Int: [Asset]] = [:]         // `Asset.date` is wall clock time in UTC, where every day is as long as the next
+        for a in photos where a.trashedAt == nil && a.date < soon {
+            byDay[Int((a.date.timeIntervalSince1970 / day).rounded(.down)), default: []].append(a)
         }
+        var groups: [DayGroup] = [], count = 0
+        for n in byDay.keys.sorted(by: >) where groups.count < 60 && count < 5000 {
+            let assets = byDay[n, default: []].sorted { $0.date > $1.date }
+            groups.append(DayGroup(day: Date(timeIntervalSince1970: Double(n) * day), assets: assets))
+            count += assets.count
+        }
+        return groups
     }
 
     /// The last days and the trips
     func rebuildDerived(_ timeline: TimelineStore) async {
         let all = timeline.allLoaded, shown = timeline.shownLoaded
-        // wie Apple auch Aufnahmen, die erst auf dem iPhone liegen (noch nicht gesichert) – GitHub #69
-        let local = timeline.localAssets
-        let worker = Task.detached(priority: .userInitiated) { () -> ([DayGroup], [Trip]) in
-            // die neuesten Objekte nach Aufnahmedatum (nicht nach Ladereihenfolge der Monate – sonst zeigte „Letzte Tage“
-            // Monate alte Tage, solange die neuesten Monate noch nicht geladen waren, GitHub #69); Zukunftsdaten raus
-            let limit = Date().addingTimeInterval(2 * 86_400)
-            let tail = (shown + local).filter { $0.date < limit && $0.trashedAt == nil }.sorted { $0.date > $1.date }.prefix(5000)
-            let g = Dictionary(grouping: tail) { Calendar.wall.startOfDay(for: $0.date) }
-            let days = g.keys.sorted(by: >).prefix(60).map { DayGroup(day: $0, assets: g[$0]!) }
-            return (days, CollectionsView.trips(from: all))
-        }
+        let worker = Task.detached(priority: .userInitiated) { (Self.lastDays(shown), CollectionsView.trips(from: all)) }
         let (days, t) = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
         guard !Task.isCancelled else { return }
         if self.days != days { self.days = days }
@@ -140,8 +150,7 @@ final class CollectionsModel {
 
 struct CollectionsView: View {
     @Environment(AppModel.self) private var app
-    @AppStorage("folderSort") private var folderSortRaw = FolderSort.nameAsc.rawValue
-    @State private var folderOrder: [String] = []
+    @AppStorage(FolderOrder.key) private var folderOrder = FolderOrder.nameAsc
     @Environment(TimelineStore.self) private var timeline
     let model: CollectionsModel
     @State private var memories = MemoryCenter.shared
@@ -196,7 +205,7 @@ struct CollectionsView: View {
                 // Photos reorders in place: the page turns into a list of the section names
                 if reordering { reorderList.transition(.opacity) } else { sectionsScroll.transition(.opacity) }
             }
-            .background(Color.appBackground)
+            .background(Color.page)
             // the system's large title and toolbar buttons (Liquid Glass, scroll edge effect) – no hand-made header
             .navigationTitle(String(localized: "Sammlungen"))
             .toolbarTitleDisplayMode(.inline)           // the bar shows `bigTitle` instead
@@ -264,7 +273,7 @@ struct CollectionsView: View {
             ForEach(order, id: \.self) { s in
                 Text(s.title).font(.system(size: 21, weight: .bold))
                     .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                    .listRowBackground(Color.appBackground)
+                    .listRowBackground(Color.page)
             }
             .onMove { from, to in
                 var l = order; l.move(fromOffsets: from, toOffset: to)
@@ -301,7 +310,7 @@ struct CollectionsView: View {
             section(String(localized: "Shared Albums"), route: .allSharedAlbums, pill: ("Activity", { path.append(CollectionRoute.sharedActivity) })) { sharedAlbumsRow }
                 .task { await SharedAlbums.shared.refresh() }
         case .folders:
-            section(String(localized: "Ordner"), route: .folder(FolderStore.shared.root)) { foldersRow }
+            section("Folders", route: .folder(DrimeFolders.shared.top)) { foldersRow }
         case .people: section(String(localized: "Personen"), route: model.people.isEmpty ? nil : .allPeople) { peopleRow }
         case .featured: section(String(localized: "Empfohlene Fotos"), route: .featured) { featuredRow }
         case .recentDays: section(String(localized: "Letzte Tage"), route: model.days.isEmpty ? nil : .allDays) { recentDaysRow }
@@ -463,7 +472,7 @@ struct CollectionsView: View {
                 if memories.items.isEmpty {
                     // wie Fotos: graue Karten, solange die Rückblicke noch berechnet werden
                     ForEach(0..<2, id: \.self) { _ in
-                        RoundedRectangle(cornerRadius: cardSize == 2 ? 24 : 14, style: .continuous).fill(Color.appFill)
+                        RoundedRectangle(cornerRadius: cardSize == 2 ? 24 : 14, style: .continuous).fill(Color.card)
                             .frame(width: memorySide, height: memorySide)
                     }
                 }
@@ -538,16 +547,13 @@ struct CollectionsView: View {
         }
     }
 
+    /// In the order chosen on the folders' page
     private var foldersRow: some View {
-        let top = FolderStore.shared.children(of: FolderStore.shared.root)
+        let store = DrimeFolders.shared
         return row {
-            ForEach((folderOrder.isEmpty ? top : folderOrder).prefix(30), id: \.self) { f in
-                CollectionTile(route: .folder(f), place: "folders") { FolderCard(path: f).tilePicture() }
+            ForEach(store.subfolders(of: store.top, in: folderOrder).prefix(30), id: \.self) { path in
+                CollectionTile(route: .folder(path), place: "folders") { FolderCard(path: path).tilePicture() }
             }
-        }
-        // gleiche Reihenfolge wie die in der Ordneransicht gewählte Sortierung (GitHub #57)
-        .task(id: "\(folderSortRaw)\(top.count)\(FolderStore.shared.root)") {
-            folderOrder = await FolderStore.shared.sorted(top, by: FolderSort(rawValue: folderSortRaw) ?? .nameAsc)
         }
     }
 
@@ -666,7 +672,7 @@ struct BigCard: View {
     let subtitle: String
     var body: some View {
         ZStack {
-            if let assetID { AssetThumb(id: assetID, size: .preview).id(assetID) } else { Color.appFill }
+            if let assetID { AssetThumb(id: assetID, size: .preview).id(assetID) } else { Color.card }
         }
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay {
@@ -695,7 +701,7 @@ struct CreateMemoryTile: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: hero ? 24 : 14, style: .continuous)
         ZStack {
-            if let assetID { AssetThumb(id: assetID, size: .preview) } else { Color.appFill }
+            if let assetID { AssetThumb(id: assetID, size: .preview) } else { Color.card }
         }
         .frame(width: size, height: size)
         .clipShape(shape)
@@ -726,7 +732,7 @@ struct SmallCard: View {
     @Environment(\.cardSide) private var side
     var body: some View {
         ZStack {
-            if let assetID { AssetThumb(id: assetID, size: .preview) } else { Color.appFill }
+            if let assetID { AssetThumb(id: assetID, size: .preview) } else { Color.card }
         }
         .frame(width: side, height: side)
         .overlay { LinearGradient(colors: [.clear, .black.opacity(0.4)], startPoint: .center, endPoint: .bottom) }
@@ -746,7 +752,7 @@ struct MosaicCard: View {
         let g = [GridItem(.flexible(), spacing: 2), GridItem(.flexible(), spacing: 2)]
         LazyVGrid(columns: g, spacing: 2) {
             ForEach(0..<4, id: \.self) { i in
-                Group { if i < ids.count { AssetThumb(id: ids[i]) } else { Color.appFill } }
+                Color.card.overlay { if ids.indices.contains(i) { AssetThumb(id: ids[i]) } }.clipped()
                     .frame(height: side / 2 - 1)
             }
         }
@@ -773,7 +779,7 @@ struct MapCard: View {
     var body: some View {
         ZStack(alignment: .top) {
             // Bild ist höher als die Kachel: Karten-Logo unten links liegt außerhalb und wird abgeschnitten
-            if let image = image ?? Self.last?.image { Image(uiImage: image).resizable().frame(width: side, height: side * 1.375) } else { Color.appFill }
+            if let image = image ?? Self.last?.image { Image(uiImage: image).resizable().frame(width: side, height: side * 1.375) } else { Color.card }
         }
         .frame(width: side, height: side, alignment: .top)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))

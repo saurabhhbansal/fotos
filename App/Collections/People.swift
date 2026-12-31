@@ -120,7 +120,7 @@ struct PeopleGroupPicture: View {
     @State private var cover: String?
     @State private var asked = false
     var body: some View {
-        Color.appFill2
+        Color.raised
             .overlay {
                 if let cover { AssetThumb(id: cover, size: .preview).id(cover) } else if asked {
                     HStack(spacing: 0) { ForEach(group.people.prefix(3), id: \.self) { PersonThumb(id: $0) } }
@@ -173,7 +173,7 @@ struct PeopleGroupsScreen: View {
             }
             .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 90)
         }
-        .background(Color.appBackground)
+        .background(Color.page)
         .overlay { if groups.all.isEmpty { ContentUnavailableView("No Groups", systemImage: "person.2.crop.square.stack") } }
         .navigationTitle("Groups")
         .navigationBarTitleDisplayMode(.inline)
@@ -224,7 +224,7 @@ struct PeopleScreen: View {
             }
             .padding(.top, 14).padding(.bottom, 110)
         }
-        .background(Color.appBackground)
+        .background(Color.page)
         .navigationTitle("People")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

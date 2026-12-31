@@ -5,7 +5,7 @@ enum Sec: String, CaseIterable {
     case memories, pinned, albums, sharedAlbums, folders, people, featured, recentDays, trips, mediaTypes, others
     var title: String {
         switch self {
-        case .memories: String(localized: "Rückblicke"); case .pinned: String(localized: "Angepinnt"); case .albums: String(localized: "Alben"); case .sharedAlbums: String(localized: "Shared Albums"); case .folders: String(localized: "Ordner"); case .people: String(localized: "Personen")
+        case .memories: String(localized: "Rückblicke"); case .pinned: String(localized: "Angepinnt"); case .albums: String(localized: "Alben"); case .sharedAlbums: String(localized: "Shared Albums"); case .folders: "Folders"; case .people: String(localized: "Personen")
         case .featured: String(localized: "Empfohlene Fotos"); case .recentDays: String(localized: "Letzte Tage"); case .trips: String(localized: "Reisen")
         case .mediaTypes: String(localized: "Medienarten"); case .others: String(localized: "Sonstige")
         }
@@ -22,7 +22,7 @@ enum PinItem: Hashable {
     static let sectionSuggestions: [Sec] = [.people, .albums, .sharedAlbums, .trips, .memories, .featured, .mediaTypes, .others]
     /// what may be pinned as a whole; Drime's folders only where there are any
     @MainActor static var suggestions: [PinItem] {
-        (sectionSuggestions + (FolderStore.shared.paths.isEmpty ? [] : [.folders])).map(PinItem.section)
+        (sectionSuggestions + (DrimeFolders.shared.isEmpty ? [] : [.folders])).map(PinItem.section)
     }
 
     var key: String {
@@ -58,7 +58,7 @@ enum PinItem: Hashable {
             case .people: return .allPeople
             case .albums: return .allAlbums
             case .sharedAlbums: return .allSharedAlbums
-            case .folders: return .folder(FolderStore.shared.root)
+            case .folders: return .folder(DrimeFolders.shared.top)
             case .trips: return .allTrips
             case .featured: return .featured
             case .mediaTypes: return .allMediaTypes
@@ -109,10 +109,10 @@ struct PinCard: View {
         case .category(.map):
             MapCard(markers: model.markers)
         case .section(.folders):
-            FolderCard(path: FolderStore.shared.root)
+            FolderCard(path: DrimeFolders.shared.top)
         case .category(let c) where c.locked:
             // the album's own symbol, not a lock
-            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.appFill2)
+            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.raised)
                 .frame(width: side, height: side)
                 .overlay { Image(systemName: c.icon).font(.system(size: 24)).foregroundStyle(.secondary) }
                 .overlay(alignment: .bottomLeading) {
@@ -213,7 +213,7 @@ struct CardGrid<Content: View>: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .environment(\.cardSide, (width - 32 - CGFloat(n - 1) * 8) / CGFloat(n))
-        .background(Color.appBackground)
+        .background(Color.page)
     }
 }
 
@@ -270,7 +270,7 @@ struct TripsScreen: View {
             }
             .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 90)
         }
-        .background(Color.appBackground)
+        .background(Color.page)
         .overlay { if list.isEmpty { ContentUnavailableView("No Trips", systemImage: "airplane") } }
         .navigationTitle(String(localized: "Reisen"))
         .navigationBarTitleDisplayMode(.inline)
@@ -287,7 +287,7 @@ struct LargeCard: View {
     var play = false
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
-        Color.appFill
+        Color.card
             .aspectRatio(1, contentMode: .fit)
             .overlay { if let assetID { AssetThumb(id: assetID, size: .preview) } }
             .overlay { LinearGradient(colors: [.clear, .clear, .black.opacity(0.5)], startPoint: .top, endPoint: .bottom) }
@@ -369,7 +369,7 @@ struct EmptyCard: View {
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color.appFill))
+        .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color.card))
         .padding(.horizontal, 16)
     }
 }
@@ -377,7 +377,7 @@ struct EmptyCard: View {
 struct NewAlbumCard: View {
     @Environment(\.cardSide) private var side
     var body: some View {
-        RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.appFill)
+        RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card)
             .frame(width: side, height: side)
             .overlay { Image(systemName: "plus").font(.system(size: 30, weight: .medium)).foregroundStyle(.blue) }
             .overlay(alignment: .bottomLeading) {

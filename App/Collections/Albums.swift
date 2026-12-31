@@ -87,8 +87,8 @@ struct AlbumScreen: View {
     @Environment(\.dismiss) private var dismiss
     @State private var assets: [Asset]?
     @State private var info: AlbumDTO?
-    /// erstes Laden eines großen Albums läuft noch (Überschrift zeigt dann die Gesamtzahl)
-    @State private var loadingRest = false
+    /// Only the first photos are there: the title shows how many it will be
+    @State private var filling = false
     @State private var picker = false
     /// sheets and questions of an album shared through Drime
     @State private var sharing: SharedAlbumStep?
@@ -135,7 +135,7 @@ struct AlbumScreen: View {
     }
 
     var body: some View {
-        AssetGridScreen(title: name, subtitle: AlbumSync.shared.status(ref.id) ?? "", assets: assets ?? [], loading: assets == nil, total: loadingRest ? info?.assetCount : nil,
+        AssetGridScreen(title: name, subtitle: AlbumSync.shared.status(ref.id) ?? "", assets: assets ?? [], loading: assets == nil, total: filling ? info?.assetCount : nil,
                         cover: cover,
                         menu: AnyView(Menu { albumMenu } label: { Image(systemName: "ellipsis") }
                             .accessibilityLabel(String(localized: "More")).accessibilityIdentifier("album.more")),
@@ -170,23 +170,18 @@ struct AlbumScreen: View {
         .sharedAlbumSteps(ref.id, step: $sharing) { dismiss() }
     }
 
-    /// Seitenweise wie bei Personen (GitHub #70): große Alben zeigen die ersten Fotos sofort.
     private func load() async {
         Task {
             if let found = (try? await ImmichClient.shared.albums())?.first(where: { $0.id == ref.id }) { info = found }
             else if let found = try? await ImmichClient.shared.album(ref.id) { info = found }   // shared album
         }
-        if assets == nil { loadingRest = true }
-        defer { loadingRest = false }
-        var fresh: [Asset] = [], shown = false
-        do {
-            try await ImmichClient.shared.searchStream(filter: ["albumIds": ["any": [ref.id]]], order: ascending ? "asc" : "desc") { page in
-                fresh += page.map(\.asset)
-                // beim ersten Öffnen sofort zeigen; beim Auffrischen erst die fertige Liste tauschen (kein Springen)
-                if assets == nil || shown { assets = fresh; shown = true }
-            }
-            assets = fresh
-        } catch { if assets == nil { assets = [] } }
+        filling = assets == nil
+        defer { filling = false }
+        // an album already on screen changes once, when everything is there: its photos would jump otherwise
+        let all = try? await ImmichClient.shared.matches(["albumIds": ["any": [ref.id]]], newestFirst: !ascending) { first in
+            if assets == nil { assets = first }
+        }
+        assets = all ?? assets ?? []
     }
 
     private func setCover(_ a: Asset) {
@@ -441,7 +436,7 @@ struct NewAlbumSheet: View {
             VStack(spacing: 14) {
                 Group {
                     if let first = ids.first { AssetThumb(id: first, size: .preview).scaledToFill() }
-                    else { Color.appFill2.overlay { Image(systemName: "photo").font(.system(size: 40)).foregroundStyle(.secondary) } }
+                    else { Color.raised.overlay { Image(systemName: "photo").font(.system(size: 40)).foregroundStyle(.secondary) } }
                 }
                 .frame(width: 230, height: 230)
                 .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
@@ -458,7 +453,7 @@ struct NewAlbumSheet: View {
                 TextField(String(localized: "Albumname"), text: $name)
                     .font(.system(size: 20))
                     .padding(.horizontal, 22).frame(height: 62)
-                    .background(Capsule().fill(Color.appFill))
+                    .background(Capsule().fill(Color.card))
                     .focused($focused)
                     .submitLabel(.done)
                     .onSubmit(create)
@@ -529,7 +524,7 @@ struct PhotoPicker: View {
                 .padding(.bottom, 20)
             }
             .defaultScrollAnchor(.bottom)
-            .background(Color.appBackground)
+            .background(Color.page)
             .navigationTitle(chosen.isEmpty ? String(localized: "Objekte auswählen") : chosen.count == 1 ? String(localized: "1 Objekt ausgewählt") : String(localized: "\(chosen.count) Objekte ausgewählt"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

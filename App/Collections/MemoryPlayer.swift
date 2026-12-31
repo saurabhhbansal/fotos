@@ -235,10 +235,10 @@ struct MemoryPlayer: View {
         let src = ready.isEmpty ? memory.assets : ready
         guard src.count > n else { return src }
         let picked = MemoryEngine.best(src, max: n)   // (of 31 screenshots nothing was left but the title)
-        // eigene Reihenfolge (GitHub #62) auch bei kurzer Fassung beibehalten
+        // a short version keeps the owner's order, too
         guard MemoryPrefs.shared.order[memory.id] != nil else { return picked }
-        let pos = Dictionary(src.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
-        return picked.sorted { (pos[$0.id] ?? 0) < (pos[$1.id] ?? 0) }
+        let chosen = Set(picked.map(\.id))
+        return src.filter { chosen.contains($0.id) }
     }
 
     var body: some View {
@@ -334,17 +334,17 @@ struct MemoryPlayer: View {
                 memory = Memory(id: memory.id, title: memory.title, subtitle: memory.subtitle, assets: memory.assets, key: a,
                                 date: memory.date, custom: memory.custom, place: memory.place, personID: memory.personID, personName: memory.personName)
                 app.toast(String(localized: "Titelbild festgelegt"))
-            }, save: { list in
-                memory = MemoryCenter.shared.saveEdits(memory, assets: list)
+            }, arrange: { photos in
+                memory = MemoryCenter.shared.arrange(memory, as: photos)
                 rebuild()
-                app.toast(String(localized: "Rückblick gesichert"))
+                app.toast("Memory saved")
             })
             .overlay(alignment: .top) { ToastBadge() }
         }
         .overlay(alignment: .top) { ToastBadge() }
         .fullScreenCover(item: $viewer, onDismiss: { refresh() }) { r in ViewerView(assets: r.assets, start: r.index).preferredColorScheme(.dark) }
         .sheet(isPresented: $renaming, onDismiss: { if !chrome && !ended { resume() } }) {
-            TextPrompt(title: String(localized: "Titel bearbeiten"), placeholder: String(localized: "Titel"), text: title) { t in
+            TextPrompt(title: "Edit Title", placeholder: "Title", text: title) { t in
                 title = t; MemoryCenter.shared.update { $0.titles[memory.id] = t }
             }
             .preferredColorScheme(.dark)
@@ -497,13 +497,13 @@ struct MemoryPlayer: View {
                     return app.toast(String(localized: "Zu wenige Fotos für einen Rückblick"))
                 }
                 // the same memory as the one just seen: all its photos, their order and its picture
-                saved = MemoryCenter.shared.saveEdits(m, assets: MemoryCenter.keepable(memory.assets))
+                saved = MemoryCenter.shared.arrange(m, as: MemoryCenter.keepable(memory.assets))
                 MemoryCenter.shared.setKey(memory.key.id, for: m.id)
             }
             if let saved { settings.keep(for: saved.id) }
         }
         kept = settings
-        app.toast(String(localized: "Rückblick gesichert"))
+        app.toast("Memory saved")
     }
 
     /// The memory after this one
