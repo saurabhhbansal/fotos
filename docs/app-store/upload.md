@@ -12,15 +12,15 @@ Join the [Apple Developer Program](https://developer.apple.com/programs/enroll/)
 
 Under [Identifiers](https://developer.apple.com/account/resources/identifiers/list), exactly these. **They can't be changed: everybody's data belongs to them.**
 
-1. App Groups: `group.org.homeroll.drime`
+1. App Groups: `group.dev.saurabhbansal.fotos`
 2. App IDs, each with the capability App Groups and that group chosen:
-   `org.homeroll.drime`, `org.homeroll.drime.share`, `org.homeroll.drime.widget`
+   `dev.saurabhbansal.fotos`, `dev.saurabhbansal.fotos.share`, `dev.saurabhbansal.fotos.widget`
 
-Signer apps register IDs in the accounts of whoever signs. If one of these is taken, stop here: it needs a decision before anything else is done.
+Not `org.homeroll.drime`: that is the app people have from a signer app ([new-app-id.md](../new-app-id.md)). If one of the new IDs is taken, stop here: it needs a decision before anything else is done.
 
 ## 3. The app in App Store Connect
 
-Apps, +, New App: iOS, English, bundle ID `org.homeroll.drime`, SKU `fotos`. The name can still be changed before the first release.
+Apps, +, New App: iOS, English, bundle ID `dev.saurabhbansal.fotos`, SKU `fotos`. The name can still be changed before the first release.
 
 ## 4. Key and secrets
 
@@ -49,24 +49,12 @@ Actions, App Store build, Run workflow, branch `main`, type `upload`, then appro
 
 If the app group is lost while signing, the script stops before anything is sent. Then step 2 is not complete.
 
-## 6. Moving from the IPA
+## 6. Moving from the old app
 
-iOS puts no app over one with another signature. The IPA has to be deleted, and its data goes with it.
+The app from TestFlight has a new ID, so it lies beside the old one. Everything goes over once, with an export in the old app and an import in the new one: [new-app-id.md](../new-app-id.md).
 
-1. Make the public link in TestFlight, put it into `AppInfo.testFlight` (`App/FotosApp.swift`) and publish that as the last IPA. The page **Move to TestFlight** then appears in the menu.
-2. The page saves settings, captions, favorites, album folders, smart albums, pins and, if wanted, people with corrections in the person's Drime
-   ([devices-format.md](../devices-format.md), section 6).
-3. The build from TestFlight offers "Continue from …" when it asks about the backup, takes the old folder over, and uploads nothing twice.
-
-What has to be made again: previews, the analysis on iOS 27, the consents, connections to AI services and assistants, and the pictures behind AI edits (the edited photos themselves
-stay; an AI edit can no longer be changed step by step).
-
-**Try it first on a device that isn't needed.** Some signer apps change the app's ID; then both apps can lie side by side, and the old one can be deleted afterwards.
-
-- [ ] photos, albums, hidden photos, freed photos and captions as before
-- [ ] names and corrections of people after the analysis (iOS 27 and iOS 26)
-- [ ] settings, pins, album folders, smart albums
-- [ ] the backup says that nothing is left to upload, and Drime's space hasn't grown
+1. Try it with the list there, on a real iPhone.
+2. Make the public link in TestFlight, put it into `AppInfo.newApp` (`App/FotosApp.swift`) and publish that as the last IPA, **with the old ID**. **Move to the New App** then appears in everybody's menu.
 
 ## 7. Running on TestFlight
 

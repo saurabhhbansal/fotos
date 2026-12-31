@@ -6,7 +6,7 @@ import SwiftUI
 struct FotosApp: App {
     @UIApplicationDelegateAdaptor(FotosAppDelegate.self) private var delegate
     /// Before anything reads a setting: those of the install this one takes the place of
-    private let moved: Void = MoveIn.settle()
+    private let moved: Void = MoveArchive.settle()
     @State private var app = AppModel()
     @State private var timeline = TimelineStore()
 
@@ -16,6 +16,7 @@ struct FotosApp: App {
         #if DEBUG && targetEnvironment(simulator)
         HiddenSelfTest.begin()
         StressReport.begin()
+        MoveArchive.test()
         #endif
         StoreDisk.onProblem = { Log.note($0) }
         FaceStore.onMerge = { others, target in Task { @MainActor in PeopleGroups.shared.merged(others, into: target) } }
@@ -46,7 +47,9 @@ struct FotosApp: App {
     }
 
     @ViewBuilder private var start: some View {
-        if app.loggedIn { RootView().id(app.signOuts) } else { LoginView() }
+        if app.movedAway { MovedPage { MoveArchive.stay(); app.movedAway = false } }
+        else if let u = app.incoming { MoveIncoming(file: u) { app.incoming = nil }.id(u) }
+        else if app.loggedIn { RootView().id(app.signOuts) } else { LoginView() }
     }
 
     var body: some Scene {
@@ -70,6 +73,7 @@ struct FotosApp: App {
             .onReceive(NotificationCenter.default.publisher(for: .openSearch)) { _ in searchAsked() }
             .onReceive(NotificationCenter.default.publisher(for: .drimeAccountChanged)) { _ in Task { await app.followAccount(timeline) } }
             .onAppear { searchAsked() }
+            .onOpenURL { if MoveArchive.isExport($0), !app.movedAway { app.incoming = $0 } }
         }
     }
 }
@@ -96,8 +100,9 @@ enum AppInfo {
     static let releases = "https://api.github.com/repos/saurabhhbansal/fotos/releases?per_page=20"
     /// How to get and update the app
     static let getPage = "https://fotos.saurabhbansal.dev/setup/"
-    /// The public link to Fotos in TestFlight. nil: there is none yet, and nothing in the app speaks of moving there (`MovePage`)
-    static let testFlight: String? = nil
+    /// Where to get Fotos under its new app ID (TestFlight's public link). nil: there is none yet; the old app then speaks of moving (`MovePage`)
+    /// only if the new one is on the iPhone already
+    static let newApp: String? = nil
     #endif
 }
 
@@ -141,6 +146,10 @@ struct ViewerRequest: Identifiable {
 @MainActor @Observable
 final class AppModel {
     var loggedIn = ImmichClient.shared.isLoggedIn
+    /// Everything was handed to the app with the new ID
+    var movedAway = MoveArchive.away
+    /// The export another Fotos app has just sent (`MoveArchive`)
+    var incoming: URL?
     /// Makes the screens start afresh after everything of the account was erased. The app goes on with the iPhone's
     /// library, as after a plain Disconnect.
     private(set) var signOuts = 0

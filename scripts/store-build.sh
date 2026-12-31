@@ -14,11 +14,12 @@ fi
 
 out="$PWD/build-store" archive="$PWD/build-store/Fotos.xcarchive"
 rm -rf "$out"; mkdir -p "$out"
+id=dev.saurabhbansal.fotos     # the new app ID (FOTOS_ID in project.yml), never another one
 # "11.42": the version's own number, then the upload. App Store Connect takes each only once.
 build="$(sed -nE 's/.*CURRENT_PROJECT_VERSION: "([0-9]+)".*/\1/p' project.yml).${UPLOAD:-0}"
 xcodegen generate -q
 if ! xcodebuild archive -project Fotos.xcodeproj -scheme Fotos -configuration Release -destination 'generic/platform=iOS' \
-  -derivedDataPath "$out/derived" -archivePath "$archive" FOTOS_STORE=APPSTORE CURRENT_PROJECT_VERSION="$build" DEVELOPMENT_TEAM="${TEAM_ID:-}" \
+  -derivedDataPath "$out/derived" -archivePath "$archive" FOTOS_STORE=APPSTORE FOTOS_ID="$id" CURRENT_PROJECT_VERSION="$build" DEVELOPMENT_TEAM="${TEAM_ID:-}" \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
   OTHER_SWIFT_FLAGS="-file-prefix-map $PWD=." OTHER_CFLAGS="-ffile-prefix-map=$PWD=." >"$out/build.log" 2>&1; then
   grep -E "error:" -A3 "$out/build.log" | head -60 || tail -40 "$out/build.log"
@@ -26,10 +27,8 @@ if ! xcodebuild archive -project Fotos.xcodeproj -scheme Fotos -configuration Re
 fi
 app="$archive/Products/Applications/Fotos.app"
 # The export takes the rights (the app group) from the signature that is there: this one says which, Apple's replaces it. Inner parts first.
-codesign -f -s - --entitlements Widget/FotosWidget.entitlements "$app/PlugIns/FotosWidget.appex"
-codesign -f -s - --entitlements Share/FotosShare.entitlements "$app/PlugIns/FotosShare.appex"
-codesign -f -s - --entitlements App/Fotos.entitlements "$app"
-group=group.org.homeroll.drime
+scripts/sign-parts.sh - "$id" "$app"
+group=group.$id
 rights() {   # the group belongs to all three, or the parts can't see each other's data
   for p in "$1" "$1/PlugIns/FotosShare.appex" "$1/PlugIns/FotosWidget.appex"; do
     codesign -d --entitlements - --xml "$p" 2>/dev/null | grep -qF "$group" || { echo "NOT OK: $(basename "$p") has lost the app group"; return 1; }

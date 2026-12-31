@@ -8,6 +8,7 @@ struct RootView: View {
     @State private var sampleSpace = false
     #endif
     @State private var backupConsent = false
+    @State private var moveArrived = false
     @State private var askPeople = false
     @State private var news: WhatsNew?
     @State private var index = PhotoIndex.shared
@@ -199,13 +200,14 @@ struct RootView: View {
         }
         #endif
         .sheet(isPresented: Binding(get: { backupConsent }, set: { if !$0 { backupConsent = false } }), onDismiss: { askAboutPeople() }) { BackupConsentView() }
+        .sheet(isPresented: $moveArrived) { MoveArrivedPage() }
         .sheet(isPresented: $askPeople) { FaceConsentPage() }
         .task {
             PhotoIndex.shared.start()
             await timeline.showCached()
-            MoveIn.shared.goOn()     // the answer about the backup was given before the start, with the settings of the earlier install
+            if MoveArchive.arrived { moveArrived = true }
             // nothing else is open yet, unless a widget or a notification led here: then the next start shows it
-            if app.viewer == nil, app.memory == nil, app.sheet == nil { news = WhatsNew.afterUpdate(newHere: BackupEngine.shared.needsConsent) }
+            if !moveArrived, app.viewer == nil, app.memory == nil, app.sheet == nil { news = WhatsNew.afterUpdate(newHere: BackupEngine.shared.needsConsent) }
             Task { await ImmichClient.shared.prepareVideo() }
             var reloaded = false
             if let me = try? await ImmichClient.shared.me() {

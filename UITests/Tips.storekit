@@ -13,7 +13,7 @@
           "locale": "en_US"
         }
       ],
-      "productID": "org.homeroll.drime.tip.small",
+      "productID": "dev.saurabhbansal.fotos.tip.small",
       "referenceName": "Small Tip",
       "type": "Consumable"
     },
@@ -28,7 +28,7 @@
           "locale": "en_US"
         }
       ],
-      "productID": "org.homeroll.drime.tip.medium",
+      "productID": "dev.saurabhbansal.fotos.tip.medium",
       "referenceName": "Medium Tip",
       "type": "Consumable"
     },
@@ -43,7 +43,7 @@
           "locale": "en_US"
         }
       ],
-      "productID": "org.homeroll.drime.tip.large",
+      "productID": "dev.saurabhbansal.fotos.tip.large",
       "referenceName": "Large Tip",
       "type": "Consumable"
     },
@@ -58,7 +58,7 @@
           "locale": "en_US"
         }
       ],
-      "productID": "org.homeroll.drime.tip.huge",
+      "productID": "dev.saurabhbansal.fotos.tip.huge",
       "referenceName": "Huge Tip",
       "type": "Consumable"
     }

@@ -4,7 +4,7 @@ import UIKit
 /// and whoever put back "what it was before" could leave it on for good, or turn it off for somebody else.
 @MainActor
 enum ScreenAwake {
-    enum Reason { case work, memory, share, album, save, server }
+    enum Reason { case work, memory, share, album, save, server, move }
     private static var reasons = Set<Reason>()
     private static var watching = false
 

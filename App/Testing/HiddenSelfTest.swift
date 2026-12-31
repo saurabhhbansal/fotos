@@ -1,5 +1,6 @@
 #if DEBUG && targetEnvironment(simulator)
 import Photos
+import SQLite3
 import SwiftUI
 import UIKit
 
@@ -192,9 +193,7 @@ enum HiddenSelfTest {
             try await otherFolder()
             try await severalDevices()
             try await androidNotes()
-            #if !APPSTORE
             try await moving()
-            #endif
         } catch { expect(false, "stopped: \(error.localizedDescription)") }
         write(done: true)
     }
@@ -1442,69 +1441,33 @@ enum HiddenSelfTest {
         notes.forget()
     }
 
-    #if !APPSTORE
-    /// From the signed IPA to TestFlight: saved, everything on the iPhone gone, taken over again
+    /// For the app with the new ID: what the open databases hold is in the file. (Two real apps: scripts/check-move-apps.sh)
     static func moving() async throws {
-        begin("Move to another install")
-        let d = UserDefaults.standard, faces = FaceStore.shared, before = d.dictionary(forKey: "liveModes"), fade = d.object(forKey: "freeup.days"), allowed = FaceConsent.shared.allowed
-        defer {
-            MoveIn.forget()
-            d.set(before, forKey: "liveModes"); d.set(fade, forKey: "freeup.days")
-            if allowed != true { FaceConsent.shared.answer(false, inDrime: false) }
-        }
+        begin("Move to the new app")
         try await list()
         let a = await photo()
         await backUp([a])
-        let cloud = drime.add("ONLY_IN_DRIME.JPG", picture(411), mime: "image/jpeg", in: camera(), modified: 1_300_000_000_000)
-        try await look()
-        let mine = id(a), theirs = PhotoIndex.cloudID(cloud.id), old = UUID().uuidString     // the ID it had while its original was in Photos
-        expect(index.item(theirs) != nil, "a photo that is only in Drime")
-        ledger.updateExtra(mine) { $0.caption = "At the lake" }
-        FaceConsent.shared.answer(true, inDrime: false)
-        await VisionIndexer.shared.rest()
-        let ada = faces.createPerson("Ada")
-        faces.bring([], [mine: [FaceRecord(id: "", asset: mine, face: DetectedFace(x: 0.1, y: 0.1, w: 0.2, h: 0.2, quality: 1, fromTop: true), person: ada.id, manual: true)]])
-        d.set([mine: "loop", old: "bounce"], forKey: "liveModes"); d.set(17, forKey: "freeup.days")
-
-        var f = try await MoveOut.file(people: true)
-        expect(f.extras[mine]?.caption == "At the lake" && f.files[mine] == ledger.record(local: a)?.entryID && f.people?.contains { $0.name == "Ada" } == true && f.faces?[mine]?.first?.p == ada.id,
-               "captions, people and which file is which")
-        f = try await MoveOut.file(people: false)
-        expect(f.people == nil && f.faces == nil && !f.settings.keys.contains { MoveSettings.people.contains($0) }, "nobody without being asked to")
-        try await MoveOut.save(people: true)
-        try await MoveOut.save(people: true)
-        let there = drime.files.filter { MoveFile.parse($0.name) != nil && !$0.trashed }
-        expect(there.count == 1 && MoveFile.parse(there[0].name)?.people == true, "one file in Drime: \(there.count)")
-        let own = try await MoveIn.shared.offers()
-        expect(own.isEmpty, "not offered to the device itself")
-        // as if another install had written it, before its original was freed
-        guard let file = there.first, var g = try? MoveFile.read(file.data) else { return expect(false, "it can be read") }
-        g.device = UUID().uuidString.lowercased(); g.files[old] = cloud.id
-        g.extras[old] = .init(caption: "Freed", favorite: true)
-        drime.purge(file.id)
-        let from = drime.add(g.name, try g.packed(), mime: "application/octet-stream", in: file.parent)
-
-        await reinstall()
-        faces.reset()
-        d.removeObject(forKey: "liveModes"); d.set(3, forKey: "freeup.days")
-        guard let offer = try await MoveIn.shared.offers().first else { return expect(false, "offered to a new install") }
-        try await MoveIn.shared.take(offer, backup: false)
-        expect(MoveIn.ready && d.integer(forKey: "freeup.days") == 3, "nothing changes before the next start")
-        MoveIn.settle()
-        expect(!MoveIn.ready && d.integer(forKey: "freeup.days") == 17, "the settings are back")
-        MoveIn.shared.goOn()
-        let files = drime.files.filter { !$0.folder && $0.mime == "image/jpeg" }.count
-        try await look()
-        for _ in 0..<50 where !(drime.file(from.id)?.trashed ?? true) { try? await Task.sleep(for: .milliseconds(200)) }
-        expect(ledger.extra(mine).caption == "At the lake", "the caption, on the photo in Photos")
-        expect(ledger.extra(theirs).caption == "Freed" && ledger.extra(theirs).favorite == true, "and on the one that is only in Drime now")
-        expect(LiveMode.get(mine) == .loop && LiveMode.get(theirs) == .bounce, "a setting follows its photo")
-        expect(faces.person(ada.id)?.name == "Ada" && faces.faces(of: mine).contains { $0.person == ada.id && $0.manual }, "who is on it")
-        expect(drime.file(from.id)?.trashed == true, "the file is no longer needed")
-        expect(drime.files.filter { !$0.folder && $0.mime == "image/jpeg" }.count == files, "nothing is uploaded again")
-        faces.reset()
+        ledger.updateExtra(id(a)) { $0.caption = "At the lake" }
+        DrimeAPI.resting = true
+        defer { DrimeAPI.resting = false }
+        expect(!DrimeAPI.shared.isConnected, "nothing is sent meanwhile")
+        let file = try await MoveArchive.export(previews: true) { _ in }
+        DrimeAPI.resting = false
+        expect(DrimeAPI.shared.isConnected, "goes on afterwards")
+        do { try await MoveArchive.take(file) { _ in }; expect(false, "an app in use takes nothing over") } catch { expect(!MoveArchive.ready, "an app in use stays as it is") }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("move-test"), build = Int(AppInfo.build.split(separator: ".").first ?? "") ?? 0
+        let info = try MoveBox.unpack(file, into: dir, build: build) { _, d in
+            let s = try PropertyListSerialization.propertyList(from: d, format: nil) as? [String: Any]
+            expect(s?["devices.id"] as? String == Devices.shared.id && s?["drime.account"] != nil, "the device and whose library it is")
+        }
+        expect(info.photos.contains { inPhotos($0) }, "photos to know the iPhone by")
+        var db: OpaquePointer?, st: OpaquePointer?
+        sqlite3_open(dir.appendingPathComponent("support/Drime/library.sqlite").path, &db)
+        sqlite3_prepare_v2(db, "SELECT count(*) FROM backup", -1, &st, nil)
+        expect(sqlite3_step(st) == SQLITE_ROW && Int(sqlite3_column_int(st, 0)) == ledger.records.count && !ledger.records.isEmpty, "every backup record")
+        sqlite3_finalize(st); sqlite3_close(db)
+        MoveBox.clear(dir); MoveArchive.discard()
     }
-    #endif
 
     static func afterReinstall() async throws {
         begin("Reinstall")

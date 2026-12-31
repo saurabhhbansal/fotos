@@ -6,8 +6,10 @@ Read HANDOVER.md first (state, architecture, open items).
 
 The owner uses the app daily; an update must never lose backup progress, previews, analysis or people.
 
-- Never change the bundle IDs (`org.homeroll.drime`, `.share`, `.widget`) or the app group (`group.org.homeroll.drime`):
-  the app container (ledger, previews, analysis) belongs to them.
+- Two app IDs (owner, 31 Dec 2026), built from the same code (`FOTOS_ID` in `project.yml`): `org.homeroll.drime` is the app people have, `dev.saurabhbansal.fotos` the new one for
+  TestFlight and the App Store. Each with `.share`, `.widget` and `group.<ID>`. Never change either: the app container (ledger, previews, analysis) belongs to it, and an update
+  must always have the ID of the app it updates. Data goes from the old app to the new one once, by the owner's hand (`MoveArchive`, `docs/new-app-id.md`).
+- What is stored later has to move as well. `MoveBox` takes everything in Application Support and all settings, except what `MoveBox.goes` names; anything kept elsewhere must be added there.
 - Persisted data lives in `Application Support/Drime/`: `library.sqlite` (Ledger: backup records, Drime listing,
   extras), `analysis.sqlite` (VisionStore), `faces.sqlite` (FaceStore), `video-copies/`, `ai-edits/` (pictures that saved edits need), the OfflineStore previews,
   plus UserDefaults keys (`backup.*`, `optimize.*`, `freeup.*`, `analysis.*`). Never move, rename or wipe them
@@ -34,7 +36,7 @@ The owner uses the app daily; an update must never lose backup progress, preview
   albums of others they let in: never lose it, a blocked person would come back. `album-talk.json` (likes and comments) can be read from Drime again.
 - `android-notes.json` (same folder) holds favorites, captions and albums shared with Fotos for Android (`AndroidNotes`), what both sides had when they last agreed, and changes not sent yet.
   In Drime it is `Camera uploads/fotos-android.json`: other devices' words, also those this app doesn't know, are always written back.
-- `move-in.json` (same folder) holds what this install takes over from an earlier one (`MoveIn`) and still has to give to its photos: only `MoveIn` removes it.
+- `Application Support/move-in/` holds an import that waits for the next start: only `MoveArchive` and `MoveBox` touch it.
 - `backup-issues.json` (same folder) holds why items are not backed up yet.
 - People on iOS 27 started from zero with Apple's own grouping, as the owner asked (Dec 2026): no names or corrections taken over.
   They live in `faces-apple.sqlite` and `faces-apple/`; `faces.sqlite` (iOS 26) stays where it is and is not touched. Not a precedent:

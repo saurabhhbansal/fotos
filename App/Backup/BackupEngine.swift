@@ -1193,7 +1193,6 @@ final class BackupEngine {
         await HiddenSync.sync()   // with the records matched above
         PhotoIndex.shared.ledgerChanged()
         Task { await AndroidNotes.shared.sync() }     // the listing does not wait for it
-        MoveIn.shared.listed()
         current = ""
     }
 
