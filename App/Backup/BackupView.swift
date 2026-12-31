@@ -152,7 +152,8 @@ struct StoragePage: View {
         }
         .navigationTitle("Storage")
         .navigationBarTitleDisplayMode(.inline)
-        .task { while !Task.isCancelled { sync.refreshStats(); try? await Task.sleep(for: .seconds(2)) } }
+        // the sizes only change while previews are being loaded
+        .task(id: sync.running) { while !Task.isCancelled { sync.refreshStats(); try? await Task.sleep(for: .seconds(sync.running ? 3 : 30)) } }
     }
 
     private var inDrime: some View {
@@ -251,6 +252,7 @@ struct SearchAnalysisPage: View {
             Section {
                 InfoToggle(title: "Search in Photos", topic: .search, id: "search.enabled", isOn: $indexer.enabled)
                 if indexer.enabled {
+                    Toggle("Only While Charging", isOn: $indexer.chargerOnly).accessibilityIdentifier("search.charger")
                     ActivityStatusRow(title: "Photos Looked At", state: state, progress: progress)
                     if indexer.retryCount > 0 && !indexer.running {
                         Button("Retry Analysis (\(indexer.retryCount))") { indexer.retryFailed() }
@@ -274,11 +276,11 @@ struct SearchAnalysisPage: View {
         }
         .navigationTitle("Search & People")
         .navigationBarTitleDisplayMode(.inline)
-        .task {
+        .task(id: indexer.running || indexer.regrouping) {
             while !Task.isCancelled {
                 indexer.refreshCounts()
                 rate.add(indexer.analyzed + (indexer.faceProgress?.done ?? 0))
-                try? await Task.sleep(for: .seconds(3))
+                try? await Task.sleep(for: .seconds(indexer.running || indexer.regrouping ? 3 : 30))
             }
         }
     }
@@ -471,7 +473,7 @@ private struct BackupHeader: View {
     @State private var issues = BackupIssues.shared
     @State private var connectivity = Connectivity.shared
     @State private var rate = RateMeter()
-    /// Battery and Low Power Mode are not observable: read again now and then.
+    /// Battery and Low Power Mode are not observable: read again when they change, and now and then.
     @State private var tick = 0
 
     var body: some View {
@@ -495,11 +497,11 @@ private struct BackupHeader: View {
                 }
             }
             .padding(.vertical, 6)
-            .task {
+            .task(id: engine.running) {
                 while !Task.isCancelled {
                     rate.add(engine.finished)
                     tick &+= 1
-                    try? await Task.sleep(for: .seconds(engine.running ? 1 : 3))
+                    try? await Task.sleep(for: .seconds(engine.running ? 1 : 20))
                 }
             }
             if connected, engine.enabled { action }
