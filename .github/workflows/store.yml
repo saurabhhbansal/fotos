@@ -41,9 +41,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Start an iOS 26 iPhone meanwhile
+      - name: Start an iOS 26.1 or 26.2 iPhone meanwhile
+        # not a newer one: from iOS 26.3 on xcodebuild doesn't give Xcode's own store to the simulator, and there are no tips to buy (https://developer.apple.com/forums/thread/826971)
         run: |
-          UDID=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | test("iOS-26")) | .value[] | select(.name | startswith("iPhone"))] | first | .udid')
+          xcrun simctl list runtimes
+          UDID=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | test("iOS-26-[12]$")) | .value[] | select(.name | startswith("iPhone"))] | last | .udid')
           echo "UDID=$UDID" >> "$GITHUB_ENV"
           xcrun simctl boot "$UDID" || true
       - run: brew install -q xcodegen
