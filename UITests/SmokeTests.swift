@@ -372,7 +372,8 @@ final class SmokeTests: XCTestCase {
                 // Extend: the right edge is pulled outwards, the new part is filled
                 app.buttons["editor.tool.extend"].tap()
                 let wide = app.images["editor.extend"]
-                XCTAssertTrue(wide.waitForExistence(timeout: 10), "Extend shows the photo in its frame")
+                // the photo without what was just removed is made first, which takes longer on a slow test machine
+                XCTAssertTrue(wide.waitForExistence(timeout: 30), "Extend shows the photo in its frame")
                 sleep(1)
                 let room = wide.frame, half = min(room.width - 104, (room.height - 124) * shape) / 2
                 let edge = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: room.midX + half, dy: room.midY))
