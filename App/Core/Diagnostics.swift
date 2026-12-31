@@ -1,20 +1,49 @@
 import Foundation
 import MetricKit
 
-/// Hänger- und Absturzberichte von iOS (MetricKit) – mit Codestellen, nur auf dem Gerät, ohne Cloud.
-/// iOS liefert sie beim nächsten Start der App; sie landen als JSON in Application Support/diagnose/ und als
-/// Kurzzeile in `leistung.log`; `ProblemReport` liest sie von dort (`LogText.report`). So lässt sich sehen, was z. B. einen 5-Sekunden-Hänger verursacht hat.
-final class Diagnostics: NSObject, MXMetricManagerSubscriber, @unchecked Sendable {   // ohne veränderlichen Zustand
+/// What iOS tells the app about itself, usually the day after: where it hung or crashed (with places in the code) and what it used.
+/// All of it stays on this iPhone. The reports lie as JSON in Application Support/diagnose/ with a line in the log for each;
+/// `ProblemReport` takes them from there (`LogText.report`).
+final class Diagnostics: NSObject, MXMetricManagerSubscriber, Sendable {
     static let shared = Diagnostics()
-
-    static var folder: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("diagnose")
-    }
+    static let folder = URL.applicationSupportDirectory.appending(path: "diagnose")
+    /// Older reports make room
+    private static let kept = 30
 
     func start() {
-        MXMetricManager.shared.add(self)
-        store(MXMetricManager.shared.pastDiagnosticPayloads)
-        note(MXMetricManager.shared.pastPayloads)
+        let iOS = MXMetricManager.shared
+        iOS.add(self)
+        keep(iOS.pastDiagnosticPayloads)
+        note(iOS.pastPayloads)
+    }
+
+    func didReceive(_ payloads: [MXDiagnosticPayload]) { keep(payloads) }
+
+    private func keep(_ reports: [MXDiagnosticPayload]) {
+        if reports.isEmpty { return }
+        let disk = FileManager.default
+        try? disk.createDirectory(at: Self.folder, withIntermediateDirectories: true)
+        let day = DateFormatter()
+        day.locale = Locale(identifier: "en_US_POSIX")
+        day.dateFormat = "yyyyMMdd-HHmmss"      // so that the names sort by age
+        for report in reports {
+            let file = "\(day.string(from: report.timeStampEnd))-\(UUID().uuidString.prefix(4)).json"
+            try? report.jsonRepresentation().write(to: Self.folder.appending(path: file))
+            if let line = Self.summary(report) { PerfLog.mark("Report from iOS: \(line) → diagnose/\(file)") }
+        }
+        let names = (try? disk.contentsOfDirectory(atPath: Self.folder.path))?.sorted() ?? []
+        for name in names.dropLast(Self.kept) { try? disk.removeItem(at: Self.folder.appending(path: name)) }
+    }
+
+    private static func summary(_ report: MXDiagnosticPayload) -> String? {
+        let hangs = report.hangDiagnostics?.map { $0.hangDuration.converted(to: .seconds).value } ?? []
+        let longest = hangs.max().map { " (longest \(String(format: "%.1f", $0)) s)" } ?? ""
+        let found = [("hangs", hangs.count, longest),
+                     ("crashes", report.crashDiagnostics?.count ?? 0, ""),
+                     ("CPU overloads", report.cpuExceptionDiagnostics?.count ?? 0, ""),
+                     ("disk write overloads", report.diskWriteExceptionDiagnostics?.count ?? 0, "")]
+        let words = found.compactMap { what, count, more in count > 0 ? "\(count) \(what)\(more)" : nil }
+        return words.isEmpty ? nil : words.joined(separator: ", ")
     }
 
     /// Once a day: what the app used. Only a line in the log on this iPhone, like everything here.
@@ -55,30 +84,5 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber, @unchecked Sendabl
         guard let m = o as? NSMeasurement else { return nil }
         guard let unit else { return m.doubleValue }
         return m.canBeConverted(to: unit) ? m.converting(to: unit).value : nil
-    }
-
-    func didReceive(_ payloads: [MXDiagnosticPayload]) { store(payloads) }
-
-    private func store(_ payloads: [MXDiagnosticPayload]) {
-        guard !payloads.isEmpty else { return }
-        let fm = FileManager.default
-        try? fm.createDirectory(at: Self.folder, withIntermediateDirectories: true)
-        let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss"
-        for p in payloads {
-            let name = "\(f.string(from: p.timeStampEnd))-\(UUID().uuidString.prefix(4)).json"
-            try? p.jsonRepresentation().write(to: Self.folder.appendingPathComponent(name))
-            var parts: [String] = []
-            if let h = p.hangDiagnostics, !h.isEmpty {
-                let longest = h.map { $0.hangDuration.converted(to: .seconds).value }.max() ?? 0
-                parts.append("\(h.count) hangs (longest \(String(format: "%.1f", longest)) s)")
-            }
-            if let c = p.crashDiagnostics, !c.isEmpty { parts.append("\(c.count) crashes") }
-            if let c = p.cpuExceptionDiagnostics, !c.isEmpty { parts.append("\(c.count) CPU overloads") }
-            if let d = p.diskWriteExceptionDiagnostics, !d.isEmpty { parts.append("\(d.count) disk write overloads") }
-            if !parts.isEmpty { PerfLog.mark("Report from iOS: \(parts.joined(separator: ", ")) → diagnose/\(name)") }
-        }
-        // nur die letzten 30 Berichte behalten
-        let files = ((try? fm.contentsOfDirectory(at: Self.folder, includingPropertiesForKeys: nil)) ?? []).sorted { $0.lastPathComponent < $1.lastPathComponent }
-        for old in files.dropLast(30) { try? fm.removeItem(at: old) }
     }
 }

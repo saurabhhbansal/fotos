@@ -395,3 +395,22 @@ struct PhotoFrame: Codable, Sendable, Hashable {
 
 /// A file Drime has proven to hold: entry and SHA-256 of its content.
 struct FileProof: Codable, Sendable, Hashable { var entry: Int64; var sha: String }
+
+/// What is still to be sent, in order. A video does not go out beside another one: until that is through, the photos behind it
+/// are given out first.
+struct Outbox<Item> {
+    private var videos: ArraySlice<(place: Int, item: Item)>
+    private var photos: ArraySlice<(place: Int, item: Item)>
+
+    init(_ items: [Item], isVideo: (Item) -> Bool) {
+        let places = items.enumerated().map { (place: $0.offset, item: $0.element) }
+        videos = places.filter { isVideo($0.item) }[...]
+        photos = places.filter { !isVideo($0.item) }[...]
+    }
+
+    mutating func next(videoToo: Bool) -> Item? {
+        guard videoToo, let video = videos.first, video.place < photos.first?.place ?? .max else { return photos.popFirst()?.item }
+        videos.removeFirst()
+        return video.item
+    }
+}

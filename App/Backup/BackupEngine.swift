@@ -39,13 +39,20 @@ final class BackupEngine {
     private(set) var leftOut: Set<String> = []
     /// Nothing is uploaded: an album to leave out can't be looked into without access to all photos
     private(set) var scopeUnsure = false
+    /// Being sent right now, by the identifier in Photos: how much of it has gone out (0 … 1)
     private(set) var uploading: [String: Double] = [:]
-    func setProgress(_ lid: String, _ p: Double) {
-        guard uploading[lid] != nil else { return }
-        uploading[lid] = p
-        LocalPending.shared.progressChanged(lid)
+    /// nil: it is no longer being sent
+    private func sending(_ local: String, _ share: Double?) {
+        uploading[local] = share
+        BackupBadges.shared.moved(local)
     }
-    nonisolated static let parallelUploads = 2
+    /// From the upload itself. A late word about an item that is already through changes nothing.
+    func sent(_ share: Double, of local: String) {
+        if uploading.keys.contains(local) { sending(local, share) }
+    }
+    /// So many uploads run side by side while the app has the time for it
+    nonisolated static let sideBySide = 2
+    /// Something changed during the run: once it is through, it goes again
     @ObservationIgnored private var rerun = false
 
     private(set) var consented = UserDefaults.standard.bool(forKey: "backup.consented")
@@ -139,18 +146,18 @@ final class BackupEngine {
     // MARK: Background
 
     nonisolated static func registerBackgroundTask() {
-        BGTaskScheduler.shared.register(forTaskWithIdentifier: taskID, using: .main) { t in
-            nonisolated(unsafe) let task = t
-            MainActor.assumeIsolated { BackupEngine.shared.handle(task) }
-        }
-        BGTaskScheduler.shared.register(forTaskWithIdentifier: refreshID, using: .main) { t in
-            nonisolated(unsafe) let task = t
-            MainActor.assumeIsolated { BackupEngine.shared.handleRefresh(task) }
+        whenWoken(for: taskID) { $0.longRun($1) }
+        whenWoken(for: refreshID) { $0.shortRun($1) }
+    }
+    private nonisolated static func whenWoken(for id: String, _ work: @escaping @MainActor (BackupEngine, BGTask) -> Void) {
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) {
+            nonisolated(unsafe) let given = $0      // iOS hands it over on the main queue, as asked
+            MainActor.assumeIsolated { work(shared, given) }
         }
     }
 
     /// Short wake-up (~30 s): hand new small photos to the background session; they finish without the app.
-    private func handleRefresh(_ t: BGTask) {
+    private func shortRun(_ t: BGTask) {
         schedule()   // first: the next wake-up must not hang on this one ending well
         let end = TaskEnd(t)
         if connected, !paused { Task { await ShareInboxSender.shared.send() } }
@@ -170,9 +177,8 @@ final class BackupEngine {
                 hurried = true
                 defer { hurried = false }
                 start()
-                let deadline = Date().addingTimeInterval(22)
                 // `task`, not `running`: the run begins a moment after `start` (this cancelled it before it did anything)
-                while task != nil || ShareInboxSender.shared.sending, Date() < deadline { try? await Task.sleep(for: .milliseconds(500)) }
+                for _ in 0..<44 where task != nil || ShareInboxSender.shared.sending { try? await Task.sleep(for: .seconds(0.5)) }
                 if !LongWork.inFrontOrGranted { cancel() }
             }
             await agents.value
@@ -200,7 +206,7 @@ final class BackupEngine {
     @ObservationIgnored private var hurried = false
 
     /// Long run (minutes) when iOS decides: usually at night, on Wi-Fi, on the charger.
-    private func handle(_ t: BGTask) {
+    private func longRun(_ t: BGTask) {
         schedule()   // first: the next night must not hang on this one ending well
         let end = TaskEnd(t)
         LongWork.night = true
@@ -239,21 +245,21 @@ final class BackupEngine {
             for id in [Self.taskID, Self.refreshID] { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id) }
             return
         }
-        let r = BGProcessingTaskRequest(identifier: Self.taskID)
-        r.requiresNetworkConnectivity = true
-        r.requiresExternalPower = chargingOnly
-        r.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
-        try? BGTaskScheduler.shared.submit(r)
-        let q = BGAppRefreshTaskRequest(identifier: Self.refreshID)
-        q.earliestBeginDate = Date(timeIntervalSinceNow: 30 * 60)
-        try? BGTaskScheduler.shared.submit(q)
+        let long = BGProcessingTaskRequest(identifier: Self.taskID)
+        long.requiresNetworkConnectivity = true
+        long.requiresExternalPower = chargingOnly
+        let short = BGAppRefreshTaskRequest(identifier: Self.refreshID)
+        for (request, minutes) in [(long, 15.0), (short, 30.0)] as [(BGTaskRequest, Double)] {
+            request.earliestBeginDate = .now + minutes * 60
+            try? BGTaskScheduler.shared.submit(request)
+        }
     }
 
     var waitingForPower: Bool {
         guard chargingOnly else { return false }
-        UIDevice.current.isBatteryMonitoringEnabled = true
-        let state = UIDevice.current.batteryState
-        return state != .charging && state != .full
+        let phone = UIDevice.current
+        phone.isBatteryMonitoringEnabled = true
+        return ![.charging, .full].contains(phone.batteryState)
     }
 
     var blocked: Bool {
@@ -332,7 +338,7 @@ final class BackupEngine {
     func choose(_ s: BackupScope) {
         guard s != scope else { return }
         scope = s; s.save()
-        LocalPending.shared.refresh()
+        BackupBadges.shared.recount()
         guard enabled, connected, !needsConsent else { return }
         if running || task != nil { rerun = true; cancel(); return }
         start()
@@ -358,9 +364,10 @@ final class BackupEngine {
         start()
     }
 
-    func libraryChanged() {
-        guard enabled, connected, !paused, !needsConsent else { return }
-        if running { rerun = true } else { start() }
+    /// Photos has something new, or has something no longer
+    func photosChanged() {
+        let mayRun = enabled && connected && !paused && !needsConsent
+        if mayRun, running { rerun = true } else if mayRun { start() }
     }
 
     func start() {
@@ -381,8 +388,7 @@ final class BackupEngine {
             // still at it after a moment (a short check needs no more than those seconds)
             let longer = Task { try await Task.sleep(for: .seconds(3)); LongWork.shared.carryOn() }
             defer { longer.cancel() }
-            await run()
-            while rerun, !Task.isCancelled { rerun = false; await run() }
+            repeat { rerun = false; await run() } while rerun && !Task.isCancelled
             if asked, !Task.isCancelled, UIApplication.shared.applicationState == .active {
                 if case .failed = phase { Haptics.warning() }
                 else if phase == .done { if failed > 0 { Haptics.warning() } else { Haptics.success() } }
@@ -484,29 +490,19 @@ final class BackupEngine {
         let list = LongWork.inFront ? due : BackupRules.forShortTime(due, hurried: hurried, seconds: \.seconds)
         total = list.count
         if total > 0 { phase = .uploading; LongWork.shared.begin(total) }
-        var next = 0
-        var heldVideos: [BackupPlan.Item] = []
-        func take(videosRunning: Int) -> BackupPlan.Item? {
-            if videosRunning < 1, !heldVideos.isEmpty { return heldVideos.removeFirst() }
-            while next < list.count {
-                let a = list[next]; next += 1
-                if a.video, videosRunning >= 1 { heldVideos.append(a); continue }
-                return a
-            }
-            return nil
-        }
-        await withTaskGroup(of: (video: Bool, stop: Bool).self) { g in
-            var active = 0, videos = 0, stop = false
+        var outbox = Outbox(list, isVideo: \.video)
+        await withTaskGroup(of: (lid: String, last: Bool).self) { group in
+            var going: [String: Bool] = [:]     // being sent; true: a video
+            var over = false
             while true {
-                while !stop, !Task.isCancelled, !blocked,
-                      active < (LongWork.inFrontOrGranted ? Self.parallelUploads : 1),
-                      let a = take(videosRunning: videos) {
-                    active += 1; if a.video { videos += 1 }
-                    g.addTask { (a.video, await BackupEngine.shared.backupOne(a)) }
+                while !over, !Task.isCancelled, !blocked, going.count < (LongWork.inFrontOrGranted ? Self.sideBySide : 1),
+                      let item = outbox.next(videoToo: !going.values.contains(true)) {
+                    going[item.lid] = item.video
+                    group.addTask { (item.lid, await BackupEngine.shared.backupOne(item)) }
                 }
-                guard let r = await g.next() else { break }
-                active -= 1; if r.video { videos -= 1 }
-                if r.stop { stop = true }
+                guard let done = await group.next() else { break }
+                going[done.lid] = nil
+                over = over || done.last
             }
         }
         current = ""
@@ -519,7 +515,7 @@ final class BackupEngine {
         if let stopReason { phase = .failed(stopReason) }
         else if Task.isCancelled || (blocked && finished < total) { phase = .idle }
         else { phase = .done }   // items that failed keep their reason (BackupIssues)
-        LocalPending.shared.refresh()
+        BackupBadges.shared.recount()
         PhotoIndex.shared.ledgerChanged()
         WorkStatus.publish()
         toldIfDone()
@@ -551,7 +547,7 @@ final class BackupEngine {
         pendingItems = plan.items.map(\.lid)
         planned = true
         scopeUnsure = plan.unsure
-        if leftOut != plan.leftOut { leftOut = plan.leftOut; LocalPending.shared.refresh() }
+        if leftOut != plan.leftOut { leftOut = plan.leftOut; BackupBadges.shared.recount() }
         BackupIssues.shared.keep(only: remaining)
         publishPending()
         if plan.copies > 0 { Log.note("backup: \(plan.copies) compressed copies without a record left out") }
@@ -742,48 +738,59 @@ final class BackupEngine {
         Log.note("backup: item failed – \(why.kind.rawValue)")
     }
 
-    /// One item. true = stop the run (paused, cancelled, token rejected, Drime full, no connection).
-    private func backupOne(_ p: BackupPlan.Item) async -> Bool {
-        let a = PHAsset.fetchAssets(withLocalIdentifiers: [p.lid], options: PhotoIndex.fetchOptions(hidden: true)).firstObject
+    /// The item as Photos has it now. nil: there is nothing to send any more.
+    private func stillDue(_ item: BackupPlan.Item) -> (photo: PHAsset, files: [PHAssetResource])? {
+        let photo = PHAsset.fetchAssets(withLocalIdentifiers: [item.lid], options: PhotoIndex.fetchOptions(hidden: true)).firstObject
         // deleted since the plan was made, or recorded meanwhile (a background upload arrived)
-        guard let a, p.half || !currentVersionBackedUp(a) else { settled(p.lid); finished += 1; return false }
-        let res = PHAssetResource.assetResources(for: a)
-        let name = res.first?.originalFilename ?? ""
+        guard let photo, item.half || !currentVersionBackedUp(photo) else { settled(item.lid); return nil }
+        let files = PHAssetResource.assetResources(for: photo)
         // a freed item's compressed copy (Photos may report it before the ledger knows it, or after a reinstall)
-        if res.contains(where: { StandIn.isMarked($0.originalFilename) }) { settled(p.lid); finished += 1; return false }
+        if files.contains(where: { StandIn.isMarked($0.originalFilename) }) { settled(item.lid); return nil }
         // Hide or Share is sending it right now
-        if uploading[p.lid] != nil { finished += 1; return false }
+        return uploading[item.lid] == nil ? (photo, files) : nil
+    }
+
+    /// One item. true: the run ends with it (paused, cancelled, token rejected, Drime full, no connection).
+    private func backupOne(_ item: BackupPlan.Item) async -> Bool {
+        guard let (photo, files) = stillDue(item) else { finished += 1; return false }
+        let name = files.first?.originalFilename ?? ""
         current = name
-        uploading[p.lid] = 0
-        LocalPending.shared.progressChanged(p.lid)
-        defer { uploading[p.lid] = nil; LocalPending.shared.progressChanged(p.lid) }
+        sending(item.lid, 0)
+        defer { sending(item.lid, nil) }
+        var wrong: Error?
         do {
-            let isNew = try await (p.half ? again(a, res) : p.edited ? backupEdit(a, res) : backup(a, res))
-            if isNew { uploaded += 1; countAway() } else { duplicates += 1 }
+            let new = if item.half { try await again(photo, files) }
+                else if item.edited { try await backupEdit(photo, files) }
+                else { try await backup(photo, files) }
+            if new { uploaded += 1; countAway() } else { duplicates += 1 }
             failuresInARow = 0
-            settled(p.lid)
+            settled(item.lid)
         } catch is BackgroundUploader.HandedOff {
             handedOff += 1; background += 1   // iOS sends it; `adopt` records it when done
         } catch is BackgroundUploader.TakenBack {
             // nothing wrong with the item: the next run sends it
-        } catch where Task.isCancelled {
-            return true   // paused or out of time: the item simply stays due
         } catch {
-            finished += 1
-            if Self.stops(error) {
-                stopReason = error.localizedDescription
-                if error as? DrimeError == .storageFull { Notices.stopped(error.localizedDescription) }
-                return true
-            }
-            failed += 1
-            failuresInARow += 1
-            note(error, p.lid, name: name)
-            let why = Self.reason(error)
-            if BackupRules.endsRun(why.kind, inARow: failuresInARow) { stopReason = why.text; return true }
-            return false
+            if Task.isCancelled { return true }   // paused or out of time: the item simply stays due
+            wrong = error
         }
         finished += 1
-        return false
+        return wrong.map { failedToSend(item.lid, name, $0) } ?? false
+    }
+
+    /// Notes why. true: the others would fare no better.
+    private func failedToSend(_ lid: String, _ name: String, _ e: Error) -> Bool {
+        if Self.stops(e) {
+            stopReason = e.localizedDescription
+            if e as? DrimeError == .storageFull { Notices.stopped(e.localizedDescription) }
+            return true
+        }
+        failed += 1
+        failuresInARow += 1
+        note(e, lid, name: name)
+        let why = Self.reason(e)
+        guard BackupRules.endsRun(why.kind, inARow: failuresInARow) else { return false }
+        stopReason = why.text
+        return true
     }
 
     /// iOS could not send an upload handed to it: the item stays due, with the reason.
@@ -798,7 +805,7 @@ final class BackupEngine {
     func takenBack() {
         background = max(0, background - 1)
         Log.note("backup: an upload iOS held for too long is due again")
-        if UIApplication.shared.applicationState == .active { libraryChanged() }
+        if UIApplication.shared.applicationState == .active { photosChanged() }
     }
 
     /// New item: original (+ Live Photo motion, + rendition if edited). true = something was uploaded.
@@ -939,7 +946,7 @@ final class BackupEngine {
         let lid = a.localIdentifier
         let entry: DrimeEntry
         if size >= DrimeAPI.multipartCutoff {
-            entry = try await api.multipartUpload(up) { p in Task { @MainActor in BackupEngine.shared.setProgress(lid, p) } }
+            entry = try await api.multipartUpload(up) { p in Task { @MainActor in BackupEngine.shared.sent(p, of: lid) } }
         } else {
             let body = BackgroundUploader.bodies.appendingPathComponent(UUID().uuidString)
             let meta = BackgroundUploader.Meta(localID: lid, assetID: assetID, kind: kind, body: body.path, sha256: sha, size: size,
@@ -1052,8 +1059,9 @@ final class BackupEngine {
 
     /// Temporary copies a killed app could not delete (iOS ends apps without running `defer`).
     nonisolated static func sweepLeftovers() async {
-        let active = await BackgroundUploader.shared.activeBodies()
-        await Task.detached(priority: .utility) { TempFiles.sweep(uploads: active) }.value
+        // (what iOS is still sending stays)
+        let needed = await BackgroundUploader.shared.activeBodies()
+        await Task.detached(priority: .utility) { TempFiles.sweep(uploads: needed) }.value
     }
 
     /// A background upload finished while the app was not running: record it (photos without motion/edit only;
@@ -1360,8 +1368,8 @@ final class BackupEngine {
     func editedID(forLocal lid: String) -> String? { nil }
     func localID(forRemote id: String) -> String? { Ledger.shared.record(asset: id)?.localID }
     func currentVersionBackedUp(_ a: PHAsset) -> Bool {
-        guard let r = Ledger.shared.record(local: a.localIdentifier) else { return false }
-        return (a.modificationDate?.timeIntervalSince1970 ?? 0) <= r.modified + 1
+        guard let sent = Ledger.shared.record(local: a.localIdentifier)?.modified else { return false }
+        return a.modificationDate.map { $0.timeIntervalSince1970 - sent <= 1 } ?? true
     }
 
     enum BackupError: LocalizedError {
