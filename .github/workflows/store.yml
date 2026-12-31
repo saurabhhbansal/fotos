@@ -9,7 +9,7 @@ on:
         default: ""
   push:
     # tries itself when something about it was changed
-    paths: [".github/workflows/store.yml", "scripts/store-build.sh", "scripts/check-store-build.sh", "App/Collections/TipPage.swift", "UITests/StoreTests.swift", "UITests/Tips.storekit"]
+    paths: [".github/workflows/store.yml", "scripts/store-build.sh", "scripts/check-store-build.sh", "UITests/StoreTests.swift"]
 
 permissions:
   contents: read
@@ -31,7 +31,7 @@ jobs:
       # without the models: they are the same as in the IPA
       - run: scripts/store-build.sh check
 
-  tips:
+  about:
     if: inputs.upload != 'upload'
     runs-on: macos-26
     timeout-minutes: 45
@@ -52,7 +52,7 @@ jobs:
           xcodegen generate -q
           xcodebuild -project Fotos.xcodeproj -scheme Fotos -configuration Debug -destination "generic/platform=iOS Simulator" -derivedDataPath build-sim \
             ARCHS=arm64 CODE_SIGNING_ALLOWED=NO FOTOS_STORE=APPSTORE build-for-testing > compile.log 2>&1 || { grep -E 'error:|BUILD FAILED' compile.log | tail -60; exit 1; }
-      - name: Leave tips
+      - name: Look for ways out of the App Store
         run: |
           xcrun simctl bootstatus "$UDID" -b >/dev/null
           app=$(ls -d build-sim/Build/Products/*/Fotos.app); xcrun simctl install "$UDID" "$app"

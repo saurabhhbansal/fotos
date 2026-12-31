@@ -83,10 +83,7 @@ targets:
     type: bundle.ui-testing
     platform: iOS
     sources:
-      - path: UITests
-        excludes: ["*.storekit"]
-      - path: UITests/Tips.storekit
-        buildPhase: resources
+      - UITests
     dependencies:
       - target: Fotos
     settings:

@@ -6,7 +6,7 @@ Without a developer account it can only do the first two, which it does whenever
 ## 1. Account
 
 Join the [Apple Developer Program](https://developer.apple.com/programs/enroll/). The legal name is shown as the seller. Accept the agreements in
-[App Store Connect](https://appstoreconnect.apple.com) under Business; the Paid Apps Agreement is needed only for tips.
+[App Store Connect](https://appstoreconnect.apple.com) under Business. The Paid Apps Agreement is not needed: the app is free and sells nothing.
 
 ## 2. Register the IDs, on the first day
 
