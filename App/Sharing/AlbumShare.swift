@@ -146,16 +146,15 @@ private enum LinkLifetime: Hashable {
 
     var name: String {
         switch self {
-        case .unlimited: String(localized: "Never")
-        case .chosen: String(localized: "On a Date …")
-        case .days(365): String(localized: "After 1 Year")
-        case .days(90): String(localized: "After 3 Months")
-        case .minutes(let n): after(Duration.seconds(n * 60).formatted(.units(allowed: [.hours, .minutes], width: .wide)))
-        case .days(let n): after(Duration.seconds(n * 86_400).formatted(.units(allowed: [.days], width: .wide)))
+        case .unlimited: "Never expires"
+        case .chosen: "Custom date…"
+        case .days(365): "After 1 year"
+        case .days(90): "After 3 months"
+        case .days(let n): "After \(n) \(n == 1 ? "day" : "days")"
+        case .minutes(let n) where n < 60: "After \(n) minutes"
+        case .minutes(let n): "After \(n / 60) \(n == 60 ? "hour" : "hours")"
         }
     }
-
-    private func after(_ time: String) -> String { String(localized: "After \(time)") }
 
     func end(chosen date: Date) -> Date? {
         switch self {
@@ -250,10 +249,10 @@ private struct AlbumCopyPage: View {
         if page == .link {
             Section {
                 Toggle(String(localized: "Allow Downloads"), isOn: $download)
-                Picker("Link Expires", selection: $lifetime) {
+                Picker("Link expires", selection: $lifetime) {
                     ForEach(LinkLifetime.offered, id: \.self) { Text($0.name) }
                 }
-                if lifetime == .chosen { DatePicker("Expiry Date", selection: $lastDay, in: Date.now...) }
+                if lifetime == .chosen { DatePicker("Expiry date", selection: $lastDay, in: Date.now...) }
                 Toggle(String(localized: "Require Password"), isOn: $locked.animation())
                 if locked { SecureField(String(localized: "Password"), text: $password).textContentType(.newPassword) }
             } footer: {
