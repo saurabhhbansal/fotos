@@ -1,9 +1,9 @@
 name: App Store screenshots
-# Real pictures of the App Store build for the entry in the App Store, in the two sizes Apple asks for (docs/app-store/listing.md). By hand only.
+# Real pictures of the App Store build for the entry in the App Store, in the two sizes Apple asks for (docs/app-store/listing.md). By hand, or by itself when it was changed.
 on:
   workflow_dispatch:
   push:
-    paths: [".github/workflows/screenshots.yml", "UITests/StoreScreenshots.swift"]     # tries itself when it was changed
+    paths: [".github/workflows/screenshots.yml", "UITests/StoreScreenshots.swift"]
 
 permissions:
   contents: read
