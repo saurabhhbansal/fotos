@@ -120,6 +120,11 @@ enum MoveArchive {
 
     // MARK: In
 
+    /// "Open in Fotos" in the other app's share sheet: iOS lays a copy into this app's `Documents/Inbox` and opens it.
+    static func isExport(_ u: URL) -> Bool { u.isFileURL && u.pathExtension.lowercased() == "fotosmove" }
+    private static func isOwn(_ u: URL) -> Bool {
+        u.resolvingSymlinksInPath().path.hasPrefix(URL.documentsDirectory.resolvingSymlinksInPath().path + "/Inbox/")
+    }
     /// Nothing is known here yet that an import would replace.
     static var mayImport: Bool {
         Ledger.shared.records.isEmpty && Ledger.shared.cloud.isEmpty && !FaceStore.shared.allPeople().contains { !$0.name.isEmpty }
@@ -155,13 +160,15 @@ enum MoveArchive {
             return try? file.bookmarkData()
         }
         let place = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
-        UserDefaults.standard.set(place, forKey: fileKey)
+        // sent straight from the other app, it is a copy of this app's own; one chosen in Files stays until the owner deletes it
+        if isOwn(file) { try? FileManager.default.removeItem(at: file) } else { UserDefaults.standard.set(place, forKey: fileKey) }
         Log.note("move: everything is read, it counts from the next start on")
     }
 
     /// At the start, before anything else reads a setting or opens a database
     static func settle() {
         DrimeAPI.resting = away
+        if away { discard() }       // sent long ago
         guard ready else { return }
         do {
             guard let d = try? Data(contentsOf: staged.appendingPathComponent(MoveBox.settings)),

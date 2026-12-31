@@ -48,7 +48,7 @@ final class StoreTests: XCTestCase {
 
         let said = any["tip.message"].firstMatch
         for id in ["small", "medium", "large", "huge"] {
-            let b = app.buttons["org.homeroll.drime.tip.\(id)"]
+            let b = app.buttons["dev.saurabhbansal.fotos.tip.\(id)"]
             XCTAssertTrue(b.waitForExistence(timeout: 10), id); b.tap()
             XCTAssertTrue(app.staticTexts["Thank you for your support!"].waitForExistence(timeout: 20), id)
             XCTAssertTrue(b.isEnabled, "can be bought again")
@@ -57,7 +57,7 @@ final class StoreTests: XCTestCase {
 
         // a child asks, the parent allows it later
         store.askToBuyEnabled = true
-        app.buttons["org.homeroll.drime.tip.small"].tap()
+        app.buttons["dev.saurabhbansal.fotos.tip.small"].tap()
         XCTAssertTrue(app.staticTexts["Your tip waits to be allowed. Nothing else is needed from you here."].waitForExistence(timeout: 20)); shot("store-4-waiting")
         let waiting = try XCTUnwrap(store.allTransactions().first { $0.pendingAskToBuyConfirmation })
         try store.approveAskToBuyTransaction(identifier: waiting.identifier)

@@ -68,6 +68,18 @@ targets:
         NSContactsUsageDescription: "So Fotos can suggest names for the people in your photos, also by comparing faces with contact photos. This happens on your iPhone. Names and birthdays you confirm are saved with the people, also in your Drime if you keep people there."
         NSSpeechRecognitionUsageDescription: "So spoken words in your videos can be shown as captions. This happens only on your iPhone."
         NSLocalNetworkUsageDescription: "So this app can use your own AI server, and an AI assistant on your own computer can reach this app while you have switched that on."
+        # the export of one Fotos app opens in the other (`MoveArchive`), as a copy in its Documents/Inbox
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: dev.saurabhbansal.fotos.move
+            UTTypeDescription: Fotos Export
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification: { public.filename-extension: [fotosmove] }
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Fotos Export
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes: [dev.saurabhbansal.fotos.move]
+        LSSupportsOpeningDocumentsInPlace: false
         # the old and the new app look for each other (`MoveArchive`)
         LSApplicationQueriesSchemes: [org.homeroll.drime, dev.saurabhbansal.fotos]
         CFBundleURLTypes:

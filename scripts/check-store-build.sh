@@ -13,9 +13,9 @@ for a in fotos.saurabhbansal.dev/donate fotos.saurabhbansal.dev/setup api.github
   if [ "$kind" = store ]; then ! has "$a" || no "$a is in the App Store build"; else has "$a" || no "$a is missing"; fi
 done
 if [ "$kind" = store ]; then
-  has org.homeroll.drime.tip.small || no "the tips are missing"
+  has dev.saurabhbansal.fotos.tip.small || no "the tips are missing"
   has fotos.saurabhbansal.dev/app/privacy || no "the policy's own page is not linked"
-else ! has org.homeroll.drime.tip.small || no "the tips are in the build for signer apps"; fi
+else ! has dev.saurabhbansal.fotos.tip.small || no "the tips are in the build for signer apps"; fi
 
 # the same in both: Apple refuses an upload whose parts don't agree
 plist() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Info.plist" 2>/dev/null; }

@@ -6,9 +6,12 @@ same). For iOS these are two apps. Both can be on an iPhone at the same time, an
 ## What people do
 
 1. Install the new app beside the old one.
-2. Old app: menu, **Move to the New App**, Export Everything, save the file under On My iPhone. The old app then rests.
-3. New app: **Import from the Other Fotos App** on the first page, choose the file, close the app and open it again.
-4. Sign in to Drime. Delete the export (the app offers it), and the old app.
+2. Old app: tap the picture, **Move to the New App**, Export Everything, and choose Fotos in the share sheet. The old app then rests.
+3. The new app opens and takes everything over by itself. Close it and open it again.
+4. Sign in to Drime, and delete the old app.
+
+Who saves the export in Files instead chooses it in the new app under **Import from the Other Fotos App**; the app then offers to delete it. Two steps can't be saved: iOS lets no app read
+another's data or its sign-in, and the settings and databases are only read when the app starts.
 
 The page is in the menu of the old app only if the new one is installed, or once `AppInfo.newApp` has a link. The apps find each other by a URL scheme that is the app ID.
 

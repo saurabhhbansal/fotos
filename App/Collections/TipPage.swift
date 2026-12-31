@@ -8,7 +8,7 @@ import SwiftUI
 final class TipJar {
     static let shared = TipJar()
     /// Consumables in App Store Connect (docs/app-store/tips.md) and in UITests/Tips.storekit. An ID can never be used again, so don't rename them.
-    static let ids = ["org.homeroll.drime.tip.small", "org.homeroll.drime.tip.medium", "org.homeroll.drime.tip.large", "org.homeroll.drime.tip.huge"]
+    static let ids = ["dev.saurabhbansal.fotos.tip.small", "dev.saurabhbansal.fotos.tip.medium", "dev.saurabhbansal.fotos.tip.large", "dev.saurabhbansal.fotos.tip.huge"]
 
     enum Message: Equatable { case thanks, waiting, failed(String) }
 

@@ -1015,5 +1015,5 @@ Everything that can be done without a developer account. What only the owner can
 - **Owner's wish**: a new app ID, with one export and one import, and nothing done again. `dev.saurabhbansal.fotos` (chosen by the owner) for TestFlight and the App Store; the app people have
   stays `org.homeroll.drime` and goes on getting updates under it. Same code, `FOTOS_ID` in `project.yml`. All about it: `docs/new-app-id.md`.
 - **Replaces** the copy in Drime (`MoveOut`, `MoveIn`, `MoveFile`), which was in no version: it left out previews and analysis and was needed only while both apps had the same ID.
-- **Kept with "homeroll" in both apps**: marks of saved edits, Keychain services, background task names, the log, product IDs of the tips. They are names inside the app, not its ID.
-- **Not tried**: a real iPhone, a library of many gigabytes, the Files app itself (the tests hand the file over directly).
+- **Kept with "homeroll" in both apps**: marks of saved edits, Keychain services, background task names, the log. They are names inside the app, not its ID.
+- **Not tried**: a real iPhone, a library of many gigabytes, the share sheet and the Files app (the tests hand the file over directly).

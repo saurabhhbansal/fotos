@@ -2,8 +2,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension UTType {
-    /// The file of `MoveBox`. Not declared to iOS: nothing but the import asks for it.
-    static let fotosMove = UTType(filenameExtension: "fotosmove") ?? .data
+    /// The file of `MoveBox`, declared in project.yml
+    static let fotosMove = UTType(exportedAs: "dev.saurabhbansal.fotos.move")
 }
 
 /// In the old app: write the file, and rest from then on
@@ -27,7 +27,6 @@ struct MovePage: View {
     @State private var done: Double?
     @State private var work: Task<Void, Never>?
     @State private var file: URL?
-    @State private var saving = false
     @State private var saved = false
     @State private var problem: String?
     private func size(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
@@ -53,7 +52,9 @@ struct MovePage: View {
                     ProgressView(value: done) { Text("Exporting…") }.accessibilityIdentifier("move.progress")
                     Button("Cancel", role: .cancel) { work?.cancel() }
                 } else if file != nil {
-                    Button("Save to Files…") { saving = true }.accessibilityIdentifier("move.save")
+                    Button("Send to the New App…") { send() }.accessibilityIdentifier("move.save")
+                    // iOS doesn't always tell what became of it
+                    Button("The New App Has It") { finish() }.accessibilityIdentifier("move.has")
                 } else {
                     Button { export() } label: {
                         if let sizes { LabeledContent("Export Everything", value: size(sizes.rest + (previews ? sizes.previews : 0))) } else { Text("Export Everything") }
@@ -62,14 +63,14 @@ struct MovePage: View {
                 }
                 if let problem { Text(verbatim: problem).foregroundStyle(.red) }
             } footer: {
-                Text("Save it in the Files app under “On My \(Devices.kind)”, and keep this app open meanwhile. The export holds small pictures of your library, hidden photos too, and the names of people, and it isn’t encrypted. Your Drime sign-in and keys of AI services are not in it. Delete it when the new app has it.")
+                Text("Keep this app open meanwhile. The export holds small pictures of your library, hidden photos too, and the names of people, and it isn’t encrypted. Your Drime sign-in and keys of AI services are not in it. Send it nowhere but to the new app.")
             }
             Section {
-                Text("Open the new Fotos app and choose “Import from the Other Fotos App”.")
-                Text("Pick the export, then sign in to Drime once more.")
-                Text("When everything is there, delete the export and this app.")
+                Text("Choose Fotos in the list that opens. The new app starts and takes everything over.")
+                Text("Sign in to Drime there once more.")
+                Text("When everything is there, delete this app.")
             } header: { Text("Then") } footer: {
-                Text("Once the export is saved, this app stops backing up, so the two don’t get in each other’s way. AI services and assistants have to be connected again.")
+                Text("Once the new app has the export, this app stops backing up, so the two don’t get in each other’s way. AI services and assistants have to be connected again.")
             }
         }
         .listStyle(.insetGrouped)
@@ -77,12 +78,6 @@ struct MovePage: View {
         .interactiveDismissDisabled(done != nil || file != nil)
         .navigationBarBackButtonHidden(done != nil || file != nil)
         .toolbar { if file != nil { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { giveUp() } } } }
-        .fileMover(isPresented: $saving, file: file) { r in
-            switch r {
-            case .success: saved = true; file = nil; MoveArchive.discard(); MoveArchive.handOver(); app.movedAway = true
-            case .failure(let e): problem = e.localizedDescription
-            }
-        }
         .task { sizes = await MoveArchive.sizes(); await engine.refreshPending() }
         .onDisappear { if !saved, work != nil || file != nil { giveUp() } }
     }
@@ -94,7 +89,7 @@ struct MovePage: View {
         work = Task {
             do {
                 file = try await MoveArchive.export(previews: previews) { p in Task { @MainActor in if done != nil { done = p } } }
-                saving = true
+                send()
             } catch {
                 if !(error is CancellationError) { problem = error.localizedDescription }
                 MoveArchive.rest(false)
@@ -102,6 +97,26 @@ struct MovePage: View {
             done = nil; work = nil
             ScreenAwake.set(.move, false); time.end()
         }
+    }
+    /// The share sheet has the new app in it, and Files for somebody who wants to keep the export or choose it there
+    private func send() {
+        guard let file, var top = AppWindow.key?.rootViewController else { return }
+        while let next = top.presentedViewController { top = next }
+        let vc = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+        vc.excludedActivityTypes = [.copyToPasteboard, .mail, .message, .print, .addToReadingList]
+        vc.popoverPresentationController?.sourceView = top.view
+        vc.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0)
+        vc.popoverPresentationController?.permittedArrowDirections = []
+        vc.completionWithItemsHandler = { _, completed, _, error in
+            if completed, error == nil { finish() }
+        }
+        top.present(vc, animated: true)
+    }
+    /// The file stays until the next start: the other app may still be copying it.
+    private func finish() {
+        guard !saved else { return }
+        saved = true; file = nil
+        MoveArchive.handOver(); app.movedAway = true
     }
     private func giveUp() {
         work?.cancel(); file = nil
@@ -119,7 +134,7 @@ struct MovedPage: View {
         VStack(spacing: 18) {
             Image(systemName: "arrow.right.circle").font(.system(size: 52)).foregroundStyle(.tint)
             Text("Fotos Has Moved").font(.title2.bold()).accessibilityIdentifier("moved.title")
-            Text("Go on in the new Fotos app and import the export there. This app no longer backs up. Delete it once everything is in the new one.")
+            Text("Go on in the new Fotos app. This app no longer backs up. Delete it once everything is in the new one.")
                 .foregroundStyle(.secondary).multilineTextAlignment(.center)
             if MoveArchive.otherInstalled, let u = URL(string: "\(MoveArchive.newID)://") {
                 Button { openURL(u) } label: { Text("Open the New App").font(.headline).frame(maxWidth: .infinity, minHeight: 50) }.buttonStyle(.glassProminent)
@@ -138,6 +153,8 @@ struct MovedPage: View {
 struct MoveImport: View {
     /// Everything is read: the app has to start once more
     let ready: () -> Void
+    /// Sent by the other app: begins at once
+    var sent: URL? = nil
     @State private var choosing = false
     @State private var done: Double?
     @State private var work: Task<Void, Never>?
@@ -150,13 +167,14 @@ struct MoveImport: View {
                 Button("Cancel") { work?.cancel() }.font(.subheadline)
             } else {
                 Button("Import from the Other Fotos App…") { choosing = true }.font(.headline).accessibilityIdentifier("move.import")
-                Text("If you used Fotos before under its old app: export everything there, in the menu under Move to the New App, and choose that file here. Everything goes on where it was.")
+                Text("If you used Fotos before under its old app: tap your picture there, choose Move to the New App, and send everything to this app. If you saved the export in Files instead, choose it here.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if let problem { Text(verbatim: problem).font(.footnote).foregroundStyle(.red) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16).background(Color.card, in: .rect(cornerRadius: 20))
+        .task { if let sent, work == nil { take(sent) } }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.fotosMove, .data]) { r in
             switch r {
             case .success(let u): take(u)
@@ -190,6 +208,26 @@ struct MoveReady: View {
         .padding(28).frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine).accessibilityIdentifier("consent.again")
         .interactiveDismissDisabled()
+    }
+}
+
+/// The other app has just sent its export: nothing else is shown until it is in, or the owner goes on without it
+struct MoveIncoming: View {
+    let file: URL
+    let cancel: () -> Void
+    @State private var ready = MoveArchive.ready
+    var body: some View {
+        if ready { MoveReady() }
+        else {
+            VStack(spacing: 18) {
+                Image(systemName: "arrow.down.circle").font(.system(size: 52)).foregroundStyle(.tint)
+                Text("Moving Everything Here").font(.title2.bold()).accessibilityIdentifier("incoming.title")
+                Text("Keep Fotos open until this is done.").foregroundStyle(.secondary)
+                MoveImport(ready: { ready = true }, sent: file)
+                Button("Not Now") { cancel() }
+            }
+            .multilineTextAlignment(.center).padding(28).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 }
 

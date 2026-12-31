@@ -7,10 +7,10 @@ Set up in App Store Connect under the app, In-App Purchases, type **Consumable**
 
 | Product ID | Reference name | Display name | Description | Price in the tests |
 |---|---|---|---|---|
-| `org.homeroll.drime.tip.small` | Small tip | Small Tip | Supports the development | 0.99 |
-| `org.homeroll.drime.tip.medium` | Medium tip | Medium Tip | Supports the development | 2.99 |
-| `org.homeroll.drime.tip.large` | Large tip | Large Tip | Supports the development | 4.99 |
-| `org.homeroll.drime.tip.huge` | Huge tip | Huge Tip | Supports the development | 9.99 |
+| `dev.saurabhbansal.fotos.tip.small` | Small tip | Small Tip | Supports the development | 0.99 |
+| `dev.saurabhbansal.fotos.tip.medium` | Medium tip | Medium Tip | Supports the development | 2.99 |
+| `dev.saurabhbansal.fotos.tip.large` | Large tip | Large Tip | Supports the development | 4.99 |
+| `dev.saurabhbansal.fotos.tip.huge` | Huge tip | Huge Tip | Supports the development | 9.99 |
 
 The prices are free to choose: the app shows what the App Store says.
 
