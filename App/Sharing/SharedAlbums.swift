@@ -179,9 +179,11 @@ final class SharedAlbums {
     func sampleTalk() {
         isSample = true; account = 1
         let now = Date()
-        let rows = (1...8).map { i in
-            SharedRow(file: SharedFile(id: Int64(900 + i), hash: "s\(i)", name: "IMG_\(i).JPG", type: "image", created: now.addingTimeInterval(-Double(i) * 60)),
-                      taken: now.addingTimeInterval(-Double(i) * 3600), writer: i < 7 ? 7 : 8, writerName: i < 7 ? "Anna Meyer" : "Ben Ode")
+        var rows: [SharedRow] = []
+        for i in 1...8 {
+            let added: Date = now.addingTimeInterval(Double(-60 * i)), taken: Date = now.addingTimeInterval(Double(-3600 * i)), anna = i < 7
+            let file = SharedFile(id: Int64(900 + i), hash: "s\(i)", name: "IMG_\(i).JPG", type: "image", created: added)
+            rows.append(SharedRow(file: file, taken: taken, writer: anna ? 7 : 8, writerName: anna ? "Anna Meyer" : "Ben Ode"))
         }
         albums = [Album(folderID: 3, hash: "z", name: "Summer", mine: false, canAdd: false, owner: "Anna Meyer", ownerID: 7, people: [], peopleKnown: true, rows: rows),
                   Album(folderID: 4, hash: "w", name: "Hike", mine: false, canAdd: false, owner: "Carla Diaz", ownerID: 9, ownerEmail: "carla@example.com", people: [], peopleKnown: true, rows: [])]
