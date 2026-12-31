@@ -1448,8 +1448,11 @@ enum HiddenSelfTest {
         let a = await photo()
         await backUp([a])
         ledger.updateExtra(id(a)) { $0.caption = "At the lake" }
+        // this test's Drime has no account of its own: what a sign-in notes
+        let d = UserDefaults.standard, account = d.data(forKey: "drime.account"), sample = Data("sample".utf8)
+        d.set(sample, forKey: "drime.account")
         DrimeAPI.resting = true
-        defer { DrimeAPI.resting = false }
+        defer { DrimeAPI.resting = false; d.set(account, forKey: "drime.account") }
         expect(!DrimeAPI.shared.isConnected, "nothing is sent meanwhile")
         let file = try await MoveArchive.export(previews: true) { _ in }
         DrimeAPI.resting = false
@@ -1458,7 +1461,8 @@ enum HiddenSelfTest {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("move-test"), build = Int(AppInfo.build.split(separator: ".").first ?? "") ?? 0
         let info = try MoveBox.unpack(file, into: dir, build: build) { _, d in
             let s = try PropertyListSerialization.propertyList(from: d, format: nil) as? [String: Any]
-            expect(s?["devices.id"] as? String == Devices.shared.id && s?["drime.account"] != nil, "the device and whose library it is")
+            expect(s?["devices.id"] as? String == Devices.shared.id, "the device")
+            expect(s?["drime.account"] as? Data == sample, "whose library it is")
         }
         expect(info.photos.contains { inPhotos($0) }, "photos to know the iPhone by")
         var db: OpaquePointer?, st: OpaquePointer?
