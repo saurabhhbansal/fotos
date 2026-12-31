@@ -317,7 +317,7 @@ struct RootView: View {
             if p == .active { DrimeConnection.shared.refresh(); Task { await ShareInboxSender.shared.send() } }
             if p == .active, !app.userID.isEmpty {
                 PhotosWatch.shared.start(); BackupBadges.shared.recount()
-                HiddenSync.refresh(); Task { await PrivateHide.retryEdits(); await PhotoParts.tidy(); await resumeHiding() }
+                HiddenSync.refresh(); AndroidNotes.shared.refresh(); Task { await PrivateHide.retryEdits(); await PhotoParts.tidy(); await resumeHiding() }
                 RestoreOriginals.shared.appeared()
                 AlbumSync.shared.kick()
                 BackupEngine.shared.runIfDue(); Task { await timeline.reload(); OfflineSync.shared.kick() }

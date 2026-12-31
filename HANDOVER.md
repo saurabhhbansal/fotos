@@ -978,3 +978,15 @@ review at most 25 people can sign in; the access token has no such limit.
 - Leftovers of earlier versions named `beach_edited.jpg` are tied to their photo with the next listing (`matchAlternates`): only pictures in the same folder, taken at the same moment.
 - Editing an item that is only in Drime still makes a new photo each time, as the editor says.
 - Checks: `check-backup.swift`, `check-catalog.swift`, `HiddenSelfTest.editedAgain`.
+
+## 31 Dec 2026: favorites, captions and albums of Fotos for Android (fotos-android #16)
+
+- **The file** is `Camera uploads/fotos-android.json`, described in `docs/devices-format.md`, 7. `LibraryNotes` has the rules, `AndroidNotes` reads, writes and applies them: with every listing, with
+  the app opened (at most every ten minutes), by pulling down in Albums, and 3 s after a change here. The iPhone never makes the file: no Android phone, nothing sent.
+- **Favorites and captions go both ways.** Photos doesn't say when something became a favorite, so `agreed` (in `android-notes.json`) keeps what both sides had last. It counts only for the same
+  items: a photo that comes back under another ID meets the notes anew, and a favorite is not lost with it.
+- **Taking over never starts from a change here** (`libraryChanged` only looks for news to tell), else a favorite Photos refuses would go round in circles.
+- **Albums** (`NotesAlbum`, IDs `notesalbum-…`) are in Albums like those of Photos: rename, add, remove, key photo, order, exclude, delete, for all devices. They are not in Photos, so the
+  share extension, the choice of albums to back up and the assistants don't know them. Photos not in Drime yet wait in `waiting`.
+- **Left out**: albums of Apple's Photos are not told to Android; ratings, changed dates and places, archive and stacks of Android are kept and not shown.
+- **Checks**: `scripts/check-notes.swift` (also runs with Swift on Linux), `HiddenSelfTest.androidNotes`. Not tried with a real iPhone beside a real Android phone.

@@ -105,6 +105,7 @@ enum Duplicates {
                 try await Albums.add([keep], to: a)
             }
         }
+        AndroidNotes.shared.passOn(from: go, to: keep)
         var fields: [String: Any] = [:]
         if !items[0].asset.isFavorite, items.contains(where: \.asset.isFavorite) { fields["isFavorite"] = true }
         let captions = items.map { Ledger.shared.extra($0.asset.id).caption }
@@ -126,7 +127,7 @@ enum Duplicates {
         var c = DuplicateRules.Copy(id: it.asset.id, taken: it.taken)
         c.favorite = it.asset.isFavorite
         c.caption = Ledger.shared.extra(it.asset.id).caption?.isEmpty == false
-        c.albums = Albums.count(containing: it)
+        c.albums = Albums.count(containing: it) + AndroidNotes.shared.albums(containing: it.asset.id).count
         if let r = it.localID.flatMap({ Ledger.shared.record(local: $0) }) {
             c.backedUp = r.alternateOnly != true
             c.versions = Set((r.alternates ?? []) + [r.editedEntryID].compactMap { $0 } + (r.alternateOnly == true ? [r.entryID] : []))

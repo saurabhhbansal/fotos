@@ -191,6 +191,7 @@ enum HiddenSelfTest {
             try await restoreOriginals()
             try await otherFolder()
             try await severalDevices()
+            try await androidNotes()
         } catch { expect(false, "stopped: \(error.localizedDescription)") }
         write(done: true)
     }
@@ -1323,6 +1324,84 @@ enum HiddenSelfTest {
         try await look()
         expect(!ledger.cloud.isEmpty && !ledger.cloud.values.contains { $0.workspace == 8 }, "and the other way round")
         place.forget(); devices.forget()
+    }
+
+    /// What Fotos for Android keeps in "fotos-android.json", and what this iPhone says there
+    static func androidNotes() async throws {
+        begin("Favorites, captions and albums of Android")
+        let notes = AndroidNotes.shared, api = ImmichClient.shared
+        func files() -> [FakeDrime.File] { drime.files.filter { LibraryNotes.matches($0.name) && !$0.trashed } }
+        func said() -> LibraryNotes { files().compactMap { LibraryNotes.read($0.data) }.last ?? LibraryNotes() }
+        func about(_ field: String, _ e: Int64) -> DeviceValue? { said().said(field, .init(main: e), [:])?.value }
+        func give(_ d: Data) -> FakeDrime.File { drime.add(LibraryNotes.name, d, mime: "application/json", in: camera()) }
+        func seen(_ item: String) -> Bool { index.item(item)?.asset.isFavorite == true }
+        notes.forget()
+        await reinstall()
+        try await list()
+        let a = await photo(), b = await photo()
+        await backUp([a, b])
+        let far = drime.add("PXL_20260101.jpg", picture(601), mime: "image/jpeg", in: camera(), modified: 1_300_000_000_000)
+        try await look()
+        let ia = id(a), ib = id(b), cloud = PhotoIndex.cloudID(far.id)
+        guard let ea = ledger.record(local: a)?.entryID, let eb = ledger.record(local: b)?.entryID, index.item(cloud) != nil else { return expect(false, "three photos") }
+        try await Actions.update([ib], ["isFavorite": true, "description": "Written here"])
+        await index.linkCopies()
+        await notes.sync()
+        expect(files().isEmpty, "no Android phone: nothing is made in Drime")
+
+        _ = give(Data("""
+            {"version": 1, "later": {"x": [1, 2]}, "photos": {
+              "\(ea)": {"favorite": [true, 100.5], "description": ["Goa", 100.5], "rating": [4, 100.5]}, "\(far.id)": {"favorite": [true, 100.5]}},
+             "albums": {"11": {"name": ["Trip", 100.5], "created": [1700000000000, 100.5], "photos": {"\(ea)": [true, 100.5], "\(far.id)": [true, 100.5], "999999": [true, 100.5]}}}}
+            """.utf8))
+        await notes.sync()
+        expect(asset(a)?.isFavorite == true && seen(ia) && ledger.extra(ia).caption == "Goa", "a favorite and a caption of the other phone, the first also in Photos")
+        expect(seen(cloud), "also for a photo that is only in Drime")
+        expect(seen(ib) && about("favorite", eb) == .bool(true) && about("description", eb) == .string("Written here"), "and the ones from here for it")
+        expect(about("rating", ea) == .int(4) && files().count == 1 && files().first.map { String(decoding: $0.data, as: UTF8.self).contains("\"later\"") } == true, "what this app doesn't know stays")
+        guard let trip = try await api.albums().first(where: { $0.albumName == "Trip" }) else { return expect(false, "its album") }
+        let inside = try await api.albumAssets(trip.id).map(\.id)
+        expect(trip.assetCount == 2 && Set(inside) == [ia, cloud], "its album, with the photo that is not on this iPhone: \(inside.count)")
+
+        let before = files().map(\.id)
+        await notes.sync()
+        expect(files().map(\.id) == before, "nothing new: nothing is sent")
+        try await Actions.update([ia], ["isFavorite": false])
+        await index.linkCopies()
+        await notes.sync()
+        expect(about("favorite", ea) == .bool(false) && asset(a)?.isFavorite == false, "taken away here, also there")
+
+        // the other phone writes at the same time, and one copy is damaged
+        var n = said()
+        let later = Date().timeIntervalSince1970 + 50
+        n.say("favorite", .bool(true), .init(main: ea), [:], now: later); n.say("description", .null, .init(main: ea), [:], now: later)
+        _ = give(try n.data())
+        let bad = give(Data("{\"version\": 1, \"pho".utf8))
+        await notes.sync()
+        expect(asset(a)?.isFavorite == true && ledger.extra(ia).caption == nil, "changed there again")
+        expect(files().count == 2 && drime.file(bad.id)?.trashed == false, "one file, and the damaged one where it was")
+        drime.purge(bad.id)
+
+        begin("Album of Android, changed here")
+        let c = await photo(), ic = id(c)
+        try await api.updateAlbum(trip.id, ["albumName": "Journey"])
+        try await api.addToAlbum(trip.id, [ib, ic])
+        try await api.removeFromAlbum(trip.id, [cloud])
+        await notes.sync()
+        expect(said().albums.first?.name == "Journey" && said().albums.first?.photos == [ea, eb, 999_999], "name and photos: \(said().albums.first?.photos.count ?? -1)")
+        expect(Set(try await api.albumAssets(trip.id).map(\.id)) == [ia, ib, ic], "a photo that is not in Drime yet is in it here")
+        await backUp([c])
+        try await look()
+        await notes.sync()
+        expect(ledger.record(local: c).map { said().albums.first?.photos.contains($0.entryID) == true } == true, "and there after its backup")
+        ExcludedAlbums.shared.set(trip.id, true)
+        await notes.sync()
+        expect(said().albums.first?.excluded == true && index.leftOut.ids.contains(ia), "out of All Photos, for all devices")
+        try await api.deleteAlbum(trip.id)
+        await notes.sync()
+        expect(said().albums.isEmpty && !ExcludedAlbums.shared.ids.contains(trip.id) && shown(ia) && shown(ic), "the album is gone, its photos stay")
+        for f in files() { drime.purge(f.id) }
+        notes.forget()
     }
 
     static func afterReinstall() async throws {

@@ -1192,6 +1192,7 @@ final class BackupEngine {
         await matchAlternates(items, except: unsized)
         await HiddenSync.sync()   // with the records matched above
         PhotoIndex.shared.ledgerChanged()
+        Task { await AndroidNotes.shared.sync() }     // the listing does not wait for it
         current = ""
     }
 

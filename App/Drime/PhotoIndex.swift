@@ -165,7 +165,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         let hidden = Set(ledger.extras.compactMap { $0.value.hidden == true ? $0.key : nil })
         let motion = ledger.extras.compactMapValues(\.motion), marks = FileMarks.shared.all
         let revision = ledger.revision, taken = ledger.takenAway
-        let excluded = ExcludedAlbums.shared.ids
+        let excluded = ExcludedAlbums.shared.ids, noted = AndroidNotes.shared.members(of: excluded)
         let canRead = authorized
         // "Limited Access" shows some photos only: an original that is not visible may still be on the iPhone
         let full = PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized
@@ -180,7 +180,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             let begun = Date()
             var built = await Task.detached(priority: .userInitiated) {
                 Self.build(canRead: canRead, full: full, records: records, cloud: cloud, names: names,
-                           ratios: ratios, favorites: favorites, hidden: hidden, motion: motion, excluded: excluded, marks: marks)
+                           ratios: ratios, favorites: favorites, hidden: hidden, motion: motion, excluded: excluded, noted: noted, marks: marks)
             }.value
             #if DEBUG && targetEnvironment(simulator)
             if AlbumSync.shared.isSample {
@@ -230,6 +230,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             self.readNames(built.unread)
             ClipCheck.shared.kick()
             FileMarks.shared.kick()
+            AndroidNotes.shared.libraryChanged()
         }
     }
 
@@ -244,10 +245,11 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
     func findLeftOut() {
         guard ready else { return }   // the build in progress does it
         let excluded = ExcludedAlbums.shared.ids, items = self.items, byLocal = self.byLocal, records = Ledger.shared.records
+        let noted = AndroidNotes.shared.members(of: excluded)
         let full = PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized, at = version
         Task {
             let new = await Task.detached(priority: .userInitiated) {
-                Self.leftOut(excluded, items: items, byLocal: byLocal, records: records, full: full)
+                Self.leftOut(excluded, noted, items: items, byLocal: byLocal, records: records, full: full)
             }.value
             // changed once more, or the library was read meanwhile: that answer counts
             guard ExcludedAlbums.shared.ids == excluded, version == at else {
@@ -258,11 +260,11 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         }
     }
 
-    /// The same items an excluded album's own page lists (`Albums.members`).
-    nonisolated private static func leftOut(_ excluded: Set<String>, items: [String: CatalogItem], byLocal: [String: String],
+    /// The same items an excluded album's own page lists (`Albums.members`). `noted`: those of albums that are not in Photos (`AndroidNotes`)
+    nonisolated private static func leftOut(_ excluded: Set<String>, _ noted: Set<String>, items: [String: CatalogItem], byLocal: [String: String],
                                             records: [String: BackupRecord], full: Bool) -> LeftOut {
         guard !excluded.isEmpty else { return LeftOut() }
-        var members = Set<String>(), there = Set<String>()
+        var members = noted, there = Set<String>()
         for sub in Albums.subtypes {
             PHAssetCollection.fetchAssetCollections(with: .album, subtype: sub, options: nil).enumerateObjects { c, _, _ in
                 guard excluded.contains(Albums.id(c)) else { return }
@@ -787,7 +789,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
     // MARK: Build
 
     nonisolated static func build(canRead: Bool, full: Bool, records: [String: BackupRecord], cloud: [Int64: CloudItem], names: [String: String],
-                                  ratios: [String: Double], favorites: [String: Bool], hidden: Set<String>, motion: [String: Bool] = [:], excluded: Set<String> = [], marks: [String: String] = [:]) -> Built {
+                                  ratios: [String: Double], favorites: [String: Bool], hidden: Set<String>, motion: [String: Bool] = [:], excluded: Set<String> = [], noted: Set<String> = [], marks: [String: String] = [:]) -> Built {
         var b = Built()
         var links = CopyLinks(records)
         links.flagged = hidden
@@ -977,7 +979,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             }
             b.signatures[k] = h.finalize()
         }
-        b.leftOut = leftOut(excluded, items: b.items, byLocal: b.byLocal, records: links.records, full: canRead && full)
+        b.leftOut = leftOut(excluded, noted, items: b.items, byLocal: b.byLocal, records: links.records, full: canRead && full)
         b.counts = CatalogRules.count(b.months.values.flatMap { $0 }.map { (id: $0, video: b.items[$0]!.asset.isVideo) },
                                       files: cloud.mapValues(\.size))
         return b

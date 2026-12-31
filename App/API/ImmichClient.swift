@@ -40,7 +40,7 @@ final class ImmichClient: @unchecked Sendable {
             BackupPlace.shared.accountChanged()
             AgentCenter.signedOut()
             Self.clearTraces()
-            Ledger.shared.reset(); BackupIssues.shared.reset(); SharedAlbums.shared.forget(); RestoreOriginals.shared.forget(); AlbumSync.shared.forget(); PhotoIndex.shared.rebuild()
+            Ledger.shared.reset(); AndroidNotes.shared.forget(); BackupIssues.shared.reset(); SharedAlbums.shared.forget(); RestoreOriginals.shared.forget(); AlbumSync.shared.forget(); PhotoIndex.shared.rebuild()
             NotificationCenter.default.post(name: .drimeAccountChanged, object: nil)
         }
     }
