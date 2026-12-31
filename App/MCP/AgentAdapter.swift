@@ -326,11 +326,7 @@ enum AgentCatalogReader {
 
     static func storage() async -> AgentStorage {
         var s = AgentStorage()
-        let home = URL(fileURLWithPath: NSHomeDirectory())
-        if let v = try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey]) {
-            s.phoneFree = v.volumeAvailableCapacityForImportantUsage
-            s.phoneTotal = v.volumeTotalCapacity.map(Int64.init)
-        }
+        // (not how full the iPhone is: Apple's reason for asking, 85F4.1 in PrivacyInfo.xcprivacy, forbids sending that anywhere)
         if DrimeAPI.shared.isConnected, !Connectivity.shared.serverOffline, let u = try? await DrimeAPI.shared.usage() {
             s.drimeUsed = u.used; s.drimeAvailable = u.free
         }

@@ -117,7 +117,7 @@ Where a schema says "ID or exact name", the ID is tried first, then the name (up
 | `list_people` | page of `people [{id, name|null, photos, queued}]` |
 | `review_person` | always `person {id, name, photos}`, `scale {same_person_from, hardly_the_same_below}`. Without `part`: `looks [{look, photos, fit, resembles {id, name, fit}, examples}]`, `photos_like_no_look`, `photos_not_compared`, `missing` (number), `maybe_the_same_person [{id, name, fit}]`. `part: photos`: page of `photos [{id, look, fit, resembles, confirmed}]`, worst fit first. `part: missing`: page of `missing [{id, look, fit, now_with}]`, best first |
 | `find_duplicates` | page of `groups [{kind, suggested_keep, because_it, bytes_in_extra_copies, items: [item without texts]}]`, `bytes_in_extra_copies` |
-| `storage_report` | `iphone {free_bytes, total_bytes, originals {items, bytes}, can_be_freed {items, bytes}}`, `drime {photos_of_this_library {items, bytes}, account_used_bytes, account_free_bytes}`, `by_type {photos, videos, screenshots}`, `extra_copies_bytes`, `largest [item]` |
+| `storage_report` | `iphone {originals {items, bytes}, can_be_freed {items, bytes}}`, `drime {photos_of_this_library {items, bytes}, account_used_bytes, account_free_bytes}`, `by_type {photos, videos, screenshots}`, `extra_copies_bytes`, `largest [item]` |
 | `list_changes` | `changes [{change_id, status, at, note, operations [result, see 6.4]}]`, newest first |
 
 Semantics of `search_photos`: every condition must hold; `text` is split at white space and each word must occur (case ignored, `_` = space) in the
@@ -242,9 +242,12 @@ Only for B. The app writes them into the **agent folder**, the server reads them
   "people": [ { "id": "person-…", "name": "", "photos": 9, "in": ["2024"], "fit": "1" } ],   // empty unless shares_people; fit: key in `fits`
   "fits": [ { "key": "1", "file": FILE } ],                                      // agent-fits, only with shares_people
   "largest": [ { "id": "…", "bytes": 1, "shard": "2024" } ],                      // up to 50
-  "storage": { "phone_free": 0, "phone_total": 0, "drime_used": 0, "drime_available": 0 }
+  "storage": { "drime_used": 0, "drime_available": 0 }
 }
 ```
+
+`storage` had `phone_free` and `phone_total` up to version 1.2. The app no longer sends them: how full the iPhone is must not leave it (Apple's reason 85F4.1).
+A server or a list that still has them stays valid.
 
 FILE = `{ "name": "agent-items-v1-2024-….json.deflate", "hash": "<for GET file-entries/download/{hash}>", "bytes": 12345 }`
 
