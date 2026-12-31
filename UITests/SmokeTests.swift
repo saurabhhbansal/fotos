@@ -598,12 +598,12 @@ final class SmokeTests: XCTestCase {
             back()   // from AI
             // Restore Originals: the choices, and the notice that has to be accepted
             let restore = any["account.restore"].firstMatch
-            // a row that only looks out at the lower edge lies under iOS' own line: a tap there goes nowhere
-            for _ in 0..<4 where !(restore.exists && restore.isHittable && restore.frame.maxY < app.frame.maxY - 60) { app.swipeUp(); sleep(1) }
+            // A row half below the screen counts as hittable, but a tap down there belongs to the Home indicator
+            for _ in 0..<4 where !(restore.exists && restore.isHittable && restore.frame.maxY < app.frame.maxY - 40) { app.swipeUp() }
             XCTAssertTrue(tapFirst([restore], timeout: 3))
             XCTAssertTrue(any["restore.own"].firstMatch.waitForExistence(timeout: 5), "Restore Originals must open"); shot("10-restore")
             let start = app.buttons["restore.start"]
-            for _ in 0..<4 where !(start.exists && start.isHittable && start.frame.maxY < app.frame.maxY - 60) { app.swipeUp(); sleep(1) }
+            for _ in 0..<4 where !(start.exists && start.isHittable && start.frame.maxY < app.frame.maxY - 40) { app.swipeUp() }
             XCTAssertTrue(tapFirst([start], timeout: 3))
             XCTAssertTrue(app.alerts["Restore Originals?"].waitForExistence(timeout: 4), "It must ask first"); shot("10-restore-notice")
             XCTAssertTrue(tapFirst([app.alerts.buttons["Cancel"]], timeout: 3))
