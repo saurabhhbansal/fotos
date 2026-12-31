@@ -9,7 +9,7 @@ in name, subtitle or keywords (2.3.7).
 | Subtitle (30) | Photo library and backup |
 | Category | Photo & Video, second: Utilities |
 | Keywords (100) | gallery,album,storage,cloud,widget,memories,editor,hide,face,search,shared,cleaner,video,timeline |
-| Support address | the website's support page |
+| Support | `https://fotos.saurabhbansal.dev/app/support/` |
 | Marketing address | *leave empty:* the website is about the version for signer apps |
 | Privacy policy | `https://fotos.saurabhbansal.dev/app/privacy/` |
 | Copyright | year and legal name |
