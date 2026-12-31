@@ -153,6 +153,12 @@ import Foundation
         expect(need(200, 0) == .changed, "edit not uploaded yet")
         expect(need(200, 100, freed: true) == .nothing, "freed")
         expect(need(nil, 100) == .nothing, "no modification date")
+        // an edit that Photos no longer shows
+        expect(R.oldEdit(nil, new: 2, here: nil, several: false) == .none && R.oldEdit(2, new: 2, here: true, several: false) == .none, "nothing replaced")
+        expect(R.oldEdit(1, new: 2, here: true, several: false) == .trash, "a newer edit")
+        expect(R.oldEdit(1, new: nil, here: true, several: false) == .trash, "reverted, made here")
+        expect(R.oldEdit(1, new: nil, here: false, several: false) == .form && R.oldEdit(1, new: nil, here: nil, several: false) == .form, "reverted, made elsewhere or not known: stays")
+        expect(R.oldEdit(1, new: 2, here: true, several: true) == .form && R.oldEdit(1, new: nil, here: true, several: true) == .form, "another device may show it")
         expect(R.afterChange(hasOriginal: true, hasRendition: false) == .noteOnly, "favorite only")
         expect(R.afterChange(hasOriginal: true, hasRendition: true) == .upload, "edit")
         expect(R.afterChange(hasOriginal: false, hasRendition: false) == .upload, "unreadable: not settled")

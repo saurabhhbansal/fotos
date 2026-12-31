@@ -967,3 +967,14 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Gone, because nothing used it**: photos of the iPhone beside a server's timeline (`LocalLibrary`), sheets for links of a server, stacks, folders of a server.
 - **Texts** of these parts stand in English in the code and need no entry in `Localizable.xcstrings`.
 - `scripts/compare-looks.swift` draws portrait light, blur, texture and grain with two versions of the code and compares them.
+
+## 31 Dec 2026: an edit that is no longer used leaves Drime (#247)
+
+- Photos holds one edit per photo; the backup sends each as a file beside the original. `BackupRecord.setEdit` is the only place that changes which one counts, and `BackupRules.oldEdit`
+  says what becomes of the one before: Drime's trash after a newer edit, and after a revert if this app's editor made it and this app sent it (`editedHere`). An edit of another
+  app, or one from before this was noted, stays after a revert as another form of the photo (`alternates`). The same for all edits when other devices are known.
+- `replacedEdits`: on their way to the trash. They belong to the photo until Drime has taken them, so they never show; each run tries again (`BackupEngine.dropReplacedEdits`).
+- `PhotoEdits.isOurs` asks Photos who made the edit, without loading anything.
+- Leftovers of earlier versions named `beach_edited.jpg` are tied to their photo with the next listing (`matchAlternates`): only pictures in the same folder, taken at the same moment.
+- Editing an item that is only in Drime still makes a new photo each time, as the editor says.
+- Checks: `check-backup.swift`, `check-catalog.swift`, `HiddenSelfTest.editedAgain`.

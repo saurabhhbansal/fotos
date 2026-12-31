@@ -60,6 +60,24 @@ enum BackupRules {
         hasOriginal && !hasRendition ? .noteOnly : .upload
     }
 
+    /// What becomes of an edited version in Drime once Photos shows something else
+    enum OldEdit: Equatable {
+        /// Drime's trash
+        case trash
+        /// It stays in Drime as another form of the photo, not a photo of its own
+        case form
+        /// It is still the current one, or there was none
+        case none
+    }
+    /// `new`: the edited version now, nil: the original is shown again. `here`: this app's editor made the old one, and this app
+    /// uploaded it. A reverted edit of another app, or one nobody knows about, may be the only copy of that work: it stays.
+    /// `several`: another device may still show it.
+    static func oldEdit(_ old: Int64?, new: Int64?, here: Bool?, several: Bool) -> OldEdit {
+        guard let old, old != new else { return .none }
+        if several { return .form }
+        return new != nil || here == true ? .trash : .form
+    }
+
     /// Free Up Space removes only an item whose every file is backed up anyway: not a burst or RAW + JPEG. (Hide uploads
     /// all files of an item first, `PhotoFile`.)
     static func mayLeavePhotos(burst: Bool, hasAlternatePhoto: Bool) -> Bool { !burst && !hasAlternatePhoto }
