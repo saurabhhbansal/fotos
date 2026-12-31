@@ -73,6 +73,18 @@ func expect(_ ok: Bool, _ what: String) { if !ok { failed += 1; print("FAILED: \
         expect(cap("a", "b", nil) == "a\nb" && cap("a", "a\nb", nil) == "a\nb" && cap("a\nb", "b", nil) == "a\nb", "changed on both: nothing is lost, nor said twice")
         expect(cap("b", nil, "a") == "b" && cap(nil, "b", "a") == "b", "taken away here, changed there")
 
+        // albums of Apple's Photos
+        var p = a
+        p.make(album: "p", name: "Berlin", created: Date(timeIntervalSince1970: 5), now: 7); p.make(album: "one", name: "x", created: Date(), now: 99)
+        let made = p.albums.first { $0.id == "p" }
+        expect(made?.apple == true && made?.name == "Berlin" && made?.created == Date(timeIntervalSince1970: 5) && p.albums.contains { $0.name == "Trip" && !$0.apple }, "a new entry, never over another")
+        expect(p.isDeleted(album: "p") == false && p.isDeleted(album: "two") == true && p.isDeleted(album: "q") == nil, "deleted or never there")
+        func moves(_ h: Set<String>, _ t: Set<String>, _ b: Set<String>, _ k: Set<String> = ["1", "2", "3"]) -> AlbumLink.Moves { AlbumLink.moves(here: h, there: t, base: b, known: k) }
+        expect(moves(["1", "2"], ["2", "3"], []) == .init(tellAdded: ["1"], add: ["3"]), "never met: both have all")
+        expect(moves(["1"], ["1", "2"], ["1", "2"]) == .init(tellRemoved: ["2"]) && moves(["1", "2"], ["1"], ["1", "2"]) == .init(remove: ["2"]), "taken out on either side")
+        expect(!moves([], ["1", "9"], ["1", "9"], ["2"]).tells, "gone from Photos or hidden: not taken out")
+        expect(AlbumLink.deleted(["a", "b"], there: ["b", "c"]) == ["a"] && AlbumLink.deleted(["a", "b"], there: ["c"]).isEmpty && AlbumLink.deleted([], there: ["c"]).isEmpty, "one deleted; another library")
+
         // many
         var big = LibraryNotes(); let start = Date()
         for i in 0..<5_000 { big.say("favorite", .bool(true), .init(main: Int64(i), sha: "\(i)"), [:], now: 1.5) }

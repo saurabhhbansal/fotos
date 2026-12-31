@@ -1336,6 +1336,7 @@ enum HiddenSelfTest {
         func files() -> [FakeDrime.File] { drime.files.filter { LibraryNotes.matches($0.name) && !$0.trashed } }
         func said() -> LibraryNotes { files().compactMap { LibraryNotes.read($0.data) }.last ?? LibraryNotes() }
         func about(_ field: String, _ e: Int64) -> DeviceValue? { said().said(field, .init(main: e), [:])?.value }
+        func trips() -> LibraryNotes.Album? { said().albums.first { $0.id == "11" } }
         func give(_ d: Data) -> FakeDrime.File { drime.add(LibraryNotes.name, d, mime: "application/json", in: camera()) }
         func seen(_ item: String) -> Bool { index.item(item)?.asset.isFavorite == true }
         notes.forget()
@@ -1391,19 +1392,52 @@ enum HiddenSelfTest {
         try await api.addToAlbum(trip.id, [ib, ic])
         try await api.removeFromAlbum(trip.id, [cloud])
         await notes.sync()
-        expect(said().albums.first?.name == "Journey" && said().albums.first?.photos == [ea, eb, 999_999], "name and photos: \(said().albums.first?.photos.count ?? -1)")
+        expect(trips()?.name == "Journey" && trips()?.photos == [ea, eb, 999_999], "name and photos: \(trips()?.photos.count ?? -1)")
         expect(Set(try await api.albumAssets(trip.id).map(\.id)) == [ia, ib, ic], "a photo that is not in Drime yet is in it here")
         await backUp([c])
         try await look()
         await notes.sync()
-        expect(ledger.record(local: c).map { said().albums.first?.photos.contains($0.entryID) == true } == true, "and there after its backup")
+        expect(ledger.record(local: c).map { trips()?.photos.contains($0.entryID) == true } == true, "and there after its backup")
         ExcludedAlbums.shared.set(trip.id, true)
         await notes.sync()
         await index.linkCopies()
-        expect(said().albums.first?.excluded == true && index.leftOut.ids.contains(ia), "out of All Photos, for all devices")
+        expect(trips()?.excluded == true && index.leftOut.ids.contains(ia), "out of All Photos, for all devices")
         try await api.deleteAlbum(trip.id)
         await notes.sync()
-        expect(said().albums.isEmpty && !ExcludedAlbums.shared.ids.contains(trip.id) && shown(ia) && shown(ic), "the album is gone, its photos stay")
+        expect(trips() == nil && !ExcludedAlbums.shared.ids.contains(trip.id) && shown(ia) && shown(ic), "the album is gone, its photos stay")
+
+        begin("Albums of Apple's Photos on Android")
+        guard let ec = ledger.record(local: c)?.entryID, let made = try? await Albums.create("Berlin", assets: [ia, ib]) else { return expect(false, "an album in Photos") }
+        func berlin() -> [LibraryNotes.Album] { said().albums.filter { $0.name.hasPrefix("Berlin") } }
+        func inIt() -> Set<String> {
+            var s = Set<String>()
+            PHAsset.fetchAssets(in: made.collection, options: nil).enumerateObjects { x, _, _ in s.insert(x.localIdentifier) }
+            return s
+        }
+        await notes.sync()
+        expect(berlin().count == 1 && berlin()[0].photos == [ea, eb] && berlin()[0].apple, "Android has it: \(berlin().first?.photos.count ?? -1)")
+        guard let key = berlin().first?.id else { return }
+        n = said()
+        let then = Date().timeIntervalSince1970 + 100
+        n.set(album: key, [eb], inside: false, now: then); n.set(album: key, [ec, far.id], inside: true, now: then); n.set(album: key, "name", .string("Berlin 2026"), now: then)
+        _ = give(try n.data())
+        await notes.sync()
+        await index.linkCopies()
+        await notes.sync()
+        expect(inIt() == [a, c], "taken out and put in there, so in Photos: \(inIt().count)")
+        let named = try await api.albums().filter { $0.albumName.hasPrefix("Berlin") }
+        expect(named.count == 1 && named.first?.albumName == "Berlin 2026" && named.first?.id == made.id, "renamed, and not there twice")
+        expect(Set(try await api.albumAssets(made.id).map(\.id)) == [ia, ic, cloud], "with the photo that is only in Drime")
+        try await api.removeFromAlbum(made.id, [cloud])
+        await notes.sync()
+        expect(berlin().first?.photos == [ea, ec], "taken out here")
+        try await api.addToAlbum(made.id, [cloud, ib])
+        await index.linkCopies()
+        await notes.sync()
+        expect(berlin().first?.photos == [ea, eb, ec, far.id] && inIt() == [a, b, c], "put in here")
+        notes.forget()
+        await notes.sync()
+        expect(berlin().map(\.id) == [key] && berlin().first?.photos == [ea, eb, ec, far.id], "after a reinstall: the same entry")
         for f in files() { drime.purge(f.id) }
         notes.forget()
     }
