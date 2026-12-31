@@ -176,6 +176,7 @@ enum HiddenSelfTest {
             await unreachable()
             await interrupted()
             await unhideWithEdit()
+            try await editedAgain()
             await copiesOfHidden()
             await freeUp()
             try await saveToDevice()
@@ -626,6 +627,69 @@ enum HiddenSelfTest {
         let again = await hide([i])
         let now = ledger.record(asset: i)
         expect(again.removed == 1 && now?.editedEntryID.flatMap { drime.file($0) } != nil, "the edit is sent again first: \(again)")
+    }
+
+    /// One photo in the library, whatever was done to it before: an edit that a newer one or the original has replaced goes to Drime's trash.
+    static func editedAgain() async throws {
+        begin("Edited, reverted, edited again")
+        let a = await photo(), i = id(a)
+        await backUp([a])
+        guard let original = ledger.record(local: a)?.entryID else { return expect(false, "backed up") }
+        // (within a second of the last backup a change does not count as one)
+        func pause() async { try? await Task.sleep(for: .seconds(1.6)) }
+        func change(_ text: String, ours: Bool = true) async -> Int64? {
+            await pause()
+            guard let x = asset(a) else { return nil }
+            if ours {
+                var s = EditState(); s.values[.exposure] = 0.1 + Double(text.count) / 100
+                guard let input = await PhotoEdits.input(x) else { return nil }
+                do { try await PhotoEdits.save(x, input, state: s, jpeg: picture(count, text)) } catch { return nil }
+            } else if !(await edit(x, picture(count, text))) { return nil }
+            await backUp([a])
+            return ledger.record(local: a)?.editedEntryID
+        }
+        func revert() async {
+            await pause()
+            if let x = asset(a) { try? await PhotoEdits.revert(x) }
+            await backUp([a])
+        }
+        func inTrash(_ e: Int64) -> Bool { drime.file(e)?.trashed == true }
+        /// The library shows the photo, and none of these files as another one
+        func alone(_ files: [Int64], _ what: String) async throws {
+            await index.linkCopies()
+            expect(shown(i) && !files.contains { shown(HiddenRules.cloudID($0)) }, "\(what): one photo")
+            try await list()
+            expect(shown(i) && !files.contains { shown(HiddenRules.cloudID($0)) }, "\(what): one photo after a listing")
+            expect(!inTrash(original) && ledger.record(local: a)?.entryID == original, "\(what): the original stays")
+        }
+        guard let one = await change("one") else { return expect(false, "edited") }
+        expect(ledger.record(local: a)?.editedHere == true, "known as made here")
+        guard let two = await change("two!"), two != one else { return expect(false, "edited again") }
+        expect(inTrash(one) && !inTrash(two), "the first edit is gone")
+        try await alone([one, two], "edited twice")
+        await revert()
+        expect(ledger.record(local: a)?.editedEntryID == nil && inTrash(two), "reverted: its edit is gone")
+        try await alone([one, two], "reverted")
+        guard let three = await change("three") else { return expect(false, "edited after the revert") }
+        expect(!inTrash(three), "the new edit is there")
+        try await alone([one, two, three], "edited after a revert")
+
+        begin("Reverted while Drime takes nothing away")
+        drime.refuse = "file-entries/delete"
+        await revert()
+        expect(!inTrash(three) && ledger.record(local: a)?.replacedEdits == [three], "still in Drime, and noted")
+        try await alone([three], "not taken")
+        drime.refuse = nil
+        guard let four = await change("four, 4") else { return expect(false, "edited once more") }
+        expect(inTrash(three) && ledger.record(local: a)?.replacedEdits == nil && !inTrash(four), "gone with the next backup")
+
+        begin("An edit of another app, reverted")
+        await revert()
+        guard let other = await change("theirs", ours: false) else { return expect(false, "edited elsewhere") }
+        expect(ledger.record(local: a)?.editedHere == false, "known as not made here")
+        await revert()
+        expect(!inTrash(other) && ledger.record(local: a)?.alternates?.contains(other) == true, "it stays in Drime")
+        try await alone([other], "another app's edit")
     }
 
     static func edit(_ a: PHAsset, _ data: Data) async -> Bool {

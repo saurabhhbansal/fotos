@@ -50,6 +50,11 @@ enum CatalogRules {
     /// Apple's name of an edited rendition ("IMG_E1234")
     static func isEdited(_ name: String) -> Bool { plainStem(name) != stem(name) }
 
+    /// How the backup names the edited version of a photo that is not called IMG_… (`BackupEngine.editedName`): "beach_edited.jpg".
+    /// Others use such names as well: it only counts beside the photo itself, taken at the same moment.
+    static func isEditName(_ name: String) -> Bool { plainStem(name).hasSuffix("_edited") }
+    static func editStem(of original: String) -> String { plainStem(original) + "_edited" }
+
     /// iOS' names for a screen recording: "ScreenRecording_12-26-2026 10-15-30_1.MP4", before that "RPReplay_Final1700000000.MP4".
     /// For videos that are no longer on the iPhone; Photos itself tells for the others.
     static func isScreenRecording(_ name: String) -> Bool {

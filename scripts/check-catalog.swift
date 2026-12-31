@@ -51,6 +51,8 @@ enum CheckCatalog {
             ("IMG_1234.HEIC", "img_1234"), ("IMG_E1234.JPG", "img_1234"), ("img_1234 (12).heic", "img_1234"), ("IMG_E1234 (1).MOV", "img_1234"),
             ("IMG_Eiffel.jpg", "img_eiffel"), ("Paris (a).jpg", "paris (a)"), ("a (b) (2).jpg", "a (b)"), ("x().jpg", "x()"), ("noext", "noext")
         ] { expect(R.stem(name) == stem, name) }
+        expect(R.isEditName("beach_edited (1).JPG") && !R.isEditName("beach.jpg") && !R.isEditName("beach_edited_2.jpg"), "an edit sent by the backup")
+        expect(R.stem("Beach_edited (1).jpg") == R.editStem(of: "beach.HEIC"), "belongs to its photo")
         expect(R.isEdited("IMG_E1234 (1).JPG") && !R.isEdited("IMG_1234 (1).JPG"), "edited name")
     }
 

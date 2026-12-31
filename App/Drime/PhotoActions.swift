@@ -295,7 +295,7 @@ enum Actions {
         var entries: [Int64] = []
         var records: [BackupRecord] = []
         func take(_ r: BackupRecord) {
-            entries += [r.entryID] + [r.liveEntryID, r.editedEntryID].compactMap { $0 } + r.hideEntries
+            entries += [r.entryID] + [r.liveEntryID, r.editedEntryID].compactMap { $0 } + (r.replacedEdits ?? []) + r.hideEntries
             records.append(r)
         }
         for it in items {

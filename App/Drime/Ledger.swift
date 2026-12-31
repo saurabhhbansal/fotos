@@ -74,11 +74,35 @@ struct BackupRecord: Codable, Sendable, Hashable {
     /// "Save to Device": when the original was put back (seconds since 1970). Free Up Space offers it again only a while
     /// after that, or after its last edit (`SaveToDevice.rest`).
     var kept: Double? = nil
+    /// The edited version in Drime was made with this app's editor and uploaded by this app. nil: not known (earlier versions)
+    var editedHere: Bool? = nil
+    /// Edited versions that a newer one or the original has replaced, on their way to Drime's trash
+    var replacedEdits: [Int64]? = nil
+
+    /// Another edited version is in Drime now, or none any more (nil): what becomes of the one before (`BackupRules.oldEdit`).
+    mutating func setEdit(_ new: (entry: Int64, hash: String, here: Bool)?, modified mod: Double, several: Bool) {
+        let old = editedEntryID
+        switch BackupRules.oldEdit(old, new: new?.entry, here: editedHere, several: several) {
+        case .trash: replacedEdits = Array(Set((replacedEdits ?? []) + [old!])).sorted()
+        case .form: alternates = Array(Set((alternates ?? []) + [old!])).sorted()
+        case .none: break
+        }
+        editedHere = new.map { $0.here || $0.entry == old && editedHere == true }
+        editedEntryID = new?.entry; editedEntryHash = new?.hash
+        editedModified = new == nil ? nil : mod; modified = mod
+        // the same edit once more: the file is needed again
+        if let e = new?.entry {
+            replacedEdits = replacedEdits?.filter { $0 != e }
+            alternates = alternates?.filter { $0 != e }
+        }
+        if replacedEdits?.isEmpty == true { replacedEdits = nil }
+        if alternates?.isEmpty == true { alternates = nil }
+    }
 
     private var backedUp: [Int64] { [entryID] + [liveEntryID, editedEntryID].compactMap { $0 } }
     /// Every file in Drime that is this photo
     var entries: [Int64] {
-        let main = backedUp + (alternates ?? [])
+        let main = backedUp + (alternates ?? []) + (replacedEdits ?? [])
         return main + Set((files ?? []).map(\.entry)).subtracting(main + [0]).sorted()
     }
     /// Files in Drime that show no photo of their own while they belong to this one (a frame, the RAW …)
@@ -89,7 +113,7 @@ struct BackupRecord: Codable, Sendable, Hashable {
         var r = self
         let edit = list.first { $0.frame == n && $0.type == PhotoFile.Kind.editedPhoto }
         r.entryID = p.entry; r.entryHash = p.hash; r.sha256 = p.sha; r.name = p.name
-        r.editedEntryID = edit?.entry; r.editedEntryHash = edit?.hash
+        r.editedEntryID = edit?.entry; r.editedEntryHash = edit?.hash; r.editedHere = nil
         r.liveEntryID = nil; r.liveEntryHash = nil
         r.proven = nil; r.verified = false; r.alternateOnly = nil
         r.burstIDs = burstIDs?.last.map { [$0] }

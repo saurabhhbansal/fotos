@@ -987,3 +987,14 @@ Everything that can be done without a developer account. What only the owner can
 - **Checks**: `scripts/check-move.swift`, `HiddenSelfTest.moving`, `StoreTests`. Not tried: a real upload, TestFlight, a real iPhone.
 - **Licence** (owner, 31 December 2026): all rights reserved, for this app only (`LICENSE`, README, About Fotos, `worker/`). Versions up to 1.2 stay under the GPL-3.0. Don't take in code under
   the GPL or AGPL, also not from Fotos for Android, and take in code by others only with their written OK. The MIT notice of HomeRoll stays in `LICENSE` and in the acknowledgements.
+
+## 31 Dec 2026: an edit that is no longer used leaves Drime (#247)
+
+- Photos holds one edit per photo; the backup sends each as a file beside the original. `BackupRecord.setEdit` is the only place that changes which one counts, and `BackupRules.oldEdit`
+  says what becomes of the one before: Drime's trash after a newer edit, and after a revert if this app's editor made it and this app sent it (`editedHere`). An edit of another
+  app, or one from before this was noted, stays after a revert as another form of the photo (`alternates`). The same for all edits when other devices are known.
+- `replacedEdits`: on their way to the trash. They belong to the photo until Drime has taken them, so they never show; each run tries again (`BackupEngine.dropReplacedEdits`).
+- `PhotoEdits.isOurs` asks Photos who made the edit, without loading anything.
+- Leftovers of earlier versions named `beach_edited.jpg` are tied to their photo with the next listing (`matchAlternates`): only pictures in the same folder, taken at the same moment.
+- Editing an item that is only in Drime still makes a new photo each time, as the editor says.
+- Checks: `check-backup.swift`, `check-catalog.swift`, `HiddenSelfTest.editedAgain`.

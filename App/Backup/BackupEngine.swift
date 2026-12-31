@@ -505,6 +505,7 @@ final class BackupEngine {
                 over = over || done.last
             }
         }
+        await dropReplacedEdits()
         current = ""
         // "5 of 5" stands for a moment: the state changed with the last item, so the line always seemed to end at "4 of 5"
         if total > 0, finished >= total, stopReason == nil, LongWork.inFront { try? await Task.sleep(for: .seconds(1.2)) }
@@ -554,7 +555,7 @@ final class BackupEngine {
         // favorites, albums, reverted edits: nothing to upload, only to note
         for (i, n) in plan.noted.enumerated() {
             if var r = Ledger.shared.record(local: n.lid), !r.freed, r.modified < n.modified {
-                r.modified = n.modified; r.editedEntryID = nil; r.editedEntryHash = nil; r.editedModified = nil
+                r.setEdit(nil, modified: n.modified, several: othersMayShow(r.editedEntryID))
                 Ledger.shared.save(r)
             }
             if i % 50 == 49 { await Task.yield() }
@@ -832,10 +833,13 @@ final class BackupEngine {
                 if let l = live { try? await DrimeAPI.shared.setMetadata(l.entry.id, lastModified: nil, exif: ["ContentIdentifier": cid], livePhotoCID: cid) }
             }
         }
-        var edited: Sent?
+        var edited: Sent?, here: Bool?
         if let full = res.first(where: { $0.type == (a.mediaType == .video ? .fullSizeVideo : .fullSizePhoto) }) {
-            edited = try await send(full, of: a, folder: folder, network: true, kind: "edited", assetID: assetID,
-                                    name: Self.editedName(main.originalFilename, full.originalFilename), not: excluded)
+            let ours = await PhotoEdits.isOurs(a)
+            let sent = try await send(full, of: a, folder: folder, network: true, kind: "edited", assetID: assetID,
+                                      name: Self.editedName(main.originalFilename, full.originalFilename), not: excluded)
+            here = await madeHere(sent, lid, ours)
+            edited = sent
         }
         // disconnected meanwhile, or another account: nothing about it may get into that one's ledger
         guard DrimeAccountStore.account?.id == account else { throw BackgroundUploader.TakenBack() }
@@ -845,6 +849,7 @@ final class BackupEngine {
         r.liveEntryID = live?.entry.id; r.liveEntryHash = live?.entry.hash
         r.editedEntryID = edited?.entry.id; r.editedEntryHash = edited?.entry.hash
         r.editedModified = edited != nil ? r.modified : nil
+        r.editedHere = here
         r.verified = photo.verified
         r.sent = [photo, live, edited].compactMap { $0 }.map { FileProof(entry: $0.entry.id, sha: $0.sha256) }
         r.kept = (Ledger.shared.record(local: lid) ?? before)?.kept
@@ -863,8 +868,9 @@ final class BackupEngine {
         let mod = (a.modificationDate ?? Date()).timeIntervalSince1970
         guard let full = res.first(where: { $0.type == (a.mediaType == .video ? .fullSizeVideo : .fullSizePhoto) }) else {
             // favorite, album, reverted edit … nothing new to upload
-            r.modified = mod; r.editedEntryID = nil; r.editedEntryHash = nil; r.editedModified = nil
+            r.setEdit(nil, modified: mod, several: othersMayShow(r.editedEntryID))
             Ledger.shared.save(r)
+            await dropReplacedEdits(only: r.localID)
             return false
         }
         let account = DrimeAccountStore.account?.id
@@ -874,25 +880,54 @@ final class BackupEngine {
         if folder == nil { folder = try await DrimeLayout.shared.folder(for: a) }
         guard let folder else { return false }
         let main = res.first { $0.type == (a.mediaType == .video ? .video : .photo) }
+        let ours = await PhotoEdits.isOurs(a)
         let sent = try await send(full, of: a, folder: folder, network: true, kind: "edited", assetID: r.assetID,
                                   name: Self.editedName(main?.originalFilename ?? r.name, full.originalFilename))
-        // disconnected meanwhile, or another account: nothing about it may get into that one's ledger, or into its trash
-        guard DrimeAccountStore.account?.id == account else { throw BackgroundUploader.TakenBack() }
+        let here = await madeHere(sent, r.localID, ours)
         // The upload takes a while: only the edit is noted, on the record as it is now
-        guard var now = Ledger.shared.record(local: r.localID) else { throw BackgroundUploader.TakenBack() }
-        let old = now.editedEntryID
-        now.editedEntryID = sent.entry.id; now.editedEntryHash = sent.entry.hash; now.editedModified = mod; now.modified = mod
-        now.sent = (now.sent ?? []).filter { $0.entry == now.entryID || $0.entry == now.liveEntryID } + [FileProof(entry: sent.entry.id, sha: sent.sha256)]
+        // disconnected meanwhile, or another account: nothing about it may get into that one's ledger, or into its trash
+        guard DrimeAccountStore.account?.id == account, var now = Ledger.shared.record(local: r.localID) else { throw BackgroundUploader.TakenBack() }
         // The edit before may be the one another device made or shows: with several devices it stays, as another form of this photo
-        let several = !Devices.shared.others.isEmpty || old.flatMap { Ledger.shared.cloud[$0] }.flatMap { Devices.shared.folders.foreign($0.folder) } != nil
-        if several, let old, old != sent.entry.id { now.alternates = Array(Set((now.alternates ?? []) + [old])).sorted() }
+        now.setEdit((sent.entry.id, sent.entry.hash, here), modified: mod, several: othersMayShow(now.editedEntryID))
+        now.sent = (now.sent ?? []).filter { $0.entry == now.entryID || $0.entry == now.liveEntryID } + [FileProof(entry: sent.entry.id, sha: sent.sha256)]
         Ledger.shared.save(now)
-        // (a duplicate made in Photos shares the file: then it stays)
-        if !several, let old, old != sent.entry.id, !Ledger.shared.records.values.contains(where: { $0.entries.contains(old) }) {
-            try? await DrimeAPI.shared.trash([old])
-        }
+        await dropReplacedEdits(only: now.localID)
         if sent.isNew { uploadedCompanions += 1 }
         return sent.isNew
+    }
+
+    /// The edited version is one this app made and sent. Bytes that were in Drime before may be a file the owner put there.
+    /// `before`: what Photos said of the edit before it was sent. It is asked again: the photo may have been edited elsewhere meanwhile.
+    private func madeHere(_ sent: Sent, _ lid: String, _ before: Bool) async -> Bool {
+        guard sent.isNew, before, let now = PhotoParts.photo(lid) else { return false }
+        return await PhotoEdits.isOurs(now)
+    }
+
+    private func othersMayShow(_ edit: Int64?) -> Bool {
+        !Devices.shared.others.isEmpty || edit.flatMap { Ledger.shared.cloud[$0] }.flatMap { Devices.shared.folders.foreign($0.folder) } != nil
+    }
+
+    /// Edited versions that a newer one or the original has replaced go to Drime's trash. What Drime does not take now stays
+    /// noted (so it is no photo of its own) and goes with the next run. `only`: of this item (nil: of all).
+    private func dropReplacedEdits(only: String? = nil) async {
+        let account = DrimeAccountStore.account?.id
+        for lid in only.map({ [$0] }) ?? Ledger.shared.records.values.filter({ $0.replacedEdits != nil }).map(\.localID) {
+            guard !Task.isCancelled, connected, DrimeAccountStore.account?.id == account,
+                  let r = Ledger.shared.record(local: lid), let old = r.replacedEdits else { continue }
+            // reverted: asked once more. If Photos has an edit after all, that one is backed up first
+            if r.editedEntryID == nil, !r.freed, let a = PhotoParts.photo(lid),
+               await PhotoEdits.resources(a).contains(where: { $0.type == .fullSizePhoto || $0.type == .fullSizeVideo }) {
+                if var now = Ledger.shared.record(local: lid) { now.modified = 0; Ledger.shared.save(now) }
+                continue
+            }
+            var rest = r; rest.replacedEdits = nil
+            // (a duplicate made in Photos can share the file: then it stays)
+            guard await PhotoParts.trash(Set(old).subtracting(rest.entries), of: lid) else { continue }
+            guard DrimeAccountStore.account?.id == account, var now = Ledger.shared.record(local: lid) else { continue }
+            now.replacedEdits = now.replacedEdits?.filter { !old.contains($0) }
+            if now.replacedEdits?.isEmpty == true { now.replacedEdits = nil }
+            Ledger.shared.save(now)
+        }
     }
 
     /// Apple's own naming for an edited rendition: IMG_1234.HEIC → IMG_E1234.JPG.
@@ -1281,6 +1316,13 @@ final class BackupEngine {
             for r in Ledger.shared.records.values { if let d = cloud[r.entryID].flatMap({ folders.foreign($0.folder) }) { beside[r.localID] = d } }
         }
         let main = beside
+        // An edit this app sent earlier lies beside the photo's own file
+        var homes: [String: String] = [:]
+        if loose.contains(where: { CatalogRules.isEditName($0.name) }) {
+            let cloud = Ledger.shared.cloud
+            for r in Ledger.shared.records.values { homes[r.localID] = cloud[r.entryID]?.folder }
+        }
+        let home = homes
         let found = await Task.detached(priority: .utility) { () -> [String: [Int64]] in
             var byStem: [String: [CloudItem]] = [:]
             for c in loose { byStem[Self.stem(c.name), default: []].append(c) }
@@ -1291,8 +1333,12 @@ final class BackupEngine {
                 autoreleasepool {
                     let res = PHAssetResource.assetResources(for: a)
                     let mainType: PHAssetResourceType = a.mediaType == .video ? .video : .photo
-                    guard let file = res.first(where: { $0.type == mainType }), !StandIn.isMarked(file.originalFilename),
-                          let candidates = byStem[Self.stem(file.originalFilename)] else { return }
+                    guard let file = res.first(where: { $0.type == mainType }),
+                          !StandIn.isMarked(file.originalFilename) else { return }
+                    var candidates = byStem[Self.stem(file.originalFilename)] ?? []
+                    if a.mediaType == .image, let h = home[a.localIdentifier] {
+                        candidates += (byStem[CatalogRules.editStem(of: file.originalFilename)] ?? []).filter { !$0.isVideo && $0.folder == h }
+                    }
                     for c in candidates where !used.contains(c.entryID) && Self.sameMoment(taken, c.captured!) {
                         if let d = folders.foreign(c.folder), main[a.localIdentifier] != d { continue }
                         // a photo's alternates are pictures, a video's are videos (a Live Photo's motion is matched separately)
