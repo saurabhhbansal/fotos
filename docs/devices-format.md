@@ -151,3 +151,33 @@ The values:
 
 The name starts with `analysis-v` because older versions recognise the app's folder by that. `analysis-v1` stays what it is, so an older
 version on another device goes on as before.
+
+## 5. Shared albums: likes, comments and what is hidden
+
+### Likes and comments
+
+Both apps use Drime's own comments, so they are the same in the apps and on Drime's website. The calls are in `App/Sharing/DrimeComments.swift` (Drime doesn't
+document them; `LiveCheck` tests them).
+
+- A **like** is a comment that is nothing but a 👍. A reader ignores the skin colour, U+FE0F and spaces around it, and counts each person once.
+- To like: `POST comments/add` with `👍`. To take it back: delete all of one's own 👍 comments on that photo.
+- A thumb for several photos that were added together goes to the first of them that is shown, once.
+- Everything else is a comment. Answers to a comment are shown like comments.
+
+### `Fotos/Shared/shared-hidden-<deviceId>.json`
+
+Whom the owner blocked, what they hid, and which albums of other people they let in. In the personal workspace, like the shared albums.
+
+```json
+{ "version": 1, "entries": [
+  { "kind": "person", "id": 12, "hidden": true, "at": 1798650000.0, "name": "…" },
+  { "kind": "album", "id": 34, "hidden": false, "at": 1798650000.0 }
+] }
+```
+
+- `kind`: `person` (Drime's number of the account), `album` (of the folder), `photo` (of the file), `comment`. Entries of an unknown kind are kept.
+- `hidden`: `true` = not to be seen, `false` = let in, or let in again. `at`: seconds since 1970. `name`: only for the list of what is hidden.
+- Each device writes one file with everything it knows and replaces only its own. Readers combine all files: for each `kind` and `id` the later `at` counts,
+  at the same time `true`. A change gets an `at` later than the entry it replaces, also with a slow clock.
+- A blocked person: their albums, and their photos, likes and comments in all albums, are not shown. Nothing changes in Drime and nobody is told.
+- An album of somebody else without an entry is an invitation: only its name and its owner are shown until it is let in.

@@ -30,6 +30,8 @@ The owner uses the app daily; an update must never lose backup progress, preview
   `devices.*` (UserDefaults): never make a new one on an update. One library is one Drime workspace; installs from before with folders in several keep showing all.
 - `analysis-sent.json` and `analysis-read.json` (same folder) hold which parts of the analysis were sent to Drime and read from it; they can be made again.
   In Drime, only a device's own parts (`analysis-v2-<device>-…`) may be put together and replaced; `analysis-v1.lzfse` is only read (people are erased from all of them when asked).
+- `shared-hidden.json` (same folder; in Drime one file per device, `Fotos/Shared/shared-hidden-<device>.json`) holds whom the owner blocked, what they hid in shared albums and which
+  albums of others they let in: never lose it, a blocked person would come back. `album-talk.json` (likes and comments) can be read from Drime again.
 - `backup-issues.json` (same folder) holds why items are not backed up yet.
 - People on iOS 27 started from zero with Apple's own grouping, as the owner asked (Dec 2026): no names or corrections taken over.
   They live in `faces-apple.sqlite` and `faces-apple/`; `faces.sqlite` (iOS 26) stays where it is and is not touched. Not a precedent:
