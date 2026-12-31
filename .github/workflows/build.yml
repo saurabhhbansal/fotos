@@ -89,7 +89,7 @@ jobs:
       - name: Warnings in the Drime layer
         if: always()
         run: |
-          grep -E "warning:" build-ipa.log | grep -E "App/(Drime|Backup|API|Login|Intelligence)/|LocalCopy|RemoteImage|PhotoGrid|GridScrubber|EditModel|VideoTrim|TimelineStore|RootView" \
+          grep -E "warning:" build-ipa.log | grep -E "App/(Drime|Backup|API|Login|Intelligence)/|LocalCopy|RemoteImage|PhotoGrid|MonthBubble|EditModel|VideoTrim|TimelineStore|RootView" \
             | sed -E "s|^.*/(App/)|\1|" | sort -u | head -150 || true
       - name: Show build errors
         if: failure()

@@ -433,7 +433,7 @@ lies only in Drime is loaded for it. Simulators have no speech model: there only
 - **Stage** (`App/Viewer/ViewerStage.swift`): pages, the flight from/to the grid tile, the info and the pull to close
   are UIKit layers moved by transforms and render-server springs; `ViewerView` only draws the bars. Every movement can be
   caught where it is (`layer.presentation()`). Original, analysis, neighbour pages and info wait for `stage.landed`. The
-  tile comes from `app.zoomRect`; without one (grids that call `app.open` without a rect) the viewer fades.
+  tile comes from `app.tileFrame`; without one (grids that call `app.open` without a rect) the viewer fades.
   `CADisableMinimumFrameDurationOnPhone` lets our own animations run at 120 Hz.
 - **Video scrubbing** (`VideoState`, `SeekChaser` in `ViewerFit.swift`): one seek at a time, newest target next, exact when the
   finger rests. The bar drags the playhead from where it is; only a quick tap jumps.
