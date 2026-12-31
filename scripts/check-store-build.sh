@@ -25,6 +25,13 @@ for part in "$app" "$app/PlugIns/FotosShare.appex" "$app/PlugIns/FotosWidget.app
   [ "$(plist "$part" CFBundleVersion)" = "$(plist "$app" CFBundleVersion)" ] || no "$(basename "$part") has another build number"
   [ "$(plist "$part" CFBundleShortVersionString)" = "$(plist "$app" CFBundleShortVersionString)" ] || no "$(basename "$part") has another version"
 done
+id=$(plist "$app" CFBundleIdentifier)
+[ "$kind" != store ] || [ "$id" = dev.saurabhbansal.fotos ] || no "the App Store build has the app ID $id"
+for part in FotosShare:share FotosWidget:widget; do
+  [ "$(plist "$app/PlugIns/${part%:*}.appex" CFBundleIdentifier)" = "$id.${part#*:}" ] || no "${part%:*} does not belong to $id"
+  [ "$(plist "$app/PlugIns/${part%:*}.appex" FotosID)" = "$id" ] || no "${part%:*} looks for its data elsewhere"
+done
+[ "$(plist "$app" FotosID)" = "$id" ] || no "the app looks for its data elsewhere"
 [ -f "$app/PrivacyInfo.xcprivacy" ] || no "the privacy manifest is missing"
 [ -f "$app/acknowledgements.json" ] || no "the acknowledgements are missing"
 [ "$bad" -eq 0 ] && echo "$kind build $(plist "$app" CFBundleShortVersionString) ($(plist "$app" CFBundleVersion)): ok"

@@ -1,0 +1,40 @@
+name: Move between two apps
+# The app with the old ID hands everything to the one with the new ID (App/Backup/MoveArchive.swift), both really installed.
+on:
+  workflow_dispatch:
+  push:
+    # tries itself when something about it was changed
+    paths: [".github/workflows/move.yml", "scripts/check-move-apps.sh", "scripts/check-move.swift", "App/Backup/Move*.swift", "project.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: move-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  move:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: swiftc -parse-as-library App/Backup/MoveBox.swift scripts/check-move.swift -o /tmp/check-move && /tmp/check-move
+      - name: Start an iPhone meanwhile
+        run: |
+          UDID=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | test("iOS-26")) | .value[] | select(.name | startswith("iPhone"))] | last | .udid')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID" || true
+      - run: brew install -q xcodegen
+      - run: xcrun simctl bootstatus "$UDID" -b >/dev/null && scripts/check-move-apps.sh "$UDID"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: move-${{ github.run_number }}
+          path: /tmp/move-*.png
+          if-no-files-found: ignore
+          retention-days: 14

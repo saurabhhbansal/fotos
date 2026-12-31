@@ -1,54 +1,80 @@
-// What goes from one install to another (App/Backup/MoveFile.swift).
-// swiftc -parse-as-library App/Backup/MoveFile.swift scripts/check-move.swift -o /tmp/check-move && /tmp/check-move
+// What one Fotos app hands to another (App/Backup/MoveBox.swift).
+// swiftc -parse-as-library App/Backup/MoveBox.swift scripts/check-move.swift -o /tmp/check-move && /tmp/check-move
 import Foundation
+import SQLite3
 
 @main enum CheckMove {
     static func main() throws {
-        typealias S = MoveSettings
         func check(_ ok: Bool, _ what: String) { if !ok { print("FAILED: \(what)"); exit(1) } }
-        let device = "0b7c1c0e-6f0e-4a53-9a55-6c1f0e6f5a11", a = "0B7C1C0E-6F0E-4A53-9A55-6C1F0E6F5A11", b = "1B7C1C0E-6F0E-4A53-9A55-6C1F0E6F5A12"
-
-        for people in [true, false] {
-            let n = MoveFile.name(device, people: people), p = MoveFile.parse(n), twin = MoveFile.parse(n.replacingOccurrences(of: ".deflate", with: " (1).deflate"))
-            check(p?.device == device && p?.people == people && twin?.device == device && twin?.people == people, "name and back")
+        func fails(_ p: MoveBox.Problem, _ what: String, _ work: () throws -> Void) {
+            do { try work(); check(false, what) } catch { check(error as? MoveBox.Problem == p, "\(what): \(error)") }
         }
-        for bad in ["move-v1-.deflate", "move-v1-x.deflate", "analysis-v2-\(device)-0001.deflate", "move-v1-\(device).json"] { check(MoveFile.parse(bad) == nil, "not one: \(bad)") }
-
-        // sign-ins, keys, consents and what an install notes about itself stay behind
-        for k in ["drime.account", "devices.id", "devices.list", "agents.link", "agents.setup.secret", "ai.allowed", "ai.custom.address", "people.allowed", "people.inDrime", "backup.consented",
-                  "backup.enabled", "backup.location", "backup.deviceFolder", "backup.lastListing", "backup.pending", "hidden.listRead", "analysis.exported", "account.photo", "recentQueries"] {
-            check(!S.goes(k, people: true), "stays: \(k)")
+        let fm = FileManager.default, top = fm.temporaryDirectory.appendingPathComponent("check-move-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: top) }
+        func write(_ d: Data, _ path: String) throws {
+            let u = top.appendingPathComponent(path)
+            try fm.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true); try d.write(to: u)
         }
-        for k in ["pinned", "album.cover.x", "albumFolders.drime-1", "smartAlbums.drime-1", "backup.scope", "lib.columns"] { check(S.goes(k, people: false), "goes: \(k)") }
-        check(S.goes("contactLinks", people: true) && !S.goes("contactLinks", people: false), "people only when asked to")
-        check(S.keys.isDisjoint(with: S.people) && S.items.allSatisfy { S.goes($0, people: true) } && S.itemPrefixes.allSatisfy(S.prefixes.contains), "the lists agree")
+        func read(_ path: String) -> Data? { try? Data(contentsOf: top.appendingPathComponent(path)) }
 
-        let json = try JSONEncoder().encode(["added": ["x": [a, "drime-12"]]])
-        let all: [String: Any] = ["pinned": "favorites,a.\(b)", "liveModes": [a: "loop"], "backup.wifiOnly": false, "freeup.days": 30, "memoryPrefs": json,
-                                  "backup.importCutoff": Date(timeIntervalSince1970: 5), "drime.account": Data([1])]
-        let packed = S.pack(all, people: false)
-        check(Set(packed.keys) == Set(all.keys).subtracting(["drime.account"]), "what is packed")
-        check(S.unpack(packed["backup.wifiOnly"]!) as? Bool == false && S.unpack(packed["freeup.days"]!) as? Int == 30 && S.unpack(packed["backup.importCutoff"]!) as? Date == Date(timeIntervalSince1970: 5)
-              && S.unpack(packed["memoryPrefs"]!) as? Data == json && (S.unpack(packed["liveModes"]!) as? [String: String]) == [a: "loop"], "values come back as they were")
-        check(S.unpack(Data([1, 2, 3])) == nil, "a broken value is left out")
+        // the old app, with a database that is open and has not written everything into its file yet
+        let big = Data((0..<3_000_000).map { UInt8(truncatingIfNeeded: $0 &* 7) })
+        try write(big, "old/Drime/video-copies/ü.mov"); try write(Data(), "old/Drime/empty.json"); try write(Data([1]), "old/offline/preview/ab/ab_1")
+        try write(Data([2]), "old/offline/thumbnail/ab/ab_1"); try write(Data([3]), "old/diagnose/x.json"); try write(Data([4]), "old/launch.plist")
+        try write(Data([5]), "old/later/new.json"); try write(Data([6]), "inbox/share-inbox/a.data")
+        let seen = Date(timeIntervalSince1970: 1_700_000_000)
+        try fm.setAttributes([.modificationDate: seen], ofItemAtPath: top.appendingPathComponent("old/offline/preview/ab/ab_1").path)
+        var db: OpaquePointer?
+        check(sqlite3_open(top.appendingPathComponent("old/Drime/library.sqlite").path, &db) == SQLITE_OK, "a database")
+        sqlite3_exec(db, "PRAGMA journal_mode=WAL; CREATE TABLE backup (id TEXT); INSERT INTO backup VALUES ('a'), ('b');", nil, nil, nil)
 
-        let now = [a: "drime-7", "drime-12": b]
-        check((S.translate([a: "loop", b: "off"], now) as? [String: String]) == ["drime-7": "loop", b: "off"], "keys of a dictionary")
-        check((S.translate(json, now) as? Data).flatMap { try? JSONDecoder().decode([String: [String: [String]]].self, from: $0) } == ["added": ["x": ["drime-7", b]]], "inside of stored JSON")
-        check(S.translate("p|\(a),q|drime-123", now) as? String == "p|drime-7,q|drime-123", "in text, only whole IDs")
-        check(S.translate("person-\(a)", now) as? String == "person-\(a)" && S.translate(Data([0xff, 0]), now) as? Data == Data([0xff, 0]) && S.translate(3, now) as? Int == 3, "nothing else is touched")
-        check(S.ids(of: ["m": [a, "drime-12"], b: 1] as [String: Any]) == [a, b, "drime-12"] && S.ids(of: json) == [a, "drime-12"], "which are named")
+        let old = top.appendingPathComponent("old")
+        let all = MoveBox.files(in: old, as: MoveBox.support, only: MoveBox.goes) + MoveBox.files(in: top.appendingPathComponent("inbox"), as: MoveBox.shared)
+        check(Set(all.map(\.name)) == ["support/Drime/video-copies/ü.mov", "support/Drime/empty.json", "support/Drime/library.sqlite", "support/offline/preview/ab/ab_1",
+                                      "support/offline/thumbnail/ab/ab_1", "support/later/new.json", "shared/share-inbox/a.data"], "what goes along: \(all.map(\.name))")
+        check(!MoveBox.files(in: old, as: MoveBox.support, only: MoveBox.goes, skip: ["offline/preview"]).contains { $0.name.contains("preview") }, "large previews can stay behind")
+        let info = MoveBox.Info(build: 12, app: "old", saved: 5, photos: ["p1"]), settings = Data("settings".utf8), box = top.appendingPathComponent("box")
+        try MoveBox.pack(info, settings: settings, files: all, to: box, temporary: top)
 
-        let r = S.now([a, b, "drime-12", "drime-13", "gone"], files: [a: 7, b: 8, "drime-12": 12, "drime-13": 13], there: { $0 == b }, owner: { [7: "drime-7", 12: "drime-12", 13: a][$0] })
-        check(r.same == [b, "drime-12"] && r.new == [a: "drime-7", "drime-13": a], "in Photos, only in Drime now, back in Photos, and gone")
+        // the new one: nothing is touched before it is put in place
+        let staged = top.appendingPathComponent("new/move-in"), new = top.appendingPathComponent("new")
+        try write(Data([9]), "new/Drime/library.sqlite"); try write(Data([9]), "new/Drime/library.sqlite-wal"); try write(Data([8]), "new/leistung.log")
+        var asked: Data?
+        let got = try MoveBox.unpack(box, into: staged, build: 12, check: { asked = $1 })
+        check(got == info && asked == settings && MoveBox.isReady(staged) && read("new/Drime/library.sqlite") == Data([9]), "laid out, nothing replaced yet")
+        // ended in the middle: a part has moved already
+        try fm.createDirectory(at: new.appendingPathComponent("later"), withIntermediateDirectories: true)
+        try fm.removeItem(at: new.appendingPathComponent("later")); try fm.moveItem(at: staged.appendingPathComponent("support/later"), to: new.appendingPathComponent("later"))
+        try MoveBox.place(staged, support: new, shared: top.appendingPathComponent("group"))
+        try MoveBox.place(staged, support: new, shared: top.appendingPathComponent("group"))
+        MoveBox.clear(staged)
+        check(read("new/Drime/video-copies/ü.mov") == big && read("new/Drime/empty.json") == Data() && read("new/later/new.json") == Data([5]) && read("group/share-inbox/a.data") == Data([6]), "every byte")
+        check(read("new/Drime/library.sqlite-wal") == nil && read("new/leistung.log") == Data([8]) && !fm.fileExists(atPath: staged.path), "nothing left of what was replaced")
+        let when = try fm.attributesOfItem(atPath: new.appendingPathComponent("offline/preview/ab/ab_1").path)[.modificationDate] as? Date
+        check(when == seen, "when a preview was last looked at")
+        var copy: OpaquePointer?, st: OpaquePointer?
+        sqlite3_open(new.appendingPathComponent("Drime/library.sqlite").path, &copy)
+        sqlite3_prepare_v2(copy, "SELECT count(*) FROM backup", -1, &st, nil)
+        check(sqlite3_step(st) == SQLITE_ROW && sqlite3_column_int(st, 0) == 2, "the database, with what was not in its file yet")
+        sqlite3_finalize(st); sqlite3_close(copy); sqlite3_close(db)
 
-        var f = MoveFile(device: device, account: 1, saved: 2, backup: true, settings: packed, extras: [a: .init(caption: "x")], files: [a: 7])
-        check(try MoveFile.read(f.packed()) == f && f.name == MoveFile.name(device, people: false), "read as written")
-        f.apple = true; f.people = [.init(id: "person-1", name: "Ada", created: Date(timeIntervalSince1970: 0))]
-        f.faces = [a: [.init(x: 0.1, y: 0.2, w: 0.3, h: 0.4, p: "person-1", m: true)]]
-        check(try MoveFile.read(f.packed()) == f && MoveFile.parse(f.name)?.people == true, "with people, and the name says so")
-        let small = Data(#"{"version":2,"device":"d","account":1,"saved":0,"backup":false,"settings":{},"extras":{},"files":{},"later":1}"#.utf8)
-        check(try MoveFile.read((small as NSData).compressed(using: .zlib) as Data).people == nil, "fields of later versions are no trouble")
+        // broken, cut off, foreign or newer: refused, and nothing is left lying around
+        let whole = try Data(contentsOf: box), bad = top.appendingPathComponent("bad")
+        func refused(_ d: Data, _ p: MoveBox.Problem, _ what: String, build: Int = 12) throws {
+            try d.write(to: bad)
+            fails(p, what) { try MoveBox.unpack(bad, into: staged, build: build) }
+            check(!fm.fileExists(atPath: staged.path), "\(what): cleaned up")
+        }
+        var flipped = whole; flipped[whole.count / 2] ^= 1
+        try refused(flipped, .damaged, "one bit"); try refused(whole.dropLast(1), .damaged, "cut off"); try refused(whole.prefix(1_000), .damaged, "only the beginning")
+        try refused(whole + Data([0]), .damaged, "something behind it")
+        try refused(Data("something else entirely".utf8), .notOurs, "another file"); try refused(Data(), .notOurs, "an empty file")
+        try refused(whole, .newer, "from a newer app", build: 11)
+        for n in ["support/../x", "support", "support//x", "/etc/x", "other/x", "support/Drime/../../x", "shared/zugang.json", "support/move-in/x", ""] { check(!MoveBox.safe(n), "not a place: \(n)") }
+
+        // sign-ins and what belongs to one app only stay behind, everything else goes, also what is new later
+        for k in ["agents.link", "agents.setup", "devices.inKeychain", "spotlight.account", "move.away", "log.front", "NSWindow", "AppleLanguages", "backup.continueWorks"] { check(!MoveBox.goes(setting: k), "stays: \(k)") }
+        for k in ["devices.id", "drime.account", "backup.consented", "backup.enabled", "pinned", "people.allowed", "whatsnew.seen", "something.new"] { check(MoveBox.goes(setting: k), "goes: \(k)") }
         print("move: ok")
     }
 }

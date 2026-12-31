@@ -50,7 +50,7 @@ final class Devices {
             // The settings came along to another iPhone, which the Keychain item and the library file never do: that is another
             // device. (Without a Keychain at all, as in an unsigned test build, the one in the settings counts.)
             let moved = d.bool(forKey: Key.safe) && status == errSecItemNotFound && Ledger.shared.records.isEmpty && Ledger.shared.cloud.isEmpty
-            if !moved { store(kept); madeID = kept; return kept }
+            if !moved { Self.store(kept); madeID = kept; return kept }
             Log.note("devices: settings of another device, this one starts anew")
             BackupEngine.shared.startOver()
             list = DeviceList(); loose = []
@@ -58,9 +58,15 @@ final class Devices {
             name = DrimeLayout.defaultDeviceName
         }
         let new = UUID().uuidString.lowercased()
-        d.set(new, forKey: Key.id); store(new)
+        d.set(new, forKey: Key.id); Self.store(new)
         madeID = new
         return new
+    }
+    /// The one device goes on in this app (`MoveArchive`), before anybody has asked for the ID.
+    static func adopt(_ id: String) {
+        SecItemDelete(query() as CFDictionary)
+        UserDefaults.standard.set(id, forKey: Key.id)
+        store(id)
     }
     private static func query() -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "org.homeroll.app", kSecAttrAccount as String: secret]
@@ -73,8 +79,8 @@ final class Devices {
         let s = SecItemCopyMatching(q as CFDictionary, &out)
         return (s, (out as? Data).flatMap { String(data: $0, encoding: .utf8) })
     }
-    private func store(_ id: String) {
-        var q = Self.query()
+    private static func store(_ id: String) {
+        var q = query()
         q[kSecValueData as String] = Data(id.utf8)
         q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         UserDefaults.standard.set(SecItemAdd(q as CFDictionary, nil) == errSecSuccess, forKey: Key.safe)

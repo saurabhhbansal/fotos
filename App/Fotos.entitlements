@@ -4,7 +4,7 @@
 <dict>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.org.homeroll.drime</string>
+		<string>group.$(FOTOS_ID)</string>
 	</array>
 </dict>
 </plist>
