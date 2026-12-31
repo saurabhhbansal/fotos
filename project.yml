@@ -10,8 +10,8 @@ settings:
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
     MARKETING_VERSION: "1.3"
-    CURRENT_PROJECT_VERSION: "12"   # only ever up, whatever the version is called
-    FOTOS_BETA: "1"                # the number of a beta ("2" → "1.2 beta 2", released as v1.2-beta.2); empty: a finished version
+    CURRENT_PROJECT_VERSION: "13"   # only ever up, whatever the version is called
+    FOTOS_BETA: "2"                # the number of a beta ("2" → "1.2 beta 2", released as v1.2-beta.2); empty: a finished version
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
     # Which build: empty = the IPA for signer apps, APPSTORE = the one for TestFlight and the App Store (scripts/store-build.sh). What Apple's

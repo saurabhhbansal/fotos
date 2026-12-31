@@ -1,5 +1,11 @@
 [
   {
+    "build": 13, "name": "Fotos 1.3 beta 2", "beta": true,
+    "items": [
+      { "icon": "arrow.right.circle", "title": "Ready to Move", "text": "When the new Fotos app comes, this one hands over everything once. Nothing is uploaded again." }
+    ]
+  },
+  {
     "build": 12, "name": "Fotos 1.3 beta 1", "beta": true,
     "items": [
       { "icon": "ipad.and.iphone", "title": "Several Devices", "text": "Back up your iPhone and iPad to the same Drime account, each in its own folder." },
