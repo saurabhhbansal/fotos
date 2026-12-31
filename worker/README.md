@@ -54,4 +54,4 @@ npm run measure -- <folder>
 The contract with the app is [docs/mcp-format.md](https://github.com/saurabhhbansal/fotos/blob/main/docs/mcp-format.md).
 `test/fixture` is written by the app's own exporter: `check-mcp export worker/test/fixture` (see `scripts/check-mcp.swift`).
 
-Licence: GPL-3.0, like the app.
+Licence: all rights reserved, like the app; you may run it in your own Cloudflare account for your own use, see [LICENSE](../LICENSE).

@@ -44,7 +44,7 @@ struct AboutPage: View {
                 }
                 NavigationLink("Acknowledgements") { AcknowledgementsPage() }.accessibilityIdentifier("about.thanks")
             } footer: {
-                Text("Free and open source (GPL-3.0). Inspired by HomeRoll, and built on parts of its code. Not affiliated with Apple or Drime.")
+                Text("© 2026 Saurabh Bansal. All rights reserved. Inspired by HomeRoll, and built on parts of its code. Not affiliated with Apple or Drime.")
             }
         }
         .listStyle(.insetGrouped)

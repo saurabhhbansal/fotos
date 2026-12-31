@@ -985,3 +985,5 @@ Everything that can be done without a developer account. What only the owner can
   so the setup page asks to close and open the app once. New settings that should move along have to be added to `MoveSettings`.
 - **Screenshots** (`.github/workflows/screenshots.yml`): by hand, once name and icon are settled.
 - **Checks**: `scripts/check-move.swift`, `HiddenSelfTest.moving`, `StoreTests`. Not tried: a real upload, TestFlight, a real iPhone.
+- **Licence** (owner, 31 December 2026): all rights reserved, for this app only (`LICENSE`, README, About Fotos, `worker/`). Versions up to 1.2 stay under the GPL-3.0. Don't take in code under
+  the GPL or AGPL, also not from Fotos for Android, and take in code by others only with their written OK. The MIT notice of HomeRoll stays in `LICENSE` and in the acknowledgements.
