@@ -20,7 +20,7 @@ Change it first, then the code of both apps. The rules are in `App/Drime/DeviceL
 | `Camera uploads/fotos-devices.json` | the devices (section 2) |
 | `Camera uploads/drime-photos-folders.json` | every folder a backup ever went to outside `Camera uploads` (as before) |
 | `Camera uploads/drime-photos-hidden.json` | the hidden list, version 2 (as before) |
-| `Camera uploads/fotos-android.json` | Android's favorites, captions and albums (as before) |
+| `Camera uploads/fotos-android.json` | favorites, captions and albums, of all devices (section 7) |
 | `Camera uploads/<device>/…` | the photos of one device |
 | `Fotos/analysis-v2-<deviceId>-<number>.deflate` | the analysis of one device, in parts (section 4) |
 | `Fotos/analysis-v1.lzfse` | the analysis of versions before this one: read, never written or removed by newer versions |
@@ -204,3 +204,51 @@ Only the iPhone app writes and reads it; Android leaves it alone. `App/Backup/Mo
 - An item has the ID Photos gives it, or `drime-<ID of the file>` if its original is only in Drime. That can be another one after the move; `files` says which item it is.
 - The new install offers it on the setup page. It then names the old device in `replaces` (section 2) and goes on in its folder. Nothing is sent before the settings count.
 - It takes over only what it doesn't have itself, and then moves the file to Drime's trash.
+
+## 7. Favorites, captions and albums: `fotos-android.json`
+
+What people say about photos in the app. Fotos for Android made this file, so it has that name; it can't be changed any more. The iPhone reads and writes it as well
+(fotos-android [#16](https://github.com/saurabhhbansal/fotos-android/issues/16)). The rules are in `App/Drime/LibraryNotes.swift`, tested by `scripts/check-notes.swift`.
+
+```json
+{
+  "version": 1,
+  "photos": { "<file>": { "hash": "<sha256>", "favorite": [true, 1798650000.5], "description": ["At the lake", 1798650000.5] } },
+  "albums": { "<id>": { "name": ["Trip", 1798650000.5], "created": [1798650000000, 1798650000.5], "photos": { "<file>": [true, 1798650000.5] } } },
+  "stacks": { }
+}
+```
+
+- `<file>` is Drime's ID of the file, as text. A leaf is always `[value, time of the change]`, the time in seconds since 1970 with fractions. `hash` is no leaf: it is the SHA-256 of the file.
+- **Photos:** `favorite` (true, false), `description` (text; `null` or empty: none). Android also has `rating`, `taken`, `place`, `archived` and `editedFile`.
+- **Albums:** `<id>` is a UUID in small letters. `name`, `description`, `created` (here the value is in **milliseconds** since 1970), `order` (`desc` newest first, also if missing; `asc`), `cover` (ID of
+  a file, a number), `excluded` (true: kept out of All Photos), `pinned`, `deleted` (true: gone; the entry stays, or an older copy would bring it back). In `photos`, `true` is in the album and
+  `false` was taken out.
+- **Combining** goes leaf by leaf: the later time counts, at the same time the value whose JSON text sorts later. A branch only one side has is taken over whole. If something is a leaf on one side
+  and a branch on the other, everybody keeps their own.
+- A change gets the time now, but always at least 0.001 later than the leaf it replaces.
+- **Everything a device doesn't know stays as it is**, in every branch. If `version` is above 1, the file is only read.
+- What counts as a copy, and how to write: as in section 2. `fotos-android (<n>).json` is a copy as well. If Drime gave the new file such a name, the copies before it stay.
+
+### Which photo is meant
+
+- A photo is found by the ID of its file. If nothing is noted under that ID, notes with the same `hash` count.
+- Who notes something under a new ID first copies what was noted for the same content, because from then on only the new entry counts.
+- The iPhone shows several files as one photo (original, edited version, the same content twice). It reads what was said last about any of them, writes under the original, and changes the
+  same leaf where another of these files has it.
+- Hidden photos: the iPhone neither tells nor takes over anything about them until they are shown again.
+
+### What the iPhone does differently
+
+- **It never makes this file.** Without an Android phone in the library there is none, and nothing about favorites or captions leaves the iPhone. Android goes on writing it before its folder
+  appears (section 3).
+- Its favorites are those of Apple's Photos, its captions are its own or, since iOS 27, those of Photos. They have no time. So it remembers what both sides said when they last agreed: who moved
+  away from that is the one that changed something. If they never met, a favorite on one side becomes one on both. If a caption was written on both sides, both stay, one below the other.
+- Albums of this file are shown in Albums beside those of Apple's Photos and can be changed there. They are not made in Photos, which can't hold photos that are only in Drime. A photo added before
+  its backup is noted here as soon as it is in Drime.
+- Albums made in Apple's Photos are not written into this file. `rating`, `taken`, `place`, `archived`, `pinned`, `stacks` and an album's `description` are kept and not shown.
+
+### What Android has to do
+
+- Read and replace `fotos-android (<n>).json` as well: today it only looks for the plain name.
+- Expect leaves from an iPhone: also `description` with the value `null`, and whole seconds in a time.

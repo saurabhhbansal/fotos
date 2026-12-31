@@ -272,6 +272,7 @@ enum Actions {
         if let caption = f["description"] as? String {
             for id in ids { Ledger.shared.updateExtra(id) { $0.caption = caption.isEmpty ? nil : caption } }
             await PhotosCaptions.write(ids.map { ($0, CaptionMerge.text(caption)) })
+            AndroidNotes.shared.libraryChanged()
         }
         if visibility != nil {
             // Refresh both grids together, even for edits that don't trigger a PhotoKit notification.

@@ -13,6 +13,7 @@ final class ExcludedAlbums {
         guard ids.contains(id) != on else { return }
         if on { ids.insert(id) } else { ids.remove(id) }
         UserDefaults.standard.set(ids.sorted(), forKey: Self.key)
+        if AndroidNotes.owns(id) { AndroidNotes.shared.exclude(id, on) }
         PhotoIndex.shared.findLeftOut()
     }
 

@@ -75,7 +75,7 @@ struct AlbumsPage: View {
         }
         .onAppear { folders.use(app.userID); smart.use(app.userID) }
         .task { await model.reloadAlbums(); await SharedAlbums.shared.refresh() }
-        .refreshable { await SharedAlbums.shared.refresh(force: true); await model.reloadAlbums() }
+        .refreshable { await SharedAlbums.shared.refresh(force: true); await AndroidNotes.shared.sync(); await model.reloadAlbums() }
         .onReceive(NotificationCenter.default.publisher(for: .albumsChanged)) { _ in Task { await model.reloadAlbums() } }
         .sheet(isPresented: $newAlbum) { NewAlbumSheet() }
         .sheet(isPresented: $newShared) { NewSharedAlbumSheet() }

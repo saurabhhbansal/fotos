@@ -82,13 +82,16 @@ final class LocalServer {
                 if q["shared"] == "true" { return try json(index.sharedAlbums.map { Albums.sharedJSON($0) }) }
                 if let a = q["assetId"] {
                     if index.isShared(a) { return try json(index.sharedAlbums.filter { $0.members.contains(a) }.map { Albums.sharedJSON($0) }) }
-                    return try json(Albums.list(containing: a).map { $0.json })
+                    return try json(Albums.list(containing: a).map { $0.json } + AndroidNotes.shared.albums(containing: a).map { AndroidNotes.shared.json($0) })
                 }
-                return try json(Albums.list().map { $0.json })
+                return try json(Albums.list().map { $0.json } + AndroidNotes.shared.albums.map { AndroidNotes.shared.json($0) })
             }
             if let shared = index.sharedAlbum(p[1]) {
                 if p.count > 2, p[2] == "map-markers" { return try json(markers(shared.members)) }
                 return try json(Albums.sharedJSON(shared))
+            }
+            if let noted = AndroidNotes.shared.album(p[1]) {
+                return try json(p.count > 2 && p[2] == "map-markers" ? markers(noted.members) : AndroidNotes.shared.json(noted))
             }
             guard let album = Albums.album(p[1]) else { throw Failure.notFound }
             if p.count > 2, p[2] == "map-markers" { return try json(markers(Albums.members(album))) }
@@ -223,6 +226,7 @@ final class LocalServer {
             if f["albums"] as? Bool == true {
                 // albums synced from a computer take nothing
                 for a in Albums.list(containing: from) where a.collection.canPerform(.addContent) { try await Albums.add([to], to: a) }
+                AndroidNotes.shared.passOn(from: [from], to: to)
                 AlbumActions.changed()
             }
             return ok
@@ -239,6 +243,7 @@ final class LocalServer {
         }
         if p.count == 3, p[0] == "albums", p[2] == "assets" {
             let ids = f["ids"] as? [String] ?? []
+            if AndroidNotes.owns(p[1]) { try AndroidNotes.shared.add(ids, to: p[1]); return try json([]) }
             // an album in Photos takes only what is on the iPhone
             guard let a = Albums.album(p[1]), ids.contains(where: { index.item($0)?.localID != nil }) else { throw Failure.notFound }
             try await Albums.add(ids, to: a)
@@ -287,6 +292,12 @@ final class LocalServer {
             if let order = f["order"] as? String { Albums.setOrder(shared.id, order) }
             return ok
         }
+        if p.count == 2, p[0] == "albums", AndroidNotes.owns(p[1]) {
+            if let name = f["albumName"] as? String { try AndroidNotes.shared.rename(p[1], to: name) }
+            if let cover = f["albumThumbnailAssetId"] as? String { try AndroidNotes.shared.setCover(p[1], cover) }
+            if let order = f["order"] as? String { try AndroidNotes.shared.setOrder(p[1], order) }
+            return ok
+        }
         guard p.count == 2, p[0] == "albums", let a = Albums.album(p[1]) else { throw Failure.unsupported }
         if let name = f["albumName"] as? String { try await Albums.rename(a, to: name) }
         if let cover = f["albumThumbnailAssetId"] as? String { Albums.setCover(a.id, cover) }
@@ -305,6 +316,10 @@ final class LocalServer {
             return ok
         }
         if p.count == 3, p[0] == "assets", p[2] == "edits" { try await Actions.revert(p[1]); return ok }
+        if p.count >= 2, p[0] == "albums", AndroidNotes.owns(p[1]) {
+            if p.count == 3 { try AndroidNotes.shared.remove(f["ids"] as? [String] ?? [], from: p[1]) } else { try AndroidNotes.shared.delete(p[1]) }
+            return ok
+        }
         if p.count >= 2, p[0] == "albums", let a = Albums.album(p[1]) {
             if p.count == 3 { try await Albums.remove(f["ids"] as? [String] ?? [], from: a) } else { try await Albums.delete(a) }
             return ok
@@ -515,20 +530,20 @@ final class LocalServer {
         }
         // "any": in at least one of the albums; "all": in every one of them
         if let all = (filter["albumIds"] as? [String: Any])?["all"] as? [String], !all.isEmpty {
-            let sets = all.map { a in Set(Albums.album(a).map { Albums.members($0) } ?? index.sharedAlbum(a)?.members ?? []) }
+            let sets = all.map { a in Set(AndroidNotes.shared.album(a)?.members ?? Albums.album(a).map { Albums.members($0) } ?? index.sharedAlbum(a)?.members ?? []) }
             let set = sets.dropFirst().reduce(sets[0]) { $0.intersection($1) }
             ids = ids.filter { set.contains($0) } + set.filter { index.isShared($0) }
         }
         if let albums = (filter["albumIds"] as? [String: Any])?["any"] as? [String] {
             var set = Set<String>()
-            for a in albums.compactMap(Albums.album) { set.formUnion(Albums.members(a)) }
+            for a in albums { set.formUnion(AndroidNotes.shared.album(a)?.members ?? Albums.album(a).map { Albums.members($0) } ?? []) }
             ids = ids.filter { set.contains($0) }
             // the items of a shared album are not in the library: only an album's own grid lists them
             var seen = Set(ids)
             for a in albums.compactMap({ index.sharedAlbum($0) }) { ids += a.members.filter { seen.insert($0).inserted } }
         }
         if let has = eq("hasAlbums") as? Bool {
-            let set = Albums.allMembers()
+            let set = AndroidNotes.shared.albums.reduce(into: Albums.allMembers()) { $0.formUnion($1.members) }
             ids = ids.filter { set.contains($0) == has }
         }
         if let people = filter["personIds"] as? [String: Any] {
@@ -574,6 +589,7 @@ final class LocalServer {
             let albums = Albums.list().filter { $0.title.localizedCaseInsensitiveContains(text) }
             var inAlbums = Set<String>()
             for a in albums { inAlbums.formUnion(Albums.members(a)) }
+            for a in AndroidNotes.shared.albums where a.title.localizedCaseInsensitiveContains(text) { inAlbums.formUnion(a.members) }
             let tagHits = Set(index.tagged.filter { $0.key.localizedCaseInsensitiveContains(text) }.values.flatMap { $0 })
             items = items.filter { it -> Bool in
                 let id = it.asset.id

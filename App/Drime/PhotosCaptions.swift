@@ -74,6 +74,7 @@ enum PhotosCaptions {
             }
         }
         await self.write(write)
+        if taken > 0 { AndroidNotes.shared.libraryChanged() }
         Log.note("captions: \(there.count) in Photos, \(taken) taken over, \(write.count) written, \(Int(Date().timeIntervalSince(started) * 1000)) ms")
         #endif
     }
