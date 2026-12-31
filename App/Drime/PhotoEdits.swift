@@ -160,6 +160,25 @@ enum PhotoEdits {
         try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest(for: a).revertAssetContentToOriginal() }
     }
 
+    /// The edit Photos shows was made with this app's editor. In doubt: no. Nothing is loaded for the answer.
+    static func isOurs(_ a: PHAsset) async -> Bool {
+        final class Box: @unchecked Sendable {
+            private let lock = NSLock(); private var ours = false
+            func saw(_ id: String) { lock.withLock { ours = id == PhotoEdits.format || id == PhotoEdits.videoFormat } }
+            var answer: Bool { lock.withLock { ours } }
+        }
+        let box = Box()
+        _ = await PhotosAnswer<PHContentEditingInput>.to(quiet: 20) { w in
+            let o = PHContentEditingInputRequestOptions()
+            o.isNetworkAccessAllowed = false
+            // Photos asks this with the edit; "no" gets the finished picture, which is here already
+            o.canHandleAdjustmentData = { box.saw($0.formatIdentifier); return false }
+            let id = a.requestContentEditingInput(with: o) { input, _ in w.give(input) }
+            return { a.cancelContentEditingInputRequest(id) }
+        }
+        return box.answer
+    }
+
     /// Edited at all (here or in Apple's Photos)?
     static func hasEdits(_ a: PHAsset) async -> Bool {
         await resources(a).contains { $0.type == .fullSizePhoto || $0.type == .fullSizeVideo || $0.type == .adjustmentData }
