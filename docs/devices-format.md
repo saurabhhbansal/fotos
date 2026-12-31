@@ -191,3 +191,16 @@ Whom the owner blocked, what they hid, and which albums of other people they let
   at the same time `true`. A change gets an `at` later than the entry it replaces, also with a slow clock.
 - A blocked person: their albums, and their photos, likes and comments in all albums, are not shown. Nothing changes in Drime and nobody is told.
 - An album of somebody else without an entry is an invitation: only its name and its owner are shown until it is let in.
+
+## 6. Moving to another install: `Fotos/move-v1-<deviceId>.deflate`
+
+iOS deletes an app's data before the same app can come back under another signature (from a signer app to TestFlight). What only that install knows is saved here for the next one.
+Only the iPhone app writes and reads it; Android leaves it alone. `App/Backup/MoveFile.swift`, tested by `scripts/check-move.swift`.
+
+- Written only when the owner asks for it, in the workspace of the library. With people in it the name is `move-v1-people-<deviceId>.deflate`, so that they can be deleted without
+  reading every file: deleting people in Drime deletes these files too.
+- JSON as a raw deflate stream: `device`, `account`, `saved` (seconds since 1970), `backup` (it was on), `settings` (a list of names in `MoveSettings`; sign-ins, keys and consents are
+  never in it), `extras` (item → caption, favorite, changed date or place), `files` (item → ID of its file in Drime), with a yes also `people` and `faces`.
+- An item has the ID Photos gives it, or `drime-<ID of the file>` if its original is only in Drime. That can be another one after the move; `files` says which item it is.
+- The new install offers it on the setup page. It then names the old device in `replaces` (section 2) and goes on in its folder. Nothing is sent before the settings count.
+- It takes over only what it doesn't have itself, and then moves the file to Drime's trash.

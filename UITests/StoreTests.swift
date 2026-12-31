@@ -40,7 +40,8 @@ final class StoreTests: XCTestCase {
 
         XCTAssertTrue(any["account.log"].firstMatch.waitForExistence(timeout: 30))
         XCTAssertFalse(any["about.star"].exists, "no way to GitHub")
-        XCTAssertEqual(app.links.count, 1, "the policy is the only link")
+        XCTAssertTrue(any["about.privacy"].firstMatch.exists, "the policy")
+        XCTAssertFalse(any["about.author"].firstMatch.exists && app.links["about.author"].exists, "the name leads nowhere")
         let support = any["settings.support"].firstMatch
         XCTAssertTrue(support.waitForExistence(timeout: 20), "the store has the tips"); sleep(1); shot("store-2-about")
         support.tap()

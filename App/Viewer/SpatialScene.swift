@@ -443,8 +443,9 @@ final class SpatialMetalView: MTKView {
         last = now
 
         let strength: Float = 0.04
-        // as much as the edges can move in, not more; capped so a very wide photo cannot make zoom negative or infinite
-        let reach = min(0.4, strength * max(1, scene.aspect) * max(scene.pivot, 1 - scene.pivot))
+        // How far an edge can come into the picture. Below a half, or `zoom` turns over: a panorama would get there
+        let farthest = max(scene.pivot, 1 - scene.pivot) * strength
+        let reach = min(scene.aspect > 1 ? farthest * scene.aspect : farthest, 0.4)
         var u = Uniforms(camera: SIMD2(Float(camera.x), Float(camera.y)), strength: strength, pivot: scene.pivot, aspect: scene.aspect,
                          zoom: 1 / (1 - 2 * reach), sweep: Float(camera.sweep), glow: camera.still ? 0 : 1)
         e.setRenderPipelineState(gpu.state)
