@@ -5,7 +5,7 @@
 <h1 align="center">Fotos</h1>
 
 <p align="center">
-  The photo library you know from your iPhone and iPad, with <a href="https://drime.cloud">Drime</a> as its cloud.<br>
+  Your photos backed up to <a href="https://drime.cloud">Drime</a>, space freed on your iPhone and iPad, and everything in one library.<br>
   Free.
 </p>
 

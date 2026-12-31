@@ -983,7 +983,7 @@ Everything that can be done without a developer account. What only the owner can
 - **Acknowledgements** (`Resources/acknowledgements.json`, `scripts/check-acknowledgements.py`): every model and source with its licence. Add new ones there.
 - **Moving from the IPA** (`MoveOut`, `MoveIn`, `MoveFile`, `docs/devices-format.md` section 6): hidden until `AppInfo.testFlight` has a link. Settings are read by the whole app at its start,
   so the setup page asks to close and open the app once. New settings that should move along have to be added to `MoveSettings`.
-- **Screenshots** (`.github/workflows/screenshots.yml`): by hand, once name and icon are settled.
+- **Screenshots** (`.github/workflows/screenshots.yml`): by hand. Name (Fotos), icon and look stay as they are (owner, 31 December 2026).
 - **Checks**: `scripts/check-move.swift`, `HiddenSelfTest.moving`, `StoreTests`. Not tried: a real upload, TestFlight, a real iPhone.
 - **Licence** (owner, 31 December 2026): all rights reserved, for this app only (`LICENSE`, README, About Fotos, `worker/`). Versions up to 1.2 stay under the GPL-3.0. Don't take in code under
   the GPL or AGPL, also not from Fotos for Android, and take in code by others only with their written OK. The MIT notice of HomeRoll stays in `LICENSE` and in the acknowledgements.

@@ -34,6 +34,6 @@ For TestFlight alone the name, trader status and tips can wait: [upload.md](uplo
 - [ ] Make the two demo accounts at Drime, and get Drime's approval in writing (review.md)
 - [ ] Declare the trader status for the EU, choose countries (listing.md)
 - [ ] Put the pages `/app/privacy/` and `/app/support/` online before the first review, together with the next version (pull requests 2 and 3 in fotos-website)
-- [ ] Decide on the name in the App Store
+- [ ] Confirm the name in the App Store, at most 30 characters (draft in listing.md), and reserve it in App Store Connect
 - [ ] Put the TestFlight link into `AppInfo.testFlight`, so that the last IPA offers the move
 - [ ] Try the move from IPA to TestFlight on a real iPhone (upload.md, step 6)

@@ -5,10 +5,10 @@ in name, subtitle or keywords (2.3.7).
 
 | Field | Text |
 |---|---|
-| Name (30) | *open: the owner decides on name and icon* |
-| Subtitle (30) | Photo library and backup |
+| Name (30) | Fotos: Cloud Viewer & Backup *(draft; "Fotos: Multicloud Backup" once there are several clouds)* |
+| Subtitle (30) | Keep all photos, free up space |
 | Category | Photo & Video, second: Utilities |
-| Keywords (100) | gallery,album,storage,cloud,widget,memories,editor,hide,face,search,shared,cleaner,video,timeline |
+| Keywords (100) | gallery,album,storage,picture,widget,memories,editor,hide,face,search,shared,cleaner,video,timeline |
 | Support | `https://fotos.saurabhbansal.dev/app/support/` |
 | Marketing address | *leave empty:* the website is about the version for signer apps |
 | Privacy policy | `https://fotos.saurabhbansal.dev/app/privacy/` |
@@ -16,11 +16,11 @@ in name, subtitle or keywords (2.3.7).
 
 **Promotional text (170)**
 
-> All your photos in one library, backed up to your own Drime account. Analyzed on your device.
+> Back up every photo to your own Drime account and free up space on your iPhone, with everything still in one library. Analyzed on your device.
 
 **Description**
 
-> Fotos brings the photos on your iPhone and the ones in your own Drime storage together in one library.
+> Fotos backs up your photos to your own Drime storage, frees up space on your iPhone, and shows what is on the device and in the cloud in one library.
 >
 > BACK UP
 > Photos and videos go to your Drime account in full quality, also in the background. Choose which albums, and whether only on Wi-Fi or while charging.
@@ -80,5 +80,7 @@ down to the others.
 
 The trial of 31 December 2026 gave library, photo, editor and collections. Library and editor are good as they are; on the iPad the fourth picture shows the years. Collections looks empty without albums, so give it some with invented names
 before the final pictures (`UITests/StoreScreenshots.swift`), or leave that picture out.
+
+First in the entry comes a picture of the backup or of the freed space, then the library.
 
 Before using them: does each show the version that is submitted? No people without their consent, no real names or addresses in them.
