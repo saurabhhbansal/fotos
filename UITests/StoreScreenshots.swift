@@ -26,6 +26,8 @@ final class StoreScreenshots: XCTestCase {
     func testPictures() throws {
         continueAfterFailure = true
         let app = launch()
+        let all = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Full Access"]
+        if all.waitForExistence(timeout: 30) { all.tap() }
         XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 120), "photos")
         sleep(20)       // the first look at the photos is over, all tiles are sharp
         shot("1-library")
