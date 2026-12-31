@@ -523,6 +523,9 @@ struct CollectionsView: View {
     /// Like Photos: shared albums in a row of their own, newest activity first (iCloud's are view-only).
     private var sharedAlbumsRow: some View {
         row {
+            if let a = SharedAlbums.shared.invitations.first {
+                CollectionTile(route: .allSharedAlbums, place: "invited") { InvitationCard(album: a) }
+            }
             ForEach(AlbumSort.modified.apply(model.sharedAlbums)) { a in
                 CollectionTile(route: .album(AlbumRef(id: a.id, name: a.albumName)), place: "shared") {
                     SmallCard(assetID: a.albumThumbnailAssetId, title: a.albumName)

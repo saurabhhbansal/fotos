@@ -289,7 +289,7 @@ final class ThumbPrefetcher {
             let (id, size) = queue.removeFirst()
             let key = "\(id)-\(size.rawValue)"
             guard ImageCache.shared.get(key) == nil else { continue }
-            running[key] = ImageLoader.shared.load(id, size, urgent: false) { [weak self] _, final in
+            running[key] = ImageLoader.shared.load(id, size, urgent: false, ahead: true) { [weak self] _, final in
                 guard final, let self else { return }
                 self.running[key] = nil
                 self.pump()

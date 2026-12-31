@@ -27,6 +27,9 @@ struct AboutPage: View {
                         .foregroundStyle(Color.primary)
                         .accessibilityIdentifier("about.author")
                 }
+                Button { Contact.write() } label: { LabeledContent("Contact") { Text(verbatim: Contact.mail).foregroundStyle(Color.secondary) } }
+                    .foregroundStyle(Color.primary)
+                    .accessibilityIdentifier("about.contact")
                 if let u = AgentConfig.url(AppInfo.privacy) {
                     Link("Privacy Policy", destination: u).foregroundStyle(Color.primary).accessibilityIdentifier("about.privacy")
                 }

@@ -158,9 +158,8 @@ enum SaveToDevice {
             return
         }
         running = true
-        let awake = UIApplication.shared.isIdleTimerDisabled
-        UIApplication.shared.isIdleTimerDisabled = true
-        defer { UIApplication.shared.isIdleTimerDisabled = awake; running = false }
+        ScreenAwake.set(.save, true)
+        defer { ScreenAwake.set(.save, false); running = false }
         let progress = ShareProgress(total: chosen.count)
         progress.title = "Saving…"
         let work = Task { await save(chosen) { progress.finished($0 - 1); if $0 == chosen.count { ShareService.close() } } }

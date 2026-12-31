@@ -90,7 +90,7 @@ enum InfoTopic: String, CaseIterable, Identifiable {
         case .search: [
             Point("text.magnifyingglass", "Finds things, places, pets and text in your photos."),
             Point("lock.iphone", "Your photos are looked at on this iPhone only. A copy of the results goes to your Drime, for your other devices. People are only in it if you turned that on."),
-            Point("bolt", "The whole library is done while the iPhone is charging, recent photos at any time.")]
+            Point("bolt", "The whole library is done while the iPhone is charging, recent photos at any time, unless you choose Only While Charging.")]
         case .people: [
             Point("person.crop.rectangle.stack", "Finds faces and puts photos of the same person together. That happens on this iPhone."),
             FaceStore.usesApple ? Point("lock", "The groups and the names you give stay on this iPhone.")

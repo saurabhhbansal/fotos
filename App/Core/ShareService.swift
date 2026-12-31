@@ -79,9 +79,8 @@ enum ShareService {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         lock.withLock { kept = dir.lastPathComponent }
         // the iPhone must not fall asleep over a big album
-        let awake = UIApplication.shared.isIdleTimerDisabled
-        UIApplication.shared.isIdleTimerDisabled = true
-        defer { UIApplication.shared.isIdleTimerDisabled = awake }
+        ScreenAwake.set(.share, true)
+        defer { ScreenAwake.set(.share, false) }
         let progress = ShareProgress(total: ids.count)
         let work = Task { await Self.prepareAll(ids, o, dir, progress) }
         current = work
@@ -192,10 +191,8 @@ enum ShareService {
                     }
                     if tries >= 5 { return nil }
                 }
-                try? await Task.sleep(for: .seconds(away ? 1 : min(10, 1 << tries)))
-                while !Task.isCancelled, UIApplication.shared.applicationState != .active || Connectivity.shared.serverOffline {
-                    try? await Task.sleep(for: .seconds(1))
-                }
+                if !away { try? await Task.sleep(for: .seconds(min(10, 1 << tries))) }
+                await Connectivity.shared.untilBack()
             }
         }
         return nil

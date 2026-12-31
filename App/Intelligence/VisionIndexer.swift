@@ -31,6 +31,11 @@ final class VisionIndexer {
         didSet { UserDefaults.standard.set(enabled, forKey: "analysis.enabled"); enabled ? kick() : stop() }
     }
 
+    /// Nothing is looked at on battery, not even new photos. "Group Photos Now" still runs.
+    var chargerOnly = UserDefaults.standard.bool(forKey: "analysis.chargerOnly") {
+        didSet { UserDefaults.standard.set(chargerOnly, forKey: "analysis.chargerOnly"); kick() }
+    }
+
     @ObservationIgnored private var task: Task<Void, Never>?
     private var failed = Set<String>()
     /// The night run iOS started: ended when its time is over
@@ -147,8 +152,11 @@ final class VisionIndexer {
         !ProcessInfo.processInfo.isLowPowerModeEnabled && ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
     }
 
+    private var waitsForCharger: Bool { chargerOnly && !charging }
+
     /// May the run go on? `everything` was decided on the charger; off it again, only the small daily amount is right.
     private func goesOn(background: Bool, everything: Bool) -> Bool {
+        if waitsForCharger, !background, !peopleNow { return false }
         if Task.isCancelled || !conditionsOK { return false }
         if background { return true }
         return UIApplication.shared.applicationState == .active && (!everything || charging)
@@ -180,7 +188,8 @@ final class VisionIndexer {
         defer { running = false; faceProgress = nil; refreshCounts() }
         let everything = background || charging
         // iOS 27: people first, Apple's way. The rest (labels, text, picture vectors) is as before.
-        if FaceStore.usesApple, FaceConsent.given { await findPeople(background: background, everything: everything) }
+        if FaceStore.usesApple, FaceConsent.given, !waitsForCharger || background || peopleNow { await findPeople(background: background, everything: everything) }
+        if waitsForCharger, !background { return }
         let due = candidates()
         // Photos analysed before that only need their face vectors again (new alignment, face model added later):
         // a quick faces-only pass, first and also on battery, so People fills again without waiting for a night.
@@ -1119,6 +1128,7 @@ extension VisionIndexer {
         guard enabled, !running else { return nil }
         if ProcessInfo.processInfo.isLowPowerModeEnabled { return String(localized: "Paused in Low Power Mode") }
         if !conditionsOK { return String(localized: "Paused while the iPhone is hot") }
+        if waitsForCharger, analyzed < total || facesDue > 0 { return String(localized: "Waiting for power") }
         if analyzed < total, !charging {
             return String(localized: "On battery only recent photos are analysed – the rest continues on the charger")
         }

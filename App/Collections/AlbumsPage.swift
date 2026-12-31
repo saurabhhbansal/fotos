@@ -14,6 +14,7 @@ struct AlbumsPage: View {
     @State private var kind = Kind.all
     @State private var newAlbum = false
     @State private var newShared = false
+    @State private var showHidden = false
     @State private var naming: (id: String?, name: String)?
     @State private var folders = AlbumFolders.shared
     @State private var smart = SmartAlbums.shared
@@ -36,7 +37,9 @@ struct AlbumsPage: View {
             Group {
                 switch tab {
                 case .personal: AlbumTiles(asList: asList) { personal }
-                case .shared: AlbumTiles(asList: asList) { shared }
+                case .shared:
+                    SharedInvitations().padding(.horizontal, 16).padding(.top, 10)
+                    AlbumTiles(asList: asList) { shared }
                 case .activity: SharedActivityList(albums: model.sharedAlbums)
                 }
             }
@@ -48,7 +51,7 @@ struct AlbumsPage: View {
         }
         .background(Color.appBackground)
         .overlay {
-            if tab == .shared, model.sharedAlbums.isEmpty {
+            if tab == .shared, model.sharedAlbums.isEmpty, SharedAlbums.shared.invitations.isEmpty {
                 ContentUnavailableView(String(localized: "No Shared Albums"), systemImage: "person.2.crop.square.stack",
                                        description: Text(access.missing ? "Albums shared with you through Drime appear here. Those from iCloud can only be seen with access to all photos."
                                                          : "Albums shared with you through Drime or iCloud appear here."))
@@ -76,6 +79,7 @@ struct AlbumsPage: View {
         .onReceive(NotificationCenter.default.publisher(for: .albumsChanged)) { _ in Task { await model.reloadAlbums() } }
         .sheet(isPresented: $newAlbum) { NewAlbumSheet() }
         .sheet(isPresented: $newShared) { NewSharedAlbumSheet() }
+        .sheet(isPresented: $showHidden) { NavigationStack { HiddenSharedPage() } }
         .sheet(item: $editingSmart) { s in SmartAlbumEditor(album: s) { smart.save($0) } }
         .modifier(FolderNaming(naming: $naming))
     }
@@ -156,6 +160,9 @@ struct AlbumsPage: View {
                     ForEach(Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.menu)
+            }
+            if tab == .shared, !AlbumGuard.shared.isEmpty {
+                Section { Button("Blocked and Hidden", systemImage: "hand.raised") { showHidden = true }.accessibilityIdentifier("albums.hidden") }
             }
         } label: { Image(systemName: "ellipsis") }
             .accessibilityLabel(String(localized: "More"))
@@ -362,25 +369,31 @@ struct SharedActivityList: View {
         let id: String
         let album: AlbumRef
         let who: String
+        /// Drime's number of the account; nil: nobody said
+        let user: Int64?
         let day: Date
         let items: [String]
     }
 
+    /// What to call somebody in an album
+    @MainActor static func name(of user: Int64?, in a: SharedAlbums.Album, else other: String?) -> String {
+        if let user, user == AlbumTalk.me { return "You" }
+        if let user, let p = a.people.first(where: { $0.userID == user }) { return p.name ?? p.email }
+        if let user, user == a.ownerID, let o = a.owner { return o }
+        if user == nil, other == nil, a.mine { return "You" }
+        return other ?? (a.mine ? "Someone" : a.owner ?? "Someone")
+    }
+
     /// `only`: of one album
     @MainActor static func events(only: String? = nil) -> [Event] {
-        let me = DrimeConnection.shared.account?.id
         var out: [Event] = []
         for a in SharedAlbums.shared.mine + SharedAlbums.shared.withMe where only == nil || a.id == only {
             struct Key: Hashable { let who: Int64?; let day: Date }
             let rows = a.rows.filter { $0.file.created != nil }
             for (key, list) in Dictionary(grouping: rows, by: { Key(who: $0.writer, day: Calendar.current.startOfDay(for: $0.file.created!)) }) {
-                let who: String
-                if let w = key.who, w == me || (key.who == nil && a.mine) { who = "You" }
-                else if let p = a.people.first(where: { $0.userID != nil && $0.userID == key.who }) { who = p.name ?? p.email }
-                else if key.who == nil, a.mine { who = "You" }
-                else { who = list.lazy.compactMap(\.writerName).first ?? (a.mine ? "Someone" : a.owner ?? "Someone") }
+                let who = key.who == nil && a.mine ? "You" : name(of: key.who, in: a, else: list.lazy.compactMap(\.writerName).first)
                 let sorted = list.sorted { $0.file.created! > $1.file.created! }
-                out.append(Event(id: "\(a.id)/\(key.who ?? 0)/\(key.day.timeIntervalSince1970)", album: AlbumRef(id: a.id, name: a.name), who: who,
+                out.append(Event(id: "\(a.id)/\(key.who ?? 0)/\(key.day.timeIntervalSince1970)", album: AlbumRef(id: a.id, name: a.name), who: who, user: key.who,
                                  day: sorted[0].file.created!, items: sorted.map { SharedAlbums.itemID($0.file.id) }))
             }
         }
@@ -428,11 +441,12 @@ struct SharedActivityList: View {
     }
 }
 
-/// The speech bubble of a shared album: who shared what, newest first, each with a collage. (Likes and comments are
-/// missing: Drime keeps none.)
+/// The speech bubble of a shared album: who shared what, newest first, each with a collage and a thumb below it.
+/// Likes and comments are Drime's own comments (`AlbumTalk`); the page behind the heart lists them.
 struct SharedAlbumActivity: View {
     let album: AlbumRef
     @Environment(AppModel.self) private var app
+    @State private var commenting: CommentsPlace?
 
     var body: some View {
         let list = SharedActivityList.events(only: album.id)
@@ -454,7 +468,15 @@ struct SharedAlbumActivity: View {
         .navigationTitle(SharedAlbums.shared.album(album.id)?.name ?? album.name)
         .navigationSubtitle("Activity")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await SharedAlbums.shared.refresh(force: true) }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink { SharedAlbumUpdates(album: album) } label: { UpdatesSymbol() }
+                    .accessibilityLabel("Updates").accessibilityIdentifier("activity.updates")
+            }
+        }
+        .sheet(item: $commenting) { CommentsSheet(place: $0) }
+        .task { await AlbumTalk.shared.refresh(album.id) }
+        .refreshable { await SharedAlbums.shared.refresh(force: true); await AlbumTalk.shared.refresh(album.id, force: true) }
     }
 
     private func post(_ e: SharedActivityList.Event) -> some View {
@@ -473,6 +495,7 @@ struct SharedAlbumActivity: View {
                 }
             }
             if !assets.isEmpty { SharedCollage(assets: assets) { app.open(assets, at: $0) } }
+            PostActions(event: e) { commenting = $0 }
         }
     }
 

@@ -24,6 +24,8 @@ enum ActionSheet: Identifiable {
     case shareOptions([String])
     /// Rückfragen wie bei Apple; `done` läuft nach der Aktion (z. B. Einzelansicht weiterblättern).
     case confirmHide([Asset], done: () -> Void)
+    /// something in a shared album; `done` as above
+    case report(ReportSubject, done: () -> Void)
     var id: String {
         switch self {
         case .addToAlbum(let i): "album\(i)"
@@ -39,6 +41,7 @@ enum ActionSheet: Identifiable {
         case .shareAlbum(let r, _): "sharealbum\(r.id)"
         case .shareOptions(let i): "shareopts\(i)"
         case .confirmHide(let a, _): "hide\(a.map(\.id))"
+        case .report(let s, _): "report\(s.id)"
         }
     }
     var isDialog: Bool {
@@ -605,6 +608,10 @@ struct AssetMenu: View {
         if assets.contains(where: \.isImage) {
             Button("Drucken", systemImage: "printer") { Task { await AssetActions.print(assets, app: app) } }
         }
+        if let s = ReportSubject.photos(ids) {
+            let done = onDelete
+            Section { Button("Report…", systemImage: "exclamationmark.bubble", role: .destructive) { present(.report(s, done: done)) }.accessibilityIdentifier("shared.report") }
+        }
     }
 
     /// In „Zuletzt gelöscht“ gibt es wie bei Apple nur Wiederherstellen und endgültiges Löschen.
@@ -969,6 +976,7 @@ extension View {
                 case .shareLink(let ids): ShareLinkSheet(ids: ids).presentationDetents([.large])
                 case .albumLink(let id): ShareLinkSheet(ids: [], album: id).presentationDetents([.large])
                 case .shareAlbum(let ref, let ids): AlbumShareSheet(ref: ref, ids: ids)
+                case .report(let s, let done): ReportSheet(subject: s, done: done)
                 case .shareOptions(let ids): ShareOptionsSheet(ids: ids).presentationDetents([.medium, .large])
                 case .slideshow, .confirmHide: EmptyView()
                 }

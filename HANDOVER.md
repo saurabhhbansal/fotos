@@ -879,7 +879,7 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Long press** (`QuietFilm`, `PreviewController`): a video plays without sound until the menu closes, a Live Photo once.
 - **Manage Shared Album** (`SharedPeopleView`): name, Participants Can Add Photos (all people, and `guestsAdd` for later ones), Public Website (Drime's link without
   password or end), participants. Drime has one permission for adding and removing, and tells the app nothing, so there is no switch for notifications.
-- **Activity of a shared album** (`SharedAlbumActivity`): from the dates and writers in the album. Likes and comments have no place in Drime yet.
+- **Activity of a shared album** (`SharedAlbumActivity`): from the dates and writers in the album. Likes and comments: see 31 Dec 2026.
 - Not tried yet with a second Drime account or on a real iPhone.
 
 ## 27 Dec 2026: What to Back Up (`BackupScope`, `BackupFilter`, `BackupScopePicker`)
@@ -938,3 +938,21 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Settings moved to another iPhone** (without the Keychain and the ledger): the app takes itself for a new device and asks again.
 - **Checks**: `scripts/check-devices.swift`, `check-analysis-parts.swift`, `check-location.swift`, `HiddenSelfTest.severalDevices`, `SyncCheck` (two devices' parts, live).
   Not tried on a real iPhone or with two of them yet.
+
+## 31 Dec 2026: likes, comments, report and block in shared albums; battery (#196, #226, #205, #202, #203)
+
+- **Likes and comments are Drime's own comments** (`DrimeComments`, `AlbumTalk`, rules in `AlbumTalkRules`). Drime has comments on every file, undocumented, and the permissions
+  the app has are enough. It has no like of a file: a comment that is only a 👍 is one (`docs/devices-format.md`, 5). One request lists what was commented on in an album,
+  but keeps deleted comments, so the newest 15 photos are always read again. The copy on the device (`album-talk.json`) can be made again.
+- **Activity** has a thumb and "…" below each post; the heart in the bubble opens **Updates**. Who joined an album is missing there: Drime doesn't say. The thumb of a post with several
+  photos goes to the first one, so nobody gets many notices at once. In the viewer a Drime album has thumb and comments in the bar; Save to Library is in "…".
+- **Report** (`AlbumReport`): hides at once and opens a prepared mail that the person sends. **Block** hides somebody's albums, photos, likes and comments on all of the owner's devices
+  (`AlbumGuard`, `Fotos/Shared/shared-hidden-<device>.json`). It takes nobody's access away.
+- **Invitations**: an album of somebody else shows only its name and owner until it is let in. Albums known before the update count as let in (`AlbumGuard.begin`).
+- **The screen stays on** only through `ScreenAwake`, each part with its own reason, also while hiding, freeing up and restoring. The assistants' server page keeps it on while charging, on
+  battery for 5 minutes after the last request.
+- **Pictures ahead of the scroll** are read and decoded on queues of low priority. Polling loops wait for the event or get slower.
+- **Only While Charging** (Search & People, `analysis.chargerOnly`, off): no looking at photos on battery. Which part of the chip looks at photos is not chosen: that has to be measured
+  on an iPhone (#203). Uploads in the background stay as they were (#202).
+- **Checks**: `scripts/check-album-talk.swift`, `LiveCheck`, the walkthrough (11h to 11m). Not tried: a second Drime account (may somebody who can only view write a comment? Does Drime
+  send mail for one?) and a real iPhone.

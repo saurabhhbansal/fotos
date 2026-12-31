@@ -180,17 +180,6 @@ struct AlbumDTO: Decodable, Identifiable, Hashable {
     var shared: Bool? = nil           // mit anderen geteilt (dann gibt es Kommentare/Likes)
 }
 
-/// Kommentar oder „Gefällt mir“ in einem geteilten Album (Immich: /activities).
-struct ActivityDTO: Decodable, Identifiable, Hashable {
-    struct User: Decodable, Hashable { let id: String; let name: String }
-    let id: String
-    let createdAt: String
-    let type: String                  // comment | like
-    let assetId: String?
-    let comment: String?
-    let user: User
-}
-
 struct PersonDTO: Decodable, Identifiable, Hashable {
     let id: String
     let name: String

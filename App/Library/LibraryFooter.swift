@@ -34,9 +34,11 @@ struct LibraryFooter: View {
         .padding(.horizontal, 16)
         .task(id: refresh) {
             // beim Start ist das Netz manchmal noch nicht da → wiederholen, bis der Server antwortet
+            var wait = stats == nil ? 3.0 : 30
             while !Task.isCancelled {
                 if let s = await ImmichClient.shared.statistics() { stats = s; return }
-                try? await Task.sleep(for: .seconds(stats == nil ? 3 : 30))
+                try? await Task.sleep(for: .seconds(wait))
+                wait = min(300, wait * 2)
             }
         }
         .accessibilityElement(children: .contain)

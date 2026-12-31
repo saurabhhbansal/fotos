@@ -332,6 +332,21 @@ do {
         check("link opened up again", open?.hash == link.hash && open?.download == true && open?.expires == nil && open?.locked != true)
         try await api.removeLink(of: album.id)
         check("link removed", try await api.link(of: album.id) == nil)
+        // ---- likes and comments: not in Drime's documentation. Only on files of this run, with made-up text. ----
+        do {
+            let file = many[0]
+            check("a new file has no comments", try await api.comments(of: file.id).isEmpty)
+            try await api.addComment("Hello 👍 test", to: file.id)
+            try await api.addComment(TalkComment.like, to: file.id)
+            let l = try await api.comments(of: file.id)
+            check("a comment and a like come back", l.count == 2 && l.filter(\.isLike).count == 1 && l.contains { $0.text == "Hello 👍 test" })
+            check("with who and when", l.allSatisfy { $0.user == me.id && $0.at != nil && $0.entry == file.id })
+            if let thumb = l.first(where: \.isLike) { try await api.deleteComment(thumb.id) }
+            check("a like can be taken back", try await api.comments(of: file.id).map(\.isLike) == [false])
+            let said = try await api.commentActivity(in: album.id)
+            check("one request tells what was commented on in an album", Set(said.map(\.entry)) == [file.id])
+        } catch { check("comments", false, "\(error)") }
+
         // ---- pieces of a file, as the viewer loads a video ----
         do {
             var r = try await api.pieceRequest(me2.hash)

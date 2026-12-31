@@ -242,6 +242,23 @@ final class Connectivity {
     }
     private let monitor = NWPathMonitor()
 
+    /// Returns once the app is in front and Drime can be reached (or the task was cancelled). Told by iOS; it looks itself only now and
+    /// then, because "offline" also ends with a request that works.
+    func untilBack() async {
+        while !Task.isCancelled, UIApplication.shared.applicationState != .active || serverOffline {
+            await withTaskGroup(of: Void.self) { g in
+                for n in [UIApplication.didBecomeActiveNotification, Notification.Name("DrimeNetworkRestored")] {
+                    g.addTask { for await _ in NotificationCenter.default.notifications(named: n).map({ _ in () }) { return } }
+                }
+                // (a request that failed says "offline" and no other one may follow that would say "back": try after a while)
+                g.addTask { try? await Task.sleep(for: .seconds(20)) }
+                await g.next()
+                g.cancelAll()
+            }
+            if UIApplication.shared.applicationState == .active, serverOffline { return }     // the next try finds out
+        }
+    }
+
     init() {
         monitor.pathUpdateHandler = { p in
             let online = p.status == .satisfied
@@ -473,7 +490,8 @@ final class OfflineSync {
                     }
                     if finished % 32 == 0 { refreshStats() }
                 } else if yielding {
-                    try? await Task.sleep(for: .milliseconds(250))
+                    // until the scrolling has been over for a moment, not four times a second
+                    try? await Task.sleep(for: .seconds(max(0.25, busyUntil.timeIntervalSinceNow)))
                 }
             }
         }

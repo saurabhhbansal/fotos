@@ -123,11 +123,10 @@ final class BackupEngine {
     /// (a memory that plays needs it too)
     var memoryPlaying = false { didSet { if memoryPlaying != oldValue { keepAwake() } } }
     func keepAwake() {
-        UIDevice.current.isBatteryMonitoringEnabled = true
-        let plugged = UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full
-        // hiding many photos: iOS asks for them only while the app is in front
-        let on = (running && plugged || PrivateHide.Progress.shared.running || FreeUp.shared.removing || RestoreOriginals.shared.running || memoryPlaying) && UIApplication.shared.applicationState == .active
-        if UIApplication.shared.isIdleTimerDisabled != on { UIApplication.shared.isIdleTimerDisabled = on }
+        let front = UIApplication.shared.applicationState == .active
+        // hiding, freeing up, restoring: iOS lets that go on only while the app is in front, also on battery
+        ScreenAwake.set(.work, front && (running && ScreenAwake.plugged || PrivateHide.Progress.shared.running || FreeUp.shared.removing || RestoreOriginals.shared.running))
+        ScreenAwake.set(.memory, front && memoryPlaying)
     }
 
     private func save() {

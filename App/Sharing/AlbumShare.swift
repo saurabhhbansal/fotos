@@ -101,8 +101,7 @@ final class AlbumShare {
         guard running == nil else { return }
         running = ref.id; done = 0; total = 0; problem = nil
         let time = BackgroundTime.begin("album-share")
-        let awake = UIApplication.shared.isIdleTimerDisabled
-        UIApplication.shared.isIdleTimerDisabled = true
+        ScreenAwake.set(.album, true)
         task = Task {
             do {
                 let shared = SharedAlbums.shared
@@ -130,7 +129,7 @@ final class AlbumShare {
                 Haptics.error()
             }
             running = nil
-            UIApplication.shared.isIdleTimerDisabled = awake
+            ScreenAwake.set(.album, false)
             time.end()
         }
     }

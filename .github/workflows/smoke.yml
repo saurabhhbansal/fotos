@@ -59,6 +59,7 @@ jobs:
           python3 scripts/check-whats-new.py
           swiftc App/Sharing/SharedManifest.swift scripts/check-sharing.swift -o /tmp/check-sharing && /tmp/check-sharing
           swiftc -parse-as-library App/Sharing/AlbumSyncRules.swift scripts/check-album-sync.swift -o /tmp/check-album-sync && /tmp/check-album-sync
+          swiftc -parse-as-library App/Sharing/SharedManifest.swift App/Sharing/AlbumTalkRules.swift scripts/check-album-talk.swift -o /tmp/check-album-talk && /tmp/check-album-talk
           swiftc -parse-as-library App/Sharing/AlbumPostRules.swift scripts/check-album-post.swift -o /tmp/check-album-post && /tmp/check-album-post
           swiftc -parse-as-library App/Backup/RestoreRules.swift scripts/check-restore.swift -o /tmp/check-restore && /tmp/check-restore
       - name: Check backup and preview rules
