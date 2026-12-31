@@ -359,7 +359,7 @@ final class AgentCenter {
         let tools = AgentTools(host: AgentAppHost())
         let c = MCPCore(tools: set, version: AppInfo.version, port: Int(AgentConfig.port), key: serverKey,
                         allowed: { await AgentCenter.shared.rights },
-                        run: { tool, arguments, caller in await tools.run(tool, arguments, caller) },
+                        run: { tool, arguments, caller in await AgentServerScreen.request(); return await tools.run(tool, arguments, caller) },
                         file: { wish in await AgentCenter.shared.file(wish) })
         let made = AgentServer(core: c, port: AgentConfig.port) { status in
             Task { @MainActor in

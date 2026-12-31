@@ -31,6 +31,10 @@ final class ImageLoader: @unchecked Sendable {
         var request: PHImageRequestID?
         var task: Task<Void, Never>?
         var soft: UIImage?
+        /// Its work on the picture, to hurry it up when somebody looks after all
+        weak var step: Operation?
+        /// Loaded ahead: nobody waits for it yet
+        var ahead = false
         /// Waits for the list of stored previews to be read (first moments after launch)
         var patience = 40
         init(id: String, size: ImmichClient.Size, key: String, urgent: Bool) {
@@ -56,6 +60,20 @@ final class ImageLoader: @unchecked Sendable {
         return q
     }()
 
+    /// Pictures nobody looks at yet (loaded ahead): few at a time, and iOS may use the saving cores for them.
+    private static func quiet(_ name: String) -> OperationQueue {
+        let q = OperationQueue(); q.name = name; q.maxConcurrentOperationCount = 2; q.qualityOfService = .utility
+        return q
+    }
+    private let decodeAhead = ImageLoader.quiet("tiles.decode.ahead")
+    private let diskAhead = ImageLoader.quiet("tiles.disk.ahead")
+    private func enqueue(_ op: Operation, for j: Job, _ now: OperationQueue, _ later: OperationQueue) {
+        let (urgent, ahead) = lock.withLock { j.step = op; return (j.urgent, j.ahead) }
+        op.qualityOfService = ahead ? .utility : .userInteractive
+        op.queuePriority = urgent ? .high : .normal
+        (ahead ? later : now).addOperation(op)
+    }
+
     init() {
         let nc = NotificationCenter.default
         nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in
@@ -77,7 +95,7 @@ final class ImageLoader: @unchecked Sendable {
     // MARK: Asking
 
     @discardableResult
-    func load(_ id: String, _ size: ImmichClient.Size, urgent: Bool = true, _ handler: @escaping Handler) -> Ticket {
+    func load(_ id: String, _ size: ImmichClient.Size, urgent: Bool = true, ahead: Bool = false, _ handler: @escaping Handler) -> Ticket {
         let key = "\(id)-\(size.rawValue)"
         var start = false
         var soft: UIImage?
@@ -86,9 +104,14 @@ final class ImageLoader: @unchecked Sendable {
             if let j = jobs[key] {
                 j.waiters[counter] = handler
                 j.urgent = j.urgent || urgent
+                if j.ahead, !ahead {
+                    j.ahead = false
+                    j.step?.qualityOfService = .userInteractive; j.step?.queuePriority = .veryHigh
+                }
                 soft = j.soft
             } else {
                 let j = Job(id: id, size: size, key: key, urgent: urgent)
+                j.ahead = ahead
                 j.waiters[counter] = handler
                 jobs[key] = j
                 pending.append(j)
@@ -209,10 +232,10 @@ final class ImageLoader: @unchecked Sendable {
     }
 
     private func answered(_ j: Job, _ run: Int, _ a: PHAsset, _ img: UIImage?, soft: Bool, network: Bool) {
-        let state = lock.withLock { () -> (live: Bool, urgent: Bool, soft: UIImage?) in
+        let state = lock.withLock { () -> (live: Bool, soft: UIImage?) in
             let live = current(j, run)
             if live, soft, let img { j.soft = img }
-            return (live, j.urgent, j.soft)
+            return (live, j.soft)
         }
         guard state.live else { return }
         if let img {
@@ -221,8 +244,7 @@ final class ImageLoader: @unchecked Sendable {
                 let ready = img.preparingForDisplay() ?? img
                 if soft { deliverSoft(j, run, ready) } else { finish(j, run, ready) }
             }
-            op.queuePriority = state.urgent ? .high : .normal
-            decode.addOperation(op)
+            enqueue(op, for: j, decode, decodeAhead)
         } else if soft {
             return                                                   // the sharp one is still to come
         } else if !network, j.size == .thumbnail {
@@ -260,15 +282,14 @@ final class ImageLoader: @unchecked Sendable {
                 ask(j, run)
             }
         }
-        op.queuePriority = lock.withLock { j.urgent } ? .high : .normal
-        disk.addOperation(op)
+        enqueue(op, for: j, disk, diskAhead)
     }
 
     /// Everything else (waits for the catalog, iCloud, Drime).
     private func ask(_ j: Job, _ run: Int) {
         lock.withLock {
             guard current(j, run) else { return }
-            j.task = Task.detached(priority: .userInitiated) { [self] in
+            j.task = Task.detached(priority: j.ahead ? .utility : .userInitiated) { [self] in
                 let img = await MediaSource.shared.image(j.id, j.size)
                 if !Task.isCancelled { finish(j, run, img) }
             }

@@ -186,9 +186,8 @@ struct AgentLocalPage: View {
             // the address changes with the Wi-Fi
             while !Task.isCancelled { address = AgentServer.wifiAddress(); try? await Task.sleep(for: .seconds(5)) }
         }
-        // iOS would lock the screen and with it end the server
-        .onChange(of: agents.serverWanted, initial: true) { _, on in UIApplication.shared.isIdleTimerDisabled = on }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .onChange(of: agents.serverWanted, initial: true) { _, on in AgentServerScreen.page(on) }
+        .onDisappear { AgentServerScreen.page(false) }
     }
 
     private var status: some View {
