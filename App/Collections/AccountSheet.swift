@@ -30,6 +30,7 @@ struct AccountAvatar: View {
     }
 }
 
+#if !APPSTORE
 /// A newer version is there: a small mark on the profile picture, like the count on an app
 struct UpdateMark: View {
     @State private var update = UpdateCheck.shared
@@ -43,6 +44,7 @@ struct UpdateMark: View {
         }
     }
 }
+#endif
 
 /// The picture chosen in the account sheet (small JPEG; only on this iPhone).
 enum AccountPhoto {
@@ -96,7 +98,9 @@ struct AccountSheet: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
+                #if !APPSTORE
                 UpdateBanner()
+                #endif
                 Section {
                     NavigationLink { BackupPage() } label: { LabeledContent("Backup", value: engine.shortState) }
                         .accessibilityIdentifier("account.backup")
@@ -115,7 +119,12 @@ struct AccountSheet: View {
                     }
                 }
                 DrimeSignInSection()
-                if drime.connected || drime.needsReconnect || email != nil { DisconnectSection { dismiss() } }
+                if drime.connected || drime.needsReconnect || email != nil {
+                    DisconnectSection { dismiss() }
+                    Section {
+                        NavigationLink("Delete Drime Account…") { DeleteAccountPage() }.accessibilityIdentifier("drime.delete")
+                    }
+                }
                 Section {
                     NavigationLink("About Fotos") { AboutPage() }.accessibilityIdentifier("account.about")
                 }
@@ -199,7 +208,7 @@ struct AccountSheet: View {
     }
 }
 
-/// The last of the account, below it only About Fotos
+/// Below it only the way to delete the account at Drime, and About Fotos
 private struct DisconnectSection: View {
     let done: () -> Void
     @Environment(AppModel.self) private var app
