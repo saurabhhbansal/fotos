@@ -332,6 +332,51 @@ do {
         check("link opened up again", open?.hash == link.hash && open?.download == true && open?.expires == nil && open?.locked != true)
         try await api.removeLink(of: album.id)
         check("link removed", try await api.link(of: album.id) == nil)
+        // ---- comments: Drime's web app has them on every file. Only on files of this run, with made-up text. ----
+        do {
+            func raw(_ path: String, _ method: String = "GET", _ body: [String: Any]? = nil, query: [String: String] = [:]) async throws -> Any {
+                var r = try api.request(path, query: query, method: method, token: nil)
+                if let body { r.httpBody = try JSONSerialization.data(withJSONObject: body); r.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+                return try JSONSerialization.jsonObject(with: try await api.send(r, retries: 0).0, options: .fragmentsAllowed)
+            }
+            func kind(_ v: Any) -> String { v is NSNull ? "null" : v is String ? "text" : v is NSNumber ? "number" : v is [Any] ? "list" : v is [String: Any] ? "object" : "other" }
+            func keys(_ v: Any?) -> String { (v as? [String: Any]).map { $0.map { "\($0.key):\(kind($0.value))" }.sorted().joined(separator: " ") } ?? kind(v ?? NSNull()) }
+            func list(_ v: Any) -> [[String: Any]] { (v as? [[String: Any]]) ?? (v as? [String: Any])?.values.compactMap { $0 as? [String: Any] } ?? [] }
+            let file = many[0]
+            print("INFO comments before: \(kind(try await raw("comments/getAll/\(file.id)")))")
+            let a = try await raw("comments/add", "POST", ["id": file.id, "text": "Hello 👍 test"])
+            print("INFO comments/add answers: \(keys(a)); comment: \(keys((a as? [String: Any])?["comment"]))")
+            _ = try await raw("comments/add", "POST", ["id": file.id, "text": "👍"])
+            let l = list(try await raw("comments/getAll/\(file.id)"))
+            print("INFO comments: \(l.count); one has: \(keys(l.first))")
+            check("comment text comes back unchanged", Set(l.compactMap { $0["content"] as? String }) == ["Hello 👍 test", "👍"])
+            check("comment names its writer", l.allSatisfy { ($0["user_id"] as? NSNumber)?.int64Value == me.id })
+            if let id = (l.first?["id"] as? NSNumber)?.int64Value {
+                print("INFO react answers: \(keys(try await raw("comments/react", "POST", ["id": id, "emoji": "👍"])))")
+                print("INFO reply answers: \(keys(try await raw("comments/reply", "POST", ["id": file.id, "commentId": id, "text": "Reply"])))")
+                let again = list(try await raw("comments/getAll/\(file.id)")).first { ($0["id"] as? NSNumber)?.int64Value == id }
+                print("INFO after both: reactions \(kind(again?["reactions"] ?? NSNull())), its length \((again?["reactions"] as? String)?.count ?? -1), replies \((again?["replies"] as? [Any])?.count ?? -1); a reply has: \(keys((again?["replies"] as? [Any])?.first))")
+                print("INFO delete answers: \(keys(try await raw("comments/delete", "POST", ["id": id])))")
+                check("a deleted comment is gone", list(try await raw("comments/getAll/\(file.id)")).count == 1)
+            }
+            do {
+                let v = try await raw("comments/add", "POST", ["id": album.id, "text": "folder"])
+                print("INFO a folder takes a comment: \(keys(v)); listed: \(list(try await raw("comments/getAll/\(album.id)")).count)")
+            } catch { print("INFO a folder takes no comment: \(error)") }
+            // one request for a whole album?
+            for (what, id) in [("file", file.id), ("folder", album.id)] {
+                do {
+                    let v = try await raw("file-activities/\(id)") as? [String: Any]
+                    let acts = (v?["activities"] as? [[String: Any]]) ?? ((v?["activities"] as? [String: Any])?["data"] as? [[String: Any]]) ?? []
+                    print("INFO activities of the \(what): \(acts.count), kinds \(Set(acts.compactMap { $0["type"] as? String }).sorted()), one has: \(keys(acts.first)); reply: \(keys(v))")
+                } catch { print("INFO activities of the \(what): \(error)") }
+            }
+            let entries = try await raw("drive/file-entries", query: ["workspaceId": "0", "folderId": album.hash, "parentIds": String(album.id), "perPage": "5"]) as? [String: Any]
+            print("INFO a listed file has: \(keys((entries?["data"] as? [Any])?.first))")
+            let copy = try await api.duplicate([file.id], into: sub.id)
+            if let c = copy.first { print("INFO a copy takes the comments along: \(list(try await raw("comments/getAll/\(c.id)")).count)") }
+            created += copy.map(\.id)
+        } catch { check("comments", false, "\(error)") }
         // ---- pieces of a file, as the viewer loads a video ----
         do {
             var r = try await api.pieceRequest(me2.hash)
