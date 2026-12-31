@@ -10241,6 +10241,29 @@
           }
         }
       }
+    },
+    "The whole library is done while the iPhone is charging, recent photos at any time, unless you choose Only While Charging.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The whole library is done while the iPad is charging, recent photos at any time, unless you choose Only While Charging."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The whole library is done while the iPhone is charging, recent photos at any time, unless you choose Only While Charging."
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "version": "1.1"
