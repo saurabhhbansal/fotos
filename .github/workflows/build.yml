@@ -19,7 +19,7 @@ permissions:
 
 # a newer push makes the build of the one before pointless
 concurrency:
-  group: ipa-${{ github.ref }}
+  group: ipa-${{ github.ref }}-${{ inputs.new_id }}
   cancel-in-progress: true
 
 jobs:
