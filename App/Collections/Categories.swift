@@ -60,10 +60,18 @@ enum Category: String, CaseIterable, Hashable, Identifiable {
     /// Name des Tags unter „Kategorie/…“ (gleiche Namen setzt später auch die App beim Sichern).
     var tag: String? {
         switch self {
-        // feste (deutsche) Namen wie auf dem Server – nicht `title`, das ist übersetzt
-        case .selfies: "Selfies"; case .livePhotos: "Live Photos"; case .panoramas: "Panoramen"; case .bursts: "Serien"
-        case .screenshots: "Bildschirmfotos"; case .screenRecordings: "Bildschirmaufnahmen"; case .animated: "Animiert"
-        case .receipts: "Belege"; case .handwriting: "Handschrift"; case .illustrations: "Illustrationen"; case .documents: "Dokumente"
+        // these are saved with the photos and stay as they are, whatever a kind is called on screen
+        case .selfies: "Selfies"
+        case .livePhotos: "Live Photos"
+        case .panoramas: "Panoramen"
+        case .bursts: "Serien"
+        case .animated: "Animiert"
+        case .screenshots: "Bildschirmfotos"
+        case .screenRecordings: "Bildschirmaufnahmen"
+        case .documents: "Dokumente"
+        case .receipts: "Belege"
+        case .handwriting: "Handschrift"
+        case .illustrations: "Illustrationen"
         case .portrait: "Porträt"; case .timelapse: "Zeitraffer"; case .slomo: "Slo-Mo"; case .cinematic: "Kino"
         case .spatial: "Spatial"; case .longExposure: "Long Exposure"
         case .raw: "RAW"; case .prores: "ProRes"; case .qrCodes: "QR-Codes"; case .imports: "Importe"
@@ -75,21 +83,12 @@ enum Category: String, CaseIterable, Hashable, Identifiable {
 
     var locked: Bool { self == .hidden || self == .trash }
 
-    /// Anhang an den Dateinamen bearbeiteter Fassungen (in der Sprache des iPhones; liest niemand zurück).
-    static var editedSuffix: String { String(localized: "_bearbeitet", comment: "Anhang an Dateinamen bearbeiteter Fotos") }
-
-    /// Server-Tag „Kategorie/<Name>“ in der Sprache des iPhones anzeigen (gespeichert bleibt der deutsche Name).
-    static func displayName(forTag value: String) -> String {
-        let prefix = "Kategorie/"
-        guard value.hasPrefix(prefix) else { return value }
-        let name = String(value.dropFirst(prefix.count))
-        let shown: String
-        switch name {
-        case "Bearbeitet": shown = String(localized: "Bearbeitet")
-        case "Bereinigt": shown = String(localized: "Bereinigt")
-        default: shown = allCases.first { $0.tag == name }?.title ?? name
-        }
-        return String(localized: "Kategorie") + "/" + shown
+    /// A keyword as it is shown: those of this app are saved as "Kategorie/…", with the names of `tag`
+    static func title(ofTag value: String) -> String {
+        let parts = value.split(separator: "/", maxSplits: 1).map(String.init)
+        guard parts.count == 2, parts[0] == "Kategorie" else { return value }
+        let edits = ["Bearbeitet": "Edited", "Bereinigt": "Cleaned Up"]
+        return "Category/" + (edits[parts[1]] ?? allCases.first { $0.tag == parts[1] }?.title ?? parts[1])
     }
 
     /// Suchwörter, mit denen die Suche direkt auf die Kategorie springt.
@@ -203,7 +202,7 @@ struct CategoryTile: View {
         .foregroundStyle(.primary)
         .padding(.leading, 4).padding(.trailing, 12)
         .frame(width: width, height: Self.height)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.appFill))
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.card))
         .contentShape(.rect)
     }
 }
@@ -283,7 +282,7 @@ struct CategoryListScreen: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(Color.appBackground)
+        .background(Color.page)
     }
 
     private func move(_ from: IndexSet, _ to: Int) {
@@ -331,8 +330,10 @@ struct LockGate<Content: View>: View {
     @ViewBuilder let content: () -> Content
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var phase
-    @State private var hint: String?
+    /// The owner is being asked who they are
     @State private var asking = false
+    /// Face ID is switched off for this app: only the passcode is asked for
+    @State private var noFaceID = false
     @State private var visit = Visit()
 
     /// Whether the page is on screen, and the question iOS is asking for it
@@ -359,41 +360,40 @@ struct LockGate<Content: View>: View {
     }
 
     @ViewBuilder private var page: some View {
-        // nur am Entsperrt-Zustand hängen (nicht an der Szenen-Phase): Während der Face-ID-/Code-Abfrage ist die App
-        // „inaktiv“ – das ließ die Ansicht zwischen Sperre und Inhalt springen und die Abfrage abbrechen (GitHub #69)
+        // (not by the scene's phase as well: iOS' own question makes the app inactive, and the page would change under it)
         if app.privateUnlocked {
             // (not `privacySensitive`: iOS then draws the buttons in the bar as grey blocks whenever the app is not quite in
             // front, as while Face ID closes, and leaves them there next to the real ones. The cover below and
             // `PrivacyShield` hide the pictures.)
             content()
                 .overlay {
-                    if phase != .active { Color.appBackground.ignoresSafeArea() }
+                    if phase != .active { Color.page.ignoresSafeArea() }
                 }
         } else {
             VStack(spacing: 16) {
                 Image(systemName: "lock.fill").font(.system(size: 44)).foregroundStyle(.secondary)
                 Text(Self.prompt).font(.system(size: 22, weight: .bold)).multilineTextAlignment(.center)
-                Button(String(localized: "Album anzeigen")) { Task { await unlock() } }
+                Button("View Album") { Task { await unlock() } }
                     .font(.body).buttonStyle(.borderless).disabled(asking)
                     .accessibilityIdentifier("privateAlbum.unlock")
-                if let hint {
-                    Text(hint).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    Button(String(localized: "Einstellungen öffnen")) {
-                        if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
-                    }.font(.footnote)
+                if noFaceID {
+                    Group {
+                        Text("Face ID is turned off for this app. You can allow it in Settings.").foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        Button("Open Settings") { PhotoAccess.shared.openSettings() }
+                    }
+                    .font(.footnote)
                 }
             }
             .padding(.horizontal, 44)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.appBackground)
+            .background(Color.page)
             .modifier(PrivateAlbumHeader(title: title))
             .task {
                 #if DEBUG && targetEnvironment(simulator)
                 // The UI test taps View Album to simulate a successful authentication.
                 if ProcessInfo.processInfo.environment["HR_TEST_ALBUM_AUTH"] == "manual" { return }
                 #endif
-                // erst nach dem Hereinschieben der Seite fragen – sonst brach iOS die Face-ID-Abfrage oft sofort ab
-                try? await Task.sleep(for: .milliseconds(450))
+                try? await Task.sleep(for: .seconds(0.45))      // iOS drops a question asked while the page still slides in
                 await unlock()
             }
         }
@@ -415,45 +415,61 @@ struct LockGate<Content: View>: View {
         }
     }
 
-    /// Face ID mit Code als Ausweg (wie Fotos). Jede Abfrage mit frischem Kontext; abgebrochene System-Abfragen einmal wiederholen.
-    private func unlock(retry: Bool = true) async {
-        guard !Task.isCancelled, visit.here, !app.privateUnlocked, !asking, UIApplication.shared.applicationState == .active else { return }
+    /// It makes sense to ask: the page is in front of somebody and still locked
+    private var canAsk: Bool {
+        visit.here && !Task.isCancelled && !app.privateUnlocked && UIApplication.shared.applicationState == .active
+    }
+
+    private func unlock() async {
+        guard canAsk, !asking else { return }
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.environment["HR_TEST_ALBUM_AUTH"] == "manual" {
             app.privateUnlocked = true
             return
         }
         #endif
-        asking = true; defer { asking = false }
-        let ctx = LAContext()
-        visit.question = ctx
-        defer { if visit.question === ctx { visit.question = nil } }
-        ctx.localizedCancelTitle = String(localized: "Abbrechen")
-        ctx.localizedFallbackTitle = String(localized: "Code eingeben")
-        var err: NSError?
-        // Ohne Gerätecode gibt es nichts zu schützen (wie bei Apple).
-        guard ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &err) else {
-            if (err as? LAError)?.code == .passcodeNotSet { app.privateUnlocked = true }
-            return
+        asking = true
+        defer { asking = false }
+        var answer = await ask()
+        if answer == .interrupted {         // by iOS, not by the owner: once more
+            try? await Task.sleep(for: .seconds(0.5))
+            guard canAsk else { return }
+            answer = await ask()
         }
-        // Face ID für die App abgeschaltet → trotzdem per Code, aber sagen, wo man es einschaltet
-        var bioErr: NSError?
-        if !ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &bioErr), ctx.biometryType != .none,
-           (bioErr as? LAError)?.code == .biometryNotAvailable {
-            hint = String(localized: "Face ID ist für diese App ausgeschaltet. Du kannst es in den Einstellungen erlauben.")
+        guard answer == .yes else { return }
+        // Face ID's own window closes first: the album comes once, with its buttons
+        for _ in 0..<20 where UIApplication.shared.applicationState == .inactive { try? await Task.sleep(for: .milliseconds(50)) }
+        guard !Task.isCancelled, visit.here, UIApplication.shared.applicationState != .background else { return }
+        app.privateUnlocked = true
+    }
+
+    private enum Answer { case yes, no, interrupted }
+
+    /// Face ID, with the passcode for whom it doesn't know. Every question needs a context of its own.
+    private func ask() async -> Answer {
+        let context = LAContext()
+        context.localizedCancelTitle = "Cancel"
+        context.localizedFallbackTitle = "Enter Passcode"
+        visit.question = context
+        defer { if visit.question === context { visit.question = nil } }
+
+        /// Why something can't be asked for, nil when it can
+        func obstacle(_ policy: LAPolicy) -> LAError.Code? {
+            var problem: NSError?
+            return context.canEvaluatePolicy(policy, error: &problem) ? nil : problem.flatMap { LAError.Code(rawValue: $0.code) } ?? .invalidContext
         }
+        switch obstacle(.deviceOwnerAuthentication) {
+        case nil: break
+        case .passcodeNotSet: return .yes       // an iPhone without a passcode protects nothing, as in Photos
+        default: return .no
+        }
+        noFaceID = obstacle(.deviceOwnerAuthenticationWithBiometrics) == .biometryNotAvailable && context.biometryType != .none
         do {
-            if try await ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: String(localized: "Geschützte Alben anzeigen")) {
-                // Face ID's own window closes first: the album comes once, with its buttons
-                for _ in 0..<20 where UIApplication.shared.applicationState == .inactive { try? await Task.sleep(for: .milliseconds(50)) }
-                guard !Task.isCancelled, visit.here, UIApplication.shared.applicationState != .background else { return }
-                app.privateUnlocked = true
-            }
-        } catch let e as LAError where retry && (e.code == .systemCancel || e.code == .appCancel) {
-            asking = false
-            try? await Task.sleep(for: .milliseconds(500))
-            await unlock(retry: false)
-        } catch {}
+            return try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Show protected albums") ? .yes : .no
+        } catch {
+            let code = (error as? LAError)?.code
+            return code == .systemCancel || code == .appCancel ? .interrupted : .no
+        }
     }
 }
 
@@ -497,7 +513,7 @@ struct LargeVideosScreen: View {
         }
         .navigationTitle(String(localized: "Große Videos"))
         .navigationBarTitleDisplayMode(.inline)
-        .background(Color.appBackground)
+        .background(Color.page)
         .task {
             // Immich sortiert nicht nach Größe → alle Videos mit Dateigröße holen (in Seiten), hier sortieren
             let all = (try? await ImmichClient.shared.search(filter: ["type": ["eq": "VIDEO"]], size: 50_000)) ?? []
@@ -566,7 +582,7 @@ struct DuplicatesScreen: View {
             .padding(.top, 4).padding(.bottom, 110)
         }
         .photoTilePage(tiles)
-        .background(Color.appBackground)
+        .background(Color.page)
         .navigationTitle(String(localized: "Duplikate"))
         .navigationBarTitleDisplayMode(.inline)
         .overlay { if groups == nil { LoadingIndicator() } }

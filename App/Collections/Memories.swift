@@ -4,7 +4,7 @@ import Vision
 
 // MARK: - Modell
 
-/// Ein Rückblick wie in Fotos: Titel, Untertitel, ausgewählte Fotos, Schlüsselfoto.
+/// A memory: what it is called, the photos in it and the one on its card
 struct Memory: Identifiable, Hashable, Codable {
     let id: String
     var title: String
@@ -17,6 +17,14 @@ struct Memory: Identifiable, Hashable, Codable {
     var place: String? = nil
     var personID: String? = nil
     var personName: String? = nil
+
+    /// The same memory with other photos. Its picture stays when it is still among them.
+    func with(_ photos: [Asset]) -> Memory {
+        guard let first = photos.first else { return self }
+        let picture = photos.contains(key) ? key : MemoryEngine.keyPhoto(photos) ?? first
+        return Memory(id: id, title: title, subtitle: MemoryEngine.range(photos), assets: photos, key: picture, date: date,
+                      custom: custom, place: place, personID: personID, personName: personName)
+    }
 }
 
 /// Was der Nutzer an Rückblicken geändert hat (nur auf diesem Gerät).
@@ -36,7 +44,7 @@ struct MemoryPrefs: Codable {
     var removed: [String: Set<String>] = [:]
     /// „Als Titelbild“ (REA: PXStoryMakeKeyPhotoActionPerformer): selbst gewähltes Titelbild je Rückblick
     var keys: [String: String] = [:]
-    /// Selbst hinzugefügte Fotos und eigene Reihenfolge je Rückblick (GitHub #62)
+    /// Photos put into a memory, and the order given to all of them (memory → photos)
     var added: [String: [String]] = [:]
     var order: [String: [String]] = [:]
     /// "Transition & Duration" and "Loop" (`MemoryTransition`)
@@ -180,6 +188,22 @@ enum TextHeavy {
     }
 }
 
+/// The finished memories of an account, in Caches: iOS may take them away, the next build makes them again.
+private struct MemoryCache {
+    private static let folder = URL.cachesDirectory, prefix = "memories-"
+    private let file: URL
+    init?(_ account: String) {
+        if account.isEmpty { return nil }
+        file = Self.folder.appending(path: "\(Self.prefix)\(account).json")
+    }
+    func read() -> [Memory]? { (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([Memory].self, from: $0) } }
+    func write(_ all: [Memory]) { try? JSONEncoder().encode(all).write(to: file, options: .atomic) }
+    static func empty() {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        for f in files where f.lastPathComponent.hasPrefix(prefix) { try? FileManager.default.removeItem(at: f) }
+    }
+}
+
 @MainActor @Observable
 final class MemoryCenter {
     static let shared = MemoryCenter()
@@ -193,16 +217,13 @@ final class MemoryCenter {
     /// hat sonst den gleichnamigen Rückblick des neuen Kontos durch seinen ersetzt.
     private var generation = 0
 
-    /// Letzte Rückblicke vom iPhone: erscheinen beim Öffnen sofort, der Neuaufbau ersetzt sie still (GitHub #69).
+    /// The memories of the last time are there at once; the next build takes their place.
     func restore(account: String) {
-        guard items.isEmpty, !account.isEmpty, let url = Self.cacheURL(account),
-              let d = try? Data(contentsOf: url), let saved = try? JSONDecoder().decode([Memory].self, from: d), !saved.isEmpty
-        else { return }
-        let prefs = MemoryPrefs.shared
-        items = saved.filter { !prefs.deleted.contains($0.id) }
+        guard items.isEmpty, let kept = MemoryCache(account)?.read(), !kept.isEmpty else { return }
+        let deleted = MemoryPrefs.shared.deleted
+        items = kept.filter { !deleted.contains($0.id) }
         removeUnavailable()
-        builtAccount = account
-        settled = true
+        (builtAccount, settled) = (account, true)
     }
 
     /// A cached cover or member can have been hidden or removed since this memory was built.
@@ -210,16 +231,6 @@ final class MemoryCenter {
         guard PhotoIndex.shared.ready else { return }
         let visible = LocalServer.shared.visibleIDs
         items.removeAll { !visible.contains($0.key.id) || $0.assets.contains { !visible.contains($0.id) } }
-    }
-
-    private func store(account: String) {
-        guard let url = Self.cacheURL(account), let d = try? JSONEncoder().encode(items) else { return }
-        try? d.write(to: url, options: .atomic)
-    }
-
-    private static func cacheURL(_ account: String) -> URL? {
-        guard !account.isEmpty else { return nil }
-        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("memories-\(account).json")
     }
 
     func rebuild(timeline: TimelineStore, server: [MemoryDTO], force: Bool = false) async {
@@ -243,7 +254,7 @@ final class MemoryCenter {
         // what somebody put into a memory of their own stays in it, also screenshots and receipts
         let named = Set(MemoryPrefs.shared.custom.flatMap(\.ids))
         let kinds = skip.intersection(named)
-        let people = await NotFeatured.assetIDs()   // „Diese Person nicht vorschlagen“ (GitHub #65)
+        let people = await NotFeatured.photos()
         skip.formUnion(people)
         // photos of albums excluded from All Photos: only in memories somebody made
         let own = all.filter { !skip.contains($0.id) || kinds.contains($0.id) && !people.contains($0.id) }
@@ -267,17 +278,17 @@ final class MemoryCenter {
         }
         guard gen == generation else { return }
         if let early { shown = Self.without(early, shown) }
-        let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        items = shown.map { Self.applyEdits($0, prefs: prefs, byID: byID) }
+        let library = all.reduce(into: [String: Asset](minimumCapacity: all.count)) { $0[$1.id] = $1 }
+        items = shown.map { Self.arranged($0, prefs, library) }
         removeUnavailable()
         settled = true
         await addBirthdays(skip: skip, prefs: prefs, gen: gen)
         guard gen == generation else { return }
-        items = items.map { Self.applyEdits($0, prefs: prefs, byID: byID) }
+        items = items.map { Self.arranged($0, prefs, library) }     // the birthdays have come in between
         await fixCovers(gen: gen)
         dump("angezeigt")
         await filterSensitive(gen: gen, account: account)
-        if gen == generation { dump("fertig"); store(account: account) }
+        if gen == generation { dump("fertig"); MemoryCache(account)?.write(items) }
     }
 
     /// Heikle Fotos (Wunde, Ausweis …) raus: zuerst die Titelbilder (schnell), dann alle Fotos der ersten
@@ -381,13 +392,11 @@ final class MemoryCenter {
         }
     }
 
-    /// Abmelden: nichts vom bisherigen Konto stehen lassen.
+    /// Signed out: nothing of the account stays, and a build still running must not bring it back.
     func reset() {
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        for f in (try? FileManager.default.contentsOfDirectory(atPath: caches.path)) ?? [] where f.hasPrefix("memories-") {
-            try? FileManager.default.removeItem(at: caches.appendingPathComponent(f))
-        }
-        items = []; builtAccount = ""; builtFor = ""; generation += 1
+        generation += 1
+        (items, builtAccount, builtFor) = ([], "", "")
+        MemoryCache.empty()
     }
 
     func setKey(_ assetID: String, for memoryID: String) {
@@ -398,48 +407,32 @@ final class MemoryCenter {
                           custom: m.custom, place: m.place, personID: m.personID, personName: m.personName)
     }
 
-    /// Eigene Änderungen einrechnen: hinzugefügte Fotos dazu, eigene Reihenfolge (GitHub #62). Mehrfach anwendbar.
-    nonisolated static func applyEdits(_ m: Memory, prefs: MemoryPrefs, byID: [String: Asset]) -> Memory {
-        let removed = prefs.removed[m.id] ?? []
-        let extra = (prefs.added[m.id] ?? []).compactMap { byID[$0] }
-            .filter { !removed.contains($0.id) && !m.assets.contains($0) }
-        guard !extra.isEmpty || prefs.order[m.id] != nil else { return m }
-        var list = m.assets + extra
-        if let ord = prefs.order[m.id] {
-            let pos = Dictionary(ord.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
-            // Bekanntes nach eigener Reihenfolge, Neues (z. B. nach Neuaufbau) ans Ende nach Datum
-            list = list.enumerated().sorted { a, b in
-                switch (pos[a.element.id], pos[b.element.id]) {
-                case let (x?, y?): return x < y
-                case (_?, nil): return true
-                case (nil, _?): return false
-                default: return a.offset < b.offset
-                }
-            }.map(\.element)
-        }
-        let key = list.contains(m.key) ? m.key : (MemoryEngine.keyPhoto(list) ?? list[0])
-        return Memory(id: m.id, title: m.title, subtitle: MemoryEngine.range(list), assets: list, key: key, date: m.date,
-                      custom: m.custom, place: m.place, personID: m.personID, personName: m.personName)
+    /// What the owner changed about a memory, on top of what was built: photos added, their own order. Changes nothing the second time.
+    nonisolated static func arranged(_ m: Memory, _ prefs: MemoryPrefs, _ library: [String: Asset]) -> Memory {
+        let there = Set(m.assets.map(\.id)), out = prefs.removed[m.id] ?? []
+        let added = (prefs.added[m.id] ?? []).filter { !there.contains($0) && !out.contains($0) }.compactMap { library[$0] }
+        let order = prefs.order[m.id]
+        guard order != nil || !added.isEmpty else { return m }
+        // what the order doesn't know, because it came with a later build, follows at the end
+        var left = (m.assets + added).reduce(into: [String: Asset]()) { $0[$1.id] = $1 }
+        let known = (order ?? []).compactMap { left.removeValue(forKey: $0) }
+        return m.with(known + (m.assets + added).filter { left[$0.id] != nil })
     }
 
-    /// Bearbeiten-Bogen: neue Fotos und Reihenfolge eines Rückblicks übernehmen (entfernte merken wie „Aus Rückblick entfernen“).
-    func saveEdits(_ m: Memory, assets chosen: [Asset]) -> Memory {
-        // hidden while the memory was open: it doesn't come back
-        let list = chosen.filter { PhotoIndex.shared.item($0.id)?.asset.isHidden != true }
+    /// The photos of a memory are these from now on, in this order.
+    func arrange(_ m: Memory, as photos: [Asset]) -> Memory {
+        let list = photos.filter { PhotoIndex.shared.item($0.id)?.asset.isHidden != true }      // hidden meanwhile: not back in
         guard !list.isEmpty else { return m }
-        let before = Set(m.assets.map(\.id)), after = Set(chosen.map(\.id))
-        var p = MemoryPrefs.shared
-        p.removed[m.id, default: []].formUnion(before.subtracting(after))
-        p.removed[m.id]?.subtract(after)
-        var add = (p.added[m.id] ?? []).filter { after.contains($0) }
-        for a in list where !before.contains(a.id) && !add.contains(a.id) { add.append(a.id) }
-        p.added[m.id] = add.isEmpty ? nil : add
-        p.order[m.id] = list.map(\.id)
-        MemoryPrefs.shared = p
-        let key = list.contains(m.key) ? m.key : (MemoryEngine.keyPhoto(list) ?? list[0])
-        let new = Memory(id: m.id, title: m.title, subtitle: MemoryEngine.range(list), assets: list, key: key, date: m.date,
-                         custom: m.custom, place: m.place, personID: m.personID, personName: m.personName)
-        if let i = items.firstIndex(where: { $0.id == m.id }) { items[i] = new }
+        let before = Set(m.assets.map(\.id)), chosen = Set(photos.map(\.id))
+        var prefs = MemoryPrefs.shared
+        prefs.removed[m.id] = (prefs.removed[m.id] ?? []).union(before).subtracting(chosen)
+        let known = (prefs.added[m.id] ?? []).filter(chosen.contains)
+        let added = known + list.map(\.id).filter { !before.contains($0) && !known.contains($0) }
+        prefs.added[m.id] = added.isEmpty ? nil : added
+        prefs.order[m.id] = list.map(\.id)
+        MemoryPrefs.shared = prefs
+        let new = m.with(list)
+        for i in items.indices where items[i].id == m.id { items[i] = new }
         return new
     }
 
@@ -859,7 +852,7 @@ struct MemoriesScreen: View {
             .padding(.horizontal, 16).padding(.top, 10)
             options.padding(16).padding(.bottom, 90)
         }
-        .background(Color.appBackground)
+        .background(Color.page)
         .navigationTitle(String(localized: "Rückblicke"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -887,7 +880,7 @@ struct MemoriesScreen: View {
                 }
             }
         }
-        .padding(16).background(Color.appFill, in: .rect(cornerRadius: 20))
+        .padding(16).background(Color.card, in: .rect(cornerRadius: 20))
     }
 }
 
@@ -957,7 +950,7 @@ struct CreateMemorySheet: View {
                     .foregroundStyle(.secondary)
                 TextField(String(localized: "Beschreibe einen Rückblick …"), text: $text, axis: .vertical)
                     .font(.system(size: 20)).lineLimit(1...3)
-                    .padding(16).background(RoundedRectangle(cornerRadius: 18).fill(Color.appFill))
+                    .padding(16).background(RoundedRectangle(cornerRadius: 18).fill(Color.card))
                     .focused($focused).submitLabel(.go).onSubmit { Task { await create() } }
                 FlowLayout(spacing: 8) {
                     ForEach(ideas, id: \.self) { i in
@@ -1016,9 +1009,9 @@ struct MemoryGrid: View {
     /// gesetzt = Fotos lassen sich aus dem Rückblick nehmen (lange drücken)
     var remove: ((Asset) -> Void)? = nil
     var makeKey: ((Asset) -> Void)? = nil
-    /// gesetzt = „Bearbeiten“: Fotos hinzufügen, entfernen, umsortieren (GitHub #62)
-    var save: (([Asset]) -> Void)? = nil
-    @State private var editing = false
+    /// Given: "Edit" is offered
+    var arrange: (([Asset]) -> Void)? = nil
+    @State private var arranging = false
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -1040,67 +1033,11 @@ struct MemoryGrid: View {
             .navigationTitle(String(localized: "\(assets.count) Fotos"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if save != nil {
-                    ToolbarItem(placement: .topBarTrailing) { Button(String(localized: "Bearbeiten")) { editing = true } }
-                }
+                if arrange != nil { Button("Edit") { arranging = true } }
             }
-            .sheet(isPresented: $editing) {
-                MemoryEditSheet(start: assets) { list in save?(list) }
-            }
+            .sheet(isPresented: $arranging) { MemoryArranger(photos: assets) { arrange?($0) } }
         }
         .preferredColorScheme(.dark)
-    }
-}
-
-/// Rückblick bearbeiten (GitHub #62): Reihenfolge ziehen, Fotos löschen, aus der Mediathek hinzufügen.
-struct MemoryEditSheet: View {
-    let start: [Asset]
-    let onSave: ([Asset]) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @Environment(TimelineStore.self) private var timeline
-    @State private var list: [Asset] = []
-    @State private var picker = false
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    ForEach(list) { a in
-                        HStack(spacing: 12) {
-                            GridCell(asset: a).frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 6))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(Fmt.dayLongMonthYear.string(from: a.date)).font(.subheadline)
-                                if let c = a.city { Text(c).font(.caption).foregroundStyle(.secondary) }
-                            }
-                        }
-                    }
-                    .onMove { list.move(fromOffsets: $0, toOffset: $1) }
-                    .onDelete { list.remove(atOffsets: $0) }
-                } footer: {
-                    if list.count < 3 { Text(String(localized: "Ein Rückblick braucht mindestens 3 Fotos.")).foregroundStyle(.orange) }
-                }
-            }
-            .environment(\.editMode, .constant(.active))
-            .navigationTitle(String(localized: "Rückblick bearbeiten"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button(String(localized: "Abbrechen")) { dismiss() } }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(String(localized: "Fertig")) { onSave(list); dismiss() }.disabled(list.count < 3).bold()
-                }
-                ToolbarItem(placement: .bottomBar) {
-                    Button(String(localized: "Fotos hinzufügen"), systemImage: "plus") { picker = true }
-                }
-            }
-            .sheet(isPresented: $picker) {
-                PhotoPicker(exclude: Set(list.map(\.id))) { ids in
-                    let byID = Dictionary(timeline.allLoaded.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-                    list += ids.compactMap { byID[$0] }
-                }
-            }
-        }
-        .preferredColorScheme(.dark)
-        .onAppear { if list.isEmpty { list = start } }
     }
 }
 

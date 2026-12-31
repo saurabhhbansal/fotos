@@ -51,7 +51,7 @@ struct AssetGridScreen: View {
             if assets.isEmpty && !loading { empty } else { gridView(photos, geo) }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
-        .background(Color.appBackground)
+        .background(Color.page)
         .overlay(alignment: .top) {
             // behind the title and the status bar once the header has scrolled away, or while photos are chosen
             TopBlur().frame(height: 24).opacity(titleShown || app.selecting ? 1 : 0)
@@ -73,15 +73,15 @@ struct AssetGridScreen: View {
         .onDisappear { app.endSelection() }
         // paged on in the viewer: bring that photo's tile on screen, the photo flies back there
         .onChange(of: app.zoomID) { _, id in
-            guard openedHere, app.viewer != nil, app.zoomRect != nil, let i = list.firstIndex(where: { $0.id == id }) else { return }
-            app.zoomRect = grid.frame(of: i, reveal: true)
+            guard openedHere, app.viewer != nil, app.tileFrame != nil, let i = list.firstIndex(where: { $0.id == id }) else { return }
+            app.tileFrame = grid.frame(of: i, reveal: true)
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
             guard openedHere, app.viewer != nil else { return }
             Task {   // turned while a photo is open: its tile stands somewhere else now
                 try? await Task.sleep(for: .milliseconds(500))
-                guard openedHere, app.viewer != nil, app.zoomRect != nil, let i = list.firstIndex(where: { $0.id == app.zoomID }) else { return }
-                app.zoomRect = grid.frame(of: i, reveal: true)
+                guard openedHere, app.viewer != nil, app.tileFrame != nil, let i = list.firstIndex(where: { $0.id == app.zoomID }) else { return }
+                app.tileFrame = grid.frame(of: i, reveal: true)
             }
         }
         .onChange(of: app.viewer == nil) { _, closed in if closed { openedHere = false } }
@@ -97,7 +97,7 @@ struct AssetGridScreen: View {
         let height = headerHeight(width: width, bar: bar, screen: geo.size.height + bar + geo.safeAreaInsets.bottom)
         return PhotoGrid(items: photos.items, columns: columns, topInset: height, controller: grid,
                          fit: false, mosaic: hero && mosaic, selection: app.selecting ? app.selected : nil, highlight: nil,
-                         hiddenID: app.viewer != nil ? app.zoomID : nil, me: app.userID,
+                         awayID: app.openID, me: app.userID,
                          onTop: { i in showTitle(i > 0) }, onShow: { _ in },
                          onColumns: { columns = $0 },
                          onOpen: { i, rect in open(list, i, rect) },
@@ -398,7 +398,7 @@ private struct CollectionHeader: View {
 
     private var keyPhoto: some View {
         ZStack(alignment: .bottomLeading) {
-            if let cover { AssetThumb(id: cover, size: .preview).id(cover) } else { Color.appFill }
+            if let cover { AssetThumb(id: cover, size: .preview).id(cover) } else { Color.card }
             LinearGradient(colors: [.black.opacity(0.35), .clear, .clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
             HStack(alignment: .bottom, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {

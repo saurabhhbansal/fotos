@@ -21,11 +21,8 @@ enum EditClipboard {
     @discardableResult
     static func copy(_ s: EditState) -> Bool {
         var c = EditState()
-        c.values = s.values; c.auto = s.auto; c.autoStrength = s.autoStrength; c.disabled = s.disabled
-        c.filter = s.filter; c.filterAmount = s.filterAmount
-        c.style = s.style; c.styleTone = s.styleTone; c.styleColor = s.styleColor; c.stylePalette = s.stylePalette
-        c.styleTexture = s.styleTexture; c.styleGrain = s.styleGrain
-        c.curves = s.curves; c.levels = s.levels; c.selective = s.selective
+        c.pasteColor(from: s)
+        c.autoValues = [:]      // belong to this photo alone
         guard c.hasColor || c.auto else { return false }
         UserDefaults.standard.set(try? JSONEncoder().encode(c), forKey: key)
         return true
@@ -33,11 +30,7 @@ enum EditClipboard {
 
     /// Übertragbare Teile in `s` übernehmen; Auto rechnet für das Zielbild neu.
     static func apply(_ c: EditState, to s: inout EditState, autoValues: [Adjust: Double]) {
-        s.values = c.values; s.auto = c.auto; s.autoStrength = c.autoStrength; s.disabled = c.disabled
-        s.filter = c.filter; s.filterAmount = c.filterAmount
-        s.style = c.style; s.styleTone = c.styleTone; s.styleColor = c.styleColor; s.stylePalette = c.stylePalette
-        s.styleTexture = c.styleTexture; s.styleGrain = c.styleGrain
-        s.curves = c.curves; s.levels = c.levels; s.selective = c.selective
+        s.pasteColor(from: c)
         s.autoValues = c.auto ? autoValues : [:]
     }
 
@@ -114,7 +107,7 @@ final class EditSession {
     /// Tiefenkarte (Porträtfotos) – dann gibt es „Porträt“
     private(set) var disparity: DepthMaps?
     var hasDepth: Bool { disparity != nil && !state.isExtended }
-    /// Porträtlicht braucht die Personen-Maske (Bühne/High-Key stellen die Person frei)
+    /// The lights cut the person out, that takes more than a depth map
     var hasMatte: Bool { disparity?.matte != nil }
 
     /// Live Photo: Standbilder des Videos (Auswahlleiste) und Länge
@@ -210,7 +203,7 @@ final class EditSession {
         if media.item(asset.id)?.isLocal == false,
            let meta = await api.metadata(asset.id, key: "fotos.edit"), let orig = meta["originalId"] as? String {
             originalID = orig; isCopy = true
-            if let js = meta["state"] as? String, let d = js.data(using: .utf8), let s = try? JSONDecoder().decode(EditState.self, from: d) { state = s }
+            if let saved = EditState(noted: meta) { state = saved }
             stackID = (try? await api.asset(asset.id))?.stack?.id
         }
         guard let image = await PhotoEdits.currentPreview(originalID) else { return fail(String(localized: "Bild konnte nicht geladen werden")) }
@@ -878,7 +871,6 @@ final class EditSession {
         let orig = try await api.asset(originalID)
         let name = ((orig.originalFileName ?? "IMG") as NSString).deletingPathExtension + "_kopie.jpg"
         let id = try await api.upload(jpeg, filename: name, created: orig.fileCreatedAt)
-        Self.keepCaptureTime(id, of: orig)
         try? await api.tag([id], with: "Kategorie/Bearbeitet")
         await PrivateHide.inherit(from: asset.id, to: id)
         return try await api.asset(id).asset
@@ -969,7 +961,6 @@ final class EditSession {
         let api = ImmichClient.shared, orig = try await api.asset(asset.id)
         let name = ((orig.originalFileName ?? "VIDEO") as NSString).deletingPathExtension + "_frame.jpg"
         let id = try await api.upload(jpeg, filename: name, created: orig.fileCreatedAt)
-        Self.keepCaptureTime(id, of: orig)
         await PrivateHide.inherit(from: asset.id, to: id)
     }
 
@@ -991,7 +982,7 @@ final class EditSession {
         defer { try? FileManager.default.removeItem(at: src) }
         let out = try await v.export(photoInput?.state == nil ? AVURLAsset(url: src) : v.source ?? AVURLAsset(url: src), state, renderer)
         defer { try? FileManager.default.removeItem(at: out) }
-        let name = ((dto.originalFileName ?? "VIDEO") as NSString).deletingPathExtension + Category.editedSuffix + ".mov"
+        let name = ((dto.originalFileName ?? "VIDEO") as NSString).deletingPathExtension + "_edited.mov"
         let sum = try await EditWork.run { Result { try EditVideo.sha1(out) } }.get()
         let iso = ISO8601DateFormatter().string(from: Date())
         let r = try await api.uploadAsset(file: out, filename: name, uti: "com.apple.quicktime-movie",
@@ -1001,18 +992,21 @@ final class EditSession {
         _ = try? await api.raw("assets/copy", method: "PUT",
                                body: api.json(["sourceId": asset.id, "targetId": r.id, "albums": true, "favorite": true] as [String: Any]))
         try? await api.createStack([r.id, asset.id])
-        // Aufnahmezeit des Originals setzen, mit Zeitzone wie im Original
-        api.setCaptureTime(r.id, dto.captureTimeWithZone ?? dto.exifInfo?.dateTimeOriginal ?? dto.fileCreatedAt)
         try? await api.tag([r.id], with: "Kategorie/Bearbeitet")
         await PrivateHide.inherit(from: asset.id, to: r.id)
         return edited(id: r.id)
     }
+}
 
-    /// Aufnahmezeit des Originals mit Zeitzone übernehmen (wie beim Kürzen von Videos). Sonst gilt `fileCreatedAt`
-    /// (UTC), wenn die Datei selbst keine Zeitzone trägt (Bildschirmfotos, PNG, iCloud-Importe) → Uhrzeit verschoben.
-    /// Setzen + prüfen übernimmt `setCaptureTime` (der Server liest die Datei erst nach dem Hochladen aus).
-    private static func keepCaptureTime(_ id: String, of orig: AssetDTO) {
-        guard let when = orig.captureTimeWithZone else { return }
-        ImmichClient.shared.setCaptureTime(id, when)
+extension EditState {
+    /// From what the app noted with a photo it saved as an edited copy (key "fotos.edit")
+    init?(noted: [String: Any]) {
+        guard let text = noted["state"] as? String, let state = try? JSONDecoder().decode(EditState.self, from: Data(text.utf8)) else { return nil }
+        self = state
+    }
+
+    /// The settings an item was edited with, as far as they are known
+    static func saved(for id: String) async -> EditState? {
+        await ImmichClient.shared.metadata(id, key: "fotos.edit").flatMap(EditState.init(noted:))
     }
 }

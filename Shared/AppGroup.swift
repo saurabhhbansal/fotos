@@ -55,17 +55,12 @@ enum AppGroup {
         return try? JSONDecoder().decode(Access.self, from: d)
     }
 
-    /// Erscheinungsbild der App (auto/light/dark) für die Teilen-Erweiterung, damit sie dasselbe zeigt wie die App.
-    /// Die Widgets folgen immer dem System (iOS lässt Widgets keine eigene Einstellung der App annehmen).
-    private static var themeFile: URL? { container?.appendingPathComponent("erscheinungsbild.txt") }
-    static func saveTheme(_ raw: String) {
-        guard let f = themeFile else { return }
-        try? Data(raw.utf8).write(to: f, options: .atomic)
+    /// The app's look for the share extension (the widgets always follow the system). Kept in a file; nil: never written.
+    static var look: String? {
+        get { lookFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) } }
+        set { if let newValue, let lookFile { try? newValue.write(to: lookFile, atomically: true, encoding: .utf8) } }
     }
-    static func loadTheme() -> String? {
-        guard let f = themeFile, let d = try? Data(contentsOf: f) else { return nil }
-        return String(decoding: d, as: UTF8.self)
-    }
+    private static var lookFile: URL? { container?.appendingPathComponent("erscheinungsbild.txt") }
 }
 
 /// Was das Widget zeigt (die App schreibt es, das Widget liest es – ohne eigenen Serverzugriff).

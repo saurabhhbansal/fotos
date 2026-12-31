@@ -194,7 +194,7 @@ struct SharedInvitations: View {
                         .accessibilityIdentifier("invitation.show")
                 }
                 .padding(14)
-                .background(Color.appFill, in: .rect(cornerRadius: 18))
+                .background(Color.card, in: .rect(cornerRadius: 18))
             }
         }
         .sheet(item: $report) { ReportSheet(subject: $0) }
@@ -207,7 +207,7 @@ struct InvitationCard: View {
     let album: SharedAlbums.Album
     @Environment(\.cardSide) private var side
     var body: some View {
-        RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.appFill)
+        RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card)
             .frame(width: side, height: side)
             .overlay { Image(systemName: "envelope.badge").font(.system(size: 28, weight: .medium)).foregroundStyle(.blue) }
             .overlay(alignment: .bottomLeading) {

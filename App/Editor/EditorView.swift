@@ -177,7 +177,7 @@ struct EditorView: View {
 
     private var stageArea: some View {
         EditorStage(session: session, playing: mode == .video || session.video.map { $0.playing || $0.scrubbing } == true,
-                    focusing: mode == .portrait && portraitActive, marking: false, ratio: fixedRatio, dialing: mode == .crop && scrubbing,
+                    focusing: mode == .portrait && portraitOn, marking: false, ratio: fixedRatio, dialing: mode == .crop && scrubbing,
                     cropping: mode == .crop)
             .scaleEffect(flight?.scale ?? 1).offset(flight?.move ?? .zero)
             .opacity(open || flight != nil ? 1 : 0)
@@ -350,7 +350,7 @@ struct EditorView: View {
             }
             .accessibilityLabel("Live").accessibilityIdentifier("editor.live")
         } else if mode == .portrait {
-            tag(L(mode.rawValue).uppercased(), nil, on: portraitActive) { switchPortrait() }
+            tag(L(mode.rawValue).uppercased(), nil, on: portraitOn) { switchPortrait() }
                 .accessibilityLabel("Portrait").accessibilityIdentifier("editor.portrait")
         } else if mode != .crop {
             Text(L(mode.rawValue).uppercased()).font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
@@ -601,8 +601,8 @@ struct EditorView: View {
 
     private func saveFrame() {
         Task {
-            do { try await session.saveFrame(); Haptics.success(); app.toast(String(localized: "Videobild als Foto gesichert")) }
-            catch { app.toast(String(localized: "Videobild konnte nicht gesichert werden")) }
+            do { try await session.saveFrame(); Haptics.success(); app.toast("Video frame saved as photo") }
+            catch { app.toast("Couldn't save the video frame") }
         }
     }
     private func saveDuplicate() {
@@ -752,15 +752,17 @@ struct EditorView: View {
 
     // MARK: Porträt
 
-    private var portraitActive: Bool { session.state.aperture != nil && !session.state.portraitOff }
+    private var portraitOn: Bool { !session.state.portraitOff && session.state.aperture != nil }
 
     /// The lights are shown, not the aperture (they need to know who is in front)
     private var lighting: Bool { portraitPane == .light && session.hasMatte }
     /// As the Camera took it
     private var firstAperture: Double { session.disparity?.aperture ?? 4.5 }
     private func switchPortrait() {
-        if session.state.aperture == nil { session.state.aperture = firstAperture; session.state.portraitOff = false }
-        else { session.state.portraitOff.toggle() }
+        var s = session.state
+        s.portraitOff = portraitOn          // on means set and not off
+        s.aperture = s.aperture ?? firstAperture
+        session.state = s
     }
 
     /// As in Photos: the aperture's name and number over its ruler, or the wheel of lights with their strength.
@@ -769,19 +771,19 @@ struct EditorView: View {
         if lighting {
             let light = session.state.light
             VStack(spacing: 0) {
-                LightWheel(light: lightValue, active: portraitActive) { scrubbing = $0 }
+                LightWheel(light: lightValue, active: portraitOn) { scrubbing = $0 }
                 TickDial(value: Binding(get: { session.state.strength(light) }, set: { session.state.lightStrength[light] = $0 }),
-                         scale: DialScale(range: 0...1, step: 0.025), home: 0.5, enabled: portraitActive && light != .natural, lit: portraitActive, label: light.title) { scrubbing = $0 }
+                         scale: DialScale(range: 0...1, step: 0.025), home: 0.5, enabled: portraitOn && light != .natural, lit: portraitOn, label: light.title) { scrubbing = $0 }
                     .id(light).frame(height: 44)
                     .opacity(light == .natural ? 0 : 1).allowsHitTesting(light != .natural).accessibilityHidden(light == .natural)
                     .animation(.easeInOut(duration: 0.2), value: light)
             }
         } else {
-            let f = portraitActive ? session.state.aperture : nil
+            let f = portraitOn ? session.state.aperture : nil
             VStack(spacing: 27) {
                 ZStack {
                     Text("DEPTH").frame(maxWidth: .infinity, alignment: .leading)
-                    Text(verbatim: f.map { "ƒ" + FNumber.text($0) } ?? "OFF").font(.system(size: 13, design: .monospaced))
+                    Text(verbatim: f.map { "ƒ" + $0.asStop } ?? "OFF").font(.system(size: 13, design: .monospaced))
                         .foregroundStyle(scrubbing ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(.secondary))
                         .contentTransition(.opacity).accessibilityIdentifier("editor.aperture")
                 }
@@ -901,7 +903,7 @@ enum EditorLook: String, CaseIterable, Identifiable {
         switch self {
         case .dark: .dark
         case .light: .light
-        case .system: AppTheme.saved.scheme ?? (AppWindow.systemStyle == .light ? .light : .dark)
+        case .system: AppLook.saved.scheme ?? (AppWindow.systemStyle == .light ? .light : .dark)
         }
     }
 }
@@ -1033,7 +1035,7 @@ private struct FilterPane: View {
         .task { await session.renderFilterThumbs() }
     }
     private func tile(_ f: PhotoFilter, on: Bool) -> some View {
-        Color.appFill2
+        Color.raised
             .overlay { if let image = session.filterThumbs[f] { Image(uiImage: image).resizable().scaledToFill() } }
             .frame(width: on ? Self.frame : Self.tile.width, height: on ? Self.frame : Self.tile.height)
             .clipShape(.rect(cornerRadius: on ? 7 : 0))
@@ -1079,7 +1081,7 @@ private struct LivePane: View {
                     Image(uiImage: f).resizable().scaledToFill().frame(width: w / n, height: 41).clipped()
                 }
             }
-            .frame(width: w, height: 41).background(Color.appFill2).offset(x: Self.side, y: 5)
+            .frame(width: w, height: 41).background(Color.raised).offset(x: Self.side, y: 5)
             .opacity(session.state.liveOff == true ? 0.45 : 1)
             if session.liveFrames.isEmpty {
                 // until the motion is there: the photo itself, blurred, like Photos

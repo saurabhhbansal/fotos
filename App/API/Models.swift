@@ -80,23 +80,6 @@ struct Asset: Identifiable, Hashable, Sendable, Codable {
     var isLivePhoto: Bool { livePhotoVideoId != nil }
 }
 
-extension AssetDTO {
-    /// Aufnahmezeit mit der Zeitzone des Originals, z. B. 2026-07-15T15:30:00+02:00 – für PUT dateTimeOriginal.
-    /// Versatz = `localDateTime` (Ortszeit mit falschem „Z“) − `fileCreatedAt` (echte UTC-Zeit); beide liefert Immich immer.
-    var captureTimeWithZone: String? {
-        func parse(_ s: String) -> Date? {
-            let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            if let d = f.date(from: s) { return d }
-            f.formatOptions = [.withInternetDateTime]; return f.date(from: s)
-        }
-        guard let ls = localDateTime, let local = parse(ls), let utc = parse(fileCreatedAt) else { return nil }
-        let offset = Int((local.timeIntervalSince(utc) / 60).rounded()) * 60
-        guard abs(offset) <= 14 * 3600, let tz = TimeZone(secondsFromGMT: offset) else { return nil }
-        let f = ISO8601DateFormatter(); f.timeZone = tz; f.formatOptions = [.withInternetDateTime]
-        return f.string(from: utc)
-    }
-}
-
 /// Vollständiges Asset (GET /assets/{id}, Suche, Rückblicke, Alben).
 struct AssetDTO: Decodable {
     let id: String
@@ -140,8 +123,9 @@ struct AssetDTO: Decodable {
         let exposureTime: String?
         let lensModel: String?
         let description: String?
-        var dateTimeOriginal: String? = nil   // mit Zeitzone, z. B. 2026-07-15T15:30:00+02:00
-        var timeZone: String? = nil           // z. B. „UTC-8“ oder „Europe/Berlin“; nil = keine bekannt
+        /// As the camera wrote it, with the offset where it knew one
+        var dateTimeOriginal: String?
+        var timeZone: String?
     }
 
     var asset: Asset {
@@ -254,6 +238,9 @@ enum DateParsing {
         return isoWall.date(from: str)
     }
 
+    /// The other way round: "2026-07-15T15:30:00"
+    static func wallText(_ d: Date) -> String { isoWall.string(from: d) }
+
     static func day(_ s: String) -> Date? {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
@@ -292,13 +279,12 @@ enum Fmt {
     static let dayMonthYearUpper = make("d MMM yyyy")
     static let dayLongMonthYear = make("d MMMM yyyy")              // 26. August 2019
     static let fullDate = make("EEEE d MMMM yyyy")                 // Montag, 26. August 2019
-    /// Montag, 26. August 2019 um 17:40 / Monday, 26 August 2019 at 17:40 – das Bindewort liefert das System
-    static let fullDateTime: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = .autoupdatingCurrent
-        f.timeZone = DateParsing.utc
-        f.dateStyle = .full; f.timeStyle = .short
-        return f
+    /// "Monday, 26 August 2019 at 17:40", put together by the system
+    static let fullDateTime = {
+        let whole = DateFormatter()
+        (whole.dateStyle, whole.timeStyle) = (.full, .short)
+        (whole.locale, whole.timeZone) = (.autoupdatingCurrent, DateParsing.utc)
+        return whole
     }()
 
     /// Wie Fotos: „Heute“, „Gestern“, innerhalb einer Woche der Wochentag, sonst `fallback` (Wanduhr-Datum, siehe Asset.date).

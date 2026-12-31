@@ -433,7 +433,7 @@ lies only in Drime is loaded for it. Simulators have no speech model: there only
 - **Stage** (`App/Viewer/ViewerStage.swift`): pages, the flight from/to the grid tile, the info and the pull to close
   are UIKit layers moved by transforms and render-server springs; `ViewerView` only draws the bars. Every movement can be
   caught where it is (`layer.presentation()`). Original, analysis, neighbour pages and info wait for `stage.landed`. The
-  tile comes from `app.zoomRect`; without one (grids that call `app.open` without a rect) the viewer fades.
+  tile comes from `app.tileFrame`; without one (grids that call `app.open` without a rect) the viewer fades.
   `CADisableMinimumFrameDurationOnPhone` lets our own animations run at 120 Hz.
 - **Video scrubbing** (`VideoState`, `SeekChaser` in `ViewerFit.swift`): one seek at a time, newest target next, exact when the
   finger rests. The bar drags the playhead from where it is; only a quick tap jumps.
@@ -956,3 +956,14 @@ review at most 25 people can sign in; the access token has no such limit.
   on an iPhone (#203). Uploads in the background stay as they were (#202).
 - **Checks**: `scripts/check-album-talk.swift`, `LiveCheck`, the walkthrough (11h to 11m). Not tried: a second Drime account (may somebody who can only view write a comment? Does Drime
   send mail for one?) and a real iPhone.
+
+## 31 Dec 2026: parts written anew
+
+- **Same behaviour, own code**: appearance (`Look`), zoom of a photo (`PhotoZoom`), month bubble (`MonthBubble`), backup marks on tiles (`BackupBadges`, `BackupMark`), folders in
+  Collections (`LibraryFolders`), smart albums, share options, copied date and place (`CopiedInfo`), arranging a memory (`MemoryArranger`), people and contacts (`PersonLinks`),
+  portrait light, blur, texture and grain (`PortraitLook`), sending in the background (`BackgroundUploader.sendNow`, `Outbox`).
+- **Kept on purpose**: every stored name (`folderSort`, `smartAlbums.<account>`, `shareOptions`, `contactLinks`, `people.notFeatured`, `app.theme`, the fields of `EditState`) and every
+  number in `PortraitLook`: saved edits have to look the same.
+- **Gone, because nothing used it**: photos of the iPhone beside a server's timeline (`LocalLibrary`), sheets for links of a server, stacks, folders of a server.
+- **Texts** of these parts stand in English in the code and need no entry in `Localizable.xcstrings`.
+- `scripts/compare-looks.swift` draws portrait light, blur, texture and grain with two versions of the code and compares them.

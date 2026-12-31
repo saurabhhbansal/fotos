@@ -177,7 +177,7 @@ private struct PhotoTile: ViewModifier {
             .opacity(app.viewer != nil && app.zoomID == id ? 0 : 1)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { f in
                 tiles.frames[id] = f
-                if tiles.opened, app.viewer != nil, app.zoomID == id { app.zoomRect = tiles.frame(id) }
+                if tiles.opened, app.viewer != nil, app.zoomID == id { app.tileFrame = tiles.frame(id) }
             }
             .onDisappear { tiles.frames[id] = nil }
     }
@@ -193,8 +193,8 @@ private struct PhotoTilePage: ViewModifier {
                 // paged on in the viewer: its tile comes on screen, the photo flies back there
                 .onChange(of: app.zoomID) { _, id in
                     guard tiles.opened, app.viewer != nil else { return }
-                    app.zoomRect = tiles.frame(id)
-                    if app.zoomRect == nil { reader.scrollTo(id) }
+                    app.tileFrame = tiles.frame(id)
+                    if app.tileFrame == nil { reader.scrollTo(id) }
                 }
                 .onChange(of: app.viewer == nil) { _, closed in if closed { tiles.opened = false } }
         }

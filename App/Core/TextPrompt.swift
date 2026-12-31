@@ -1,40 +1,42 @@
 import SwiftUI
 
-/// Eingabe als kleiner Bogen statt Alert mit Textfeld: Im Alert kam auf manchen iPhones die Tastatur nicht hoch
-/// (GitHub #65, #66). Hier bekommt das Feld beim Erscheinen sicher den Fokus.
+/// Asks for a short text on a small sheet. Not an alert: on some iPhones the keyboard never came up for the text field in one.
 struct TextPrompt: View {
     let title: String
     let placeholder: String
+    /// What stands there at first
     @State var text: String
-    let onSave: (String) -> Void
+    /// Gets the text without spaces around it; never an empty one
+    let done: (String) -> Void
     @Environment(\.dismiss) private var dismiss
-    @FocusState private var focused: Bool
+    @FocusState private var typing: Bool
+    private var trimmed: String { text.trimmingCharacters(in: .whitespaces) }
 
     var body: some View {
         NavigationStack {
-            Form {
-                TextField(placeholder, text: $text)
-                    .focused($focused)
-                    .submitLabel(.done)
-                    .onSubmit(save)
-            }
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button(String(localized: "Abbrechen")) { dismiss() } }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(String(localized: "Sichern"), action: save).bold()
-                        .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+            Form { field }
+                .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Save", action: finish).fontWeight(.bold).disabled(trimmed.isEmpty)
+                    }
                 }
-            }
         }
         .presentationDetents([.height(200)])
-        .task { try? await Task.sleep(for: .milliseconds(350)); focused = true }
     }
 
-    private func save() {
-        let t = text.trimmingCharacters(in: .whitespaces)
-        guard !t.isEmpty else { return }
-        onSave(t); dismiss()
+    private var field: some View {
+        TextField(placeholder, text: $text).focused($typing).submitLabel(.done).onSubmit(finish)
+            .task {
+                try? await Task.sleep(for: .seconds(0.35))      // the sheet has to have arrived
+                typing = true
+            }
+    }
+
+    private func finish() {
+        guard !trimmed.isEmpty else { return }
+        done(trimmed)
+        dismiss()
     }
 }

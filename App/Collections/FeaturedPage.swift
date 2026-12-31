@@ -12,7 +12,7 @@ enum FeaturedPage {
         let all = timeline.allLoaded, account = timeline.account
         // the same photos stay out as in the row
         var out = await SensitiveFilter.ids()
-        out.formUnion(await NotFeatured.assetIDs())
+        out.formUnion(await NotFeatured.photos())
         out.formUnion(SensitiveFilter.known(all.map(\.id), account: account))
         out.formUnion(UserDefaults.standard.stringArray(forKey: "featured.removed") ?? [])
         out.formUnion(PhotoIndex.shared.tagged[PhotoIndex.tagPrefix + "Bildschirmfotos"] ?? [])

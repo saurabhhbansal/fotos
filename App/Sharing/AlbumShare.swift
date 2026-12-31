@@ -137,6 +137,35 @@ final class AlbumShare {
     func stop() { task?.cancel() }
 }
 
+/// How long a link can be opened.
+private enum LinkLifetime: Hashable {
+    case unlimited, chosen
+    case minutes(Int), days(Int)
+
+    static let offered: [LinkLifetime] = [.unlimited, .minutes(30), .minutes(60), .minutes(360), .days(1), .days(7), .days(30), .days(90), .days(365), .chosen]
+
+    var name: String {
+        switch self {
+        case .unlimited: "Never expires"
+        case .chosen: "Custom date…"
+        case .days(365): "After 1 year"
+        case .days(90): "After 3 months"
+        case .days(let n): "After \(n) \(n == 1 ? "day" : "days")"
+        case .minutes(let n) where n < 60: "After \(n) minutes"
+        case .minutes(let n): "After \(n / 60) \(n == 60 ? "hour" : "hours")"
+        }
+    }
+
+    func end(chosen date: Date) -> Date? {
+        switch self {
+        case .unlimited: nil
+        case .chosen: date
+        case .minutes(let n): .now + Double(n) * 60
+        case .days(let n): .now + Double(n) * 86_400
+        }
+    }
+}
+
 /// The page behind "Share a Link" and "Invite People".
 private struct AlbumCopyPage: View {
     let ref: AlbumRef
@@ -147,8 +176,9 @@ private struct AlbumCopyPage: View {
     @State private var download = true
     @State private var locked = false
     @State private var password = ""
-    @State private var expiry = ShareExpiry.never
-    @State private var customDate = Date().addingTimeInterval(7 * 86_400)
+    @State private var lifetime = LinkLifetime.unlimited
+    /// The day chosen by hand
+    @State private var lastDay = Date.now + 7 * 86_400
     @State private var editing = false
     @State private var confirmEnd = false
     @State private var working = false
@@ -219,8 +249,10 @@ private struct AlbumCopyPage: View {
         if page == .link {
             Section {
                 Toggle(String(localized: "Allow Downloads"), isOn: $download)
-                Picker(String(localized: "Link läuft ab"), selection: $expiry) { ForEach(ShareExpiry.allCases) { Text($0.title).tag($0) } }
-                if expiry == .custom { DatePicker(String(localized: "Ablaufdatum des Links"), selection: $customDate, in: Date()..., displayedComponents: [.date, .hourAndMinute]) }
+                Picker("Link expires", selection: $lifetime) {
+                    ForEach(LinkLifetime.offered, id: \.self) { Text($0.name) }
+                }
+                if lifetime == .chosen { DatePicker("Expiry date", selection: $lastDay, in: Date.now...) }
                 Toggle(String(localized: "Require Password"), isOn: $locked.animation())
                 if locked { SecureField(String(localized: "Password"), text: $password).textContentType(.newPassword) }
             } footer: {
@@ -248,9 +280,9 @@ private struct AlbumCopyPage: View {
         Section {
             if let u = link.url {
                 Text(verbatim: u.absoluteString).font(.callout.monospaced()).textSelection(.enabled)
-                Button(String(localized: "Linkadresse teilen"), systemImage: "square.and.arrow.up") { ShareService.present([u]) }
-                Button(String(localized: "Linkadresse kopieren"), systemImage: "doc.on.doc") {
-                    UIPasteboard.general.url = u; Haptics.success(); app.toast(String(localized: "Link kopiert"))
+                Button("Share Link Address", systemImage: "square.and.arrow.up") { ShareService.present([u]) }
+                Button("Copy Link Address", systemImage: "doc.on.doc") {
+                    UIPasteboard.general.url = u; Haptics.success(); app.toast("Link copied")
                 }
             }
         } footer: { Text(about(link)) }
@@ -263,7 +295,8 @@ private struct AlbumCopyPage: View {
         Section {
             Button(String(localized: "Change Settings"), systemImage: "slider.horizontal.3") {
                 download = link.download ?? true; password = ""; locked = link.locked == true
-                if let d = link.expires { expiry = .custom; customDate = d } else { expiry = .never }
+                lifetime = link.expires == nil ? .unlimited : .chosen
+                lastDay = link.expires ?? lastDay
                 problem = nil; editing = true
             }
             .disabled(known != true)
@@ -281,11 +314,11 @@ private struct AlbumCopyPage: View {
     private func go() {
         problem = nil
         guard page == .link else { return job.start(ref, ids, plain: false) { _ in } }
-        let until = expiry == .custom ? customDate : expiry.interval.map { Date().addingTimeInterval($0) }
+        let until = lifetime.end(chosen: lastDay)
         let word = locked && !password.isEmpty ? password : nil, load = download
         let set: @MainActor (String) async throws -> Void = { id in
             let l = try await shared.setLink(id, password: word, expires: until, download: load)
-            if let u = l.url { UIPasteboard.general.url = u; app.toast(String(localized: "Link erstellt und kopiert")) }
+            if let u = l.url { UIPasteboard.general.url = u; app.toast("Link created and copied") }
         }
         if editing { change(set) } else { job.start(ref, ids, plain: true, after: set) }
     }

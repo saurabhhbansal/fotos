@@ -57,12 +57,13 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
         return URLSession(configuration: c, delegate: self, delegateQueue: nil)
     }()
 
-    private lazy var foreground: URLSession = {
-        let c = URLSessionConfiguration.default
-        c.timeoutIntervalForRequest = 120
-        c.timeoutIntervalForResource = 24 * 3600
-        c.waitsForConnectivity = true
-        return URLSession(configuration: c)
+    /// For uploads the app waits for itself
+    private lazy var direct: URLSession = {
+        let settings = URLSessionConfiguration.default
+        settings.waitsForConnectivity = true
+        settings.timeoutIntervalForRequest = 2 * 60
+        settings.timeoutIntervalForResource = 86_400        // a long video on a slow line
+        return URLSession(configuration: settings)
     }()
 
     func reconnect() { _ = session }
@@ -88,7 +89,7 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
                 req = r; meta.storage = ref
             } else { req = try api.directUploadRequest(u, body: body) }
         } catch { try? FileManager.default.removeItem(at: body); throw error }
-        if active { return try await uploadNow(req, body: body, meta: meta) }
+        if active { return try await sendNow(req, meta) }
         let task = transfer(req, meta)
         if handOff { task.resume(); throw HandedOff() }
         let key = meta.body
@@ -111,24 +112,24 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
         return t
     }
 
-    private func uploadNow(_ req: URLRequest, body: URL, meta: Meta) async throws -> DrimeEntry {
-        defer { try? FileManager.default.removeItem(atPath: meta.body) }
-        let progress = UploadProgress(localID: meta.localID)
-        var attempt = 0, renewedOnce = false
-        var req = req
+    /// The app sends it itself and waits. Drime busy or the line lost: three more tries, each after a longer pause.
+    private func sendNow(_ first: URLRequest, _ meta: Meta) async throws -> DrimeEntry {
+        let body = URL(fileURLWithPath: meta.body), progress = SendProgress(of: meta.localID)
+        defer { try? FileManager.default.removeItem(at: body) }
+        var request = first, pauses = [2, 4, 8], renewable = true
         while true {
             do {
-                req = try await DrimeAPI.shared.authorized(req)
-                let (data, resp) = try await foreground.upload(for: req, fromFile: body, delegate: progress)
-                let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                if !renewedOnce, let again = try await DrimeAPI.shared.renewed(req, status) { renewedOnce = true; req = again; continue }
-                if (status == 429 || status >= 500), attempt < 3 {
-                    attempt += 1; try await Task.sleep(for: .seconds(pow(2, Double(attempt)))); continue
+                request = try await DrimeAPI.shared.authorized(request)
+                let (data, answer) = try await direct.upload(for: request, fromFile: body, delegate: progress)
+                let status = (answer as? HTTPURLResponse)?.statusCode ?? 0
+                if renewable, let signedAgain = try await DrimeAPI.shared.renewed(request, status) {
+                    (request, renewable) = (signedAgain, false)
+                    continue
                 }
-                return try await Self.result(data, resp, meta)
-            } catch let e as URLError where attempt < 3 && [.networkConnectionLost, .timedOut].contains(e.code) {
-                attempt += 1; try await Task.sleep(for: .seconds(pow(2, Double(attempt))))
-            }
+                let busy = status == 429 || status >= 500
+                if !busy || pauses.isEmpty { return try await Self.result(data, answer, meta) }
+            } catch let lost as URLError where !pauses.isEmpty && (lost.code == .timedOut || lost.code == .networkConnectionLost) {}
+            try await Task.sleep(for: .seconds(pauses.removeFirst()))
         }
     }
 
@@ -177,10 +178,7 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
                     totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
-        guard totalBytesExpectedToSend > 0,
-              let meta = task.taskDescription.flatMap({ try? JSONDecoder().decode(Meta.self, from: Data($0.utf8)) }) else { return }
-        let p = Double(totalBytesSent) / Double(totalBytesExpectedToSend)
-        Task { @MainActor in BackupEngine.shared.setProgress(meta.localID, p) }
+        if let item = Self.meta(task)?.localID { SendProgress.tell(item, totalBytesSent, of: totalBytesExpectedToSend) }
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
@@ -349,7 +347,11 @@ final class FotosAppDelegate: NSObject, UIApplicationDelegate {
 /// An iPhone stays upright everywhere, only the single-photo view may rotate (like Photos). An iPad and an iPhone Duo are used
 /// in every position: there everything turns.
 @MainActor enum Orientation {
-    static var allowed: UIInterfaceOrientationMask = .portrait
+    /// The page on screen may be looked at sideways. An iPhone that is on its side when this ends goes back upright.
+    static var turns = false {
+        didSet { if turns != oldValue { tell() } }
+    }
+    static var allowed: UIInterfaceOrientationMask { turns ? .allButUpsideDown : .portrait }
 
     /// Told by the shape of the display, not by the name of the device: a long narrow one is an iPhone's
     static func free(_ scene: UIWindowScene?) -> Bool {
@@ -358,21 +360,19 @@ final class FotosAppDelegate: NSObject, UIApplicationDelegate {
         return Double(min(b.width, b.height) / max(b.width, b.height)) > 0.62
     }
 
-    static func set(_ mask: UIInterfaceOrientationMask) {
-        guard allowed != mask else { return }
-        allowed = mask
-        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
-            guard !free(scene) else { continue }
+    private static func tell() {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        for scene in scenes where !free(scene) {
             scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
-            if mask == .portrait, scene.interfaceOrientation != .portrait {
-                scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
-            }
+            guard !turns, scene.interfaceOrientation.isLandscape else { continue }
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
         }
     }
 }
 
 /// The app's own window. The screen says nothing about it on an iPad or an iPhone Duo.
 @MainActor enum AppWindow {
+    static var key: UIWindow? { scene?.keyWindow }
     static var bounds: CGRect { scene?.keyWindow?.bounds ?? scene?.windows.first?.bounds ?? CGRect(x: 0, y: 0, width: 393, height: 852) }
     static var safeBottom: CGFloat { (scene?.keyWindow ?? scene?.windows.first)?.safeAreaInsets.bottom ?? 34 }
     /// The appearance chosen in iOS, whatever the app's pages show themselves in
@@ -383,14 +383,18 @@ final class FotosAppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-/// Upload progress with the app open, for the ring on the grid tile.
-private final class UploadProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    let localID: String
-    init(localID: String) { self.localID = localID }
+/// Tells the backup how much of an item has gone out, for the ring on its tile.
+private final class SendProgress: NSObject, URLSessionTaskDelegate, Sendable {
+    private let item: String
+    init(of item: String) { self.item = item }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
                     totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
-        guard totalBytesExpectedToSend > 0 else { return }
-        let p = Double(totalBytesSent) / Double(totalBytesExpectedToSend), id = localID
-        Task { @MainActor in BackupEngine.shared.setProgress(id, p) }
+        Self.tell(item, totalBytesSent, of: totalBytesExpectedToSend)
+    }
+
+    static func tell(_ item: String, _ sent: Int64, of all: Int64) {
+        guard all > 0 else { return }
+        Task { @MainActor in BackupEngine.shared.sent(Double(sent) / Double(all), of: item) }
     }
 }

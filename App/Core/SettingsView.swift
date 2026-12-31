@@ -1,22 +1,16 @@
 import SwiftUI
-import UIKit
 
-/// Einstellungen der App (aus „Ausgeblendet“). Dieselben Abschnitte stehen auch im Konto-Bogen der
-/// Sammlungen (AccountSheet). Bisher: Erscheinungsbild – Automatisch (wie das iPhone), Hell oder Dunkel – und
-/// Darstellungsoptionen; gilt sofort für die ganze App.
-/// Like the account sheet in Photos: no title, a floating glass ✕, large detent only.
+/// The settings on their own, where Hidden sends people to. Like the account sheet in Photos: no title, a floating glass ✕, large
+/// detent only.
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            List {
-                ViewOptionsSection()
-            }
-            .listStyle(.insetGrouped)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } }
-            }
+            Form { ViewOptionsSection() }
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } }
+                }
         }
         .presentationDetents([.large])
     }
@@ -27,14 +21,14 @@ struct ViewOptionsSection: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        @Bindable var app = app
-        Section(String(localized: "Darstellungsoptionen")) {
-            Picker(String(localized: "Erscheinungsbild", table: "Theme"), selection: $app.theme) {
-                ForEach(AppTheme.allCases) { Text($0.title).tag($0) }
+        let app = Bindable(app)
+        Section("View Options") {
+            Picker("Appearance", selection: app.look) {
+                ForEach(AppLook.allCases) { look in Text(look.name) }
             }
             .accessibilityIdentifier("view.theme")
-            InfoToggle(title: "Autoplay Videos & Live Photos", topic: .autoplay, id: "view.autoplay", isOn: $app.autoplay)
-            InfoToggle(title: "Always Show Original (HDR)", topic: .original, id: "view.original", isOn: $app.alwaysOriginal)
+            InfoToggle(title: "Autoplay Videos & Live Photos", topic: .autoplay, id: "view.autoplay", isOn: app.autoplay)
+            InfoToggle(title: "Always Show Original (HDR)", topic: .original, id: "view.original", isOn: app.alwaysOriginal)
         }
     }
 }

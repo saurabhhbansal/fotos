@@ -16,7 +16,7 @@ struct HiddenAlbum: View {
                 AssetGridScreen(title: Category.hidden.title, assets: assets ?? [], loading: assets == nil, hero: false, symbol: "eye.slash")
             } else {
                 ZStack {
-                    Color.appBackground.ignoresSafeArea()
+                    Color.page.ignoresSafeArea()
                     ContentUnavailableView {
                         Label(String(localized: "No Hidden Photos"), systemImage: "eye.slash")
                     } description: {
@@ -175,7 +175,7 @@ struct RecentlyDeletedAlbum: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.appBackground)
+        .background(Color.page)
         .modifier(PrivateAlbumHeader(title: Category.trash.title, busy: busy || selecting))
         .toolbar { actions }
         .safeAreaInset(edge: .bottom) {

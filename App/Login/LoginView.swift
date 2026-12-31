@@ -123,9 +123,11 @@ struct DrimeConnectForm: View {
 /// Only shown if the app was disconnected and the library is not available yet (kept for the app's root switch).
 struct LoginView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var scheme
+    private var dark: Bool { scheme == .dark }
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Color.loginTop, Color.appBackground], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+            LinearGradient(colors: [dark ? Color(red: 0.05, green: 0.07, blue: 0.16) : Color(red: 0.86, green: 0.91, blue: 1), .page], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
             VStack(spacing: 18) {
                 Spacer()
                 Image(systemName: "photo.on.rectangle.angled").font(.system(size: 64)).symbolRenderingMode(.multicolor)

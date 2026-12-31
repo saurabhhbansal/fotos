@@ -49,7 +49,7 @@ struct AlbumsPage: View {
             GlassSegments(items: Tab.allCases, selection: $tab) { $0.rawValue }
                 .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 6)
         }
-        .background(Color.appBackground)
+        .background(Color.page)
         .overlay {
             if tab == .shared, model.sharedAlbums.isEmpty, SharedAlbums.shared.invitations.isEmpty {
                 ContentUnavailableView(String(localized: "No Shared Albums"), systemImage: "person.2.crop.square.stack",
@@ -80,7 +80,7 @@ struct AlbumsPage: View {
         .sheet(isPresented: $newAlbum) { NewAlbumSheet() }
         .sheet(isPresented: $newShared) { NewSharedAlbumSheet() }
         .sheet(isPresented: $showHidden) { NavigationStack { HiddenSharedPage() } }
-        .sheet(item: $editingSmart) { s in SmartAlbumEditor(album: s) { smart.save($0) } }
+        .sheet(item: $editingSmart) { s in SmartAlbumEditor(album: s) { smart.keep($0) } }
         .modifier(FolderNaming(naming: $naming))
     }
 
@@ -103,12 +103,12 @@ struct AlbumsPage: View {
         }
         if kind == .all || kind == .smart {
             ForEach(smart.albums) { s in
-                AlbumTile(route: .smart(s.id), title: s.name, detail: String(localized: "Intelligentes Album"), asList: asList) {
-                    Color.appFill.overlay { Image(systemName: "gearshape").font(.system(size: 30)).foregroundStyle(.secondary) }
+                AlbumTile(route: .smart(s.id), title: s.name, detail: "Smart Album", asList: asList) {
+                    Color.card.overlay { Image(systemName: "gearshape").font(.system(size: 30)).foregroundStyle(.secondary) }
                 }
                 .contextMenu {
-                    Button(String(localized: "Regeln bearbeiten"), systemImage: "slider.horizontal.3") { editingSmart = s }
-                    Button(String(localized: "Intelligentes Album löschen"), systemImage: "trash", role: .destructive) { smart.delete(s.id) }
+                    Button("Edit Rules", systemImage: "slider.horizontal.3") { editingSmart = s }
+                    Button("Delete Smart Album", systemImage: "trash", role: .destructive) { smart.drop(s.id) }
                 }
             }
         }
@@ -186,7 +186,7 @@ struct AlbumFolderPage: View {
             AlbumTiles(asList: asList) { ForEach(list) { a in AlbumTile(album: a, asList: asList).albumContextMenu(a) } }
                 .padding(.bottom, 90)
         }
-        .background(Color.appBackground)
+        .background(Color.page)
         .overlay {
             if list.isEmpty {
                 ContentUnavailableView("Ordner ist leer", systemImage: "folder", description: Text("Alben lange drücken → „In Ordner bewegen“."))
@@ -304,7 +304,7 @@ struct AlbumPicture: View {
     let id: String?
     var body: some View {
         if let id { AssetThumb(id: id, size: .preview) } else {
-            Color.appFill.overlay { Image(systemName: "photo.on.rectangle").font(.system(size: 26)).foregroundStyle(.secondary) }
+            Color.card.overlay { Image(systemName: "photo.on.rectangle").font(.system(size: 26)).foregroundStyle(.secondary) }
         }
     }
 }
@@ -314,16 +314,15 @@ struct MosaicPicture: View {
     let ids: [String]
     let icon: String
     var body: some View {
-        Color.appFill.overlay {
+        Color.card.overlay {
             if ids.isEmpty {
                 Image(systemName: icon).font(.system(size: 30)).foregroundStyle(.secondary)
             } else {
                 Grid(horizontalSpacing: 3, verticalSpacing: 3) {
-                    ForEach(0..<2, id: \.self) { r in
+                    ForEach([0, 2], id: \.self) { first in
                         GridRow {
-                            ForEach(0..<2, id: \.self) { c in
-                                let i = r * 2 + c
-                                Color.appFill2.overlay { if i < ids.count { AssetThumb(id: ids[i]) } }
+                            ForEach([first, first + 1], id: \.self) { i in
+                                Color.raised.overlay { if ids.indices.contains(i) { AssetThumb(id: ids[i]) } }
                                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                             }
                         }
@@ -429,7 +428,7 @@ struct SharedActivityList: View {
             }
             HStack(spacing: 4) {
                 ForEach(e.items.prefix(4), id: \.self) { id in
-                    Color.appFill.aspectRatio(1, contentMode: .fit).overlay { AssetThumb(id: id) }
+                    Color.card.aspectRatio(1, contentMode: .fit).overlay { AssetThumb(id: id) }
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
                 if e.items.count < 4 { ForEach(e.items.count..<4, id: \.self) { _ in Color.clear.aspectRatio(1, contentMode: .fit) } }
@@ -458,7 +457,7 @@ struct SharedAlbumActivity: View {
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 90)
         }
-        .background(Color.appBackground)
+        .background(Color.page)
         .overlay {
             if list.isEmpty {
                 ContentUnavailableView("No Activity", systemImage: "bubble.left.and.bubble.right",
@@ -545,7 +544,7 @@ private struct SharedCollage: View {
 
     private func tile(_ i: Int) -> some View {
         Button { open(i) } label: {
-            Color.appFill
+            Color.card
                 .overlay { AssetThumb(id: assets[i].id, size: .preview) }
                 .overlay {
                     if i == 5, assets.count > 6 {

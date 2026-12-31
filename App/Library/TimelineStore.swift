@@ -115,15 +115,6 @@ final class TimelineStore {
 
     var totalCount: Int { buckets.reduce(0) { $0 + $1.count } }
 
-    /// Neue iPhone-Fotos, die noch nicht auf dem Server sind (LocalPending) – stehen am Ende des Rasters „Alle“.
-    /// Nicht in `allLoaded`: Sammlungen, Suche usw. arbeiten nur mit Server-Objekten.
-    @ObservationIgnored private(set) var localAssets: [Asset] = []
-    func setLocal(_ a: [Asset]) {
-        guard a != localAssets else { return }
-        localAssets = a
-        scheduleRebuild()
-    }
-
     /// Objekt per Kennung über das Raster-Verzeichnis – `allLoaded.filter` ging bei 85 000 Objekten jedes Mal alle
     /// durch (gemessen ~25 ms für „Zuletzt angesehen“ je Tastendruck, ~7 ms je Auswahl-Änderung).
     func asset(_ id: String) -> Asset? {
@@ -476,21 +467,20 @@ final class TimelineStore {
             readLeftOut()
             guard builtRevision != contentRevision else { return }
             let rev = contentRevision
-            let bs = buckets, lists = bs.map { data[$0.timeBucket]?.assets }, local = localAssets, tail = self.tail, out = leftOut
-            let (all, cells, idx, left) = await Task.detached(priority: .userInitiated) { Self.build(bs, lists, local, tail: tail, out: out) }.value
+            let bs = buckets, lists = bs.map { data[$0.timeBucket]?.assets }, tail = self.tail, out = leftOut
+            let (all, cells, idx, left) = await Task.detached(priority: .userInitiated) { Self.build(bs, lists, tail: tail, out: out) }.value
             allLoaded = all; gridCells = cells; gridIndex = idx; leftOutAssets = left
             builtRevision = rev
             version += 1
             if !restoring, !allLoaded.isEmpty, OfflineSync.shared.timeline === self {
                 OfflineSync.shared.kick()
             }
-            if !localAssets.isEmpty { LocalPending.shared.refresh() }
         }
         rebuildChain = t
         await t.value
     }
 
-    private nonisolated static func build(_ bs: [TimeBucket], _ lists: [[Asset]?], _ local: [Asset] = [],
+    private nonisolated static func build(_ bs: [TimeBucket], _ lists: [[Asset]?],
                                           tail: [String: [Asset]] = [:], out: LeftOut) -> ([Asset], [GridItemRef], [String: Int], [String: Asset]) {
         let total = bs.reduce(0) { $0 + $1.count }
         var all: [Asset] = []; all.reserveCapacity(total)
@@ -509,8 +499,6 @@ final class TimelineStore {
                 cells += known.map { .asset($0, bucket: b.timeBucket) }
             }
         }
-        // iPhone-Fotos ohne Server-Gegenstück: die neuesten Aufnahmen → ganz unten wie in Fotos
-        cells += local.sorted { $0.date < $1.date }.map { .asset($0, bucket: "local") }
         var idx: [String: Int] = [:]; idx.reserveCapacity(cells.count)
         for (i, c) in cells.enumerated() { idx[c.id] = i }
         return (all, cells, idx, left)

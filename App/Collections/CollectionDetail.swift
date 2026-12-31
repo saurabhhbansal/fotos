@@ -1,6 +1,5 @@
 import SwiftUI
 import MapKit
-import ContactsUI
 
 /// Lädt die Inhalte einer Sammlung und zeigt sie als Raster.
 struct CollectionDetail: View {
@@ -11,7 +10,7 @@ struct CollectionDetail: View {
     @State private var loaded: [Asset]?
     /// Person umbenannt: neuer Titel ohne Neuladen
     @State private var renamed: String?
-    /// Gesamtzahl, solange eine große Person noch seitenweise nachlädt
+    /// How many it will be, while only the first photos of a person are there
     @State private var total: Int?
     @AppStorage("collections.newestFirst") private var newestFirst = true
 
@@ -33,7 +32,7 @@ struct CollectionDetail: View {
         case .allTrips: TripsScreen(model: model)
         case .allGroups: PeopleGroupsScreen(people: model.people)
         case .album(let a): AlbumScreen(ref: a)
-        case .folder(let p): FolderScreen(path: p)
+        case .folder(let p): FolderPage(path: p)
         case .allPeople:
             PeopleScreen(people: model.people)
         default: grid
@@ -55,7 +54,7 @@ struct CollectionDetail: View {
                         onRemove: { id in withAnimation(.snappy) { loaded?.removeAll { $0.id == id } } })
             .task(id: fixed) {
                 switch route {
-                case .person(let p): if loaded == nil { await streamPerson(p.id) }
+                case .person(let p): if loaded == nil { await loadPerson(p.id) }
                 case .featured:
                     // on the way back the page stays as it is until the new list is there
                     await FeaturedPage.load(row: model.featured, timeline: timeline) { now in if now != loaded { loaded = now } }
@@ -124,27 +123,20 @@ struct CollectionDetail: View {
         case .person(let p): p.name.isEmpty ? String(localized: "Unbenannt") : p.name
         case .assets(let t, _): t
         case .featured: String(localized: "Empfohlene Fotos")
-        case .folderPhotos(let p): FolderStore.name(p)
-        case .smart(let id): SmartAlbums.shared.album(id)?.name ?? ""
+        case .folderPhotos(let p): LibraryFolders.name(p)
+        case .smart(let id): SmartAlbums.shared[id]?.name ?? ""
         case .group(let g): g.title(model.people)
         default: ""
         }
     }
 
-    /// Person seitenweise: die ersten Fotos sofort zeigen, den Rest im Hintergrund anhängen (GitHub #70).
-    /// Zuerst die Seite, die oben im Raster steht (neueste bzw. älteste).
-    private func streamPerson(_ id: String) async {
-        Task { if let n = await ImmichClient.shared.personCount(id) { total = n } }
-        var first = true
-        do {
-            try await ImmichClient.shared.searchStream(filter: ["personIds": ["any": [id]]],
-                                                       order: newestFirst ? "desc" : "asc") { page in
-                let add = page.map(\.asset)
-                if first { loaded = add; first = false } else { loaded?.append(contentsOf: add) }
-            }
-        } catch {}
-        if loaded == nil { loaded = [] }
-        total = nil   // ab jetzt zählt die geladene Liste (Entfernen aktualisiert sie)
+    private func loadPerson(_ id: String) async {
+        let api = ImmichClient.shared
+        let counting = Task { let n = await api.personCount(id); if !Task.isCancelled { total = n } }
+        let all = try? await api.matches(["personIds": ["any": [id]]], newestFirst: newestFirst) { loaded = $0 }
+        loaded = all ?? loaded ?? []
+        counting.cancel()
+        total = nil         // from here on the photos themselves are counted: one may be taken out
     }
 
     private func load() async -> [Asset] {
@@ -160,12 +152,13 @@ struct CollectionDetail: View {
             return ((try? await c.search(filter: ["personIds": ["any": [p.id]]], size: 200_000, order: "asc")) ?? []).map(\.asset)
         case .assets(_, let ids):
             let set = Set(ids); return all.filter { set.contains($0.id) }
-        case .folderPhotos(let p): return await FolderStore.shared.assets(p)
+        case .folderPhotos(let p): return await LibraryFolders.shared.photos(in: p)
         case .trip(let t): return t.assets
         case .day(let d): return d.assets
         case .smart(let id):
-            guard let a = SmartAlbums.shared.album(id) else { return [] }
-            return ((try? await c.search(filter: a.filter, size: 2000)) ?? []).map(\.asset)
+            let rules = SmartAlbums.shared[id]?.filter
+            guard let rules, let found = try? await c.search(filter: rules, size: 2000) else { return [] }
+            return found.map(\.asset)
         default: return []
         }
     }
@@ -193,6 +186,7 @@ struct PersonMenu: View {
     @State private var birthdayDraft = Date()
     @State private var favorite = false
     @State private var hidden = false
+    /// a contact is linked
     @State private var linked = false
     @State private var contactPhoto = false
     @State private var notFeatured = false
@@ -226,23 +220,20 @@ struct PersonMenu: View {
                             PersonThumbs.forget(person.id); ImageCache.shared.bumpPerson(person.id)
                         }
                     }
-                    Button(String(localized: "Kontakt trennen"), systemImage: "person.crop.circle.badge.xmark") {
+                    Button("Unlink Contact", systemImage: "person.crop.circle.badge.xmark") {
                         let hadPhoto = contactPhoto
                         ContactLinks.set(nil, for: person.id); linked = false; contactPhoto = false
                         if hadPhoto { PersonThumbs.forget(person.id); ImageCache.shared.bumpPerson(person.id) }
-                        app.toast(String(localized: "Kontakt getrennt"))
+                        app.toast("Contact unlinked")
                     }
                 } else {
-                    Button(String(localized: "Kontaktdaten verknüpfen"), systemImage: "person.crop.circle.badge.plus") { ContactPicker.present { c in link(c) } }
+                    Button("Link Contact", systemImage: "person.crop.circle.badge.plus") { ContactPicker.show { link($0, name: $0.name) } }
                 }
             }
             Section {
-                Button(notFeatured ? String(localized: "Diese Person wieder vorschlagen") : String(localized: "Diese Person nicht vorschlagen"),
-                       systemImage: notFeatured ? "star" : "star.slash") {
+                Button(notFeatured ? "Feature This Person Again" : "Don't Feature This Person", systemImage: notFeatured ? "star" : "star.slash") {
                     notFeatured.toggle()
-                    NotFeatured.set(person.id, notFeatured)
-                    app.toast(notFeatured ? String(localized: "Kommt nicht mehr in Rückblicke und Empfehlungen") : String(localized: "Wird wieder vorgeschlagen"))
-                    NotificationCenter.default.post(name: .notFeaturedChanged, object: nil)
+                    NotFeatured.set(person.id, notFeatured, app: app)
                 }
                 Button(hidden ? String(localized: "Wieder anzeigen") : String(localized: "Aus „Personen“ ausblenden"), systemImage: hidden ? "eye" : "eye.slash") {
                     hidden.toggle()
@@ -256,13 +247,12 @@ struct PersonMenu: View {
             Image(systemName: "ellipsis")   // in the system bar, which draws the glass
         }
         .accessibilityLabel(String(localized: "More"))
-        .onAppear { notFeatured = NotFeatured.contains(person.id) }
         .sheet(isPresented: $askName) {
             // typing offers matching contacts; choosing one names the person and links the contact
             PersonNamePrompt(title: person.name.isEmpty ? String(localized: "Name hinzufügen") : String(localized: "Umbenennen"),
                              text: person.name) { n, contact in
                 if let contact {
-                    link(id: contact.id, name: n, born: contact.birthday)
+                    link(contact, name: n)
                 } else {
                     Task { try? await ImmichClient.shared.updatePerson(person.id, ["name": n]) }
                     renamed(n)
@@ -291,6 +281,7 @@ struct PersonMenu: View {
             .presentationDetents([.medium])
         }
         .task {
+            notFeatured = NotFeatured.contains(person.id)
             linked = ContactLinks.contact(for: person.id) != nil
             contactPhoto = linked && ContactLinks.usesPhoto(person.id)
             if let all = try? await ImmichClient.shared.allPeople(withHidden: true), let me = all.first(where: { $0.id == person.id }) {
@@ -302,30 +293,16 @@ struct PersonMenu: View {
 }
 
 extension PersonMenu {
-    /// Kontakt übernehmen: Name (Vor- und Nachname) und – falls im Kontakt – Geburtstag auf den Server schreiben
-    fileprivate func link(_ c: CNContact) {
-        link(id: c.identifier, name: [c.givenName, c.familyName].filter { !$0.isEmpty }.joined(separator: " "), born: c.birthday)
-    }
-
-    /// Link a contact (from the picker or chosen while typing the name): its name and birthday go to the person.
-    fileprivate func link(id contact: String, name n: String, born: DateComponents?) {
-        ContactLinks.set(contact, for: person.id); linked = true
-        var fields: [String: String] = [:]   // nur Text → Sendable (Swift 6: kein Datenrennen beim Weitergeben an den Task)
-        if !n.isEmpty { fields["name"] = n; renamed(n) }
-        if let b = born, let y = b.year, let m = b.month, let d = b.day {
-            fields["birthDate"] = String(format: "%04d-%02d-%02d", y, m, d)
-            birthday = Calendar.current.date(from: DateComponents(year: y, month: m, day: d))
-        }
-        if !fields.isEmpty {
-            let id = person.id, name = fields["name"] as? String, birth = fields["birthDate"] as? String
-            Task {
-                var f: [String: Any] = [:]
-                if let name { f["name"] = name }
-                if let birth { f["birthDate"] = birth }
-                try? await ImmichClient.shared.updatePerson(id, f)
-            }
-        }
-        app.toast(String(localized: "Mit Kontakt verknüpft"))
+    /// The person is this contact from now on: with the name chosen, and the contact's birthday if it has a full one.
+    fileprivate func link(_ contact: ContactMatch, name: String) {
+        ContactLinks.set(contact.id, for: person.id)
+        linked = true
+        var news: [String: String] = [:]
+        if !name.isEmpty { news["name"] = name; renamed(name) }
+        if let day = contact.birthDate { news["birthDate"] = day; birthday = contact.birthday.flatMap { Calendar.current.date(from: $0) } }
+        let id = person.id, fields = news
+        if !fields.isEmpty { Task { try? await ImmichClient.shared.updatePerson(id, fields) } }
+        app.toast("Linked to contact")
     }
 }
 
@@ -454,7 +431,7 @@ private struct FaceCut: View {
     let face: FaceRecord
     @State private var image: UIImage?
     var body: some View {
-        Color.appFill2.overlay { if let image { Image(uiImage: image).resizable().scaledToFill() } }
+        Color.raised.overlay { if let image { Image(uiImage: image).resizable().scaledToFill() } }
             .task(id: face.id) { image = await PersonThumbs.cut(face) }
     }
 }
@@ -533,9 +510,29 @@ struct MapScreen: View {
     @State private var groups: [MapGroup] = []
     @State private var clustering: Task<Void, Never>?
     @State private var region: MKCoordinateRegion?
-    /// Kartenart wie Fotos: Erkunden / Satellit (mit Beschriftung) – und 2D/3D
-    @AppStorage("map.kind") private var kind = 0
+    @AppStorage("map.kind") private var kind = Kind.explore
     @AppStorage("map.flat") private var flat = false
+
+    /// The maps to choose from; the numbers are saved
+    enum Kind: Int, CaseIterable, Identifiable {
+        case explore = 0, satellite, hybrid
+        var id: Self { self }
+        var label: some View {
+            switch self {
+            case .explore: Label("Explore", systemImage: "map")
+            case .satellite: Label("Satellite", systemImage: "globe.europe.africa")
+            case .hybrid: Label("Hybrid", systemImage: "globe.europe.africa.fill")
+            }
+        }
+    }
+    private var style: MapStyle {
+        let height: MapStyle.Elevation = flat ? .flat : .realistic
+        return switch kind {
+        case .explore: .standard(elevation: height, pointsOfInterest: .excludingAll)
+        case .satellite: .imagery(elevation: height)
+        case .hybrid: .hybrid(elevation: height, pointsOfInterest: .excludingAll)
+        }
+    }
     @State private var opened: MapGroup?
 
     struct MapGroup: Identifiable, Hashable {
@@ -555,9 +552,7 @@ struct MapScreen: View {
                 }
             }
         }
-        .mapStyle(kind == 1 ? .imagery(elevation: flat ? .flat : .realistic)
-                  : kind == 2 ? .hybrid(elevation: flat ? .flat : .realistic, pointsOfInterest: .excludingAll)
-                  : .standard(elevation: flat ? .flat : .realistic, pointsOfInterest: .excludingAll))
+        .mapStyle(style)
         .mapControls { MapCompass() }
         .onMapCameraChange(frequency: .onEnd) { ctx in recluster(ctx.region) }
         .ignoresSafeArea()
@@ -566,27 +561,20 @@ struct MapScreen: View {
         .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Picker(String(localized: "Kartenart"), selection: $kind) {
-                        Label(String(localized: "Erkunden"), systemImage: "map").tag(0)
-                        Label(String(localized: "Satellit"), systemImage: "globe.europe.africa").tag(1)
-                        Label(String(localized: "Hybrid"), systemImage: "globe.europe.africa.fill").tag(2)
-                    }
-                    Picker(String(localized: "Ansicht"), selection: $flat) {
+                Menu("Map Type", systemImage: kind == .explore ? "map" : "globe.europe.africa") {
+                    Picker("Map Type", selection: $kind) { ForEach(Kind.allCases) { $0.label.tag($0) } }
+                    Picker("View", selection: $flat) {
                         Text("3D").tag(false)
                         Text("2D").tag(true)
                     }
-                } label: {
-                    Image(systemName: kind == 0 ? "map" : "globe.europe.africa")
                 }
-                .accessibilityLabel(String(localized: "Kartenart"))
             }
         }
-        // Startausschnitt im Hintergrund berechnen – bei großen Mediatheken (80 000 Orte) hing hier der Hauptthread (#67)
         .task {
-            let m = markers
-            let r = await Task.detached(priority: .userInitiated) { Self.startRegion(m) }.value
-            position = .region(r); recluster(r)
+            // with many photos this takes a moment: not on the main thread
+            let start = await Task.detached(priority: .userInitiated) { [markers] in Self.start(of: markers) }.value
+            position = .region(start)
+            recluster(start)
         }
         .onChange(of: markers.count) { if let region { recluster(region) } }
         .navigationDestination(item: $opened) { g in
@@ -609,20 +597,25 @@ struct MapScreen: View {
             }
     }
 
-    /// Start wie Apple: um den Ort mit den meisten Fotos, nicht die ganze Welt.
-    nonisolated static func startRegion(_ markers: [MapMarkerDTO]) -> MKCoordinateRegion {
-        var count: [Int64: Int] = [:], best: Int64 = 0, bestN = 0
+    /// Where the map opens: around the place with the most photos, or the whole world when no photo has one.
+    nonisolated static func start(of markers: [MapMarkerDTO]) -> MKCoordinateRegion {
+        struct Square: Hashable { let lat: Int, lon: Int }          // one degree wide and high
+        struct Sum { var n = 0.0, lat = 0.0, lon = 0.0 }
+        var squares: [Square: Sum] = [:]
         for m in markers {
-            let k = Int64(Int(m.lat)) << 32 | Int64(UInt32(truncatingIfNeeded: Int(m.lon)))
-            let n = (count[k] ?? 0) + 1; count[k] = n
-            if n > bestN { bestN = n; best = k }
+            let at = Square(lat: Int(m.lat.rounded(.down)), lon: Int(m.lon.rounded(.down)))
+            squares[at, default: Sum()].n += 1
+            squares[at]!.lat += m.lat; squares[at]!.lon += m.lon
         }
-        let cell = markers.filter { (Int64(Int($0.lat)) << 32 | Int64(UInt32(truncatingIfNeeded: Int($0.lon)))) == best }
-        // ohne Orte: Weltkarte statt eines festen Ortes
-        guard !cell.isEmpty else { return MKCoordinateRegion(center: .init(latitude: 20, longitude: 0), span: .init(latitudeDelta: 120, longitudeDelta: 120)) }
-        let c = CLLocationCoordinate2D(latitude: cell.map(\.lat).reduce(0, +) / Double(cell.count), longitude: cell.map(\.lon).reduce(0, +) / Double(cell.count))
-        return MKCoordinateRegion(center: c, span: MKCoordinateSpan(latitudeDelta: 6, longitudeDelta: 6))
+        func region(_ lat: Double, _ lon: Double, _ size: Double) -> MKCoordinateRegion {
+            MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: lat, longitude: lon), span: MKCoordinateSpan(latitudeDelta: size, longitudeDelta: size))
+        }
+        guard let most = squares.values.max(by: { $0.n < $1.n }) else { return region(20, 0, 120) }
+        return region(most.lat / most.n, most.lon / most.n, 6)
     }
+
+    /// Every pin is a picture of its own: more of them, and the map stutters
+    private nonisolated static let mostPins = 120
 
     /// Im Hintergrund neu zusammenfassen, sobald die Karte steht; ältere Rechnungen verwerfen.
     private func recluster(_ r: MKCoordinateRegion) {
@@ -643,7 +636,7 @@ struct MapScreen: View {
         let span = max(r.span.latitudeDelta, 0.002)
         let cellSize = span / 6, near = span / 8
         let all = span >= 30 || r.span.longitudeDelta >= 90          // Weltansicht: nichts wegfiltern
-        let latHalf = span * 0.75, lonHalf = max(r.span.longitudeDelta, span) * 0.75   // etwas Rand: Ziehen zeigt keine leeren Ränder
+        let latHalf = span * 0.75, lonHalf = max(r.span.longitudeDelta, span) * 0.75   // more than is seen: dragging the map a little shows no gaps
         func key(_ y: Int, _ x: Int) -> Int64 { Int64(y) << 32 | Int64(UInt32(truncatingIfNeeded: x)) }
         struct Cell { var idx: [Int] = []; var lat = 0.0; var lon = 0.0 }
         var cells: [Int64: Cell] = [:]
@@ -675,9 +668,7 @@ struct MapScreen: View {
         }
         var merged: [Int: [Int]] = [:]
         for (n, k) in keys.enumerated() { merged[find(n), default: []] += cells[k]!.idx }
-        // höchstens 120 Stecknadeln (die größten) – jede ist ein eigenes Vorschaubild; mehr ließ die Karte hängen (#67)
-        let biggest = merged.values.sorted { $0.count > $1.count }.prefix(120)
-        return biggest.map { idx in
+        return merged.values.sorted { $0.count > $1.count }.prefix(mostPins).map { idx in
             var lat = 0.0, lon = 0.0, first = markers[idx[0]].id
             var places: [String: Int] = [:]
             for i in idx {

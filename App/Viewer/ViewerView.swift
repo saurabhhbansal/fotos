@@ -6,7 +6,7 @@ struct ViewerView: View {
     @State var assets: [Asset]
     let start: Int
     /// Tile the photo flies out of (nil: fade in)
-    private let from: CGRect?
+    private let opensFrom: CGRect?
     @State private var selection: String = ""
     @State private var chrome = true
     /// Pages, flight, info and pull to close (UIKit, see ViewerStage)
@@ -45,16 +45,19 @@ struct ViewerView: View {
 
     @State private var commenting: CommentsPlace?
 
-    init(assets: [Asset], start: Int, from: CGRect? = nil) {
+    init(assets: [Asset], start: Int, tile: CGRect? = nil) {
         _assets = State(initialValue: assets)
         self.start = start
-        self.from = from
+        opensFrom = tile
         _selection = State(initialValue: assets.indices.contains(start) ? assets[start].id : "")
     }
 
     private var current: Asset? { assets.first { $0.id == selection } }
     /// Info exists for items in the library (not for unsaved or deleted ones)
-    private func hasInfo(_ a: Asset) -> Bool { !a.isLocalOnly && a.trashedAt == nil }
+    private func hasInfo(_ a: Asset) -> Bool { a.trashedAt == nil }
+
+    /// Nothing but the photo, at rest: the only time an iPhone may be turned on its side
+    private var alone: Bool { stage.landed && !stage.infoOpen && editing == nil && sheet == nil && commenting == nil }
 
     private var showsBars: Bool {
         barsReady && (chrome || stage.infoVisible) && !stage.dragging && !stage.closing && (editing == nil || editorLeaves)
@@ -85,12 +88,11 @@ struct ViewerView: View {
             // a page turn reports when it has come to rest
             if !stage.paging { settled(id) }
         }
-        .onDisappear { spatial.on = false; SpatialScenes.shared.clear(); video.stop(); Orientation.set(.portrait); ViewerZoom.zoomed = false; ViewerZoom.holding = false }
+        .onDisappear { spatial.on = false; SpatialScenes.shared.clear(); video.stop(); Orientation.turns = false; ViewerZoom.zoomed = false; ViewerZoom.holding = false }
         .onAppear { ViewerZoom.zoomed = false }
-        // Quer drehen nur in der Einzelansicht selbst – Bearbeiten, Info und Teilen bleiben im Hochformat
-        .onChange(of: !stage.landed || editing != nil || stage.infoOpen || sheet != nil || commenting != nil) { _, busy in
-            Orientation.set(busy ? .portrait : .allButUpsideDown)
-            spatial.covered = busy
+        .onChange(of: alone) { _, alone in
+            Orientation.turns = alone
+            spatial.covered = !alone
         }
         // Text/Objekte im Foto erkennen, sobald es gezeigt wird (VisionKit, auf dem iPhone)
         .task(id: settledID) {
@@ -110,7 +112,7 @@ struct ViewerView: View {
     private var config: StageConfig {
         StageConfig(assets: assets, selection: selection, revisions: revisions, geometry: geometry,
                     place: { geometry(of: $0) }, turns: Orientation.free(nil),
-                    hasInfo: current.map(hasInfo) ?? false, locked: editing != nil, scrubbing: stripScrubbing, opening: from,
+                    hasInfo: current.map(hasInfo) ?? false, locked: editing != nil, scrubbing: stripScrubbing, opening: opensFrom,
                     page: { page($0) }, info: { infoPanel }, tile: { tile },
                     onOpening: { opened() },
                     onSelect: { id in if selection != id { selection = id } },
@@ -140,11 +142,11 @@ struct ViewerView: View {
         return InfoGeometry.card(in: screen, top: safe.top, bottom: safe.bottom, trailing: safe.trailing)
     }
     private func allOnTop(_ a: Asset) -> Bool {
-        infoCard != nil && !a.isLocalOnly && a.trashedAt == nil && !PhotoIndex.shared.isShared(a.id)
+        infoCard != nil && a.trashedAt == nil && !PhotoIndex.shared.isShared(a.id)
     }
 
     /// Frame of the tile to fly back to: only the grid that opened this viewer knows it
-    private var tile: CGRect? { app.viewer != nil && app.zoomID == selection ? app.zoomRect : nil }
+    private var tile: CGRect? { app.viewer != nil && app.zoomID == selection ? app.tileFrame : nil }
 
     private func page(_ a: Asset) -> AnyView {
         AnyView(Page(asset: a, isCurrent: a.id == settledID, chrome: $chrome, video: video, fit: fit(a),
@@ -172,9 +174,8 @@ struct ViewerView: View {
     }
 
     private func finish() {
-        var t = Transaction(); t.disablesAnimations = true
         // opened by RootView, or by a memory in a cover of its own
-        withTransaction(t) { if app.viewer != nil { app.viewer = nil } else { dismiss() } }
+        withTransaction(\.disablesAnimations, true) { if app.viewer != nil { app.viewer = nil } else { dismiss() } }
     }
 
     // MARK: Layers
@@ -331,10 +332,8 @@ struct ViewerView: View {
             if a.isVideo, video.routesAvailable {
                 AirPlayButton().frame(width: 44, height: 44).glassEffect(.regular.interactive(), in: .circle)
             }
-            if !a.isLocalOnly {
-                moreMenu(a, CGSize(width: BarSize.inTop, height: BarSize.inTop))
-                    .buttonStyle(.glass).buttonBorderShape(.circle)
-            }
+            moreMenu(a, CGSize(width: BarSize.inTop, height: BarSize.inTop))
+                .buttonStyle(.glass).buttonBorderShape(.circle)
         }
         .padding(.horizontal, 16 - BarSize.slack)
     }
@@ -412,8 +411,8 @@ struct ViewerView: View {
     @ViewBuilder private func moreFor(_ a: Asset) -> some View {
         if a.isVideo {
             Button("Save Frame as Photo", systemImage: "photo.badge.plus") {
-                let t = video.time
-                Task { await AssetActions.saveVideoFrame(a, at: t, app: app, timeline: timeline) }
+                let seconds = video.time      // where it stands as the button is tapped
+                Task { await AssetActions.saveFrame(of: a, at: seconds, app: app, timeline: timeline) }
             }
             // for problem reports: what was asked for, answers, codec, times
             Button("Copy Video Diagnostics", systemImage: "stethoscope") {
@@ -425,7 +424,7 @@ struct ViewerView: View {
         }
         if a.isLivePhoto && a.isImage {
             Button("Save as Video", systemImage: "video.badge.plus") {
-                Task { await AssetActions.saveLiveAsVideo(a, app: app, timeline: timeline) }
+                Task { await AssetActions.saveMotion(of: a, app: app, timeline: timeline) }
             }
         }
     }
@@ -451,7 +450,7 @@ struct ViewerView: View {
     }
 
     @ViewBuilder private func bottomBar(_ a: Asset) -> some View {
-        if a.isLocalOnly { localBar(a) } else if a.trashedAt != nil { trashBar(a) }
+        if a.trashedAt != nil { trashBar(a) }
         else if PhotoIndex.shared.isShared(a.id) {
             if let p = SharedAlbums.shared.place(of: a.id) { talkBar(a, p.album, p.entry) } else { sharedBar(a) }
         } else { normalBar(a) }
@@ -520,27 +519,6 @@ struct ViewerView: View {
         }
         .padding(.horizontal, BarSize.side - BarSize.slack)
         .padding(.bottom, BarSize.below)
-    }
-
-    /// Noch nicht gesichert: Bearbeiten, Favorit usw. gehen erst, wenn das Foto auf dem Server ist
-    private func localBar(_ a: Asset) -> some View {
-        HStack(spacing: 8) {
-            if case .uploading(let p) = LocalPending.shared.badges[a.id] {
-                LoadingIndicator(value: p, diameter: 22)
-                Text(String(localized: "Wird gesichert …"))
-            } else if LocalPending.shared.badges[a.id] == .processing {
-                Image(systemName: "checkmark.icloud")
-                Text(String(localized: "Gesichert, wird verarbeitet …"))
-            } else {
-                Image(systemName: "icloud.slash")
-                Text(String(localized: "Noch nicht gesichert"))
-            }
-        }
-        .font(.system(size: 15, weight: .medium)).foregroundStyle(.white)
-        .lineLimit(1).minimumScaleFactor(0.8)
-        .padding(.horizontal, 18).frame(minHeight: BarSize.bottom)
-        .glassEffect(.regular, in: .capsule)
-        .padding(.bottom, 6)
     }
 
     /// In „Zuletzt gelöscht“ wie bei Apple: Löschen · verbleibende Tage · Wiederherstellen.
@@ -782,8 +760,11 @@ final class OriginalImages {
         SpatialScenes.shared.forget(id)
     }
     private var cache: [(String, UIImage)] = []
-    /// schon geladenes Original (ohne Laden) – für den Rückflug in die Kachel
-    func cached(_ id: String) -> UIImage? { cache.last { $0.0 == id }?.1 }
+    /// The original, if it is here already
+    func cached(_ id: String) -> UIImage? {
+        for (known, image) in cache where known == id { return image }
+        return nil
+    }
     private var running: [String: Task<UIImage?, Never>] = [:]
     /// Originaldaten von Fotos mit Tiefenkarte (für die räumliche Szene)
     private var depthData: [(String, Data)] = []
@@ -850,13 +831,10 @@ private struct ZoomableImage: View {
     @State private var vitalityShown = false
 
     var body: some View {
-        // Zoom wie in Fotos über eine UIScrollView (GitHub #52): Pinch am Fingerpunkt, gezoomt frei schieben mit
-        // Schwung und Abfedern am Rand, Doppeltipp zoomt an die getippte Stelle. Ungezoomt ist das Schieben aus,
-        // damit Blättern (TabView) und Wischen zum Schließen wie bisher gehen.
         let ratio = shownRatio
-        ZoomScroll(ratio: ratio, pixelWidth: full.map { $0.size.width * $0.scale } ?? 0, scale: $scale,
-                   onHold: holds ? { held($0) } : nil, onPinchClose: onPinchClose, active: analysis != nil,
-                   onTap: { withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() } }) {
+        let actions = ZoomArea.Actions(tap: { withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() } },
+                                       hold: holds ? { held($0) } : nil, close: onPinchClose)
+        PhotoZoom(ratio: ratio, pixels: full.map { $0.size.width * $0.scale } ?? 0, active: analysis != nil, scale: $scale, actions: actions) {
             layers.environment(app)
         }
         .restingFit(fit.transform(ratio: ratio), zoomed: scale > 1.01, chrome: $chrome)
@@ -880,17 +858,19 @@ private struct ZoomableImage: View {
             try? await Task.sleep(for: .seconds(3))
             if vitality != nil { withAnimation(.easeOut(duration: 0.3)) { vitality = nil } }
         }
-        .task(id: "\(analysis != nil)\(app.alwaysOriginal || scale > 1.01)") {
-            // nur das gerade gezeigte Foto, kurz verzögert (beim schnellen Wischen nichts laden);
-            // „Original immer anzeigen“ aus → erst beim Hineinzoomen (Immichs Vorschau ist ohne HDR)
+        .task(id: wantsOriginal) {
             // only photos on this iPhone: an item only in Drime keeps its preview (no download for viewing)
-            guard analysis != nil, full == nil, app.alwaysOriginal || scale > 1.01, OriginalImages.canLoad(asset.id) else { return }
-            try? await Task.sleep(for: .milliseconds(scale > 1.01 ? 0 : 300))
+            guard wantsOriginal, full == nil, OriginalImages.canLoad(asset.id) else { return }
+            // whoever zooms in waits for it; else it is time enough once nobody swipes on
+            if scale <= ViewerZoom.slack { try? await Task.sleep(for: .milliseconds(300)) }
             guard !Task.isCancelled, let img = await OriginalImages.shared.load(asset.id) else { return }
             withAnimation(.easeOut(duration: 0.2)) { full = img }
         }
         .task(id: wantsScene) { await showScene() }
     }
+
+    /// The photo on screen: always, or, as chosen in the settings, only once somebody zooms in
+    private var wantsOriginal: Bool { analysis != nil && (scale > ViewerZoom.slack || app.alwaysOriginal) }
 
     private var wantsScene: Bool { spatial.on && analysis != nil && spatial.offeredID == asset.id }
 
@@ -914,36 +894,19 @@ private struct ZoomableImage: View {
         ViewerRatio.of(full) ?? ViewerRatio.of(preview ?? ImageCache.shared.get("\(asset.id)-preview")) ?? max(0.05, CGFloat(asset.ratio))
     }
 
-    /// Alle Ebenen eines Fotos in der Größe des eingepassten Bildes (Vorschau, Original, Live-Text, Live Photo)
+    /// Everything that lies over each other in the frame of the fitted photo
     private var layers: some View {
         ZStack {
             ViewerStill(id: asset.id, image: $preview)
-            // Original über der Vorschau: scharf beim Zoomen und mit HDR (Gain-Map) wie bei Apple
-            if let full {
-                Image(uiImage: full).resizable()
-                    .allowedDynamicRange(.high)
-                    .scaledToFit()
-                    .transition(.opacity)
+            // sharp when zoomed, and as bright as Photos shows it
+            if let original = full {
+                Image(uiImage: original).resizable().scaledToFit().allowedDynamicRange(.high).transition(.opacity)
             }
             // (its view is only built once there is something to select in the photo)
             if let analysis, let found = analysis.analysis(asset.id), scene == nil, !playLive, live != .loop, live != .bounce {
                 AnalysisOverlay(analysis: found, chrome: chrome, lookUp: analysis.lookUp)
             }
-            if let v = asset.livePhotoVideoId {
-                switch live {
-                case .loop, .bounce:
-                    LiveEffectPlayer(videoID: v, bounce: live == .bounce).id("\(v)\(live.rawValue)")
-                case .longExposure:
-                    if let exposure { Image(uiImage: exposure).resizable().scaledToFit() }
-                    else { LoadingIndicator().tint(.white) }
-                case .live:
-                    if playLive { LoopingVideo(id: v) }
-                    else if let f = vitality {
-                        VitalityVideo(url: f) { withAnimation(.easeOut(duration: 0.3)) { vitality = nil } }.transition(.opacity)
-                    }
-                case .off: EmptyView()
-                }
-            }
+            if let movie = asset.livePhotoVideoId { motion(movie) }
             // its first frame is the photo itself, then the light runs over it and it gains depth; zoomed in, the
             // original takes over (the scene is only as sharp as the screen)
             if let scene {
@@ -959,6 +922,19 @@ private struct ZoomableImage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
         .contentShape(.rect)
+    }
+
+    /// What moves of a Live Photo, by the effect chosen for it
+    @ViewBuilder private func motion(_ movie: String) -> some View {
+        if live == .loop || live == .bounce {
+            LiveEffectPlayer(videoID: movie, bounce: live == .bounce).id(movie + live.rawValue)
+        } else if live == .longExposure {
+            if let exposure { Image(uiImage: exposure).resizable().scaledToFit() } else { LoadingIndicator().tint(.white) }
+        } else if live == .live, playLive {
+            LoopingVideo(id: movie)
+        } else if live == .live, let clip = vitality {
+            VitalityVideo(url: clip) { withAnimation(.easeOut(duration: 0.3)) { vitality = nil } }.transition(.opacity)
+        }
     }
 
     private var holds: Bool { scene != nil || asset.isLivePhoto && live == .live }
@@ -988,22 +964,23 @@ private struct VideoPage: View {
     @State private var preview: UIImage?
 
     var body: some View {
-        // Videos zoomen wie Fotos (GitHub #64): dieselbe Zoom-Ansicht, Hinweise bleiben ungezoomt obenauf
-        let ratio = (video.id == asset.id ? video.presentationRatio : nil) ?? ViewerRatio.of(preview) ?? ViewerRatio.of(asset)
-        ZoomScroll(ratio: ratio, scale: $scale, onPinchClose: onPinchClose, active: isCurrent,
-                   onTap: { withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() } }) {
+        let shown = video.id == asset.id      // the player is this page's
+        let ratio = (shown ? video.presentationRatio : nil) ?? ViewerRatio.of(preview) ?? ViewerRatio.of(asset)
+        // the notes lie over it and keep their size
+        PhotoZoom(ratio: ratio, active: isCurrent, scale: $scale,
+                  actions: .init(tap: { withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() } }, close: onPinchClose)) {
             ZStack {
                 ViewerStill(id: asset.id, image: $preview)
-                if video.id == asset.id, !video.unplayable, let p = video.player { PlayerSurface(player: p) }
+                if shown, !video.unplayable, let player = video.player { PlayerSurface(player: player) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
         }
         .restingFit(fit.transform(ratio: ratio), zoomed: scale > 1.01, chrome: $chrome)
         .overlay {
-            if video.id == asset.id, video.unplayable { UnplayableVideoNote() }
-            else if video.id == asset.id, video.buffering { LoadingIndicator().tint(.white).allowsHitTesting(false).accessibilityIdentifier("video.buffering") }
-            else if video.id != asset.id, Connectivity.shared.serverOffline {
+            if shown, video.unplayable { UnplayableVideoNote() }
+            else if shown, video.buffering { LoadingIndicator().tint(.white).allowsHitTesting(false).accessibilityIdentifier("video.buffering") }
+            else if !shown, Connectivity.shared.serverOffline {
                 VStack(spacing: 10) {
                     Image(systemName: "play.slash.fill").font(.system(size: 40))
                     Text(String(localized: "Video braucht Verbindung zum Server")).font(.headline)
@@ -1138,10 +1115,9 @@ private struct InfoPanel: View {
     @State private var full = false
     @Environment(AppModel.self) private var app
     @State private var dto: AssetDTO?
-    @State private var nearby: [MapMarkerDTO] = []
-    /// „Mit Bereinigen bearbeitet“: alle so bearbeiteten Fotos (für den Tipp auf den Hinweis)
-    @State private var cleanedIDs: [String]?
-    @State private var nearbyChecked = false
+    @State private var nearby = NearbyPhotos()
+    /// Something was taken out of it with Clean Up
+    @State private var cleanedUp = false
     @State private var albums: [AlbumDTO] = []
     @State private var naming: PersonDTO?
     @State private var newName = ""
@@ -1229,7 +1205,7 @@ private struct InfoPanel: View {
                 guard !Task.isCancelled else { return }
                 withAnimation(.easeOut(duration: 0.2)) { full = true }
             }
-            await loadCleaned()
+            cleanedUp = await EditState.saved(for: asset.id)?.cleanup.isEmpty == false
             albums = (try? await ImmichClient.shared.albums(containing: asset.id)) ?? []
         }
         .actionSheets($sheet)
@@ -1310,12 +1286,10 @@ private struct InfoPanel: View {
                 if let source, !screen {
                     Label(source, systemImage: "square.and.arrow.down").font(.system(size: 15)).foregroundStyle(.secondary)
                 }
-                if let ids = cleanedIDs {
-                    Button { route = .assets(title: String(localized: "Mit Bereinigen bearbeitet"), ids: ids) } label: {
-                        Label(String(localized: "Mit Bereinigen bearbeitet"), systemImage: "eraser")
-                            .font(.system(size: 15)).foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
+                if cleanedUp {
+                    let title = "Edited with Clean Up"
+                    Button(title, systemImage: "eraser") { route = .assets(title: title, ids: [asset.id]) }
+                        .font(.system(size: 15)).foregroundStyle(.secondary).buttonStyle(.plain)
                 }
             }
             .padding(14)
@@ -1428,36 +1402,13 @@ private struct InfoPanel: View {
             .overlay(alignment: .trailing) { if !last { Rectangle().fill(Color(white: 0.3)).frame(width: 1, height: 16) } }
     }
 
-    /// War es eine Bereinigen-Bearbeitung? (gespeicherter Bearbeitungsstand mit Strichen) → Hinweis
-    private func loadCleaned() async {
-        guard let meta = await ImmichClient.shared.metadata(asset.id, key: "fotos.edit"), let json = meta["state"] as? String,
-              let st = try? JSONDecoder().decode(EditState.self, from: Data(json.utf8)), !st.cleanup.isEmpty else { return }
-        cleanedIDs = [asset.id]
-    }
-
-    /// Fotos im Umkreis von ~1 km (Immich-Kartenpunkte), ohne dieses Foto
-    private func loadNearby(_ lat: Double, _ lon: Double) async {
-        let all = (try? await ImmichClient.shared.mapMarkers()) ?? []
-        let here = CLLocation(latitude: lat, longitude: lon)
-        nearby = all.filter { $0.id != asset.id && here.distance(from: CLLocation(latitude: $0.lat, longitude: $0.lon)) < 1000 }
-        nearbyChecked = true
-        if nearby.isEmpty { app.toast(String(localized: "Keine anderen Fotos in der Nähe")) }
-    }
-
     @ViewBuilder private var mapCard: some View {
         if let lat = dto?.exifInfo?.latitude, let lon = dto?.exifInfo?.longitude, !(lat == 0 && lon == 0) {
             VStack(spacing: 0) {
                 Map(initialPosition: .region(MKCoordinateRegion(center: .init(latitude: lat, longitude: lon),
                                                                 latitudinalMeters: 1500, longitudinalMeters: 1500)),
                     interactionModes: []) {
-                    // „Fotos in der Nähe zeigen“: andere Fotos im Umkreis von ~1 km als kleine Vorschauen
-                    ForEach(nearby.prefix(25)) { m in
-                        Annotation("", coordinate: .init(latitude: m.lat, longitude: m.lon), anchor: .bottom) {
-                            AssetThumb(id: m.id).frame(width: 30, height: 30)
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white, lineWidth: 2))
-                        }
-                    }
+                    nearby.pins
                     Annotation("", coordinate: .init(latitude: lat, longitude: lon), anchor: .bottom) {
                         AssetThumb(id: asset.id).frame(width: 48, height: 48)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -1472,21 +1423,7 @@ private struct InfoPanel: View {
                     if !viewOnly { Button(String(localized: "Anpassen")) { sheet = .location([asset]) } }
                 }
                 .padding(14)
-                if !nearby.isEmpty {
-                    Button { route = .assets(title: String(localized: "In der Nähe"), ids: nearby.map(\.id)) } label: {
-                        HStack {
-                            Label(String(localized: "\(nearby.count) Fotos in der Nähe"), systemImage: "mappin.and.ellipse")
-                            Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-                        }
-                        .font(.system(size: 15)).padding(.horizontal, 14).padding(.bottom, 14)
-                    }
-                    .buttonStyle(.plain)
-                } else if !nearbyChecked {
-                    Button(String(localized: "Fotos in der Nähe zeigen")) { Task { await loadNearby(lat, lon) } }
-                        .font(.system(size: 15)).padding(.horizontal, 14).padding(.bottom, 14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+                NearbyRow(nearby: nearby, of: asset.id, at: CLLocation(latitude: lat, longitude: lon)) { route = .assets(title: String(localized: "Nearby"), ids: $0) }
             }
             .background(Self.card)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))

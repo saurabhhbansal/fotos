@@ -1,0 +1,29 @@
+name: Compare looks
+# Run by a change of this file. Draws portrait light, blur, texture and grain with the code of main and with this branch, and compares the pictures.
+on:
+  push:
+    paths: [".github/workflows/compare-looks.yml"]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: macos-26
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: |
+          cp scripts/compare-looks.swift /tmp/
+          git worktree add -q /tmp/before 972ab5e
+          build() {
+            (cd "$1" && swiftc -D RENDER App/Editor/{EditState,CropMath,DialScale,AIEdit,AIPatches,EditRenderer,HDREdit}.swift $3 App/Viewer/HDRPhoto.swift /tmp/compare-looks.swift -o "$2" \
+              -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker scripts/check-editor.plist)
+          }
+          build /tmp/before /tmp/old "" & a=$!
+          build . /tmp/new App/Editor/PortraitLook.swift & b=$!
+          wait $a && wait $b
+          /tmp/old /tmp/old.plist && /tmp/new /tmp/new.plist && /tmp/new /tmp/old.plist /tmp/new.plist

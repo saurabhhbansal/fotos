@@ -1,46 +1,69 @@
 import SwiftUI
 
-/// „Optionen“ fürs Teilen wie in Fotos: was mitgeschickt wird und in welchem Format. Gilt auch fürs nächste Teilen.
+/// What goes along when photos are shared. Stays as it was chosen, also for the next time.
+struct ShareOptions: Codable, Equatable {
+    var location = true
+    var captions = true
+    /// JPEG and H.264, which open everywhere, instead of HEIC and HEVC
+    var compatible = false
+    /// The photo as it was taken, without edits
+    var unedited = false
+
+    /// The file can't go out as it is
+    var needsProcessing: Bool { compatible || !(location && captions) }
+
+    private static let key = "shareOptions"
+    static var saved: ShareOptions {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: key) else { return ShareOptions() }
+            return (try? JSONDecoder().decode(ShareOptions.self, from: data)) ?? ShareOptions()
+        }
+        set { if let data = try? JSONEncoder().encode(newValue) { UserDefaults.standard.set(data, forKey: key) } }
+    }
+}
+
+/// "Share Options…": chosen first, shared right after
 struct ShareOptionsSheet: View {
     let ids: [String]
-    @Environment(\.dismiss) private var dismiss
+    @State private var options = ShareOptions.saved
     @Environment(AppModel.self) private var app
-    @State private var o = ShareOptions.saved
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    Label(o.location ? String(localized: "Ort ist enthalten") : String(localized: "Ort nicht enthalten"),
-                          systemImage: o.location ? "location.fill" : "location.slash")
-                        .foregroundStyle(.secondary)
+                    Label(options.location ? "Location is included" : "Location not included",
+                          systemImage: options.location ? "location.fill" : "location.slash").foregroundStyle(.secondary)
+                }
+                Section("Include") {
+                    Toggle("Location", isOn: $options.location)
+                    Toggle("Captions", isOn: $options.captions)
                 }
                 Section {
-                    Toggle(String(localized: "Ort"), isOn: $o.location)
-                    Toggle(String(localized: "Bildunterschriften"), isOn: $o.captions)
-                } header: { Text(String(localized: "Einschließen")) }
-                Section {
-                    Picker(String(localized: "Format"), selection: $o.compatible) {
-                        Text(String(localized: "Aktuell")).tag(false)
-                        Text(String(localized: "Kompatibelstes")).tag(true)
+                    Picker("Format", selection: $options.compatible) {
+                        Text("Current").tag(false)
+                        Text("Most Compatible").tag(true)
                     }
-                    Toggle(String(localized: "Unbearbeitetes Original"), isOn: $o.unedited)
+                    Toggle("Unedited Original", isOn: $options.unedited)
                 } footer: {
-                    Text(String(localized: "„Kompatibelstes“ schickt Fotos als JPEG und Videos als H.264, damit sie überall aufgehen."))
+                    Text("Most Compatible turns photos into JPEG and videos into H.264, which open everywhere.")
                 }
             }
-            .navigationTitle(String(localized: "Optionen"))
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Options").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(String(localized: "Abbrechen")) { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(String(localized: "Teilen")) {
-                        ShareOptions.saved = o
-                        dismiss()
-                        Task { try? await Task.sleep(for: .milliseconds(400)); await ShareService.share(ids, app: app) }
-                    }.bold()
-                }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Share", action: share).fontWeight(.bold) }
             }
+        }
+    }
+
+    private func share() {
+        ShareOptions.saved = options
+        dismiss()
+        Task {
+            try? await Task.sleep(for: .seconds(0.4))       // this sheet has to be gone before the next one comes
+            await ShareService.share(ids, app: app)
         }
     }
 }

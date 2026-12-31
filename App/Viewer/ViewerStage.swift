@@ -432,7 +432,7 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
 
     /// The photo as it is on the screen now (zoomed, pulled or above the info)
     private func pictureFrame() -> CGRect {
-        if ViewerZoom.zoomed, let v = ViewerZoom.current?.zoomView, v.isDescendant(of: pageLayer), v.bounds.width > 0 {
+        if ViewerZoom.zoomed, let v = ViewerZoom.current?.canvas, v.isDescendant(of: pageLayer), v.bounds.width > 0 {
             return v.convert(v.bounds, to: view)
         }
         let info = config.geometry.page(progress)
@@ -590,12 +590,12 @@ final class StageController: UIViewController, UIGestureRecognizerDelegate, UISc
 
     /// The scroll view of the info, if the touch is in it
     private func infoScroll() -> UIScrollView? {
-        func find(_ v: UIView) -> UIScrollView? {
-            if let s = v as? UIScrollView { return s }
-            for c in v.subviews { if let s = find(c) { return s } }
-            return nil
+        var level = infoHost.map { [$0.view!] } ?? []
+        while !level.isEmpty {
+            if let scroll = level.lazy.compactMap({ $0 as? UIScrollView }).first { return scroll }
+            level = level.flatMap(\.subviews)
         }
-        return infoHost.flatMap { find($0.view) }
+        return nil
     }
 
     private func inInfo(_ p: CGPoint) -> Bool {

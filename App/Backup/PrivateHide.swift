@@ -439,7 +439,7 @@ enum PrivateHide {
             count.late += count.send.flatMap { owners[$0.localIdentifier] ?? [] }
             count.send = []
         }
-        await each(count.send, atOnce: BackupEngine.parallelUploads) { a in
+        await each(count.send, atOnce: BackupEngine.sideBySide) { a in
             let lid = a.localIdentifier, engine = BackupEngine.shared, mine = owners[lid] ?? []
             guard !count.stopped, !skipped(lid, mine) else { return }
             let ok = await limited(lid, idle: patient ? idleLimit : quickLimit) {

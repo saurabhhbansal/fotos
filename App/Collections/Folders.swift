@@ -1,355 +1,276 @@
 import SwiftUI
 
-/// Ordneransicht (GitHub #42): Fotos so, wie sie auf dem Server in Ordnern liegen – vor allem für externe
-/// Bibliotheken mit eigener Ordnerstruktur. Quelle ist Immichs Ordner-Schnittstelle (view/folder).
-/// Immichs interne Ablage hochgeladener Fotos (upload/<Benutzer-ID>/ab/cd) ist kein echter Ordner und bleibt weg.
-@MainActor @Observable final class FolderStore {
-    static let shared = FolderStore()
-    /// Alle Ordner mit Fotos (volle Pfade, sortiert)
-    private(set) var paths: [String] = []
-    /// gemeinsamer Anfang aller Pfade – die oberste Ebene der Ansicht
-    private(set) var root = ""
-    private(set) var loaded = false
-    private var covers: [String: String] = (UserDefaults.standard.dictionary(forKey: "folders.covers") as? [String: String]) ?? [:] {
-        didSet { UserDefaults.standard.set(covers, forKey: "folders.covers") }
-    }
-    private var contents: [String: [Asset]] = [:]
+/// The folders of the library in Drime, as they are there. Worked out from Drime's listing on this iPhone, so nothing is asked for.
+@MainActor @Observable
+final class LibraryFolders {
+    static let shared = LibraryFolders()
 
-    /// Ordnerliste vom letzten Mal: Der Abschnitt „Ordner“ steht beim Öffnen sofort an seinem Platz (GitHub #69).
-    init() {
-        let saved = UserDefaults.standard.stringArray(forKey: "folders.paths") ?? []
-        if !saved.isEmpty { paths = saved; root = Self.commonDirectory(saved) }
+    struct Folder: Sendable {
+        /// Paths, by name
+        var subfolders: [String] = []
+        /// What lies in the folder itself, oldest first
+        var photos: [String] = []
+        /// The newest photo here or further down
+        var newest = Date.distantPast
     }
+    /// path → folder; "" is the top of the library
+    private var tree: [String: Folder] = [:]
+    /// Where the first page starts: folders with nothing but one other folder in them are passed over
+    private(set) var top = ""
+    private(set) var loaded = false
+    var isEmpty: Bool { subfolders(of: top).isEmpty }
 
     func load() async {
-        guard let all = try? await ImmichClient.shared.folderPaths() else { return }
-        #if DEBUG
-        let showAll = ProcessInfo.processInfo.environment["FOTOS_FOLDERS_ALL"] != nil
-        #else
-        let showAll = false
-        #endif
-        let keep = showAll ? all : all.filter { !Self.isInternal($0) }
-        let sorted = keep.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-        // Zwischenspeicher nur verwerfen, wenn sich die Ordner wirklich geändert haben – sonst luden die Titelbilder bei
-        // jedem Öffnen der Sammlungen neu und blieben ~2 s leer (GitHub #60)
-        if sorted != paths || !loaded {
-            paths = sorted
-            root = Self.commonDirectory(paths)
-            UserDefaults.standard.set(sorted, forKey: "folders.paths")
-            contents = [:]; latestCache = [:]
-            covers = covers.filter { k, _ in paths.contains { $0 == k || $0.hasPrefix(k + "/") } }
+        var folderOf: [Int64: String] = [:]
+        for file in Ledger.shared.cloud.values { folderOf[file.entryID] = file.folder.split(separator: "/").joined(separator: "/") }
+        let photos = PhotoIndex.shared.items.values.compactMap { item -> (id: String, folder: String, taken: Date)? in
+            guard let folder = item.entryID.flatMap({ folderOf[$0] }) else { return nil }
+            return (item.asset.id, folder, item.taken)
         }
-        loaded = true
+        let all = Set(folderOf.values)
+        let (tree, top) = await Task.detached(priority: .userInitiated) {
+            let tree = Self.tree(of: all, photos: photos)
+            return (tree, Self.start(tree))
+        }.value
+        (self.tree, self.top, loaded) = (tree, top, true)
     }
 
-    /// Abmelden: nichts vom Konto behalten
-    func reset() {
-        paths = []; root = ""; loaded = false; covers = [:]; contents = [:]; latestCache = [:]
-        UserDefaults.standard.removeObject(forKey: "folders.paths")
+    /// Signed out: nothing of the account stays
+    func forget() {
+        (tree, top, loaded) = ([:], "", false)
     }
 
-    nonisolated static func isInternal(_ p: String) -> Bool {
-        let c = p.split(separator: "/")
-        if let i = c.lastIndex(of: "upload"), i + 1 < c.count, c[i + 1].count == 36 { return true }
-        return c.contains("encoded-video") || c.contains("thumbs")
-    }
+    // MARK: Looking things up
 
-    /// Längster gemeinsamer Ordner (bei nur einem Ordner dessen übergeordneter, damit er als Eintrag erscheint)
-    nonisolated static func commonDirectory(_ paths: [String]) -> String {
-        guard let first = paths.first else { return "" }
-        var common = first.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-        if paths.count == 1 { common.removeLast() }
-        for p in paths.dropFirst() {
-            let c = p.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-            var n = 0
-            while n < common.count, n < c.count, common[n] == c[n] { n += 1 }
-            common = Array(common.prefix(n))
-        }
-        // ein Ordner, der selbst Fotos hat, aber zugleich der Anfang ist, bleibt sichtbar: eine Ebene höher beginnen
-        let j = common.joined(separator: "/")
-        if paths.count > 1, paths.contains(j), !common.isEmpty { common.removeLast() }
-        return common.joined(separator: "/")
-    }
-
-    /// Unterordner direkt unter `dir` (volle Pfade)
-    func children(of dir: String) -> [String] {
-        let prefix = dir.hasSuffix("/") ? dir : dir + "/"
-        var seen = Set<String>(), out: [String] = []
-        for p in paths where p.hasPrefix(prefix) {
-            guard let name = p.dropFirst(prefix.count).split(separator: "/").first else { continue }
-            let child = prefix + name
-            if seen.insert(child).inserted { out.append(child) }
-        }
-        return out
-    }
-
-    func hasPhotos(_ dir: String) -> Bool { paths.contains(dir) }
-
-    /// Alle Ordner unterhalb der obersten Ebene (auch reine Zwischenordner ohne eigene Fotos) – für die Suche
-    var allDirectories: [String] {
-        var out = Set<String>()
-        let pre = root.isEmpty ? "" : root + "/"
-        // vom Pfad aus nach oben bis zur obersten Ebene; der Pfad bleibt dabei unverändert (auch der führende „/“,
-        // sonst öffnete ein Treffer bei Ordnern aus mehreren Hauptordnern einen leeren Ordner – GitHub #49)
-        for p in paths where p.hasPrefix(pre) {
-            var d = p
-            while d.count > pre.count, d.hasPrefix(pre) {
-                out.insert(d)
-                guard let i = d.lastIndex(of: "/") else { break }
-                d = String(d[..<i])
-            }
-        }
-        return out.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-    }
-
-    /// Unterzeile wie in Fotos, nur eine Ebene tief: „3 Ordner · 120 Fotos“ (GitHub #46)
-    func summary(_ dir: String) async -> String {
-        let folders = children(of: dir).count
-        let photos = hasPhotos(dir) ? await assets(dir).count : 0
-        var parts: [String] = []
-        if folders > 0 { parts.append(folders == 1 ? String(localized: "1 Ordner") : String(localized: "\(folders) Ordner")) }
-        if photos > 0 || folders == 0 { parts.append(photos == 1 ? String(localized: "1 Objekt") : String(localized: "\(photos) Objekte")) }
-        return parts.joined(separator: " · ")
-    }
-
-    /// Ordner mit Unterordnern: Mosaik aus bis zu vier Titelbildern der Unterordner (wie Album-Ordner in Fotos)
-    func mosaic(_ dir: String) async -> [String] {
-        var out: [String] = []
-        for c in children(of: dir).prefix(4) { if let id = await cover(c) { out.append(id) } }
-        if out.count < 4, hasPhotos(dir) {
-            for a in await assets(dir).reversed() where !out.contains(a.id) { out.append(a.id); if out.count == 4 { break } }
-        }
-        return out
-    }
-
-    /// Neuestes Foto im Ordner oder darunter (für „Neueste zuerst“)
-    func latest(_ dir: String) async -> Date {
-        if let d = latestCache[dir] { return d }
-        var best = Date.distantPast
-        if hasPhotos(dir), let d = await assets(dir).last?.date { best = d }
-        for c in children(of: dir) { best = max(best, await latest(c)) }
-        latestCache[dir] = best
-        return best
-    }
-    private var latestCache: [String: Date] = [:]
-
-    /// Ordner sortieren wie in der Ordneransicht gewählt – gilt auch für die Ordner-Reihe in den Sammlungen (GitHub #57)
-    func sorted(_ subs: [String], by sort: FolderSort) async -> [String] {
-        switch sort {
-        case .nameAsc: return subs.sorted { Self.name($0).localizedStandardCompare(Self.name($1)) == .orderedAscending }
-        case .nameDesc: return subs.sorted { Self.name($0).localizedStandardCompare(Self.name($1)) == .orderedDescending }
-        case .newest, .oldest:
-            var d: [String: Date] = [:]
-            for s in subs { d[s] = await latest(s) }
-            return subs.sorted { sort == .newest ? d[$0]! > d[$1]! : d[$0]! < d[$1]! }
+    func subfolders(of path: String, in order: FolderOrder = .nameAsc) -> [String] {
+        let names = tree[path]?.subfolders ?? []
+        func newest(_ p: String) -> Date { tree[p]?.newest ?? .distantPast }
+        return switch order {
+        case .nameAsc: names
+        case .nameDesc: names.reversed()
+        case .newest: names.sorted { newest($0) > newest($1) }
+        case .oldest: names.sorted { newest($0) < newest($1) }
         }
     }
 
-    /// Name on a tile; the topmost level has none of its own.
-    func title(_ dir: String) -> String { dir == root ? String(localized: "Ordner") : Self.name(dir) }
+    /// The photos lying directly in a folder, oldest first. Hidden ones never show.
+    func photos(in path: String) -> [Asset] {
+        _ = PhotoIndex.shared.version       // whoever shows them hears of a photo hidden or deleted
+        return (tree[path]?.photos ?? []).compactMap { PhotoIndex.shared.item($0)?.asset }.filter { !$0.isHidden }
+    }
+    func hasPhotos(_ path: String) -> Bool { tree[path]?.photos.isEmpty == false }
 
-    nonisolated static func name(_ dir: String) -> String { dir.split(separator: "/").last.map(String.init) ?? dir }
-
-    /// Fotos direkt im Ordner. Nur Erfolge werden gemerkt: früher blieb ein Ordner nach einer abgebrochenen Anfrage
-    /// bis zum nächsten Start „leer“ (leere Kacheln und Ordner auf dem iPhone, GitHub #60). Höchstens 3 Ordner
-    /// gleichzeitig, mit zwei Wiederholungen – jede Kachel lädt dafür den ganzen Ordnerinhalt.
-    func assets(_ dir: String) async -> [Asset] {
-        if let c = contents[dir] {
-            // The folder can outlive a hide or deletion, even when its path never changes.
-            return c.filter { PhotoIndex.shared.item($0.id)?.asset.isHidden == false }
+    /// Every folder from the first page on
+    var everyFolder: [String] {
+        var found: [String] = [], ahead = subfolders(of: top)
+        while let next = ahead.popLast() {
+            found.append(next)
+            ahead += subfolders(of: next)
         }
-        if let t = loading[dir] { return await t.value ?? [] }
-        let t = Task { () -> [Asset]? in
-            await acquire()
-            defer { release() }
-            for attempt in 0..<3 {
-                if Task.isCancelled { return nil }
-                if let r = try? await ImmichClient.shared.folderAssets(dir) {
-                    return r.map(\.asset).sorted { $0.date < $1.date }
-                }
-                try? await Task.sleep(for: .seconds(attempt == 0 ? 1 : 3))
-            }
-            return nil
-        }
-        loading[dir] = t
-        let r = await t.value
-        loading[dir] = nil
-        if let r { contents[dir] = r }
-        return r ?? []
-    }
-    private var loading: [String: Task<[Asset]?, Never>] = [:]
-    private var active = 0
-    private var waiting: [CheckedContinuation<Void, Never>] = []
-    private func acquire() async {
-        if active < 3 { active += 1; return }
-        await withCheckedContinuation { waiting.append($0) }
-    }
-    private func release() {
-        if waiting.isEmpty { active -= 1 } else { waiting.removeFirst().resume() }
+        return found.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
-    /// Titelbild: neuestes Foto im Ordner selbst, sonst im ersten Unterordner mit Fotos
-    func cover(_ dir: String) async -> String? {
-        if let c = covers[dir], PhotoIndex.shared.item(c)?.asset.isHidden == false { return c }
-        let source = hasPhotos(dir) ? dir : paths.first { $0.hasPrefix(dir + "/") }
-        guard let source else { return nil }
-        let list = await assets(source)
-        guard let id = list.last(where: { $0.trashedAt == nil })?.id else { return nil }
-        covers[dir] = id
-        return id
+    /// Pictures for a folder's tile: one, or up to four where there are folders in it
+    func pictures(of path: String) -> [String] {
+        let inside = subfolders(of: path)
+        guard !inside.isEmpty else { return [cover(of: path)].compactMap { $0 } }
+        var ids: [String] = []
+        for p in inside where ids.count < 4 { if let id = cover(of: p) { ids.append(id) } }
+        for a in photos(in: path).reversed() where ids.count < 4 && !ids.contains(a.id) { ids.append(a.id) }
+        return ids
+    }
+    private func cover(of path: String) -> String? {
+        if let own = photos(in: path).last { return own.id }
+        for p in subfolders(of: path) { if let id = cover(of: p) { return id } }
+        return nil
+    }
+
+    /// "3 Folders · 120 Items", of this level alone
+    func contents(of path: String) -> String {
+        let folders = subfolders(of: path).count, items = photos(in: path).count
+        let inside = folders == 1 ? "1 Folder" : "\(folders) Folders"
+        return folders == 0 ? Self.items(items) : items == 0 ? inside : inside + " · " + Self.items(items)
+    }
+    static func items(_ n: Int) -> String { n == 1 ? "1 Item" : "\(n) Items" }
+
+    func title(_ path: String) -> String { path == top ? "Folders" : Self.name(path) }
+    nonisolated static func name(_ path: String) -> String { path.split(separator: "/").last.map(String.init) ?? path }
+    nonisolated static func parent(_ path: String) -> String { path.split(separator: "/").dropLast().joined(separator: "/") }
+
+    // MARK: Building
+
+    nonisolated private static func tree(of folders: Set<String>, photos: [(id: String, folder: String, taken: Date)]) -> [String: Folder] {
+        var tree = ["": Folder()]
+        func add(_ path: String) {
+            guard tree[path] == nil else { return }
+            tree[path] = Folder()
+            add(parent(path))
+            tree[parent(path)]?.subfolders.append(path)
+        }
+        for f in folders where !isStorage(f) { add(f) }
+        for p in photos.sorted(by: { $0.taken < $1.taken }) where tree[p.folder] != nil {
+            tree[p.folder]?.photos.append(p.id)
+            var up = p.folder
+            tree[up]?.newest = p.taken          // sorted by time: the last one is the newest
+            while !up.isEmpty { up = parent(up); tree[up]?.newest = p.taken }
+        }
+        for path in tree.keys {
+            tree[path]?.subfolders.sort { name($0).localizedStandardCompare(name($1)) == .orderedAscending }
+        }
+        return tree
+    }
+
+    nonisolated private static func start(_ tree: [String: Folder]) -> String {
+        var at = ""
+        while let here = tree[at], here.photos.isEmpty, here.subfolders.count == 1,
+              let next = tree[here.subfolders[0]], next.photos.isEmpty, !next.subfolders.isEmpty { at = here.subfolders[0] }
+        return at
+    }
+
+    /// Folders another photo server keeps its files in, copied to Drime as they were: nobody made them, and their names say nothing
+    nonisolated private static func isStorage(_ path: String) -> Bool {
+        let parts = path.split(separator: "/")
+        return parts.contains("thumbs") || parts.contains("encoded-video")
+            || zip(parts, parts.dropFirst()).contains { $0 == "upload" && UUID(uuidString: String($1)) != nil }
     }
 }
 
-/// Sortierung der Ordner (GitHub #46)
-enum FolderSort: String, CaseIterable, Identifiable {
+/// The order of folders; the names are saved.
+enum FolderOrder: String, CaseIterable, Identifiable {
     case nameAsc, nameDesc, newest, oldest
-    var id: String { rawValue }
+    static let key = "folderSort"
+    var id: Self { self }
     var title: String {
         switch self {
-        case .nameAsc: String(localized: "Name (A–Z)"); case .nameDesc: String(localized: "Name (Z–A)")
-        case .newest: String(localized: "Neueste zuerst"); case .oldest: String(localized: "Älteste zuerst")
+        case .nameAsc: "Name (A–Z)"
+        case .nameDesc: "Name (Z–A)"
+        case .newest: "Newest First"
+        case .oldest: "Oldest First"
         }
     }
 }
 
-/// Kachel eines Ordners: mit Unterordnern als Mosaik + Ordnersymbol, der letzte Ordner einer Kette wie ein Album
-/// (ein Titelbild) – so wie Fotos Album-Ordner und Alben zeigt (GitHub #42/#46).
-struct FolderTile: View {
-    let path: String
-    private var store: FolderStore { .shared }
-    @State private var covers: [String] = []
-    @State private var summary = ""
+// MARK: - Tiles
 
-    var body: some View {
-        let isFolder = !store.children(of: path).isEmpty
-        VStack(alignment: .leading, spacing: 4) {
-            RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.appFill)
-                .aspectRatio(1, contentMode: .fit)
-                .overlay {
-                    if isFolder && covers.count > 1 {
-                        // immer vier feste Felder (leere grau) wie bei Album-Ordnern in Fotos
-                        Grid(horizontalSpacing: 4, verticalSpacing: 4) {
-                            ForEach(0..<2, id: \.self) { r in
-                                GridRow {
-                                    ForEach(0..<2, id: \.self) { c in
-                                        let i = r * 2 + c
-                                        Group {
-                                            if i < covers.count { AssetThumb(id: covers[i]) } else { Color.appFill2 }
-                                        }
-                                        .aspectRatio(1, contentMode: .fill)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                    }
-                                }
-                            }
-                        }
-                        .padding(8)
-                    } else if let c = covers.first {
-                        AssetThumb(id: c, size: .preview).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    } else {
-                        Image(systemName: isFolder ? "folder" : "photo.on.rectangle").font(.system(size: 40)).foregroundStyle(.secondary)
-                    }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .tilePicture(radius: 18)
-            Group {
-                if isFolder { Label(store.title(path), systemImage: "folder") } else { Text(store.title(path)) }
-            }
-            .font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
-            Text(summary.isEmpty ? " " : summary).font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1)
-        }
-        .task(id: path) {
-            covers = isFolder ? await store.mosaic(path) : [await store.cover(path)].compactMap { $0 }
-            summary = await store.summary(path)
-        }
-    }
-}
-
-/// Karte in der Sammlungen-Übersicht (Reihe „Ordner“): Mosaik bei Ordnern mit Unterordnern, sonst Titelbild
+/// A folder in the row in Collections and among the pins
 struct FolderCard: View {
     let path: String
-    @State private var covers: [String] = []
     var body: some View {
-        let isFolder = !FolderStore.shared.children(of: path).isEmpty
-        Group {
-            if isFolder && covers.count > 1 {
-                MosaicCard(ids: covers, title: FolderStore.shared.title(path))
-            } else {
-                SmallCard(assetID: covers.first, title: FolderStore.shared.title(path), badge: isFolder ? "folder.fill" : nil)
-            }
-        }
-        .task(id: path) {
-            covers = isFolder ? await FolderStore.shared.mosaic(path) : [await FolderStore.shared.cover(path)].compactMap { $0 }
-        }
-    }
-}
-
-/// Ein Ordner wie ein Album-Ordner in Fotos: Unterordner als Kacheln (2 Spalten), sortierbar.
-/// Der letzte Ordner einer Kette öffnet sich direkt als Fotoraster – wie ein Album.
-struct FolderScreen: View {
-    let path: String
-    private var store: FolderStore { .shared }
-    @AppStorage("folderSort") private var sortRaw = FolderSort.nameAsc.rawValue
-    @State private var assets: [Asset]?
-    @State private var order: [String] = []
-
-    var body: some View {
-        let subs = store.children(of: path)
-        let title = store.title(path)
-        if subs.isEmpty {
-            AssetGridScreen(title: title, assets: assets ?? [], loading: assets == nil)
-                .task { let now = await store.assets(path); if !Task.isCancelled, now != assets { assets = now } }
-                .onChange(of: PhotoIndex.shared.version) { _, _ in
-                    if let now = assets { assets = now.compactMap { PhotoIndex.shared.anyItem($0.id)?.asset }.filter { !$0.isHidden } }
-                }
+        let store = LibraryFolders.shared, pictures = store.pictures(of: path)
+        if pictures.count > 1 {
+            MosaicCard(ids: pictures, title: store.title(path))
         } else {
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], spacing: 18) {
-                    if store.hasPhotos(path) {
-                        CollectionTile(route: .folderPhotos(path), place: "folder") { OwnPhotosTile(path: path) }
-                    }
-                    ForEach(order.isEmpty ? subs : order, id: \.self) { s in
-                        CollectionTile(route: .folder(s), place: "folder") { FolderTile(path: s) }
-                    }
-                }
-                .padding(20)
-                .padding(.bottom, 90)
-            }
-            .background(Color.appBackground)
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Picker(String(localized: "Sortieren"), selection: $sortRaw) {
-                            ForEach(FolderSort.allCases) { Text($0.title).tag($0.rawValue) }
-                        }
-                    } label: { Image(systemName: "arrow.up.arrow.down") }
-                    .accessibilityLabel(String(localized: "Sortieren"))
-                }
-            }
-            .task(id: sortRaw) { order = await store.sorted(subs, by: FolderSort(rawValue: sortRaw) ?? .nameAsc) }
+            SmallCard(assetID: pictures.first, title: store.title(path), badge: store.subfolders(of: path).isEmpty ? nil : "folder.fill")
         }
     }
 }
 
-/// Kachel „Fotos in diesem Ordner“, wenn ein Ordner selbst Fotos UND Unterordner hat
-private struct OwnPhotosTile: View {
-    let path: String
-    @State private var cover: String?
-    @State private var count = 0
+/// A tile on a folder's page: a square picture, a name and what is in it
+private struct FolderTile<Picture: View>: View {
+    let title: String
+    var symbol: String?
+    let detail: String
+    @ViewBuilder let picture: Picture
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.appFill)
-                .aspectRatio(1, contentMode: .fit)
-                .overlay { if let cover { AssetThumb(id: cover, size: .preview) } }
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            Color.card.aspectRatio(1, contentMode: .fit)
+                .overlay { picture }
+                .clipShape(.rect(cornerRadius: 18, style: .continuous))
                 .tilePicture(radius: 18)
-            Text(String(localized: "Fotos in diesem Ordner")).font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
-            Text(count == 1 ? String(localized: "1 Objekt") : String(localized: "\(count) Objekte")).font(.system(size: 14)).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                if let symbol { Image(systemName: symbol) }
+                Text(title)
+            }
+            .font(.system(size: 16, weight: .semibold))
+            Text(detail).font(.system(size: 14)).foregroundStyle(.secondary)
         }
-        .task(id: path) {
-            let a = await FolderStore.shared.assets(path)
-            count = a.count; cover = a.last?.id
+        .foregroundStyle(.primary).lineLimit(1)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Four squares, the ones without a picture grey
+private struct FourPictures: View {
+    let ids: [String]
+    var body: some View {
+        VStack(spacing: 4) {
+            ForEach([0, 2], id: \.self) { first in
+                HStack(spacing: 4) {
+                    ForEach(first..<first + 2, id: \.self) { i in
+                        Color.raised.overlay { if ids.indices.contains(i) { AssetThumb(id: ids[i]) } }
+                            .clipShape(.rect(cornerRadius: 8, style: .continuous))
+                    }
+                }
+            }
+        }
+        .padding(8)
+    }
+}
+
+// MARK: - Page
+
+/// What is in a folder: the folders in it as tiles, or its photos where there are none.
+struct FolderPage: View {
+    let path: String
+    @AppStorage(FolderOrder.key) private var order = FolderOrder.nameAsc
+    @State private var photos: [Asset]?
+    private var store: LibraryFolders { .shared }
+
+    var body: some View {
+        let inside = store.subfolders(of: path, in: order)
+        Group {
+            if inside.isEmpty {
+                AssetGridScreen(title: store.title(path), assets: photos ?? [], loading: photos == nil)
+            } else {
+                tiles(inside)
+            }
+        }
+        .task(id: PhotoIndex.shared.version) {
+            await store.load()
+            let now = store.photos(in: path)
+            if !Task.isCancelled, now != photos { photos = now }
+        }
+    }
+
+    private func tiles(_ inside: [String]) -> some View {
+        ScrollView {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 2), spacing: 18) {
+                if store.hasPhotos(path) {
+                    let own = store.photos(in: path)
+                    CollectionTile(route: .folderPhotos(path), place: "folder") {
+                        FolderTile(title: "Photos in This Folder", detail: LibraryFolders.items(own.count)) {
+                            if let newest = own.last { AssetThumb(id: newest.id, size: .preview) }
+                        }
+                    }
+                }
+                ForEach(inside, id: \.self) { p in
+                    CollectionTile(route: .folder(p), place: "folder") { tile(p) }
+                }
+            }
+            .padding([.horizontal, .top], 20).padding(.bottom, 110)
+        }
+        .background(Color.page)
+        .navigationTitle(store.title(path)).navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu("Sort", systemImage: "arrow.up.arrow.down") {
+                    Picker("Sort", selection: $order) { ForEach(FolderOrder.allCases) { Text($0.title).tag($0) } }
+                }
+            }
+        }
+    }
+
+    private func tile(_ p: String) -> some View {
+        let pictures = store.pictures(of: p), hasFolders = !store.subfolders(of: p).isEmpty
+        return FolderTile(title: store.title(p), symbol: hasFolders ? "folder" : nil, detail: store.contents(of: p)) {
+            if pictures.count > 1 {
+                FourPictures(ids: pictures)
+            } else if let only = pictures.first {
+                AssetThumb(id: only, size: .preview)
+            } else {
+                Image(systemName: hasFolders ? "folder" : "photo.on.rectangle").font(.system(size: 40)).foregroundStyle(.secondary)
+            }
         }
     }
 }

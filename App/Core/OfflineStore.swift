@@ -87,18 +87,16 @@ final class OfflineStore: @unchecked Sendable {
         guard !d.isEmpty, let n = name(id) else { return }
         writeLock.lock(); defer { writeLock.unlock() }
         let u = url(kind, n)
-        lock.lock(); let oldName = keys[kind]?[id]; lock.unlock()
-        let oldSize = oldName.flatMap { (try? url(kind, $0).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 } ?? 0
+        let before = lock.withLock { keys[kind]?[id] }.map { url(kind, $0) }
+        let freed = before.flatMap { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize } ?? 0
         try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
         guard (try? d.write(to: u, options: .atomic)) != nil else { return }
-        lock.lock()
-        keys[kind, default: [:]][id] = n
-        sizes[kind, default: 0] += d.count - oldSize
-        lock.unlock()
-        if let oldName, oldName != n {
-            let ou = url(kind, oldName)
-            try? FileManager.default.removeItem(at: ou)
+        lock.withLock {
+            keys[kind, default: [:]][id] = n
+            sizes[kind, default: 0] += d.count - freed
         }
+        // it had another name: an older version of the picture
+        if let before, before != u { try? FileManager.default.removeItem(at: before) }
     }
 
     /// Drops both previews of an item (its compressed copy in Photos took their place).
@@ -127,11 +125,9 @@ final class OfflineStore: @unchecked Sendable {
     }
 
     func count(_ kind: Kind) -> Int { lock.lock(); defer { lock.unlock() }; return keys[kind]?.count ?? 0 }
-    /// Nur Vorschauen von Objekten, die noch in der Mediathek sind (gelöschte/fremde zählen nicht mit – sonst
-    /// stand dort „89 760 von 56 885“, GitHub #51)
+    /// How many of these items have one. Previews of what has left the library are not counted.
     func count(_ kind: Kind, among ids: Set<String>) -> Int {
-        lock.lock(); defer { lock.unlock() }
-        return keys[kind]?.keys.reduce(0) { ids.contains($1) ? $0 + 1 : $0 } ?? 0
+        lock.withLock { keys[kind, default: [:]].keys.count(where: ids.contains) }
     }
     func bytes(_ kind: Kind) -> Int { lock.lock(); defer { lock.unlock() }; return sizes[kind] ?? 0 }
 

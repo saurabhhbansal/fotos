@@ -1,15 +1,15 @@
 import SwiftUI
 
-/// Intelligentes Album wie in Fotos (Mac): Regeln, die der Server filtern kann; alle Bedingungen müssen zutreffen.
-/// Gespeichert je Konto auf diesem iPhone, der Inhalt kommt immer frisch vom Server (Metadaten-Suche).
+/// An album that fills itself: everything all of its rules fit. The names of the fields are saved, never change them.
 struct SmartAlbum: Codable, Identifiable, Hashable {
     var id = UUID().uuidString
     var name = ""
-    var conditions: [Condition] = [Condition()]
+    var conditions = [Condition()]
 
     struct Condition: Codable, Hashable, Identifiable {
         var id = UUID().uuidString
-        var field: Field = .favorite
+        var field = Field.favorite
+        // what the rule compares with; each field looks at its own of these
         var text = ""
         var number = 30
         var date = Date()
@@ -17,146 +17,206 @@ struct SmartAlbum: Codable, Identifiable, Hashable {
         var flag = true
     }
 
-    enum Field: String, Codable, CaseIterable {
+    enum Field: String, Codable, CaseIterable, Identifiable {
         case favorite, photo, video, live, lastDays, between, person, city, country, make, model, lens, filename, tag
+        var id: Self { self }
 
-        var title: String {
+        /// What has to be given for it
+        enum Input { case nothing, yesOrNo, days, range, person, keyword, words }
+
+        private var row: (title: String, input: Input) {
             switch self {
-            case .favorite: String(localized: "Favorit"); case .photo: String(localized: "Medienart: Foto")
-            case .video: String(localized: "Medienart: Video"); case .live: String(localized: "Live Photo")
-            case .lastDays: String(localized: "In den letzten … Tagen aufgenommen"); case .between: String(localized: "Aufgenommen zwischen")
-            case .person: String(localized: "Person"); case .city: String(localized: "Ort (Stadt)"); case .country: String(localized: "Land")
-            case .make: String(localized: "Kamerahersteller"); case .model: String(localized: "Kameramodell"); case .lens: String(localized: "Objektiv")
-            case .filename: String(localized: "Dateiname enthält"); case .tag: String(localized: "Schlagwort/Kategorie")
+            case .favorite: ("Favorite", .yesOrNo)
+            case .photo: ("Media type: Photo", .nothing)
+            case .video: ("Media type: Video", .nothing)
+            case .live: ("Live Photo", .yesOrNo)
+            case .lastDays: ("Taken in the last … days", .days)
+            case .between: ("Taken between", .range)
+            case .person: ("Person", .person)
+            case .city: ("Place (city)", .words)
+            case .country: ("Country", .words)
+            case .make: ("Camera make", .words)
+            case .model: ("Camera model", .words)
+            case .lens: ("Lens", .words)
+            case .filename: ("Filename contains", .words)
+            case .tag: ("Keyword/Category", .keyword)
             }
         }
+        var title: String { row.title }
+        var input: Input { row.input }
     }
 
+    /// The rules as the search of the library takes them (`LocalServer`). A rule whose field was left empty counts for nothing.
     var filter: [String: Any] {
-        var f: [String: Any] = [:]
-        let iso = ISO8601DateFormatter()
-        var people: [String] = [], tags: [String] = []     // several of a kind: all of them apply
-        for c in conditions {
+        var all: [String: Any] = [:]
+        func every(_ kind: String, _ value: String) {       // several of a kind: all of them apply
+            let before = (all[kind] as? [String: [String]])?["all"] ?? []
+            all[kind] = ["all": before + [value]]
+        }
+        for c in conditions where !c.isBlank {
             switch c.field {
-            case .favorite: f["isFavorite"] = ["eq": c.flag]
-            case .photo: f["type"] = ["eq": "IMAGE"]
-            case .video: f["type"] = ["eq": "VIDEO"]
-            case .live: f["isMotion"] = ["eq": c.flag]
-            case .lastDays: f["takenAt"] = ["gte": iso.string(from: Date().addingTimeInterval(-Double(c.number) * 86400))]
-            case .between: f["takenAt"] = ["gte": iso.string(from: Calendar.current.startOfDay(for: c.date)),
-                                           "lt": iso.string(from: Calendar.current.startOfDay(for: c.date2).addingTimeInterval(86400))]
-            case .person: if !c.text.isEmpty { people.append(c.text) }
-            case .city: if !c.text.isEmpty { f["city"] = ["eq": c.text] }
-            case .country: if !c.text.isEmpty { f["country"] = ["eq": c.text] }
-            case .make: if !c.text.isEmpty { f["make"] = ["eq": c.text] }
-            case .model: if !c.text.isEmpty { f["model"] = ["eq": c.text] }
-            case .lens: if !c.text.isEmpty { f["lensModel"] = ["eq": c.text] }
-            case .filename: if !c.text.isEmpty { f["originalFileName"] = ["like": "%\(c.text)%"] }
-            case .tag: if !c.text.isEmpty { tags.append(c.text) }
+            case .favorite: all["isFavorite"] = ["eq": c.flag]
+            case .live: all["isMotion"] = ["eq": c.flag]
+            case .photo: all["type"] = ["eq": "IMAGE"]
+            case .video: all["type"] = ["eq": "VIDEO"]
+            case .lastDays, .between: all["takenAt"] = c.span
+            case .person: every("personIds", c.text)
+            case .tag: every("tagIds", c.text)
+            case .city: all["city"] = ["eq": c.text]
+            case .country: all["country"] = ["eq": c.text]
+            case .make: all["make"] = ["eq": c.text]
+            case .model: all["model"] = ["eq": c.text]
+            case .lens: all["lensModel"] = ["eq": c.text]
+            case .filename: all["originalFileName"] = ["like": "%" + c.text + "%"]
             }
         }
-        if !people.isEmpty { f["personIds"] = ["all": people] }
-        if !tags.isEmpty { f["tagIds"] = ["all": tags] }
-        return f
+        return all
     }
 }
 
+private extension SmartAlbum.Condition {
+    var isBlank: Bool {
+        switch field.input {
+        case .person, .keyword, .words: text.isEmpty
+        case .nothing, .yesOrNo, .days, .range: false
+        }
+    }
+    /// When a photo has to be taken: from … on, and before …
+    var span: [String: String] {
+        let calendar = Calendar.current
+        if field == .lastDays { return ["gte": Date(timeIntervalSinceNow: -86_400 * Double(number)).ISO8601Format()] }
+        let last = calendar.startOfDay(for: date2)
+        return ["gte": calendar.startOfDay(for: date).ISO8601Format(),
+                "lt": (calendar.date(byAdding: .day, value: 1, to: last) ?? last).ISO8601Format()]
+    }
+}
+
+/// The smart albums of the account in use, kept on this iPhone. What is in them is looked up each time.
 @MainActor @Observable
 final class SmartAlbums {
     static let shared = SmartAlbums()
-    private(set) var albums: [SmartAlbum] = []
+    private static let list = "smartAlbums"
     private var account = ""
-    private var key: String { "smartAlbums.\(account)" }
+    private(set) var albums: [SmartAlbum] = []
 
     func use(_ account: String) {
-        guard account != self.account else { return }
+        guard self.account != account else { return }
         self.account = account
-        albums = AccountLists.data("smartAlbums", account).flatMap { try? JSONDecoder().decode([SmartAlbum].self, from: $0) } ?? []
+        let saved = AccountLists.data(Self.list, account)
+        albums = saved.flatMap { try? JSONDecoder().decode([SmartAlbum].self, from: $0) } ?? []
     }
-    func album(_ id: String) -> SmartAlbum? { albums.first { $0.id == id } }
-    func save(_ a: SmartAlbum) {
-        if let i = albums.firstIndex(where: { $0.id == a.id }) { albums[i] = a } else { albums.append(a) }
-        UserDefaults.standard.set(try? JSONEncoder().encode(albums), forKey: key)
+    subscript(id: String) -> SmartAlbum? { albums.first { $0.id == id } }
+
+    func keep(_ album: SmartAlbum) {
+        change { all in
+            if let old = all.firstIndex(where: { $0.id == album.id }) { all[old] = album } else { all.append(album) }
+        }
     }
-    func delete(_ id: String) {
-        albums.removeAll { $0.id == id }
-        UserDefaults.standard.set(try? JSONEncoder().encode(albums), forKey: key)
+    func drop(_ id: String) { change { $0.removeAll { $0.id == id } } }
+
+    private func change(_ edit: (inout [SmartAlbum]) -> Void) {
+        edit(&albums)
+        if let data = try? JSONEncoder().encode(albums) { UserDefaults.standard.set(data, forKey: "\(Self.list).\(account)") }
     }
 }
 
-/// Regel-Editor als Bogen (Fotos: „Neues intelligentes Album“).
+// MARK: - Editing the rules
+
 struct SmartAlbumEditor: View {
     @State var album: SmartAlbum
-    let onDone: (SmartAlbum) -> Void
+    let done: (SmartAlbum) -> Void
     @Environment(\.dismiss) private var dismiss
+    /// What can be chosen from
     @State private var people: [PersonDTO] = []
-    @State private var tags: [TagDTO] = []
-    @State private var preview: Int?
+    @State private var keywords: [(id: String, title: String)] = []
+    /// How many photos fit right now
+    @State private var fits: Int?
 
     var body: some View {
         NavigationStack {
             Form {
-                Section { TextField(String(localized: "Name"), text: $album.name) }
+                TextField("Name", text: $album.name)
                 Section {
-                    ForEach($album.conditions) { $c in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Picker(String(localized: "Bedingung"), selection: $c.field) {
-                                ForEach(SmartAlbum.Field.allCases, id: \.self) { Text($0.title).tag($0) }
-                            }
-                            value($c)
-                        }
-                    }
-                    .onDelete { album.conditions.remove(atOffsets: $0); if album.conditions.isEmpty { album.conditions = [.init()] } }
-                    Button(String(localized: "Bedingung hinzufügen"), systemImage: "plus.circle") { album.conditions.append(.init()) }
+                    ForEach($album.conditions) { RuleRow(rule: $0, people: people, keywords: keywords) }
+                        .onDelete(perform: remove)
+                    Button("Add Condition", systemImage: "plus.circle") { album.conditions.append(SmartAlbum.Condition()) }
                 } header: {
-                    Text(String(localized: "Alle Bedingungen müssen zutreffen"))
+                    Text("Match all conditions")
                 } footer: {
-                    if let preview { Text(preview == 1 ? String(localized: "1 Objekt passt") : String(localized: "\(preview) Objekte passen")) }
+                    if let fits { Text(fits == 1 ? "1 item matches" : "\(fits) items match") }
                 }
             }
-            .navigationTitle(String(localized: "Intelligentes Album"))
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Smart Album").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(String(localized: "Abbrechen")) { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(String(localized: "Fertig")) { onDone(album); dismiss() }.bold()
-                        .disabled(album.name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button("Done") { done(album); dismiss() }.fontWeight(.bold)
+                        .disabled(album.name.allSatisfy(\.isWhitespace))
                 }
             }
-            .task {
-                people = ((try? await ImmichClient.shared.people()) ?? []).filter { !$0.name.isEmpty }
-                tags = ((try? await ImmichClient.shared.tags()) ?? []).sorted { Category.displayName(forTag: $0.value) < Category.displayName(forTag: $1.value) }
-            }
-            .task(id: album.conditions) {
-                try? await Task.sleep(for: .milliseconds(400))
-                preview = (try? await ImmichClient.shared.search(filter: album.filter, size: 1000))?.count
-            }
+        }
+        .task { await loadChoices() }
+        .task(id: album.conditions) {
+            guard (try? await Task.sleep(for: .seconds(0.4))) != nil else { return }        // not after every letter
+            let found = try? await ImmichClient.shared.search(filter: album.filter, size: 1000)
+            if !Task.isCancelled { fits = found?.count }
         }
     }
 
-    @ViewBuilder private func value(_ c: Binding<SmartAlbum.Condition>) -> some View {
-        switch c.wrappedValue.field {
-        case .favorite, .live:
-            Picker(String(localized: "Wert"), selection: c.flag) { Text(String(localized: "Ja")).tag(true); Text(String(localized: "Nein")).tag(false) }
-                .pickerStyle(.segmented)
-        case .photo, .video: EmptyView()
-        case .lastDays:
-            Stepper(String(localized: "\(c.wrappedValue.number) Tage"), value: c.number, in: 1...3650, step: c.wrappedValue.number < 30 ? 1 : 30)
-        case .between:
-            DatePicker(String(localized: "Von"), selection: c.date, displayedComponents: .date)
-            DatePicker(String(localized: "Bis"), selection: c.date2, displayedComponents: .date)
-        case .person:
-            Picker(String(localized: "Person"), selection: c.text) {
-                Text(String(localized: "Auswählen …")).tag("")
-                ForEach(people) { Text($0.name).tag($0.id) }
+    /// An album without a rule would be the whole library: one is always there.
+    private func remove(at rows: IndexSet) {
+        album.conditions.remove(atOffsets: rows)
+        if album.conditions.isEmpty { album.conditions.append(SmartAlbum.Condition()) }
+    }
+
+    private func loadChoices() async {
+        if let all = try? await ImmichClient.shared.people() { people = all.filter { !$0.name.isEmpty } }
+        if let all = try? await ImmichClient.shared.tags() {
+            keywords = all.map { ($0.id, Category.title(ofTag: $0.value)) }.sorted { $0.title < $1.title }
+        }
+    }
+}
+
+private struct RuleRow: View {
+    @Binding var rule: SmartAlbum.Condition
+    let people: [PersonDTO]
+    let keywords: [(id: String, title: String)]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker("Condition", selection: $rule.field) {
+                ForEach(SmartAlbum.Field.allCases) { Text($0.title).tag($0) }
             }
-        case .tag:
-            Picker(String(localized: "Schlagwort"), selection: c.text) {
-                Text(String(localized: "Auswählen …")).tag("")
-                ForEach(tags, id: \.id) { Text(Category.displayName(forTag: $0.value)).tag($0.id) }
+            input
+        }
+    }
+
+    @ViewBuilder private var input: some View {
+        switch rule.field.input {
+        case .nothing: EmptyView()
+        case .yesOrNo:
+            Picker("Value", selection: $rule.flag) {
+                Text("Yes").tag(true)
+                Text("No").tag(false)
             }
-        default:
-            TextField(String(localized: "Wert"), text: c.text).textInputAutocapitalization(.never).autocorrectionDisabled()
+            .pickerStyle(.segmented)
+        case .days:
+            // day by day up to a month, then a month at a time
+            Stepper("\(rule.number) days", value: $rule.number, in: 1...3650, step: rule.number >= 30 ? 30 : 1)
+        case .range:
+            DatePicker("From", selection: $rule.date, displayedComponents: .date)
+            DatePicker("To", selection: $rule.date2, displayedComponents: .date)
+        case .person: choice("Person", people.map { ($0.id, $0.name) })
+        case .keyword: choice("Keyword", keywords)
+        case .words:
+            TextField("Value", text: $rule.text).autocorrectionDisabled().textInputAutocapitalization(.never)
+        }
+    }
+
+    private func choice(_ title: LocalizedStringKey, _ options: [(id: String, title: String)]) -> some View {
+        Picker(title, selection: $rule.text) {
+            Text("Choose …").tag("")
+            ForEach(options, id: \.id) { Text(verbatim: $0.title).tag($0.id) }
         }
     }
 }

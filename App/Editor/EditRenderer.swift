@@ -28,7 +28,9 @@ struct DepthMaps: @unchecked Sendable {
     var faces: [Face] = []
     /// The aperture the photo was taken with, as the Camera writes it next to the depth
     var aperture: Double?
-    init(disparity: CIImage, matte: CIImage?) { self.disparity = disparity; self.matte = matte }
+    init(disparity: CIImage, matte: CIImage?) {
+        (self.disparity, self.matte) = (disparity, matte)
+    }
     init?(data: Data) {
         guard let d = CIImage(data: data, options: [.auxiliaryDisparity: true, .applyOrientationProperty: true]) else { return nil }
         disparity = d
@@ -301,144 +303,11 @@ final class EditRenderer: @unchecked Sendable {
         }
     }
 
-    /// Porträt-Unschärfe wie Apples Blende (PIDepthAdjustment): kleinere ƒ-Zahl = stärkere Unschärfe.
-    /// Eigene Rechnung statt CIDepthBlurEffect (der braucht Apples interne Porträt-Bibliothek und stürzt ohne sie ab):
-    /// Schärfeebene = Tiefe der Person (Porträt-Matte, sonst Gesicht per Vision), davor und dahinter wächst die
-    /// Unschärfe mit dem Abstand; die Person selbst bleibt über die Matte immer scharf.
-    func depthBlur(_ img: CIImage, depth: DepthMaps, aperture f: Double, focus point: CGPoint? = nil) -> CIImage {
-        let disparity = depth.disparity
-        let e = img.extent, de = disparity.extent
-        guard de.width > 0, de.height > 0 else { return img }
-        // Spanne der Tiefenwerte (Disparität: groß = nah)
-        guard let mm = pixel(disparity.applyingFilter("CIAreaMinMaxRed", parameters: [kCIInputExtentKey: CIVector(cgRect: de)])) else { return img }
-        let lo = Double(min(mm[0], mm[1])), hi = Double(max(mm[0], mm[1]))   // R = Minimum, G = Maximum
-        let span = hi - lo
-        guard span > 0.001 else { return img }
-        let focus = point.flatMap { tapDisparity(depth, at: $0) } ?? focusDisparity(depth) ?? (hi - span * 0.15)
-        // Wie Fotos: Unschärfe wächst linear mit dem Nähe-Abstand HINTER der Schärfeebene und umgekehrt mit der ƒ-Zahl,
-        // höchstens 3 % der Bildbreite; was vor der Schärfeebene liegt, bleibt scharf. 2,8 = bei ƒ4.5 etwa halbe Unschärfe
-        // für eine Wand im Abstand 0,8 hinter der Person, bei ƒ1.4 schon ab 0,25 die volle.
-        let k = 2.8 / max(0.5, f)     // no lens is faster; 0 in a damaged edit would blur everything
-        var mask = Self.fit(disparity.applyingFilter("CIColorMatrix", parameters: [
-            "inputRVector": CIVector(x: -k, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: -k, y: 0, z: 0, w: 0),
-            "inputBVector": CIVector(x: -k, y: 0, z: 0, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-            "inputBiasVector": CIVector(x: k * focus, y: k * focus, z: k * focus, w: 1)])
-            .applyingFilter("CIColorClamp")
-            .applyingFilter("CIGammaAdjust", parameters: ["inputPower": 1.3])   // nahe der Ebene erst sanft (quadratischer Anlauf)
-            .cropped(to: de), to: e)
-        // Person über die Matte scharf halten (ab ~50 % Matte voll scharf) – außer der Fokus liegt bewusst neben der Person
-        if let matte = depth.matte, point.map({ onPerson(depth, at: $0) }) ?? true {
-            let keep = Self.fit(matte, to: e).applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": CIVector(x: -2, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: -2, y: 0, z: 0, w: 0),
-                "inputBVector": CIVector(x: -2, y: 0, z: 0, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-                "inputBiasVector": CIVector(x: 1, y: 1, z: 1, w: 1)]).applyingFilter("CIColorClamp")
-            mask = mask.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: keep])
-        }
-        mask = mask.clampedToExtent()
-            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: max(1, e.width / 1500)])   // schmaler Kantenübergang
-            .cropped(to: e)
-        let radius = e.width * 0.03
-        guard radius > 0.5 else { return img }
-        return img.clampedToExtent()
-            .applyingFilter("CIMaskedVariableBlur", parameters: ["inputMask": mask, kCIInputRadiusKey: radius])
-            .cropped(to: e)
-    }
-
-    // MARK: Porträtlicht
-
-    /// Stärke-Regler → wirksame Stärke je Effekt (wie Fotos): Studio/High-Key steigen anfangs schneller (Potenz 0,75),
-    /// Kontur/Bühne noch steiler (1,8·s − 0,8·s²); 50 % ergeben so ~59 % bzw. 70 %.
-    static func appliedStrength(_ l: PortraitLight, _ s: Double) -> Double {
-        let s = max(0, min(1, s))
-        switch l {
-        case .natural: return 0
-        case .studio, .highKeyMono: return pow(s, 0.75)
-        case .contour, .stage, .stageMono: return 1.8 * s - 0.8 * s * s
-        }
-    }
-
     /// Gesichter für das Licht: nur breiter als ~15 % des Bildes und weniger als ~60° geneigt (CI = unten links).
-    private func lightFaces(_ e: CGRect, _ depth: DepthMaps) -> [CGRect] {
+    func lightFaces(_ e: CGRect, _ depth: DepthMaps) -> [CGRect] {
         depth.faces.filter { $0.upright && $0.box.width > 0.15 }.map(\.box).map {
             CGRect(x: e.minX + $0.minX * e.width, y: e.minY + $0.minY * e.height, width: $0.width * e.width, height: $0.height * e.height)
         }
-    }
-
-    /// Weicher elliptischer Lichtfleck (1 innen → 0 außen) als Maske.
-    private static func spot(_ r: CGRect, in e: CGRect, softness: CGFloat = 1) -> CIImage {
-        let c = CIVector(x: r.midX, y: r.midY), rad = max(r.width, r.height) / 2
-        let g = CIFilter.radialGradient()
-        g.center = CGPoint(x: c.x, y: c.y); g.radius0 = Float(rad * (1 - 0.6 * softness)); g.radius1 = Float(rad)
-        g.color0 = CIColor(red: 1, green: 1, blue: 1); g.color1 = CIColor(red: 0, green: 0, blue: 0)
-        // Kreis auf Ellipse stauchen
-        let sx = r.width / max(1, max(r.width, r.height)), sy = r.height / max(1, max(r.width, r.height))
-        return g.outputImage!.transformed(by: CGAffineTransform(translationX: -r.midX, y: -r.midY)
-            .concatenating(CGAffineTransform(scaleX: sx, y: sy)).concatenating(CGAffineTransform(translationX: r.midX, y: r.midY))).cropped(to: e)
-    }
-
-    private static func blend(_ a: CIImage, _ b: CIImage, mask: CIImage) -> CIImage {
-        b.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: a, kCIInputMaskImageKey: mask])
-    }
-    private static func mono(_ img: CIImage) -> CIImage {
-        img.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0, kCIInputContrastKey: 1.12])
-    }
-
-    /// Porträtlicht wie Fotos: Studio hellt das Gesicht auf (Wangen-Lichter, leichter Schatten unters Kinn), Kontur setzt
-    /// Schatten an die Gesichtsseiten und dunkelt den Rand ab, Bühne stellt die Person vor Schwarz, High-Key Mono vor Weiß.
-    /// Der Effekt wird nach der Stärke mit dem Bild gemischt; Schwarz/Weiß im Hintergrund hängt nur an der Personen-Maske.
-    func portraitLight(_ input: CIImage, depth: DepthMaps, _ s: EditState) -> CIImage {
-        let l = s.light
-        guard l != .natural else { return input }
-        let e = input.extent
-        let st = Self.appliedStrength(l, s.strength(l))
-        let faces = lightFaces(e, depth)
-        var fx = input
-        // Studio-Grundlage (für alle außer „Natürlich“): Gesicht aufhellen + Wangen-Kicker + Kinnschatten, Farben anreichern
-        var faceMask = CIImage(color: .black).cropped(to: e)
-        for f in faces {
-            let ell = f.insetBy(dx: -f.width * 0.08, dy: -f.height * 0.12)
-            faceMask = Self.spot(ell, in: e, softness: 0.8).applyingFilter("CILightenBlendMode", parameters: [kCIInputBackgroundImageKey: faceMask])
-        }
-        let bright = fx.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: 0.35])
-            .applyingFilter("CIHighlightShadowAdjust", parameters: ["inputShadowAmount": 0.35, "inputHighlightAmount": 0.95])
-            .applyingFilter("CIVibrance", parameters: ["inputAmount": 0.15])
-        fx = Self.blend(fx, bright, mask: faceMask)
-        for f in faces {
-            // Wangen-Lichter links/rechts unterhalb der Augen, Schatten unters Kinn
-            for side in [0.28, 0.72] {
-                let cheek = CGRect(x: f.minX + f.width * side - f.width * 0.16, y: f.minY + f.height * 0.25, width: f.width * 0.32, height: f.height * 0.24)
-                fx = Self.blend(fx, fx.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: 0.3]), mask: Self.spot(cheek, in: e))
-            }
-            let chin = CGRect(x: f.midX - f.width * 0.3, y: f.minY - f.height * 0.18, width: f.width * 0.6, height: f.height * 0.22)
-            fx = Self.blend(fx, fx.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -0.35]), mask: Self.spot(chin, in: e))
-        }
-        if l == .contour || l == .stage || l == .stageMono {
-            // Schatten an den Gesichtsseiten + Rand rund ums Gesicht abdunkeln, mehr lokaler Kontrast
-            for f in faces {
-                for x in [f.minX - f.width * 0.05, f.maxX - f.width * 0.25] {
-                    let edge = CGRect(x: x, y: f.minY + f.height * 0.1, width: f.width * 0.3, height: f.height * 0.75)
-                    fx = Self.blend(fx, fx.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -0.55]), mask: Self.spot(edge, in: e))
-                }
-            }
-            var keep = faceMask
-            if let m = depth.matte { keep = Self.fit(m, to: e).applyingFilter("CILightenBlendMode", parameters: [kCIInputBackgroundImageKey: faceMask]) }
-            let dark = fx.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -0.6])
-            fx = Self.blend(dark, fx, mask: keep.applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: e.width / 60]).cropped(to: e))
-            fx = fx.applyingFilter("CIUnsharpMask", parameters: [kCIInputRadiusKey: e.width / 120, kCIInputIntensityKey: 0.25])
-        }
-        // nach Stärke mischen
-        var out = fx
-        if st < 0.999 { out = input.applyingFilter("CIDissolveTransition", parameters: ["inputTargetImage": fx, kCIInputTimeKey: st]) }
-        // Bühne: Hintergrund schwarz, High-Key: weiß – über die Personen-Maske (weiche Schwelle), unabhängig von der Stärke
-        if l == .stage || l == .stageMono || l == .highKeyMono, let m = depth.matte {
-            let person = Self.fit(m, to: e).applyingFilter("CIColorControls", parameters: [kCIInputContrastKey: 1.6])
-                .applyingFilter("CIColorClamp").cropped(to: e)
-            if l == .highKeyMono { out = out.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: 0.25]) }
-            let ground = CIImage(color: l == .highKeyMono ? .white : .black).cropped(to: e)
-            out = Self.blend(ground, out.applyingFilter("CISharpenLuminance", parameters: [kCIInputSharpnessKey: 0.3]), mask: person)
-        }
-        if l == .stageMono || l == .highKeyMono { out = Self.mono(out) }
-        return out.cropped(to: e)
     }
 
     /// Bild auf ein Zielrechteck strecken (Tiefenkarte/Matte haben eine kleinere Auflösung als das Foto).
@@ -454,7 +323,7 @@ final class EditRenderer: @unchecked Sendable {
     /// Einmal je Foto gerechnet.
     private var focusCache: (CIImage, Double?)?
     private let focusLock = NSLock()
-    private func focusDisparity(_ depth: DepthMaps) -> Double? {
+    func focusDisparity(_ depth: DepthMaps) -> Double? {
         let disparity = depth.disparity, de = disparity.extent, ext = CIVector(cgRect: de)
         if let c = focusLock.withLock({ focusCache }), c.0 === disparity { return c.1 }
         var value: Double?
@@ -476,33 +345,8 @@ final class EditRenderer: @unchecked Sendable {
         return value
     }
 
-    /// Liegt der Punkt auf der Person (Porträt-Matte)? Ohne Matte: ja.
-    private func onPerson(_ depth: DepthMaps, at p: CGPoint) -> Bool {
-        guard let m = depth.matte else { return true }
-        let e = m.extent
-        let r = CGRect(x: e.minX + p.x * e.width - 2, y: e.minY + (1 - p.y) * e.height - 2, width: 4, height: 4).intersection(e)
-        guard !r.isEmpty else { return false }
-        return (pixel(m.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: r)]))?[0] ?? 1) > 0.5
-    }
-
-    /// Fokus per Tippen wie Fotos: im Quadrat von etwa 20 % der Bildbreite um den Punkt wird das 75-%-Quantil der Nähe
-    /// zur Schärfeebene (eher das Nähere im Ausschnitt, nicht der Mittelwert).
-    private func tapDisparity(_ depth: DepthMaps, at p: CGPoint) -> Double? {
-        let de = depth.disparity.extent
-        let w = de.width * 0.2, h = min(de.height, w)
-        let cx = de.minX + p.x * de.width, cy = de.minY + (1 - p.y) * de.height   // Core Image zählt von unten
-        let r = CGRect(x: cx - w / 2, y: cy - h / 2, width: w, height: h).intersection(de).integral
-        guard r.width >= 1, r.height >= 1 else { return nil }
-        let n = Int(r.width) * Int(r.height)
-        var px = [Float](repeating: 0, count: n * 4)
-        context.render(depth.disparity, toBitmap: &px, rowBytes: Int(r.width) * 16, bounds: r, format: .RGBAf, colorSpace: nil)
-        let vals = stride(from: 0, to: px.count, by: 4).map { px[$0] }.filter { $0.isFinite }.sorted()
-        guard !vals.isEmpty else { return nil }
-        return Double(vals[min(vals.count - 1, Int(Double(vals.count) * 0.75))])
-    }
-
     /// Ein Pixel (RGBA float) aus einem 1×1-Ergebnis lesen.
-    private func pixel(_ img: CIImage) -> [Float]? {
+    func pixel(_ img: CIImage) -> [Float]? {
         var px = [Float](repeating: 0, count: 4)
         context.render(img, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: img.extent.minX, y: img.extent.minY, width: 1, height: 1),
                        format: .RGBAf, colorSpace: nil)
@@ -666,33 +510,7 @@ final class EditRenderer: @unchecked Sendable {
             let f = CIFilter.dissolveTransition(); f.inputImage = input; f.targetImage = img; f.time = Float(s.stylePalette)
             img = f.outputImage ?? img
         }
-        // Größen relativ zur Bildbreite, damit Vorschau und volle Auflösung gleich aussehen
-        let ext = input.extent, unit = max(ext.width, ext.height) / 1500
-        if abs(s.styleTexture) > 0.005 {
-            if s.styleTexture > 0 {   // feiner lokaler Kontrast (Haut, Stoff, Blätter)
-                let f = CIFilter.unsharpMask(); f.inputImage = img.clampedToExtent(); f.radius = Float(2.5 * unit); f.intensity = Float(s.styleTexture * 0.9)
-                img = f.outputImage?.cropped(to: ext) ?? img
-            } else {                  // weicher: feine Details leicht glätten
-                let blur = img.clampedToExtent().applyingGaussianBlur(sigma: 1.6 * unit).cropped(to: ext)
-                let f = CIFilter.dissolveTransition(); f.inputImage = img; f.targetImage = blur; f.time = Float(-s.styleTexture * 0.7)
-                img = f.outputImage ?? img
-            }
-        }
-        if s.styleGrain > 0.005 {
-            // Filmkorn: feste Zufallsstruktur (gleich bei jedem Rendern), grau, per „Weiches Licht“ eingemischt
-            let n = CIFilter.randomGenerator().outputImage!
-                .transformed(by: CGAffineTransform(scaleX: max(1, unit * 1.2), y: max(1, unit * 1.2)))
-                .transformed(by: CGAffineTransform(translationX: ext.minX, y: ext.minY))
-            let a = CGFloat(s.styleGrain * 0.55)
-            let m = CIFilter.colorMatrix(); m.inputImage = n
-            // nur der Rotkanal als Grauwert, um 0,5 zentriert und auf die Stärke gedämpft
-            m.rVector = CIVector(x: a, y: 0, z: 0, w: 0); m.gVector = CIVector(x: a, y: 0, z: 0, w: 0); m.bVector = CIVector(x: a, y: 0, z: 0, w: 0)
-            m.aVector = CIVector(x: 0, y: 0, z: 0, w: 0); m.biasVector = CIVector(x: 0.5 - a / 2, y: 0.5 - a / 2, z: 0.5 - a / 2, w: 1)
-            if let grain = m.outputImage?.cropped(to: ext) {
-                let f = CIFilter.softLightBlendMode(); f.inputImage = grain; f.backgroundImage = img
-                img = f.outputImage ?? img
-            }
-        }
+        img = grained(textured(img, s.styleTexture), s.styleGrain)
         return img.cropped(to: input.extent)
     }
 

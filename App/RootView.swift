@@ -252,9 +252,8 @@ struct RootView: View {
             else if news == nil { askAboutPeople() }
             UpdateCheck.shared.check()
             LongWork.shared.returned()
-            LocalPending.shared.timeline = timeline
-            LibraryWatcher.shared.start()
-            LocalPending.shared.refresh()
+            PhotosWatch.shared.start()
+            BackupBadges.shared.recount()
             BackupEngine.shared.runIfDue()
             AlbumSync.shared.kick()
             Task { await resumeHiding(); RestoreOriginals.shared.appeared() }
@@ -285,7 +284,7 @@ struct RootView: View {
             fillSmallPictures()
             guard !app.userID.isEmpty else { return }
             Task {
-                await timeline.reload(); LocalPending.shared.refresh()
+                await timeline.reload(); BackupBadges.shared.recount()
                 // what was deleted or hidden must not be in the first frame of the next start
                 await timeline.saveLaunchSnapshot(columns: app.columns)
             }
@@ -317,7 +316,7 @@ struct RootView: View {
             if p == .active { LongWork.shared.returned(); UpdateCheck.shared.check() }
             if p == .active { DrimeConnection.shared.refresh(); Task { await ShareInboxSender.shared.send() } }
             if p == .active, !app.userID.isEmpty {
-                LibraryWatcher.shared.start(); LocalPending.shared.refresh()
+                PhotosWatch.shared.start(); BackupBadges.shared.recount()
                 HiddenSync.refresh(); Task { await PrivateHide.retryEdits(); await PhotoParts.tidy(); await resumeHiding() }
                 RestoreOriginals.shared.appeared()
                 AlbumSync.shared.kick()
@@ -340,13 +339,11 @@ struct RootView: View {
             if app.viewer?.assets.contains(where: { $0.isHidden || $0.trashedAt != nil }) == true { app.viewer = nil }
         }
         .fullScreenCover(item: $app.viewer) { req in
-            // ohne Apples Zoom-Übergang: der verkleinerte das Raster dahinter (weiße Ränder, GitHub #63);
-            // das Foto fliegt selbst aus seiner Kachel bzw. die Ansicht blendet ein
-            ViewerView(assets: req.assets, start: req.index, from: req.from)
-                .preferredColorScheme(app.editorScheme ?? .dark)   // the viewer stays dark in light mode, the editor may choose
-                // durchsichtig: beim Wischen nach unten scheint das Raster durch, wie in Fotos (GitHub #63);
-                // den schwarzen Grund zeichnet der Viewer selbst und blendet ihn beim Ziehen aus
+            // No zoom of the system's: that one shrinks the grid behind it. The photo flies by itself, over a page without a
+            // ground of its own, so the grid shows while it is pulled down (`ViewerStage` draws the black).
+            ViewerView(assets: req.assets, start: req.index, tile: req.tile)
                 .presentationBackground(.clear)
+                .preferredColorScheme(app.editorScheme ?? .dark)   // the viewer stays dark in light mode, the editor may choose
         }
 
         // Tippen aufs Widget: fotos://memory/<id> bzw. fotos://asset/<id>

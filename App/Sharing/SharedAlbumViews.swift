@@ -37,12 +37,9 @@ enum SharedAlbumActions {
 
     /// An alert over whatever is on screen: the sheet it is about may be closed by now.
     static func tell(_ title: String, _ text: String) {
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-        var top = scene?.windows.first(where: \.isKeyWindow)?.rootViewController
-        while let p = top?.presentedViewController, !p.isBeingDismissed { top = p }
         let alert = UIAlertController(title: title, message: text, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
-        top?.present(alert, animated: true)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        AppWindow.key?.rootViewController?.inFront.present(alert, animated: true)
     }
     static var linkNotOff: String { String(localized: "The Link Was Not Turned Off") }
 
@@ -276,7 +273,7 @@ struct NewSharedAlbumCard: View {
     var body: some View {
         if DrimeAPI.shared.isConnected {
             Button { creating = true } label: {
-                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.appFill)
+                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.card)
                     .frame(width: side, height: side)
                     .overlay { Image(systemName: "person.2.badge.plus").font(.system(size: 28, weight: .medium)).foregroundStyle(.blue) }
                     .overlay(alignment: .bottomLeading) {
@@ -488,9 +485,9 @@ struct SharedPeopleView: View {
                 Button("Try Again") { Task { await askLink() } }
             }
             if let u = a.link?.url {
-                Button(String(localized: "Linkadresse teilen"), systemImage: "square.and.arrow.up") { ShareService.present([u]) }
-                Button(String(localized: "Linkadresse kopieren"), systemImage: "doc.on.doc") {
-                    UIPasteboard.general.url = u; Haptics.success(); app.toast(String(localized: "Link kopiert"))
+                Button("Share Link Address", systemImage: "square.and.arrow.up") { ShareService.present([u]) }
+                Button("Copy Link Address", systemImage: "doc.on.doc") {
+                    UIPasteboard.general.url = u; Haptics.success(); app.toast("Link copied")
                 }
             }
             if let message { Text(message).font(.footnote).foregroundStyle(.red) }

@@ -77,7 +77,7 @@ struct BackupConsentView: View {
             if s == .notDetermined {
                 _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
                 PhotoIndex.shared.rebuild()
-                LibraryWatcher.shared.start()   // new photos count from now on
+                PhotosWatch.shared.start()   // new photos count from now on
             }
             let now = PHPhotoLibrary.authorizationStatus(for: .readWrite)
             if now == .authorized || now == .limited { count = PHAsset.fetchAssets(with: PhotoIndex.fetchOptions(hidden: true)).count }
@@ -120,7 +120,7 @@ struct BackupConsentView: View {
                  : "Other members of this workspace can see the photos backed up here, hidden ones too, and may be able to delete them. If you leave the workspace, you lose access to them.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
-        .padding(16).background(Color.appFill, in: .rect(cornerRadius: 20))
+        .padding(16).background(Color.card, in: .rect(cornerRadius: 20))
     }
 
     private var others: some View {
@@ -146,7 +146,7 @@ struct BackupConsentView: View {
                  : "Choose this only if no other device backs up to that folder any more.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
-        .padding(16).background(Color.appFill, in: .rect(cornerRadius: 20))
+        .padding(16).background(Color.card, in: .rect(cornerRadius: 20))
     }
 
     private func look() async {

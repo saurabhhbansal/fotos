@@ -20,17 +20,15 @@ struct FotosApp: App {
         BackupEngine.registerBackgroundTask()
         VisionIndexer.registerBackgroundTask()
         LongWork.register()
-        AppGroup.saveTheme(AppTheme.saved.rawValue)   // Teilen-Erweiterung zeigt dasselbe Erscheinungsbild wie die App
+        AppGroup.look = AppLook.saved.rawValue
         BackgroundUploader.shared.reconnect()   // Ergebnisse von Übertragungen aus früheren Sitzungen abholen
         DrimeAPI.shared.allowsCellular = !(UserDefaults.standard.object(forKey: "backup.wifiOnly") as? Bool ?? true)
         PerfLog.start()
         // iOS' reports about freezes and crashes. Loading MetricKit took up to a second of the first start: not on the main thread
         DispatchQueue.global(qos: .utility).async { Diagnostics.shared.start() }
         #if DEBUG
-        // Simulator-Test „lokale Kopie bevorzugen“: simctl kann vollen Fotozugriff nicht setzen → Systemdialog
+        // simctl can't give full access to Photos: this brings up the system's question
         if ProcessInfo.processInfo.environment["FOTOS_TEST_ASK_PHOTOS"] != nil { PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in } }
-        // Simulator-Test „verwaiste Zwischenkopien“: Aufräumen ohne Backup-Lauf auslösen
-        if ProcessInfo.processInfo.environment["FOTOS_TEST_SWEEP"] != nil { Task { await BackupEngine.sweepLeftovers() } }
         #endif
     }
 
@@ -57,7 +55,7 @@ struct FotosApp: App {
             }
             .environment(app)
             .environment(timeline)
-            .appTheme(app.theme)
+            .wears(app.look)
             // Tippen auf einen Treffer in der iPhone-Suche → wie ein fotos://-Link
             .onContinueUserActivity(CSSearchableItemActionType) { act in
                 if let s = act.userInfo?[CSSearchableItemActivityIdentifier] as? String, let url = URL(string: s) {
@@ -129,9 +127,8 @@ struct ViewerRequest: Identifiable {
     let id = UUID()
     let assets: [Asset]
     let index: Int
-    /// Kachel-Rahmen, aus der das Foto selbst herausfliegt (sonst Apples Zoom-Übergang, der das Raster dahinter
-    /// verkleinert und weiße Ränder zeigt, GitHub #63)
-    var from: CGRect? = nil
+    /// The tile it flies out of
+    var tile: CGRect?
 }
 
 @MainActor @Observable
@@ -145,9 +142,8 @@ final class AppModel {
         ImmichClient.shared.logout(); timeline.clearCache(); MemoryCenter.shared.reset(); LocalCopy.reset()
         // alles vom Konto vom Gerät löschen: Offline-Vorschauen, Bild-Speicher (GitHub-Issue #8); Widgets, Suche und Ordner macht logout()
         OfflineSync.shared.stop(); OfflineStore.shared.clear(); ImageCache.shared.purge()
-        for k in UserDefaults.standard.dictionaryRepresentation().keys where k.hasPrefix("featured.cache.") {
-            UserDefaults.standard.removeObject(forKey: k)
-        }
+        let settings = UserDefaults.standard
+        settings.dictionaryRepresentation().keys.filter { $0.hasPrefix("featured.cache.") }.forEach(settings.removeObject)
         // Liste heikler Fotos (IDs) des Kontos
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         for f in (try? FileManager.default.contentsOfDirectory(atPath: support.path)) ?? [] where f.hasPrefix("heikel-") {
@@ -170,11 +166,12 @@ final class AppModel {
     var freeScale: Bool { sidebar || barsAtSide }
     /// The settings sheet (Hidden offers it when the album can't be opened)
     var showSettings = false
-    /// Erscheinungsbild: Automatisch (wie das iPhone), Hell oder Dunkel – bleibt gespeichert (Einstellungen)
-    var theme = AppTheme.saved { didSet {
-        UserDefaults.standard.set(theme.rawValue, forKey: AppTheme.key)
-        AppGroup.saveTheme(theme.rawValue)
-    } }
+    var look = AppLook.saved {
+        didSet {
+            UserDefaults.standard.set(look.rawValue, forKey: AppLook.key)
+            AppGroup.look = look.rawValue
+        }
+    }
     /// Signed in or disconnected while the app is open: what is kept per account (timeline, album folders, memories) follows now,
     /// not with the next start.
     func followAccount(_ timeline: TimelineStore) async {
@@ -221,8 +218,7 @@ final class AppModel {
     var filter = LibraryFilter(rawValue: UserDefaults.standard.string(forKey: "lib.filter") ?? "") ?? .all { didSet { save() } }
     var aspectGrid = UserDefaults.standard.bool(forKey: "lib.aspect") { didSet { save() } }
     var autoplay = UserDefaults.standard.object(forKey: "lib.autoplay") as? Bool ?? true { didSet { UserDefaults.standard.set(autoplay, forKey: "lib.autoplay") } }
-    /// Einzelansicht: Original (HDR/Gain-Map, volle Auflösung) gleich laden statt nur Immichs SDR-Vorschau (GitHub #36);
-    /// aus = Original erst beim Hineinzoomen (spart Daten)
+    /// The viewer loads the original of every photo at once, with its HDR. Off: only when somebody zooms in, which saves data.
     var alwaysOriginal = UserDefaults.standard.object(forKey: "viewer.alwaysOriginal") as? Bool ?? true { didSet { UserDefaults.standard.set(alwaysOriginal, forKey: "viewer.alwaysOriginal") } }
     var showScreenshots = UserDefaults.standard.object(forKey: "lib.showShots") as? Bool ?? true { didSet { save() } }
     var showShared = UserDefaults.standard.object(forKey: "lib.showShared") as? Bool ?? true { didSet { save() } }
@@ -239,7 +235,6 @@ final class AppModel {
     // Auswahl
     var selecting = false
     var selected: Set<String> = []
-    /// Noch nicht gesicherte iPhone-Fotos lassen sich nicht auswählen (Aktionen laufen über den Server)
     func toggle(_ id: String) { if selected.contains(id) { selected.remove(id) } else { selected.insert(id) } }
     func endSelection() { selecting = false; selected = [] }
 
@@ -272,14 +267,15 @@ final class AppModel {
 
     /// Kachel, in die die Einzelansicht beim Schließen zurückzoomt.
     var zoomID = ""
-    /// Bildschirm-Rahmen der Kachel, zu der das Foto beim Wischen nach unten zurückfliegt (nur die Mediathek kennt ihn;
-    /// sonst nil → Apples Zoom-Übergang). Eigener Rückflug, weil Apples Übergang das Raster dabei verkleinert (GitHub #63).
-    var zoomRect: CGRect?
+    /// Where that tile is in the window: the photo flies out of it and back into it. nil: no tile to be seen, the viewer fades.
+    var tileFrame: CGRect?
+    /// The photo in the viewer, if that is open
+    var openID: String? { viewer == nil ? nil : zoomID }
 
-    func open(_ assets: [Asset], at index: Int, from rect: CGRect? = nil) {
+    func open(_ assets: [Asset], at index: Int, from tile: CGRect? = nil) {
         guard !assets.isEmpty else { return }
         var i = min(max(index, 0), assets.count - 1)
-        zoomRect = rect
+        tileFrame = tile
         zoomID = assets[i].id
         // Einzelansicht baut je Objekt Seite + Vorschauleiste → bei 80 000 Objekten Sekunden zum Auf-/Abbauen.
         // Ein Fenster von 1 000 um das angetippte Foto reicht zum Wischen.
@@ -288,10 +284,9 @@ final class AppModel {
             let lo = max(0, i - 500), hi = min(assets.count, lo + 1001)
             list = Array(assets[max(0, hi - 1001)..<hi]); i -= max(0, hi - 1001)
         }
-        // ohne System-Animation einblenden: die Einzelansicht fliegt selbst aus der Kachel (nur mit schon geladenem
-        // Kachelbild) oder blendet sich ein
-        let from = rect.flatMap { r in ImageCache.shared.get("\(list[i].id)-thumbnail") != nil ? r : nil }
-        var t = Transaction(); t.disablesAnimations = true
-        withTransaction(t) { viewer = ViewerRequest(assets: list, index: i, from: from) }
+        // It can fly only with a picture in hand. The system's own animation stays out of it either way.
+        let ready = ImageCache.shared.get(list[i].id + "-thumbnail") != nil
+        let request = ViewerRequest(assets: list, index: i, tile: ready ? tile : nil)
+        withTransaction(\.disablesAnimations, true) { viewer = request }
     }
 }
