@@ -18,7 +18,7 @@ The prices are free to choose: the app shows what the App Store says.
 - Each product needs a screenshot for the review: the page Support (the test makes one, `store-tips`).
 - The first products are sent to review **together with a version of the app**.
 - Note for the reviewer: "Tips are under the profile picture, About Fotos, Support. They unlock nothing."
-- In TestFlight they cost nothing. Try each size once, and one with Ask to Buy.
+- In TestFlight they cost nothing. Nobody pays there, so nothing reaches the developer either. Try each size once, and one with Ask to Buy.
 
 `UITests/StoreTests.swift` buys one with `UITests/Tips.storekit`, without the App Store.
 

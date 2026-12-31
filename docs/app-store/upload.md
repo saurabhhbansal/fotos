@@ -67,3 +67,20 @@ stay; an AI edit can no longer be changed step by step).
 - [ ] names and corrections of people after the analysis (iOS 27 and iOS 26)
 - [ ] settings, pins, album folders, smart albums
 - [ ] the backup says that nothing is left to upload, and Drime's space hasn't grown
+
+## 7. Running on TestFlight
+
+What to keep up while the app is on TestFlight, however long that is ([Apple's page](https://developer.apple.com/help/app-store-connect/test-a-beta-version/testflight-overview/), read on 31 December 2026):
+
+| | Internal testers | External testers |
+|---|---|---|
+| Who | people with access in App Store Connect | anybody with an invitation or the public link |
+| How many | 100 | 10,000 |
+| Review by Apple | no | the first build, later ones if a lot changed, by the same guidelines as in the App Store |
+
+- **Every build stops after 90 days.** Send a new one every two months, also when nothing changed. If one runs out, the app no longer opens; its data stays on the device and in Drime,
+  and the next build goes on with it. Nobody should delete the app meanwhile.
+- **The membership** in the Developer Program is paid each year. When it ends, so do the builds.
+- **Tips bring no money here**: Apple doesn't charge testers. As long as the products aren't made in App Store Connect the app shows no Support button, and the Paid Apps Agreement isn't needed.
+- **Not needed for TestFlight alone**: the store's pictures, description, keywords, age rating, countries and trader status ([listing.md](listing.md)), and the tips.
+- **Needed for external testers**: the demo accounts, Drime's approval, the texts in [review.md](review.md) and the privacy policy.

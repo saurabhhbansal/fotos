@@ -26,6 +26,8 @@ What is prepared, and what only the owner can do. Nothing here publishes anythin
 
 ## Only the owner can do this
 
+For TestFlight alone the name, trader status and tips can wait: [upload.md](upload.md), step 7.
+
 - [ ] Join the Apple Developer Program and accept its agreements
 - [ ] Register the App IDs and the app group early (upload.md, step 2)
 - [x] Confirm the answer about encryption (encryption.md; confirmed on 31 December 2026)
