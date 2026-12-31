@@ -205,7 +205,7 @@ struct AlbumScreen: View {
             Button("Share", systemImage: "square.and.arrow.up") {
                 app.sheet = .shareAlbum(AlbumRef(id: ref.id, name: name), sorted.map(\.id))
             }
-            .disabled(sorted.isEmpty || loadingRest)
+            .disabled(sorted.isEmpty || filling)
             .accessibilityIdentifier("album.share")
             if SharedAlbums.shared.album(ref.id) == nil {   // Drime doesn't say where the photos in a shared album were taken
                 Button("Show Map", systemImage: "map") {

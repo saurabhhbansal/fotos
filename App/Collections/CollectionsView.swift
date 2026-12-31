@@ -88,7 +88,7 @@ final class CollectionsModel {
         async let r = try? c.random(size: 12)
         async let mk = try? c.mapMarkers()
         async let me = try? c.me()
-        async let folders: Void = DrimeFolders.shared.load()
+        async let folders: Void = LibraryFolders.shared.load()
         memories = (await m ?? []).filter { !$0.assets.isEmpty }
         if let a = await a { albums = a; AlbumNames.update(a); AlbumNames.position = Albums.positions() }
         if let s = await sa { sharedAlbums = s; AlbumNames.remember(s) }
@@ -310,7 +310,7 @@ struct CollectionsView: View {
             section(String(localized: "Shared Albums"), route: .allSharedAlbums, pill: ("Activity", { path.append(CollectionRoute.sharedActivity) })) { sharedAlbumsRow }
                 .task { await SharedAlbums.shared.refresh() }
         case .folders:
-            section("Folders", route: .folder(DrimeFolders.shared.top)) { foldersRow }
+            section("Folders", route: .folder(LibraryFolders.shared.top)) { foldersRow }
         case .people: section(String(localized: "Personen"), route: model.people.isEmpty ? nil : .allPeople) { peopleRow }
         case .featured: section(String(localized: "Empfohlene Fotos"), route: .featured) { featuredRow }
         case .recentDays: section(String(localized: "Letzte Tage"), route: model.days.isEmpty ? nil : .allDays) { recentDaysRow }
@@ -549,7 +549,7 @@ struct CollectionsView: View {
 
     /// In the order chosen on the folders' page
     private var foldersRow: some View {
-        let store = DrimeFolders.shared
+        let store = LibraryFolders.shared
         return row {
             ForEach(store.subfolders(of: store.top, in: folderOrder).prefix(30), id: \.self) { path in
                 CollectionTile(route: .folder(path), place: "folders") { FolderCard(path: path).tilePicture() }

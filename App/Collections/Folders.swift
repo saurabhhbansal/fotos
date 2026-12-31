@@ -2,8 +2,8 @@ import SwiftUI
 
 /// The folders of the library in Drime, as they are there. Worked out from Drime's listing on this iPhone, so nothing is asked for.
 @MainActor @Observable
-final class DrimeFolders {
-    static let shared = DrimeFolders()
+final class LibraryFolders {
+    static let shared = LibraryFolders()
 
     struct Folder: Sendable {
         /// Paths, by name
@@ -156,7 +156,7 @@ enum FolderOrder: String, CaseIterable, Identifiable {
 struct FolderCard: View {
     let path: String
     var body: some View {
-        let store = DrimeFolders.shared, pictures = store.pictures(of: path)
+        let store = LibraryFolders.shared, pictures = store.pictures(of: path)
         if pictures.count > 1 {
             MosaicCard(ids: pictures, title: store.title(path))
         } else {
@@ -215,7 +215,7 @@ struct FolderPage: View {
     let path: String
     @AppStorage(FolderOrder.key) private var order = FolderOrder.nameAsc
     @State private var photos: [Asset]?
-    private var store: DrimeFolders { .shared }
+    private var store: LibraryFolders { .shared }
 
     var body: some View {
         let inside = store.subfolders(of: path, in: order)
@@ -239,7 +239,7 @@ struct FolderPage: View {
                 if store.hasPhotos(path) {
                     let own = store.photos(in: path)
                     CollectionTile(route: .folderPhotos(path), place: "folder") {
-                        FolderTile(title: "Photos in This Folder", detail: DrimeFolders.items(own.count)) {
+                        FolderTile(title: "Photos in This Folder", detail: LibraryFolders.items(own.count)) {
                             if let newest = own.last { AssetThumb(id: newest.id, size: .preview) }
                         }
                     }

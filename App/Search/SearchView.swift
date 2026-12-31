@@ -18,7 +18,7 @@ enum SearchToken: Hashable, Identifiable {
     var id: String { if case .folder(let p) = self { "folder:" + p } else { title } }
     var title: String {
         switch self {
-        case .person(_, let n): n; case .place(let p): p; case .album(_, let n): n; case .folder(let p): DrimeFolders.name(p); case .country(let c): c; case .area(let n, _, _, _): n
+        case .person(_, let n): n; case .place(let p): p; case .album(_, let n): n; case .folder(let p): LibraryFolders.name(p); case .country(let c): c; case .area(let n, _, _, _): n
         case .category(let c): c.title; case .year(let y): String(y)
         }
     }
@@ -32,8 +32,8 @@ enum SearchToken: Hashable, Identifiable {
         switch self {
         case .person: String(localized: "Person"); case .place: String(localized: "Ort"); case .country: String(localized: "Land"); case .area: String(localized: "Karte"); case .album: String(localized: "Album")
         case .folder(let p): MainActor.assumeIsolated {
-            let above = DrimeFolders.parent(p)      // says which of several folders of the same name it is
-            return above == DrimeFolders.shared.top ? "Folder" : "Folder · " + DrimeFolders.name(above)
+            let above = LibraryFolders.parent(p)      // says which of several folders of the same name it is
+            return above == LibraryFolders.shared.top ? "Folder" : "Folder · " + LibraryFolders.name(above)
         }
         case .category: String(localized: "Medienart"); case .year: String(localized: "Jahr")
         }
@@ -119,7 +119,7 @@ struct SearchView: View {
         }
         .onSubmit(of: .search) { remember() }
         .actionSheets($sheet)
-        .task { if !DrimeFolders.shared.loaded { await DrimeFolders.shared.load() } }
+        .task { if !LibraryFolders.shared.loaded { await LibraryFolders.shared.load() } }
         .task { await ClipSearch.warm() }   // load the sentence model while the person starts typing
         .task {
             async let c = try? ImmichClient.shared.cities()
@@ -401,7 +401,7 @@ struct SearchView: View {
             }
         }
         out += model.albums.filter { hit($0.albumName) }.prefix(3).map { .album(id: $0.id, name: $0.albumName) }
-        out += DrimeFolders.shared.everyFolder.filter { hit(DrimeFolders.name($0)) }.prefix(3).map { .folder($0) }
+        out += LibraryFolders.shared.everyFolder.filter { hit(LibraryFolders.name($0)) }.prefix(3).map { .folder($0) }
         // (the two that are worked out on opening are no filter for the search: found under Collections)
         out += Category.allCases.filter { c in !c.locked && c != .map && c != .capturedByMe && c != .identityDocuments && (hit(c.title) || c.synonyms.contains { $0.hasPrefix(q) }) }
             .prefix(3).map { .category($0) }
@@ -423,7 +423,7 @@ struct SearchView: View {
         for p in people where hit(p.name) {
             out.append((.person(id: p.id, name: p.name), .person(PersonRef(id: p.id, name: p.name))))
         }
-        for f in DrimeFolders.shared.everyFolder where hit(DrimeFolders.name(f)) { out.append((.folder(f), .folder(f))) }
+        for f in LibraryFolders.shared.everyFolder where hit(LibraryFolders.name(f)) { out.append((.folder(f), .folder(f))) }
         for c in Category.allCases where !c.locked && c != .map && hit(c.title) { out.append((.category(c), .category(c))) }
         return out
     }

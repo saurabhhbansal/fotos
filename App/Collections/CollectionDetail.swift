@@ -123,7 +123,7 @@ struct CollectionDetail: View {
         case .person(let p): p.name.isEmpty ? String(localized: "Unbenannt") : p.name
         case .assets(let t, _): t
         case .featured: String(localized: "Empfohlene Fotos")
-        case .folderPhotos(let p): DrimeFolders.name(p)
+        case .folderPhotos(let p): LibraryFolders.name(p)
         case .smart(let id): SmartAlbums.shared[id]?.name ?? ""
         case .group(let g): g.title(model.people)
         default: ""
@@ -152,7 +152,7 @@ struct CollectionDetail: View {
             return ((try? await c.search(filter: ["personIds": ["any": [p.id]]], size: 200_000, order: "asc")) ?? []).map(\.asset)
         case .assets(_, let ids):
             let set = Set(ids); return all.filter { set.contains($0.id) }
-        case .folderPhotos(let p): return await DrimeFolders.shared.photos(in: p)
+        case .folderPhotos(let p): return await LibraryFolders.shared.photos(in: p)
         case .trip(let t): return t.assets
         case .day(let d): return d.assets
         case .smart(let id):

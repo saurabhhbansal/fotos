@@ -49,11 +49,11 @@ final class ImmichClient: @unchecked Sendable {
     /// both ways to disconnect; only the previews are a choice (`AppModel.signOut`).
     @MainActor private static func clearTraces() {
         DrimeLayout.shared.reset()
-        WidgetFeeder.clear(); SpotlightIndex.clear(); DrimeFolders.shared.forget()
+        WidgetFeeder.clear(); SpotlightIndex.clear(); LibraryFolders.shared.forget()
         DrimeConnection.shared.refresh()   // takes the token from the share extension, too
         Task {
             // waits for the library without the account's photos
-            await DrimeFolders.shared.load()
+            await LibraryFolders.shared.load()
             MemoryCenter.shared.removeUnavailable()
         }
     }

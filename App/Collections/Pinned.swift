@@ -22,7 +22,7 @@ enum PinItem: Hashable {
     static let sectionSuggestions: [Sec] = [.people, .albums, .sharedAlbums, .trips, .memories, .featured, .mediaTypes, .others]
     /// what may be pinned as a whole; Drime's folders only where there are any
     @MainActor static var suggestions: [PinItem] {
-        (sectionSuggestions + (DrimeFolders.shared.isEmpty ? [] : [.folders])).map(PinItem.section)
+        (sectionSuggestions + (LibraryFolders.shared.isEmpty ? [] : [.folders])).map(PinItem.section)
     }
 
     var key: String {
@@ -58,7 +58,7 @@ enum PinItem: Hashable {
             case .people: return .allPeople
             case .albums: return .allAlbums
             case .sharedAlbums: return .allSharedAlbums
-            case .folders: return .folder(DrimeFolders.shared.top)
+            case .folders: return .folder(LibraryFolders.shared.top)
             case .trips: return .allTrips
             case .featured: return .featured
             case .mediaTypes: return .allMediaTypes
@@ -109,7 +109,7 @@ struct PinCard: View {
         case .category(.map):
             MapCard(markers: model.markers)
         case .section(.folders):
-            FolderCard(path: DrimeFolders.shared.top)
+            FolderCard(path: LibraryFolders.shared.top)
         case .category(let c) where c.locked:
             // the album's own symbol, not a lock
             RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.raised)

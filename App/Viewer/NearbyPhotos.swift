@@ -9,12 +9,13 @@ final class NearbyPhotos {
 
     func look(around place: CLLocation, except id: String) async {
         let places = (try? await ImmichClient.shared.mapMarkers()) ?? []
-        found = await Task.detached(priority: .userInitiated) {
-            places.filter { $0.id != id }
-                .map { (photo: $0, away: place.distance(from: CLLocation(latitude: $0.lat, longitude: $0.lon))) }
-                .filter { $0.away < 1000 }
-                .sorted { $0.away < $1.away }
-                .map(\.photo)
+        found = await Task.detached(priority: .userInitiated) { () -> [MapMarkerDTO] in
+            var near: [(photo: MapMarkerDTO, away: CLLocationDistance)] = []
+            for photo in places where photo.id != id {
+                let away = place.distance(from: CLLocation(latitude: photo.lat, longitude: photo.lon))
+                if away < 1000 { near.append((photo, away)) }
+            }
+            return near.sorted { $0.away < $1.away }.map(\.photo)
         }.value
     }
 
