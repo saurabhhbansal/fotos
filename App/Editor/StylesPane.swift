@@ -158,7 +158,7 @@ struct StyleStrip: View {
     private func tile(_ st: PhotoStyle) -> some View {
         HStack(spacing: 14.5) {
             if st == .standard { bar }
-            Color.appFill2
+            Color.raised
                 .overlay { if let image = session.styleThumb { Image(uiImage: image).resizable().scaledToFill() } }
                 .overlay {
                     if let t = st.tint { LinearGradient(colors: [t.0, t.1], startPoint: .topTrailing, endPoint: .bottomLeading).blendMode(.color) }

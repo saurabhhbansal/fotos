@@ -176,16 +176,16 @@ struct EditState: Equatable, Codable {
     var styleTone: Double = 0       // −1 … 1 (Steuerfeld senkrecht)
     var styleColor: Double = 0      // −1 … 1 (Steuerfeld waagerecht)
     var stylePalette: Double = 1    // 0 … 1 (Palette)
-    /// Fotografische Stile 3: Textur (−1 weich … 1 knackig) und Körnung (0 … 1, Filmkorn)
+    /// Part of a photographic style: −1 soft … 1 crisp, and film grain 0 … 1
     var styleTexture: Double = 0
     var styleGrain: Double = 0
     /// Porträt: Blende (ƒ-Zahl) für die Tiefenunschärfe, nil = aus
     var aperture: Double?
-    /// Schalter „PORTRÄT“ aus: Blende, Fokus und Licht bleiben gemerkt, wirken aber nicht
+    /// Portrait is switched off: nothing of it shows, everything set stays for later
     var portraitOff = false
-    /// Schärfepunkt per Tippen (0…1, oben links = 0/0, im unbearbeiteten Bild); nil = Person bzw. Gesicht
+    /// Where the owner tapped to focus (0…1 of the unedited photo, y runs down). nil = on the person
     var focus: CGPoint?
-    /// Porträtlicht und Stärke je Effekt (0…1, Standard 0,5)
+    /// The light, and how strong each of them was set (0…1, `strength(_:)` for one never touched)
     var light: PortraitLight = .natural
     var lightStrength: [PortraitLight: Double] = [:]
     /// Markieren (PencilKit-Zeichnung) und die Größe der Zeichenfläche, auf die sie sich bezieht
@@ -287,7 +287,7 @@ struct EditState: Equatable, Codable {
         values = o.values; auto = o.auto; autoValues = o.autoValues; autoStrength = o.autoStrength
         disabled = o.disabled; filter = o.filter; filterAmount = o.filterAmount
         style = o.style; styleTone = o.styleTone; styleColor = o.styleColor; stylePalette = o.stylePalette
-        styleTexture = o.styleTexture; styleGrain = o.styleGrain
+        (styleTexture, styleGrain) = (o.styleTexture, o.styleGrain)
         curves = o.curves; levels = o.levels; selective = o.selective
     }
 
@@ -322,8 +322,8 @@ struct EditState: Equatable, Codable {
             || (levels.map { $0.count == 3 && (abs($0[0]) > 0.003 || abs($0[1] - 1) > 0.003 || abs($0[2] - 1) > 0.003) } ?? false)
             || selective.values.contains { $0.contains { abs($0) > 0.003 } }
     }
-    /// Porträt wirkt gerade (Tiefenunschärfe oder Licht) – dafür braucht der Renderer die Tiefendaten
-    var hasPortrait: Bool { !portraitOff && (aperture != nil || light != .natural) }
+    /// Blur or light shows: the picture can’t be made without its depth
+    var hasPortrait: Bool { portraitOff ? false : light != .natural || aperture != nil }
     func strength(_ l: PortraitLight) -> Double { lightStrength[l] ?? 0.5 }
     var hasStyle: Bool { style != .standard || styleTone != 0 || styleColor != 0 || abs(styleTexture) > 0.005 || styleGrain > 0.005 }
     /// Something Crop's “Reset” would undo
@@ -406,23 +406,23 @@ extension CGRect {
     }
 }
 
-/// Porträtlicht wie in Fotos (Reihenfolge wie dort).
+/// The lights of Portrait, from left to right on the dial. The names are saved with every edit.
 enum PortraitLight: String, CaseIterable, Identifiable, Codable {
     case natural, studio, contour, stage, stageMono, highKeyMono
     var id: String { rawValue }
-    var title: String {
+    /// What stands on the dial, and its symbol
+    private var face: (title: String, symbol: String) {
         switch self {
-        case .natural: String(localized: "NATÜRLICHES LICHT"); case .studio: String(localized: "STUDIOLICHT")
-        case .contour: String(localized: "KONTURENLICHT"); case .stage: String(localized: "BÜHNENLICHT")
-        case .stageMono: String(localized: "BÜHNENLICHT MONO"); case .highKeyMono: String(localized: "HIGH-KEY-LICHT MONO")
+        case .natural: ("NATURAL LIGHT", "sun.max")
+        case .studio: ("STUDIO LIGHT", "light.max")
+        case .contour: ("CONTOUR LIGHT", "circle.lefthalf.filled")
+        case .stage: ("STAGE LIGHT", "theatermasks")
+        case .stageMono: ("STAGE LIGHT MONO", "theatermasks.fill")
+        case .highKeyMono: ("HIGH-KEY LIGHT MONO", "circle.dotted")
         }
     }
-    var symbol: String {
-        switch self {
-        case .natural: "sun.max"; case .studio: "light.max"; case .contour: "circle.lefthalf.filled"
-        case .stage: "theatermasks"; case .stageMono: "theatermasks.fill"; case .highKeyMono: "circle.dotted"
-        }
-    }
+    var title: String { face.title }
+    var symbol: String { face.symbol }
 }
 
 enum EditError: LocalizedError {

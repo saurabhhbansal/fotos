@@ -62,8 +62,8 @@ struct ApertureDial: View {
         .onChange(of: touched) { _, on in if !on { settle() } }
         .onDisappear { rest?.cancel(); if start != nil || moving { start = nil; moving = false; onEditing(false) } }
         .accessibilityElement()
-        .accessibilityLabel(String(localized: "Blendenöffnung"))
-        .accessibilityValue(value.map { "ƒ " + FNumber.text($0) } ?? "Off")
+        .accessibilityLabel("Aperture")
+        .accessibilityValue(value.map { "ƒ " + $0.asStop } ?? "Off")
         .accessibilityIdentifier("editor.aperture.dial")
         .accessibilityAdjustableAction { d in go(to: index + (d == .increment ? 1 : -1)) }
     }

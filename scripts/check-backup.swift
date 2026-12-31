@@ -251,6 +251,13 @@ import Foundation
 
         scope()
 
+        // what goes out next: in order, a video only when no other is on its way
+        var out = Outbox(["v1", "p1", "v2", "p2", "v3"]) { $0.hasPrefix("v") }
+        expect(out.next(videoToo: true) == "v1" && out.next(videoToo: false) == "p1" && out.next(videoToo: false) == "p2", "photos pass a waiting video")
+        expect(out.next(videoToo: false) == nil && out.next(videoToo: true) == "v2" && out.next(videoToo: true) == "v3" && out.next(videoToo: true) == nil, "then the videos")
+        var mixed = Outbox(["p1", "v1", "p2"]) { $0.hasPrefix("v") }
+        expect([true, true, true].map { mixed.next(videoToo: $0) } == ["p1", "v1", "p2"], "otherwise in order")
+
         // large previews
         typealias P = PreviewPolicy
         func e(_ id: String, _ p: P.Place, days: Double, _ size: Int = 10) -> P.Entry {

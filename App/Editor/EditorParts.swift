@@ -206,7 +206,7 @@ struct AdjustGlyph: View {
     }
 }
 
-enum FNumber {
-    /// „4.5“, „16“ – Punkt als Trenner auch auf Deutsch, ab 10 ohne Nachkommastelle (wie Fotos)
-    static func text(_ f: Double) -> String { f >= 10 ? String(Int(f.rounded())) : String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), f) }
+extension Double {
+    /// An aperture as lenses write it: 4.5, but 16
+    var asStop: String { self < 10 ? formatted(.number.precision(.fractionLength(1)).locale(Locale(identifier: "en_US_POSIX"))) : "\(Int(rounded()))" }
 }
