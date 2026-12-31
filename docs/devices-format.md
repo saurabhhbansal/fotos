@@ -145,9 +145,19 @@ The values:
 - Boxes of faces go from 0 to 1, from the top left corner of the picture as it is shown.
 - Vectors, before base64: one signed byte per number, scaled so that the largest one is 127. A face's (`e`, `v`) is only that, and gets the length 1 again when read
   (`DetectedFace.pack`). A picture's (`clip`) has the scale in front, a 32-bit float, little-endian: number = byte × scale (`CLIPEncoder.pack`).
-- `clipModel` names the model of the picture vectors. Missing: `mobileclip`. Vectors of another model than one's own are left out, they can't be compared.
+- `clipModel` names the model of the picture vectors. Missing: `mobileclip`. Android writes `clip-vit-b32-laion2b`. Vectors of another model than one's own are left out, they can't be compared.
 - A face names its model in `k` (missing: the one iPhone used first). `faceAlignment` says how faces are cut out for the model. 3 is the iPhone's way. A device that cuts them
   out differently must not write 3, unless it was tested that the vectors match.
+
+What Android does differently:
+
+- It finds text and faces, no labels: its `finds` is `["text"]`, or `["text", "faces"]` with a yes to people in Drime. An iPhone takes the names, birthdays
+  and who is on a photo from its parts, and looks at the photos itself.
+- Its items have two more fields, which are optional and only Android reads. `boxes`: where each line of `text` is on the picture, one list per line of eight
+  numbers for the corners and one for how sure it is, all from 0 to 10,000. `edge`: the longer side in pixels of the picture that was looked at.
+- It names the model of its faces in `k` (`ghostface1`) and writes no `faceAlignment`.
+- From an iPhone's parts it takes names, birthdays, who is on a photo and who is not, and gives them to the faces it finds itself in the same place.
+- It has no way to unpack `analysis-v1.lzfse`. People in that file can only be deleted on an iPhone; Android says so where people are deleted.
 
 The name starts with `analysis-v` because older versions recognise the app's folder by that. `analysis-v1` stays what it is, so an older
 version on another device goes on as before.
