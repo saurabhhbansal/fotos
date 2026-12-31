@@ -260,14 +260,18 @@ final class DrimeAPI: @unchecked Sendable {
         return true
     }
 
-    /// Tells Drime that a sign-in is over. Kept in the Keychain until Drime heard it (`finishEnding` at the next start).
+    /// Signs out this device and no other: revoking the refresh token would end every sign-in of this app on the account, so
+    /// that one is only forgotten here, and Drime is told to end the access token, which only this device has.
+    /// Kept in the Keychain until Drime heard it (`finishEnding` at the next start).
     private func endSignIn(_ t: OAuthTokens) {
+        var t = t
+        t.refresh = ""
         _ = DrimeOAuthStore.save(t, .revocation)
         Task.detached { await self.finishEnding() }
     }
     func finishEnding() async {
         guard case .tokens(let t) = DrimeOAuthStore.load(.revocation) else { return }
-        let r = try? await Self.form(DrimeOAuth.revokeURL, [("token", t.refresh), ("client_id", t.client)])
+        let r = try? await Self.form(DrimeOAuth.revokeURL, [("token", t.access), ("client_id", t.client)])
         // 200, or refused for good (the app is not known there any more)
         if let r, r.0 < 500, r.0 != 429, r.0 != 408 { DrimeOAuthStore.remove(.revocation) }
     }
@@ -454,10 +458,13 @@ final class DrimeAPI: @unchecked Sendable {
 
     // MARK: Workspaces
 
-    /// Where files of the backup are looked for: the personal workspace and those with a backup folder (`BackupPlace`).
-    /// The one that backups go to now comes first.
+    /// Where files of the backup are looked for: the workspace of the library. (Installs from before that was one: the personal
+    /// one and those with a backup folder, the one that backups go to now first.)
     var workspaces: [Int64] { get { lock.withLock { _workspaces } } set { lock.withLock { _workspaces = newValue.isEmpty ? [0] : newValue } } }
     private var _workspaces: [Int64] = [0]
+    /// The workspace the library is in: "Camera uploads" with its lists, and the analysis (`BackupPlace.home`)
+    var home: Int64 { get { lock.withLock { _home } } set { lock.withLock { _home = newValue } } }
+    private var _home: Int64 = 0
 
     /// Whether this sign-in may list them (sign-ins of earlier versions may not; access tokens may)
     var mayReadWorkspaces: Bool { oauth.scope.map { DrimeOAuth.missing([DrimeOAuth.workspaces], in: $0).isEmpty } ?? true }

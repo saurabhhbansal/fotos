@@ -25,6 +25,11 @@ The owner uses the app daily; an update must never lose backup progress, preview
   a copy lies in each album's folder in Drime. Never removed because an album or a photo is missing in iCloud.
 - `restore.json` (same folder) holds how far Restore Originals is, and which hidden photos it put into Apple's Hidden album (else they would come twice).
 - `file-marks.json` (same folder) holds which files were looked into for ProRes and Imports (`FileMarks`); it can be made again.
+- Several devices (`docs/devices-format.md`, agreed with Fotos for Android: change it there first): `Camera uploads/fotos-devices.json` lists the devices and whose folder is
+  whose. A device changes only its own entry, never renames a folder and never takes over one without the owner's word. This device's ID is in the Keychain (`device-id`) and in
+  `devices.*` (UserDefaults): never make a new one on an update. One library is one Drime workspace; installs from before with folders in several keep showing all.
+- `analysis-sent.json` and `analysis-read.json` (same folder) hold which parts of the analysis were sent to Drime and read from it; they can be made again.
+  In Drime, only a device's own parts (`analysis-v2-<device>-…`) may be put together and replaced; `analysis-v1.lzfse` is only read (people are erased from all of them when asked).
 - `backup-issues.json` (same folder) holds why items are not backed up yet.
 - People on iOS 27 started from zero with Apple's own grouping, as the owner asked (Dec 2026): no names or corrections taken over.
   They live in `faces-apple.sqlite` and `faces-apple/`; `faces.sqlite` (iOS 26) stays where it is and is not touched. Not a precedent:

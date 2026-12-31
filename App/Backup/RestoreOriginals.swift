@@ -84,15 +84,15 @@ final class RestoreOriginals {
     // MARK: What comes back
 
     private var own: String {
-        let e = BackupEngine.shared, l = DrimeLayout.shared
-        return !e.deviceFolder.isEmpty ? e.deviceFolder : l.device.isEmpty ? DrimeLayout.defaultDeviceName : l.device
+        // only while no other device ever used it, too: hidden photos in it could be that one's
+        Devices.shared.alone
     }
 
     /// Every photo whose original is not in Photos, newest first
     private func away() -> [Item] {
         let ledger = Ledger.shared, known = Set(state.hidden)
         let motion = Dictionary(ledger.cloud.values.filter(\.isVideo).map { ($0.hash, $0.size) }, uniquingKeysWith: { a, _ in a })
-        let own = own, mine = BackupPlace.shared.chosen?.listed, places = BackupPlace.shared.known.map(\.listed)
+        let own = own, mine = own.isEmpty ? nil : BackupPlace.shared.chosen?.listed, places = BackupPlace.shared.known.map(\.listed)
         var out: [Item] = []
         for it in PhotoIndex.shared.items.values where !it.isLocal && it.asset.trashedAt == nil {
             var size: Int64, place: Rules.Place, entry: Int64?
@@ -145,7 +145,7 @@ final class RestoreOriginals {
                 devices[d]?.bytes += i.size
             }
         }
-        o.devices = devices.values.sorted { ($0.name == own ? 0 : 1, $0.name) < ($1.name == own ? 0 : 1, $1.name) }
+        o.devices = devices.values.sorted { (isOwn($0.name) ? 0 : 1, $0.name) < (isOwn($1.name) ? 0 : 1, $1.name) }
         o.albums = AlbumSync.shared.gone.compactMap { a in
             let done = Set(state.made[a.id]?.done ?? []), open = a.kept.filter { !done.contains($0.entry ?? 0) }
             guard !open.isEmpty else { return nil }
@@ -153,7 +153,7 @@ final class RestoreOriginals {
         }
         return o
     }
-    func isOwn(_ device: String) -> Bool { device == own }
+    func isOwn(_ device: String) -> Bool { !device.isEmpty && device == Devices.shared.ownFolder }
 
     // MARK: Start and stop
 

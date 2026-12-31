@@ -1,0 +1,153 @@
+# Several devices, one Drime account: the shared files
+
+Fotos for iPhone and Fotos for Android read and write the same files in Drime. This page is the agreement between both apps
+(iPhone [#207](https://github.com/saurabhhbansal/fotos/issues/207), Android [#39](https://github.com/saurabhhbansal/fotos-android/issues/39)).
+Change it first, then the code of both apps. The rules are in `App/Drime/DeviceList.swift` and `App/Intelligence/AnalysisParts.swift`, their tests in
+`scripts/check-devices.swift` and `scripts/check-analysis-parts.swift`.
+
+## 1. One workspace is one library
+
+- A library lives in exactly one Drime workspace: `0` (personal) or the one chosen at setup. Every call names that workspace: the listing, the
+  search by content, the trash, the hidden list, the analysis and the files below.
+- The library is chosen before the first backup. To change it: sign out, sign in, choose again.
+- Somebody who wants a library of their own on the same account takes another workspace. The apps only offer workspaces that exist (creating one
+  needs a permission the apps don't ask for; it is done in Drime).
+- Shared albums belong to the account, not to a library. They stay in the personal workspace.
+- An install from before this rule, with backup folders in several workspaces, keeps showing all of them. Nothing may vanish with an update.
+
+| In the workspace of the library | What |
+|---|---|
+| `Camera uploads/fotos-devices.json` | the devices (section 2) |
+| `Camera uploads/drime-photos-folders.json` | every folder a backup ever went to outside `Camera uploads` (as before) |
+| `Camera uploads/drime-photos-hidden.json` | the hidden list, version 2 (as before) |
+| `Camera uploads/fotos-android.json` | Android's favorites, captions and albums (as before) |
+| `Camera uploads/<device>/…` | the photos of one device |
+| `Fotos/analysis-v2-<deviceId>-<number>.deflate` | the analysis of one device, in parts (section 4) |
+| `Fotos/analysis-v1.lzfse` | the analysis of versions before this one: read, never written or removed by newer versions |
+
+`Fotos` can also be called `HomeRoll Drime` or `Fotos App` (`AppFolder`).
+
+## 2. `fotos-devices.json`
+
+```json
+{
+  "version": 1,
+  "devices": [
+    {
+      "deviceId": "0b7c1c0e-6f0e-4a53-9a55-6c1f0e6f5a11",
+      "platform": "ios",
+      "displayName": "iPhone 17 Pro",
+      "model": "iPhone18,1",
+      "folderId": 123456,
+      "folderPath": "Camera uploads/iPhone 17 Pro",
+      "claimedAt": 1798650000.0,
+      "changedAt": 1798650000.0,
+      "lastSeen": 1798650000.0,
+      "replaces": ["…"],
+      "earlierFolders": [123455]
+    }
+  ]
+}
+```
+
+| Field | |
+|---|---|
+| `deviceId` | Required. A UUID in small letters, made once per device: a random one, or one derived from an ID the system gives this app on this device. It survives an update and, where the system allows it, a reinstall. It must not travel to another phone with a backup. |
+| `platform` | `ios` or `android` |
+| `displayName` | What people see. Can be changed at any time; the folder keeps its name. |
+| `model` | The maker's name of the model, for people who can't tell two devices apart |
+| `folderId`, `folderPath` | This device's backup folder. Both missing: it has none, because nothing was uploaded from it yet. The ID counts, the path is for people and for a folder that was made anew. The path starts at the top of the workspace. |
+| `claimedAt` | When the device took this folder |
+| `changedAt` | When this entry was changed last |
+| `lastSeen` | When the device last looked at the library. Written at most once a day. |
+| `replaces` | IDs of devices whose folder this one took over, because the owner said it takes their place |
+| `workspaceId` | Only if the folder lies in another workspace than this file (installs from before section 1) |
+| `earlierFolders` | IDs of folders this device backed up to before |
+
+All times are seconds since 1970, in UTC, with fractions.
+
+### Reading and writing
+
+- A device changes only its own entry. It keeps the entries of all others, and every field it does not know, exactly as they are.
+- What counts as a copy: `fotos-devices.json` and `fotos-devices (<n>).json`, without regard to capitals. Drime adds the number when a name is taken.
+- To write: read every copy of the file, combine them, change your own entry, upload the result as a new file, let Drime prove it
+  (`verify-integrity`), then move the copies you have read to the trash. Never one you have not read, or could not understand, and never the ID
+  the upload has just returned.
+- Several copies are normal after two devices wrote at the same time. Combine: per `deviceId` the entry with the later `changedAt`.
+- A file that can't be read is left alone and stops nothing: a device then works as if it were the only one it knows of, and takes no folder that is there already.
+- An entry is never removed by another device.
+
+### Whose folder is it
+
+- Two entries want the same folder if they have the same `folderId`, or, where one has no ID, the same `folderPath` without regard to capitals.
+- It belongs to the device that names the other in `replaces`, else to the earlier `claimedAt`, else to the smaller `deviceId`.
+- Who does not get it makes a folder of its own and notes the old one in `earlierFolders`. Files stay where they are.
+- A folder in `Camera uploads` that no entry names was made by an older version, by Drime's own app or by hand. No device takes it by itself. The setup page
+  offers it ("this is my folder from before").
+
+### A device's folder
+
+- Every device has its own. The first one keeps the plain name (`iPhone 17 Pro`), a later one with a name that is taken gets ` (2)`, ` (3)` …
+- It is made when the first file is uploaded, not before. The entry is written as soon as the device uses the library, without a folder.
+  (`Camera uploads` itself is not made for that. Without it there is no library yet, and the entry waits for it.)
+- Existing folders are never renamed.
+- A device that was updated from an older version keeps the folder it has used, if its own backup has sent something there.
+
+## 3. How a further device behaves
+
+- Backup starts switched off, and the owner is asked. Everything else works at once and for all devices: hide, delete, edit, favorite, albums, search.
+- Hiding a photo that is not in Drime yet uploads it, also with the backup off. The app says so before.
+- The same content (SHA-256) counts as backed up wherever in the library's workspace it lies, without any other condition: nothing is uploaded twice.
+- Without a proof of the content, photos on the device are compared with files in Drime by name and size. If the file lies in **another device's** folder, the capture time has to be the same as well.
+  Files of another form (an edit, a JPEG of a HEIC) in another device's folder only count for a photo whose original was found in that same folder.
+- An edit is saved beside the original only in this device's own folder. Else it goes into this device's folder.
+- A replaced edit is moved to the trash only if no other device is known. Else it stays as a further version of the photo.
+- Signing out ends only the sign-in of the device in hand (the **access** token is revoked; revoking the refresh token would end all of them).
+
+- Android writes `fotos-android.json` before its folder appears, as before: iPhone versions from before this page take over the only folder there is if that
+  file is missing.
+
+## 4. The analysis: `analysis-v2-<deviceId>-<number>.deflate`
+
+Each device writes only its own parts, so two devices can never overwrite each other. A part is JSON, compressed as a raw deflate stream (RFC 1951, without
+a zlib or gzip header: `.zlib` of Apple's Compression, `Inflater(true)` in Java and Kotlin, `ZLibDecoder(raw: true)` in Dart).
+
+```json
+{
+  "version": 2, "device": "0b7c…", "part": 7, "base": false,
+  "finds":  ["labels", "text", "faces"],
+  "items":  { "<sha256>": { "labels": {"beach": 0.8}, "text": "", "categories": [], "faces": 0, "version": 1 } },
+  "faces":  { "<sha256>": [ { "x": 0.3, "y": 0.2, "w": 0.2, "h": 0.25, "q": 0.9, "e": "<base64>", "p": "<person>" } ] },
+  "clip":   { "<sha256>": "<base64>" },
+  "clipModel": "mobileclip",
+  "people": [ { "id": "…", "name": "", "hidden": false, "favorite": false, "created": 820000000.0 } ],
+  "faceAlignment": 3
+}
+```
+
+- `<number>` grows by one with each part and has at least four digits (`0007`). Drime may add ` (1)` to a name: `device` and `part` **in** the file count.
+- A part holds only what is new or changed since the last one. `people` is always the whole list. Without a yes to people in Drime, `faces` and `people` are missing and
+  the items say nothing about faces.
+- Reading: from the newest part with `base: true` on, in the order of `part`; for each SHA-256 the later part counts. A part without `people` changes nothing about faces.
+  A part that is missing or can't be read is left out.
+- After 20 parts the device puts them together: it reads its own parts, adds what it knows, uploads one part with `base: true`, lets Drime prove it, and then
+  moves the older ones to the trash. Nothing that only the parts know may get lost with that.
+- Between devices, and with `analysis-v1.lzfse`: what this device found itself comes first. From the others it takes what it does not have.
+- Deleting people in Drime goes through **all** files, `analysis-v1.lzfse` and the other devices' parts too. A device that finds its parts replaced writes a new `base`.
+
+The values:
+
+- SHA-256 as 64 hexadecimal digits in small letters.
+- In an item `labels`, `text`, `categories`, `faces` (a number) and `version` are required, in a face `x`, `y`, `w`, `h` and `q`, in a person `id`, `name`, `hidden`,
+  `favorite` and `created`. One entry without them can make the whole part unreadable for the iPhone.
+- `finds` says what the device looked for. Missing: all three. The iPhone takes items only from parts with `labels`: a photo without labels would else count as looked at.
+- `created` is in seconds since **2001-01-01** UTC (978307200 less than since 1970). It is the only time in these files that is.
+- Boxes of faces go from 0 to 1, from the top left corner of the picture as it is shown.
+- Vectors, before base64: one signed byte per number, scaled so that the largest one is 127. A face's (`e`, `v`) is only that, and gets the length 1 again when read
+  (`DetectedFace.pack`). A picture's (`clip`) has the scale in front, a 32-bit float, little-endian: number = byte × scale (`CLIPEncoder.pack`).
+- `clipModel` names the model of the picture vectors. Missing: `mobileclip`. Vectors of another model than one's own are left out, they can't be compared.
+- A face names its model in `k` (missing: the one iPhone used first). `faceAlignment` says how faces are cut out for the model. 3 is the iPhone's way. A device that cuts them
+  out differently must not write 3, unless it was tested that the vectors match.
+
+The name starts with `analysis-v` because older versions recognise the app's folder by that. `analysis-v1` stays what it is, so an older
+version on another device goes on as before.

@@ -191,10 +191,11 @@ extension DrimeAPI {
 // MARK: The app's own folder
 
 extension DrimeAPI {
-    /// nil: there is none and it is not to be made
-    func appFolder(create: Bool = true) async throws -> DrimeEntry? {
-        if let f = try await children(of: nil, type: "folder", query: AppFolder.before).first(where: { $0.isFolder && $0.name == AppFolder.before }) { return f }
-        let l = try await children(of: nil, type: "folder", query: AppFolder.name).filter { $0.isFolder && [AppFolder.name, AppFolder.spare].contains($0.name) }
+    /// nil: there is none and it is not to be made. Shared albums, synced albums and the assistants are of the account: they use the one in the
+    /// personal workspace. The analysis is of the library (`home`).
+    func appFolder(create: Bool = true, workspace: Int64 = 0) async throws -> DrimeEntry? {
+        if let f = try await children(of: nil, type: "folder", query: AppFolder.before, workspace: workspace).first(where: { $0.isFolder && $0.name == AppFolder.before }) { return f }
+        let l = try await children(of: nil, type: "folder", query: AppFolder.name, workspace: workspace).filter { $0.isFolder && [AppFolder.name, AppFolder.spare].contains($0.name) }
         var found: [AppFolder.Found] = []
         if !l.isEmpty {
             let others = Set(try await foldersSharedWithMe().map(\.entry.id))
@@ -205,7 +206,7 @@ extension DrimeAPI {
         }
         switch AppFolder.choose(found) {
         case .use(let id): return l.first { $0.id == id }
-        case .make(let n): return create ? try await createFolder(n, in: nil) : nil
+        case .make(let n): return create ? try await createFolder(n, in: nil, workspace: workspace) : nil
         }
     }
 

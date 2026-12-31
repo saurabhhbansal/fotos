@@ -343,7 +343,19 @@ private struct LibraryMenu: View {
             Toggle("Captured", systemImage: "camera", isOn: Binding(get: { !app.sortByAdded }, set: { _ in app.sortByAdded = false }))
         }
         .controlGroupStyle(.menu)
-        Section("Filter:") { FilterRows(selection: $app.filter) }
+        Section("Filter:") {
+            FilterRows(selection: $app.filter)
+            let devices = Devices.shared.choices
+            if devices.count > 1 || app.device != nil {
+                Menu("Device", systemImage: "ipad.and.iphone") {
+                    Picker("Device", selection: $app.device) {
+                        Text("All Devices").tag(Devices.Choice?.none)
+                        ForEach(devices) { Text(verbatim: $0.name).tag(Devices.Choice?.some($0)) }
+                    }
+                    .pickerStyle(.inline).labelsHidden()
+                }
+            }
+        }
         Section {
             Menu("View Options") {
                 Section {
@@ -435,6 +447,8 @@ struct AllGrid: View {
     /// Durchgehendes Raster über alle Monate (wie Apple): geladene Fotos oder Platzhalter je Monat.
     /// Mit Filter/Sortierung: die gefilterte Liste (dafür wird alles geladen). Beides ist vorberechnet –
     /// bei 80 000 Objekten darf `body` keine Liste neu bauen.
+    /// What the library is narrowed to, in words
+    private var filtered: String { [app.device?.name, app.filter == .all ? nil : app.filter.title].compactMap { $0 }.joined(separator: ", ") }
     private var cells: [GridItemRef] { app.libraryCustomized ? query.cells : timeline.gridCells }
     private var cellIndex: [String: Int] { app.libraryCustomized ? query.index : timeline.gridIndex }
 
@@ -572,17 +586,17 @@ struct AllGrid: View {
                     if query.list == nil { LoadingIndicator().tint(Color.primary) }
                     else if query.list?.isEmpty == true {
                         ContentUnavailableView(String(localized: "Keine Objekte"), systemImage: app.filter.icon,
-                                               description: Text(String(localized: "Für „\(app.filter.title)“ gibt es nichts.")))
+                                               description: Text(String(localized: "Für „\(filtered)“ gibt es nichts.")))
                     }
                 }
             }
             .overlay(alignment: .bottom) {
                 // wie Apples Filterleiste: sichtbar machen, dass nicht alles gezeigt wird, mit Ausschalter
-                if app.filter != .all && !app.selecting {
-                    Button { withAnimation(.snappy) { app.filter = .all } } label: {
+                if app.filter != .all || app.device != nil, !app.selecting {
+                    Button { withAnimation(.snappy) { app.filter = .all; app.device = nil } } label: {
                         HStack(spacing: 8) {
-                            Image(systemName: app.filter.icon)
-                            Text(String(localized: "Gefiltert: \(app.filter.title)")).font(.system(size: 15, weight: .semibold))
+                            Image(systemName: app.filter == .all ? "ipad.and.iphone" : app.filter.icon)
+                            Text(String(localized: "Gefiltert: \(filtered)")).font(.system(size: 15, weight: .semibold))
                             Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                         }
                         .foregroundStyle(.primary)
@@ -643,7 +657,7 @@ final class LibraryQuery {
     @ObservationIgnored private(set) var index: [String: Int] = [:]
 
     func key(_ app: AppModel, _ t: TimelineStore) -> String {
-        "\(app.sortByAdded)|\(app.filter.rawValue)|\(app.showScreenshots)|\(app.showShared)|\(t.totalCount)|\(t.allLoaded.count)|\(t.leftOut.ids.hashValue)"
+        "\(app.sortByAdded)|\(app.filter.rawValue)|\(app.device?.id ?? "")|\(app.showScreenshots)|\(app.showShared)|\(t.totalCount)|\(t.allLoaded.count)|\(t.leftOut.ids.hashValue)"
     }
 
     func refresh(app: AppModel, timeline: TimelineStore) async {
@@ -668,6 +682,7 @@ final class LibraryQuery {
             let inAlbum = Set(((try? await ImmichClient.shared.search(filter: ["hasAlbums": ["eq": true]], size: 100_000)) ?? []).map(\.id))
             all.removeAll { inAlbum.contains($0.id) }
         }
+        if let d = app.device { let its = Devices.shared.filter(d); all = all.filter { its($0.id) } }
         guard !Task.isCancelled else { return }        // another filter was chosen meanwhile
         if app.sortByAdded { all.sort { ($0.addedAt ?? $0.date) < ($1.addedAt ?? $1.date) } }
         list = all

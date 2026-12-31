@@ -12,20 +12,6 @@ import Foundation
         check(R.shown(["My Photos", "iPhone"]) == "My Photos/iPhone", "elsewhere from the top")
         check(R.sortedByMonth(["2025", "2026"]) && R.sortedByMonth(["Paris", "2026"]), "month folders of Drime's app")
         check(!R.sortedByMonth(["Paris 2024", "20245", "DCIM", "3026"]) && !R.sortedByMonth([]), "no month folders")
-        check(R.device(["Old iPhone"], otherwise: "iPhone") == "Old iPhone", "the only device folder is taken")
-        check(R.device(["A", "B"], otherwise: "iPhone") == "iPhone" && R.device([], otherwise: "iPhone") == "iPhone", "else a folder of its own")
-        check(R.device(["2026"], otherwise: "iPhone") == "iPhone", "a year is no device")
-        let android = ["drime-photos-hidden.json", R.android]
-        check(R.device(["Galaxy S25"], files: ["drime-photos-hidden.json"], otherwise: "iPhone") == "Galaxy S25", "no Android file: as always")
-        check(R.device(["Galaxy S25"], files: android, otherwise: "iPhone") == "iPhone"
-              && R.device(["Galaxy S25", "2026"], files: android, otherwise: "iPhone") == "iPhone", "an Android phone's folder is not taken over")
-        check(["Old iPhone", "my IPAD"].allSatisfy { R.device([$0], files: android, otherwise: "iPhone") == $0 }
-              && R.device(["Dana"], files: android, otherwise: "Dana") == "Dana", "an iPhone's folder is still taken with an Android phone there")
-        check(R.device(["Dana's Galaxy"], files: android, otherwise: "Dana") == "Dana", "the owner's name alone makes no iPhone")
-        check(R.device(["Galaxy S25", "Old iPhone"], files: android, otherwise: "iPhone") == "iPhone"
-              && R.device([], files: android, otherwise: "iPhone") == "iPhone", "several folders or none: one of its own")
-        check(R.device(["Dana"], files: android, stored: "Dana", otherwise: "iPhone") == "Dana", "the folder this device uses already stays")
-
         let utc = TimeZone(identifier: "UTC")!, late = Date(timeIntervalSince1970: 1_790_812_800 - 60)   // 30 Sep 2026, 23:59 UTC
         check(R.month(late, zone: utc) == ["2026", "09"], "month: \(R.month(late, zone: utc))")
         check(R.month(late, zone: TimeZone(secondsFromGMT: 3600)!) == ["2026", "10"], "the month where the photo's owner is")
@@ -44,6 +30,9 @@ import Foundation
         check(R.union(a, b) == [L(id: 1, path: "A"), L(id: 2, path: "B2"), L(id: 3, path: "C")], "no folder is ever lost")
         check(R.incomplete(a, known: b.filter { $0.id > 0 }) && !R.incomplete(a, known: [a[0]]), "written only when something is missing")
 
+        check(R.choice(id: 9, names: ["Camera uploads", "iPhone"], workspace: (5, "Family"), home: 5) == .device("iPhone"), "a device folder where the library is")
+        check(R.choice(id: 9, names: ["Photos"], workspace: (5, "Family"), home: 5) == .folder(L(id: 9, path: "Photos", workspace: 5, workspaceName: "Family")), "elsewhere in it")
+
         let team = L(id: 9, path: "Camera uploads/iPhone", workspace: 5, workspaceName: "Family")
         check(R.choice(id: 9, names: ["Camera uploads", "iPhone"], workspace: (5, "Family")) == .folder(team), "a device folder in another workspace")
         check(R.choice(id: 1, names: ["Camera uploads"], workspace: (5, "Family")) == .nowhere, "not all devices of a workspace")
@@ -52,6 +41,12 @@ import Foundation
         check(R.shown(["Camera uploads", "iPhone"], workspace: "Family") == "Family/Camera uploads/iPhone", "told apart from the personal one")
         check(R.workspaces(chosen: team, known: [team, a[0]]) == [5, 0] && R.workspaces(chosen: nil, known: [team]) == [0, 5]
               && R.workspaces(chosen: a[0], known: a) == [0] && R.workspaces(chosen: nil, known: []) == [0], "workspaces")
+
+        typealias S = LocationState
+        check(R.library(S()) == 0 && R.library(S(chosen: a[0], known: a)) == 0, "one library in the personal space")
+        check(R.library(S(chosen: team, known: a)) == nil && R.library(S(known: [team])) == nil, "an install from before with folders in several workspaces")
+        check(R.library(S(known: [team], library: 5)) == 5 && R.library(S(known: [team], library: 0)) == 0, "chosen")
+        check((try JSONDecoder().decode(S.self, from: Data(#"{"account":3,"known":[{"id":5,"path":"X"}]}"#.utf8))).known?.count == 1, "stored by an earlier version")
 
         let f = LocationFile(version: 1, folders: a)
         check(LocationFile.read(try JSONEncoder().encode(f)) == f, "file")

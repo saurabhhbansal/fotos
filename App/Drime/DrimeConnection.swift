@@ -20,6 +20,7 @@ final class DrimeConnection {
     /// Once at launch, before anything talks to Drime.
     static func install() {
         _ = BackupPlace.shared   // tells `DrimeAPI` which workspaces the backup is in
+        _ = Devices.shared.id
         _ = shared   // knows how it stood, so that a sign-in ending later is noticed as news
         let oauth = DrimeAPI.shared.oauth
         oauth.hold = {
@@ -132,6 +133,8 @@ final class DrimeConnection {
         DrimeAccountStore.account = account
         BackupPlace.shared.accountChanged()   // before the layout and the share extension ask for the folder
         DrimeLayout.shared.reset()
+        // nothing known about this Drime: which library, and whether to back up, is asked before anything is listed or sent
+        if Ledger.shared.records.isEmpty, Ledger.shared.cloud.isEmpty, BackupPlace.shared.undecided { BackupEngine.shared.askAgain() }
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["drime-reconnect"])
         refresh()
         NotificationCenter.default.post(name: .drimeAccountChanged, object: nil)

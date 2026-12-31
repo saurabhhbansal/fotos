@@ -283,7 +283,7 @@ final class VisionIndexer {
         // after an expired night run the rest waits for the next start (iOS wants the task to end quickly)
         if !(background && Task.isCancelled), newFaces > 0 || (done > 0 && !clusteredOnce) { await cluster() }
         if done > 0 { revision += 1 }
-        // The copy holds the whole library: not for every new photo, but once a day when everything is done
+        // Not a file for every new photo, but one a day when everything is done
         let last = UserDefaults.standard.object(forKey: "analysis.exported") as? Date ?? .distantPast
         if sinceExport >= 100 || (sinceExport > 0 && todo.count + quick.count == done && Date().timeIntervalSince(last) > 86_400) {
             await writeCopy(wait: background)
@@ -795,9 +795,9 @@ extension Notification.Name {
     static let peopleChanged = Notification.Name("peopleChanged")
 }
 
-/// The analysis is also kept in Drime (analysis-v1.lzfse in the app's folder): labels, text and faces keyed by the
-/// files' SHA-256, plus the people and their names. A new iPhone (or a reinstall) searches the whole library and
-/// knows everyone at once instead of analyzing again for nights.
+/// The analysis is also kept in Drime, in the app's folder: labels, text and faces keyed by the files' SHA-256, plus the people and their
+/// names. A new iPhone (or a reinstall) searches the whole library and knows everyone at once instead of analyzing again for nights.
+/// Each device sends what it has found in parts of its own (`AnalysisParts`), and reads everybody's.
 @MainActor
 enum VisionSync {
     typealias File = AnalysisFile.File
@@ -814,33 +814,91 @@ enum VisionSync {
         exportTask = Task { try? await Task.sleep(for: .seconds(45)); if !Task.isCancelled { await export() } }
     }
 
-    /// Pull the copy from Drime about once a day and adopt what this iPhone has not analyzed itself.
+    /// Pull the copies from Drime about once a day and adopt what this iPhone has not analyzed itself.
     static func importIfDue() async {
         guard DrimeAPI.shared.token != nil else { return }
         let last = UserDefaults.standard.object(forKey: "analysis.imported") as? Date ?? .distantPast
         guard Date().timeIntervalSince(last) > 86_400 else { return }
         do {
-            let folder = try await DrimeAPI.shared.ownAppFolder()
-            guard let entry = try await copies(in: folder).first else {
+            guard let folder = try await DrimeAPI.shared.appFolder(create: false, workspace: DrimeAPI.shared.home) else {
                 UserDefaults.standard.set(Date(), forKey: "analysis.imported"); return
             }
-            let packed = try await DrimeAPI.shared.data(entry.hash)
-            let file = try await Task.detached(priority: .utility) { try decode(packed) }.value
+            let there = try await files(in: folder)
             await PhotoIndex.shared.settled()
-            var bySHA: [String: [String]] = [:]
-            for it in PhotoIndex.shared.items.values { if let s = VisionIndexer.sha(it) { bySHA[s, default: []].append(it.asset.id) } }
-            let library = VisionIndexer.library(), people = FaceConsent.keepsCopy
-            if file.people?.isEmpty == false || file.faces?.isEmpty == false { UserDefaults.standard.set(true, forKey: copyKey) }
-            let n = await Task.detached(priority: .utility) { adopt(file, bySHA: bySHA, library: library, people: people) }.value
+            var bySHA: [String: [String]] = [:], wanted = Set<String>()
+            for it in PhotoIndex.shared.items.values {
+                guard let s = VisionIndexer.sha(it) else { continue }
+                bySHA[s, default: []].append(it.asset.id)
+                if VisionStore.shared.analysis(it.asset.id) == nil { wanted.insert(AnalysisParts.Read.short(s)) }
+            }
+            var read = kept(readFile, AnalysisParts.Read.self).flatMap { $0.scope == scope ? $0 : nil } ?? AnalysisParts.Read(scope: scope)
+            read.keep(only: Set(there.map(\.entry.id)))
+            let library = VisionIndexer.library(), people = FaceConsent.keepsCopy, asked = scope
+            // The first one to know a photo counts: this device's own parts (after a reinstall), then those of the others, the newest first
+            let mine = Devices.shared.id
+            let list = there.sorted { a, b in
+                func rank(_ f: (entry: DrimeEntry, device: String?, part: Int)) -> Int { f.device == nil ? 2 : f.device == mine ? 0 : 1 }
+                return (rank(a), a.device ?? "", -a.part, -a.entry.id) < (rank(b), b.device ?? "", -b.part, -b.entry.id)
+            }
+            var n = 0, loaded = 0, over = Set<String>(), told = Set<String>()
+            for f in list {
+                let device = f.device ?? "v1"
+                guard !over.contains(device) else { read.done(f.entry.id, shas: [String]()); continue }     // a newer one holds it all
+                guard read.due(f.entry.id, wanted: wanted) else { continue }
+                let packed: Data
+                do { packed = try await DrimeAPI.shared.data(f.entry.hash) } catch DrimeError.http(404, _) { continue }
+                try Task.checkCancellation()
+                guard asked == scope else { return }
+                let name = f.entry.name
+                guard var file = try? await Task.detached(priority: .utility, operation: { try AnalysisFile.decode(packed, name: name).usable }).value else {
+                    read.done(f.entry.id, shas: [String]()); continue
+                }
+                loaded += 1
+                if file.hasPeople { UserDefaults.standard.set(true, forKey: copyKey) }
+                read.done(f.entry.id, shas: Set(file.items.keys).union(file.faces.map { Array($0.keys) } ?? []).union(file.clip.map { Array($0.keys) } ?? []))
+                if f.device == nil || file.base == true { over.insert(device) }
+                // every list of people is whole: only the newest one of a device
+                if file.people != nil, !told.insert(device).inserted { file.people = nil }
+                let take = file
+                n += await Task.detached(priority: .utility) { adopt(take, bySHA: bySHA, library: library, people: people) }.value
+            }
+            keep(read, readFile)
             UserDefaults.standard.set(Date(), forKey: "analysis.imported")
-            Log.note("analysis import: \(n) adopted of \(file.items.count)")
+            Log.note("analysis import: \(n) adopted, \(loaded) of \(there.count) files read")
             if n > 0 { VisionIndexer.shared.refreshCounts() }
         } catch {
             Log.note("analysis import failed: \(error.localizedDescription)")
         }
     }
 
-    nonisolated static func decode(_ packed: Data) throws -> File { try AnalysisFile.decode(packed) }
+    // MARK: What was sent and read
+
+    private static var scope: String { "\(DrimeAccountStore.account?.id ?? 0)/\(DrimeAPI.shared.home)" }
+    private static let sentFile = "analysis-sent.json", readFile = "analysis-read.json"
+    private static func url(_ name: String) -> URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Drime", isDirectory: true).appendingPathComponent(name)
+    }
+    private static func kept<T: Decodable>(_ name: String, _ type: T.Type) -> T? {
+        (try? Data(contentsOf: url(name))).flatMap { try? JSONDecoder().decode(type, from: $0) }
+    }
+    private static func keep(_ v: some Encodable, _ name: String) {
+        guard let d = try? JSONEncoder().encode(v) else { return }
+        try? FileManager.default.createDirectory(at: url(name).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? d.write(to: url(name), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+    /// Read everything again: more may be taken over than before
+    static func readAgain() {
+        try? FileManager.default.removeItem(at: url(readFile))
+        UserDefaults.standard.removeObject(forKey: "analysis.imported")
+    }
+
+    /// Everything about the analysis in the app's folder: parts, and the newest copy of the file of earlier versions
+    private static func files(in folder: DrimeEntry) async throws -> [(entry: DrimeEntry, device: String?, part: Int)] {
+        let all = try await DrimeAPI.shared.children(of: folder).filter { !$0.isFolder }
+        let stem = (AnalysisFile.fileName as NSString).deletingPathExtension
+        let parts = all.compactMap { e in AnalysisParts.parse(e.name).map { (entry: e, device: Optional($0.device), part: $0.part) } }
+        return parts + all.filter { $0.name.hasPrefix(stem) }.sorted { $0.id > $1.id }.prefix(1).map { (entry: $0, device: nil, part: 0) }
+    }
 
     /// Takes over analysis, faces and people for the items this iPhone has (matched by content hash).
     /// `people`: the owner keeps them in Drime (`FaceConsent`); else nothing about faces is taken over.
@@ -884,43 +942,53 @@ enum VisionSync {
         return n + adopted + vectors
     }
 
-    private static func copies(in folder: DrimeEntry) async throws -> [DrimeEntry] { try await AnalysisFile.copies(in: folder) }
-
     /// The copy in Drime holds something about people, as far as this iPhone knows.
     private nonisolated static let copyKey = "people.copyInDrime"
     static var hasPeopleCopy: Bool { UserDefaults.standard.bool(forKey: copyKey) }
 
-    /// Takes faces, people and their names out of the copy in Drime, and out of every older copy: those are deleted for good, also
-    /// in Drime's trash. Labels, text and picture vectors stay. Throws when Drime did not do all of it.
+    /// Takes faces, people and their names out of everything in Drime, also what other devices and earlier versions wrote: those files are
+    /// deleted for good, also in Drime's trash. Labels, text and picture vectors stay. Throws when Drime did not do all of it.
     static func erasePeople() async throws {
         exportTask?.cancel()
         guard !exporting else { throw CancellationError() }     // tried again
         exporting = true
         defer { exporting = false }
-        let api = DrimeAPI.shared, folder = try await api.ownAppFolder(), old = try await copies(in: folder)
-        if let newest = old.first {
-            let packed = try await api.data(newest.hash)
+        let api = DrimeAPI.shared
+        guard let folder = try await api.appFolder(create: false, workspace: api.home) else { UserDefaults.standard.set(false, forKey: copyKey); return }
+        let stem = (AnalysisFile.fileName as NSString).deletingPathExtension
+        let old = try await api.children(of: folder).filter { !$0.isFolder && ($0.name.hasPrefix(stem) || AnalysisParts.parse($0.name) != nil) }.sorted { $0.id > $1.id }
+        var gone = Set<Int64>(), first = true
+        for e in old {
+            let earlier = AnalysisParts.parse(e.name) == nil
+            // of earlier versions only the newest counts, the others go
+            guard !earlier || first else { try await api.trash([e.id]); gone.insert(e.id); continue }
+            if earlier { first = false }
+            let packed = try await api.data(e.hash), name = e.name
             let clean = try await Task.detached(priority: .utility) { () -> Data? in
-                guard var f = try? decode(packed) else { return nil }      // a broken one holds nothing to keep
-                f.faces = nil; f.people = nil; f.items = f.items.mapValues(\.withoutFaces)
-                return try AnalysisFile.encode(f)
+                guard let f = try? AnalysisFile.decode(packed, name: name) else { return Data() }      // a broken one holds nothing to keep
+                guard f.hasPeople || f.items.values.contains(where: { $0 != $0.withoutFaces }) else { return nil }
+                return try earlier ? AnalysisFile.encode(f.withoutPeople) : AnalysisFile.encodePart(f.withoutPeople)
             }.value
-            if let clean { try await AnalysisFile.upload(clean, to: folder, replacing: []) }
-            try await api.trash(old.map(\.id))
+            guard let clean else { continue }       // says nothing about people
+            if !clean.isEmpty {
+                let to = AnalysisParts.parse(name).map { AnalysisParts.name($0.device, $0.part) } ?? AnalysisFile.fileName
+                try await AnalysisFile.upload(clean, as: to, to: folder, replacing: [], proven: true)
+            }
+            try await api.trash([e.id]); gone.insert(e.id)
         }
-        let gone = Set(old.map(\.id)), stem = (AnalysisFile.fileName as NSString).deletingPathExtension
         let trashed = try await api.trashedMedia(all: true).filter {
-            !$0.isFolder && $0.id > 0 && $0.name.hasPrefix(stem) && $0.name.hasSuffix(".lzfse") && (gone.contains($0.id) || $0.parentId == folder.id)
+            !$0.isFolder && $0.id > 0 && ($0.name.hasPrefix(stem) && $0.name.hasSuffix(".lzfse") || AnalysisParts.parse($0.name) != nil)
+                && (gone.contains($0.id) || $0.parentId == folder.id)
         }
         try await api.eraseTrashed(trashed.map(\.id))
         UserDefaults.standard.set(false, forKey: copyKey)
     }
 
-    /// Upload this iPhone's analysis merged with what is already in Drime (other devices' work is kept).
+    /// Uploads what this iPhone has found since the last time, as a part of its own (`AnalysisParts`). Other devices' files are never written.
     @discardableResult
     static func export() async -> Bool {
-        guard DrimeAPI.shared.token != nil, !exporting else { return false }
-        // the copy of a large library is tens of megabytes, down and up again
+        guard DrimeAPI.shared.token != nil, !exporting, let device = Devices.shared.id else { return false }
+        // the first part of a large library is tens of megabytes
         let net = Connectivity.shared
         guard !net.checked || (!net.serverOffline && (!BackupEngine.shared.wifiOnly || net.previewNetworkOK)) else { return false }
         if FaceConsent.shared.erasing {     // first what was asked for before
@@ -938,52 +1006,56 @@ enum VisionSync {
         }
         let mine = VisionStore.shared.exportable()
         guard !mine.isEmpty else { return false }
-        let ids = shaOf, withPeople = FaceConsent.keepsCopy
+        let ids = shaOf, withPeople = FaceConsent.keepsCopy, asked = scope
         do {
             let api = DrimeAPI.shared
-            let folder = try await api.ownAppFolder()
-            let old = try await copies(in: folder)
-            var remote = File(version: 1, items: [:], faces: [:], people: [])
-            if let o = old.first {
-                // A copy that can't be loaded now is not an empty one: writing over it would lose what only it has
-                // (other devices' work; on iOS 27 all people and names of the app's own face model). Next time then.
-                let packed = try await api.data(o.hash)
-                if let f = try? decode(packed) { remote = f } else if !withPeople { throw CocoaError(.fileReadCorruptFile) }
+            guard let folder = try await api.appFolder(workspace: api.home) else { throw DrimeError.invalidResponse }
+            let own = try await files(in: folder).filter { $0.device == device }
+            let before = kept(sentFile, AnalysisParts.Sent.self), there = Set(own.map(\.entry.id))
+            let full = AnalysisParts.full(before, device: device, scope: asked, there: there)
+            let known = full ? [:] : before?.items ?? [:]
+            var all = await Task.detached(priority: .utility) { collect(mine, ids: ids, people: withPeople, known: known) }.value
+            let people = all.people
+            if !full, all.changed.isEmpty, people == nil || people == before?.people { return true }      // nothing new
+            all.file.device = device; all.file.base = full
+            all.file.part = AnalysisParts.next(before?.scope == asked && before?.device == device ? before : nil, there: own.map(\.part))
+            var out = all.file, merged: [DrimeEntry] = []
+            if full, !own.isEmpty {
+                // Together with what only the parts know (photos that are gone from here, people from before iOS 27). One that can't be loaded now
+                // is not an empty one: next time then. One that can't be understood stays where it is.
+                var sum: File?
+                for f in own.sorted(by: { ($0.part, $0.entry.id) < ($1.part, $1.entry.id) }) {
+                    let packed: Data, name = f.entry.name, so = sum
+                    do { packed = try await api.data(f.entry.hash) } catch DrimeError.http(404, _) { continue }
+                    guard let next = try? await Task.detached(priority: .utility, operation: { () throws -> File in
+                        let part = try AnalysisFile.decode(packed, name: name)
+                        guard var s = so, part.base != true else { return part }
+                        s.add(part)
+                        return s
+                    }).value else { continue }
+                    sum = next; merged.append(f.entry)
+                }
+                if var s = sum {
+                    s.add(out)
+                    s.version = out.version; s.device = out.device; s.part = out.part; s.base = true; s.finds = nil; s.clipModel = out.clipModel
+                    out = s
+                }
             }
-            let fromDrime = remote
-            let (packed, count) = try await Task.detached(priority: .utility) { () -> (Data, Int) in
-                var out = fromDrime
-                for (k, v) in mine {
-                    var a = v
-                    // nothing about faces from here without a yes; what another device wrote stays
-                    if !withPeople { a = v.withoutFaces; if let r = out.items[k] { a.faces = r.faces; a.facePass = r.facePass; a.faceEdge = r.faceEdge } }
-                    out.items[k] = a
-                }
-                var clip = out.clip ?? [:]
-                for (id, s) in ids { if let d = VisionStore.shared.clipData(id) { clip[s] = d.base64EncodedString() } }
-                out.clip = clip
-                // the copy's people were made by this app's own face model; Apple's groups stay on this iPhone
-                if !withPeople { return (try AnalysisFile.encode(out), out.items.count) }
-                // faces from the old alignment are dropped from the copy, this iPhone's new ones written
-                var faces = (out.faceAlignment ?? 1) >= AnalysisFile.faceAlignment ? (out.faces ?? [:]) : [:]
-                out.faceAlignment = AnalysisFile.faceAlignment
-                let store = FaceStore.shared
-                for (id, s) in ids {
-                    let list = store.faces(of: id)
-                    guard !list.isEmpty else { continue }
-                    faces[s] = list.sorted { $0.id < $1.id }.map { SyncFace($0) }
-                }
-                out.faces = faces
-                // this iPhone's people, plus those only other devices know (still used by faces kept above)
-                let there = Dictionary((fromDrime.people ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-                var people = Dictionary(store.allPeople().map { ($0.id, $0.forCopy(remote: there[$0.id])) }, uniquingKeysWith: { a, _ in a })
-                let used = Set(faces.values.flatMap { $0.compactMap(\.p) })
-                for p in fromDrime.people ?? [] where people[p.id] == nil && used.contains(p.id) { people[p.id] = p }
-                out.people = Array(people.values)
-                return (try AnalysisFile.encode(out), out.items.count)
-            }.value
-            try await AnalysisFile.upload(packed, to: folder, replacing: old)
-            Log.note("analysis export: \(count) items, \(packed.count) bytes")
+            let file = out
+            let packed = try await Task.detached(priority: .utility) { try AnalysisFile.encodePart(file) }.value
+            guard asked == scope else { return false }      // another account or library meanwhile
+            let entry = try await AnalysisFile.upload(packed, as: AnalysisParts.name(device, file.part ?? 1), to: folder, replacing: merged, proven: true)
+            var sent = AnalysisParts.Sent(device: device, scope: asked)
+            sent.part = file.part ?? 1; sent.count = full ? 1 : (before?.count ?? 0) + 1
+            sent.entries = full ? [entry.id] : (before?.entries ?? []) + [entry.id]
+            sent.items = known.merging(all.changed) { _, n in n }
+            sent.people = people ?? (full ? nil : before?.people)
+            keep(sent, sentFile)
+            // (nothing to read in what comes from here)
+            var read = kept(readFile, AnalysisParts.Read.self).flatMap { $0.scope == asked ? $0 : nil } ?? AnalysisParts.Read(scope: asked)
+            read.done(entry.id, shas: file.items.keys)
+            keep(read, readFile)
+            Log.note("analysis export: \(file.items.count) items, \(packed.count) bytes\(full ? ", everything" : "")")
             UserDefaults.standard.set(Date(), forKey: "analysis.exported")
             if withPeople { UserDefaults.standard.set(true, forKey: copyKey) }
             return true
@@ -991,6 +1063,53 @@ enum VisionSync {
             Log.note("analysis export failed: \(error.localizedDescription)")
             return false
         }
+    }
+
+    private struct Collected: Sendable {
+        var file: File
+        /// SHA-256 → what to note once it is sent
+        var changed: [String: String] = [:]
+        /// Digest of the list of people; nil: nothing is said about them
+        var people: String?
+    }
+    /// What this iPhone knows and has not sent (`known`)
+    nonisolated private static func collect(_ mine: [String: ContentAnalysis], ids: [String: String], people withPeople: Bool, known: [String: String]) -> Collected {
+        let coder = JSONEncoder()
+        coder.outputFormatting = .sortedKeys
+        func digest(_ d: Data) -> String { SHA256.hash(data: d).prefix(8).map { String(format: "%02x", $0) }.joined() }
+        let store = FaceStore.shared
+        var assets: [String: [String]] = [:]
+        for (id, s) in ids where mine[s] != nil { assets[s, default: []].append(id) }
+        var out = Collected(file: File(version: 2, items: [:], faces: withPeople ? [:] : nil, people: nil, clip: [:]))
+        out.file.clipModel = AnalysisFile.clipModel
+        if withPeople { out.file.faceAlignment = AnalysisFile.faceAlignment }
+        for (sha, a) in mine {
+            autoreleasepool {
+                let copies = (assets[sha] ?? []).sorted()
+                let clip = copies.lazy.compactMap { VisionStore.shared.clipData($0) }.first
+                var data = (try? coder.encode(a.withoutFaces)) ?? Data()
+                if let clip { data.append(clip) }
+                var faces: [SyncFace] = [], state = AnalysisParts.State(analysis: digest(data), faces: nil)
+                if withPeople {
+                    faces = (copies.lazy.map { store.faces(of: $0) }.first { !$0.isEmpty } ?? []).sorted { $0.id < $1.id }.map { SyncFace($0) }
+                    var d = (try? coder.encode(faces)) ?? Data()
+                    d.append(Data("\(a.faces)/\(a.facePass ?? 0)/\(a.faceEdge ?? 0)".utf8))
+                    state.faces = digest(d)
+                }
+                guard state.isNew(known[sha]) else { return }
+                out.changed[sha] = state.sent(before: known[sha])
+                out.file.items[sha] = withPeople ? a : a.withoutFaces
+                if !faces.isEmpty { out.file.faces?[sha] = faces }
+                if let clip { out.file.clip?[sha] = clip.base64EncodedString() }
+            }
+        }
+        if withPeople {
+            // names from the contacts that nobody confirmed stay on this iPhone
+            let people = store.allPeople().map { $0.forCopy(remote: nil) }.sorted { $0.id < $1.id }
+            out.file.people = people
+            out.people = digest((try? coder.encode(people)) ?? Data())
+        }
+        return out
     }
 }
 

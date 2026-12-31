@@ -95,6 +95,20 @@ final class SmokeTests: XCTestCase {
         return false
     }
 
+    /// A question of iOS slides in, and on a slow Mac a tap meanwhile goes nowhere: waits until its button stands still. One tap, as before.
+    private func tapStill(_ q: [XCUIElement], timeout: TimeInterval = 10) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        var last = CGRect.null
+        while Date() < end {
+            let e = q.first { $0.exists && $0.isHittable }
+            let now = e?.frame ?? .null
+            if let e, now == last { e.tap(); return true }
+            last = now
+            usleep(500_000)
+        }
+        return false
+    }
+
     /// Popover actions can exist without reporting hittable; tap their centre.
     private func tapChoice(_ q: [XCUIElement], timeout: TimeInterval = 5) -> Bool {
         let end = Date().addingTimeInterval(timeout)
@@ -1060,11 +1074,16 @@ final class SmokeTests: XCTestCase {
         let more = app.buttons["viewer.more"]
         guard tapFirst([more], timeout: 12),
               tapFirst([app.buttons["Hide"], app.buttons["Ausblenden"]]),
-              tapFirst([app.buttons["Hide Photo"], app.buttons["Foto ausblenden"]]) else {
+              tapStill([app.buttons["Hide Photo"], app.buttons["Foto ausblenden"]]) else {
             XCTFail("Expected the Hide action for the synthetic Drime photo")
             return
         }
-        XCTAssertTrue(more.waitForNonExistence(timeout: 12))
+        let hideLeft = more.waitForNonExistence(timeout: 12)
+        if !hideLeft {
+            shot("16-still-open")
+            note("Hide: the question is \(app.buttons["Hide Photo"].exists ? "still open" : "gone, the photo still there")")
+        }
+        XCTAssertTrue(hideLeft, "A hidden photo leaves the viewer")
         XCTAssertTrue(select.waitForExistence(timeout: 10))
         // Photos are being analysed while Collections opens: Vision used up by both once froze the app here for good.
         app.launchEnvironment["HR_TEST_ANALYSIS"] = "busy"

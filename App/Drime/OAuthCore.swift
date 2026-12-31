@@ -329,8 +329,8 @@ final class OAuthKeeper: @unchecked Sendable {
                 return (true, false)
             }
             guard mineStill else {
-                // disconnected meanwhile: this fresh pair must not stay alive at Drime
-                if orphan { _ = try? await post(DrimeOAuth.revokeURL, [("token", new.refresh), ("client_id", new.client)]) }
+                // disconnected meanwhile: this fresh pair is not kept. Never the refresh token, that would sign out all devices
+                if orphan { _ = try? await post(DrimeOAuth.revokeURL, [("token", new.access), ("client_id", new.client)]) }
                 throw OAuthFailure.none
             }
             changed?()

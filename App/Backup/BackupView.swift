@@ -48,7 +48,10 @@ struct BackupPage: View {
         .onAppear { drime.refresh(); ShareInboxSender.shared.count() }
         .task { await engine.refreshPending(); indexer.refreshCounts() }
         .sheet(isPresented: $askBackup) { BackupConsentView() }
-        .onChange(of: engine.enabled) { engine.schedule(); if engine.enabled { engine.start() } }
+        .onChange(of: engine.enabled) {
+            engine.schedule()
+            if engine.enabled { if engine.needsConsent, connected { askBackup = true } else { engine.start() } }
+        }
         .onChange(of: engine.chargingOnly) { if !engine.chargingOnly { engine.runIfDue() } }
         .onChange(of: engine.wifiOnly) { if !engine.wifiOnly { engine.runIfDue() } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
@@ -95,7 +98,7 @@ struct BackupPage: View {
         return Section {
             DrimeConnectForm {
                 // signing in again keeps the switch as it was; "Not now" before: ask, never upload unasked
-                if !again, !engine.enabled { askBackup = true } else if engine.enabled { engine.start() } else { engine.browse() }
+                if engine.needsConsent || !again && !engine.enabled { askBackup = true } else if engine.enabled { engine.start() } else { engine.browse() }
             }
         }
     }
@@ -500,6 +503,7 @@ private struct BackupHeader: View {
                 }
             }
             if connected, engine.enabled { action }
+            else if connected { Button("Check Drime Now") { engine.browse(now: true) }.disabled(engine.browsing == .looking).accessibilityIdentifier("backup.look") }
             if connected, let n = engine.pending, n > 0, !engine.running {
                 NavigationLink { NotBackedUpPage() } label: { LabeledContent("Not Backed Up", value: n.formatted()) }
                     .accessibilityIdentifier("backup.pending")
@@ -531,7 +535,7 @@ private struct BackupHeader: View {
             return Status(state: .problem(""), title: "Reconnect Drime", detail: "Drime ended the sign-in. Sign in again below to go on with the backup. Nothing was lost.")
         }
         if !connected { return Status(state: .waiting(""), title: "Connect Drime", detail: "Your photos are not backed up yet.") }
-        if !engine.enabled { return Status(state: .off, title: "Backup Is Off", detail: "You still see everything that is in your Drime.") }
+        if !engine.enabled { return Status(state: .off, title: "Backup Is Off", detail: browsing) }
         if engine.paused, let until = engine.pausedUntil {
             return Status(state: .paused(""), title: "Backup Paused", detail: "Until \(until.formatted(.dateTime.weekday(.wide).hour().minute()))")
         }
@@ -557,6 +561,17 @@ private struct BackupHeader: View {
             return Status(state: .waiting(""), title: title, detail: "iOS is sending \(engine.background.formatted()) in the background.")
         }
         return Status(state: .waiting(""), title: title, detail: "Waiting for the next backup.")
+    }
+
+    /// Backup off: how the last look at Drime went
+    private var browsing: String {
+        switch engine.browsing {
+        case .none: obstacle ?? "You still see everything that is in your Drime."
+        case .looking: "Looking at your Drime…"
+        case .found(0, _): "There are no photos in this library in Drime yet."
+        case .found(let n, let at): "\(n.formatted()) files in Drime, checked at \(at.formatted(date: .omitted, time: .shortened))"
+        case .failed(let why, let at): "Drime could not be read at \(at.formatted(date: .omitted, time: .shortened)): \(why)"
+        }
     }
 
     private var uploading: Status {

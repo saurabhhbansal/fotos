@@ -111,7 +111,11 @@ enum HiddenSelfTest {
     static func shown(_ id: String) -> Bool { index.months.values.contains { $0.contains(id) } }
 
     static func list() async throws {
-        try await DrimeLayout.shared.prepare(device: "Test iPhone")
+        if BackupEngine.shared.deviceFolder.isEmpty { BackupEngine.shared.deviceFolder = "Test iPhone"; Devices.shared.picked() }
+        try await look()
+    }
+    static func look() async throws {
+        try await DrimeLayout.shared.prepare()
         try await BackupEngine.shared.reconcileIfDue(force: true)
         await index.linkCopies()
     }
@@ -150,6 +154,8 @@ enum HiddenSelfTest {
         BackupEngine.shared.consent(false)   // nothing is sent but what the test asks for
         BackupEngine.shared.wifiOnly = false
         OptimizeStorage.shared.auto = false
+        Devices.pause = 0
+        drime.add(BackupEngine.cameraUploads, Data(), mime: "", in: nil, folder: true)     // the app makes it with the first upload only
         await reinstall()
         do {
             try await list()
@@ -183,6 +189,7 @@ enum HiddenSelfTest {
             try await afterReinstall()
             try await restoreOriginals()
             try await otherFolder()
+            try await severalDevices()
         } catch { expect(false, "stopped: \(error.localizedDescription)") }
         write(done: true)
     }
@@ -1190,6 +1197,68 @@ enum HiddenSelfTest {
         place.choose(.device("Test iPhone")); place.sort(.album)
         try await list()
         expect(f.map { ledger.cloud[$0.id] != nil } == true, "back to the first folder: still in the library")
+    }
+
+    /// Every device its own folder, and one workspace is one library
+    static func severalDevices() async throws {
+        begin("Several devices")
+        let engine = BackupEngine.shared, devices = Devices.shared, place = BackupPlace.shared
+        func lists(_ space: Int64 = 0) -> [FakeDrime.File] { drime.files.filter { DeviceList.matches($0.name) && !$0.trashed && $0.workspace == space } }
+        func said(_ space: Int64 = 0) -> DeviceList? { lists(space).last.flatMap { DeviceList.read($0.data) } }
+        func top(_ lid: String) -> FakeDrime.File? {
+            var f = ledger.record(local: lid).flatMap { drime.file($0.entryID) }
+            while let x = f, let p = x.parent, drime.file(p)?.name != BackupEngine.cameraUploads { f = drime.file(p) }
+            return f
+        }
+        place.forget()
+        await reinstall()
+        try await list()
+        let a = await photo()
+        await backUp([a])
+        guard let mine = devices.id, let first = top(a), var l = said() else { return expect(false, "one list of devices in Drime: \(lists().count)") }
+        expect(first.name == "Test iPhone" && l[mine]?.folderID == first.id && lists().count == 1, "this device says which folder is its own")
+
+        // another device took the same folder before this one (both had done so before they knew of each other)
+        var o = DeviceEntry(id: "0-other", platform: "ios", name: "Other iPhone", model: "", now: 5)
+        o.take(folder: first.id, path: "Camera uploads/Test iPhone", workspace: nil, now: 1)
+        l.add(o)
+        for f in lists() { drime.purge(f.id) }
+        drime.add(DeviceList.name, (try? l.data()) ?? Data(), mime: "application/json", in: camera())
+        try await look()
+        expect(!devices.claimed && engine.deviceFolder.isEmpty && ledger.record(local: a) != nil, "the folder is the other one's, what is backed up stays so")
+        let folders = drime.files.filter(\.folder).count
+        try await look()
+        expect(drime.files.filter(\.folder).count == folders, "no folder is made before there is something to put in it")
+        let b = await photo()
+        await backUp([b])
+        let second = top(b)
+        expect(second != nil && second?.id != first.id && said()?[mine]?.folderID == second?.id, "a folder of its own with the next photo")
+        expect(said()?["0-other"]?.folderID == first.id && lists().count == 1, "the other device's entry is untouched, in one list")
+
+        // the same name and size in the other device's folder
+        let c = await photo(), size = await bytes(c), n = asset(c).flatMap { PHAssetResource.assetResources(for: $0).first?.originalFilename } ?? ""
+        let taken = Int64((asset(c)?.creationDate?.timeIntervalSince1970 ?? 0) * 1000)
+        let twin = drime.add(n, Data(size.reversed()), mime: "image/jpeg", in: first.id, modified: taken - 40 * 86_400_000)
+        try await look()
+        expect(ledger.record(local: c) == nil && !size.isEmpty, "of another day: another photo")
+        drime.change(twin.id) { $0.modified = taken }
+        try await look()
+        expect(ledger.record(local: c)?.entryID == twin.id, "of the same moment: the same photo")
+
+        begin("Library in a workspace")
+        place.choose(library: 8, name: "Team")
+        await reinstall()
+        try await look()
+        expect(ledger.cloud.isEmpty && !drime.files.contains { $0.workspace == 8 && $0.folder }, "empty, and nothing is made by looking")
+        await backUp([a])
+        let e = ledger.record(local: a).flatMap { drime.file($0.entryID) }
+        expect(e?.workspace == 8 && top(a)?.workspace == 8 && said(8)?[mine]?.folderID == top(a)?.id, "photo, folder and list of devices are in it")
+        expect(!DrimeAPI.shared.workspaces.contains(0), "nothing is looked for in the personal space")
+        place.choose(library: 0, name: nil)
+        await reinstall()
+        try await look()
+        expect(!ledger.cloud.isEmpty && !ledger.cloud.values.contains { $0.workspace == 8 }, "and the other way round")
+        place.forget(); devices.forget()
     }
 
     static func afterReinstall() async throws {

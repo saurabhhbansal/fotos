@@ -36,6 +36,7 @@ final class ImmichClient: @unchecked Sendable {
         Task { @MainActor in
             AlbumShare.shared.stop()   // its copies and link were meant for this account
             BackupEngine.shared.cancel(); BackupEngine.shared.forgetCount()
+            BackupPlace.shared.startOver(); Devices.shared.forget()   // the next connection asks which library
             BackupPlace.shared.accountChanged()
             AgentCenter.signedOut()
             Self.clearTraces()
