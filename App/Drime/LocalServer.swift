@@ -245,7 +245,9 @@ final class LocalServer {
             let ids = f["ids"] as? [String] ?? []
             if AndroidNotes.owns(p[1]) { try AndroidNotes.shared.add(ids, to: p[1]); return try json([]) }
             // an album in Photos takes only what is on the iPhone
-            guard let a = Albums.album(p[1]), ids.contains(where: { index.item($0)?.localID != nil }) else { throw Failure.notFound }
+            // (one that Android shows as well also takes what is only in Drime)
+            guard let a = Albums.album(p[1]), AndroidNotes.shared.extras[a.collection.localIdentifier] != nil || ids.contains(where: { index.item($0)?.localID != nil })
+            else { throw Failure.notFound }
             try await Albums.add(ids, to: a)
             return try json([])
         }

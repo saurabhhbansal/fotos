@@ -138,6 +138,8 @@ struct LibraryNotes: Equatable, Sendable {
         var newestFirst = true
         var cover: Int64?
         var excluded = false
+        /// An album of Apple's Photos on one of the iPhones
+        var apple = false
         var photos: Set<Int64> = []
     }
 
@@ -151,11 +153,21 @@ struct LibraryNotes: Equatable, Sendable {
             a.newestFirst = Self.leaf(n["order"])?.value.string != "asc"
             a.cover = Self.leaf(n["cover"])?.value.int
             a.excluded = Self.leaf(n["excluded"])?.value == .bool(true)
+            a.apple = Self.leaf(n["apple"])?.value == .bool(true)
             a.photos = Set((n["photos"]?.object ?? [:]).compactMap { k, m in Self.leaf(m)?.value == .bool(true) ? Int64(k) : nil })
             return a
         }.sorted { ($0.name, $0.id) < ($1.name, $1.id) }
     }
 
+    /// Made and not deleted, made and deleted (true), or never heard of (nil)
+    func isDeleted(album id: String) -> Bool? { sets[id]?.object.map { Self.leaf($0["deleted"])?.value == .bool(true) } }
+
+    /// A new entry for an album of Apple's Photos
+    mutating func make(album id: String, name: String, created: Date, now: Double) {
+        guard sets[id] == nil else { return }
+        sets[id] = .object(["name": .array([.string(name), .double(now)]), "apple": .array([.bool(true), .double(now)]),
+                            "created": .array([.int(Int64(created.timeIntervalSince1970 * 1000)), .double(now)])])
+    }
     mutating func set(album id: String, _ field: String, _ value: DeviceValue, now: Double) {
         guard var n = sets[id]?.object else { return }
         n[field] = .array([value, .double(after(Self.leaf(n[field])?.at, now))])
@@ -191,4 +203,37 @@ struct PhotoWords: Codable, Equatable, Sendable {
         func has(_ a: String, _ b: String) -> Bool { "\n\(a)\n".contains("\n\(b)\n") }
         return has(there, here) ? there : has(here, there) ? here : here + "\n" + there
     }
+}
+
+/// An album of Apple's Photos and its entry in the file. `base` is what both had when they last agreed, as in `PhotoWords`.
+struct AlbumLink: Codable, Equatable, Sendable {
+    /// nil: deleted on another device, but kept on this one. It is not told to the others again.
+    var id: String?
+    var name = ""
+    var items: Set<String> = []
+
+    /// What has to change on either side so that both have the same photos
+    struct Moves: Equatable, Sendable {
+        var tellAdded: Set<String> = [], tellRemoved: Set<String> = [], add: Set<String> = [], remove: Set<String> = []
+        var tells: Bool { !tellAdded.isEmpty || !tellRemoved.isEmpty }
+        var takes: Bool { !add.isEmpty || !remove.isEmpty }
+    }
+    /// `known`: photos that can be in both, the album in Photos and the file. Nothing is said about others: a photo that left Photos or is hidden
+    /// was not taken out of its albums.
+    static func moves(here: Set<String>, there: Set<String>, base: Set<String>, known: Set<String>) -> Moves {
+        var m = Moves()
+        for i in here.symmetricDifference(there).intersection(known) {
+            switch (here.contains(i), base.contains(i)) {
+            case (true, false): m.tellAdded.insert(i)
+            case (false, true): m.tellRemoved.insert(i)
+            case (false, false): m.add.insert(i)
+            case (true, true): m.remove.insert(i)
+            }
+        }
+        return m
+    }
+
+    /// Linked albums that Photos no longer has: were they deleted (tell it), or is this another photo library (link anew)?
+    /// All of them gone at once is no deletion.
+    static func deleted(_ linked: Set<String>, there: Set<String>) -> Set<String> { linked.isDisjoint(with: there) ? [] : linked.subtracting(there) }
 }

@@ -108,6 +108,10 @@ enum Albums {
         for r in Ledger.shared.records.values where r.freed && PhotoIndex.shared.item(r.assetID)?.asset.isHidden == false {
             for a in r.snapshot?.albums ?? [] { out[a, default: []].insert(r.assetID) }
         }
+        // only in Drime, put into the album on another device
+        for (lid, ids) in AndroidNotes.shared.extras {
+            out[lid, default: []].formUnion(ids.filter { i in PhotoIndex.shared.item(i).map { !$0.asset.isHidden && !$0.isLocal } ?? false })
+        }
         return out
     }
 
@@ -187,11 +191,35 @@ enum Albums {
         try await PHPhotoLibrary.shared().performChanges { PHAssetCollectionChangeRequest(for: a.collection)?.title = name }
     }
     static func add(_ ids: [String], to a: PhotoAlbum) async throws {
+        AndroidNotes.shared.addExtras(ids, to: a.collection.localIdentifier)
         let list = phAssets(ids)
         guard list.count > 0 else { return }
         try await PHPhotoLibrary.shared().performChanges { PHAssetCollectionChangeRequest(for: a.collection)?.addAssets(list) }
     }
+    /// Freed items: the compressed copy in Photos joins the album, and the membership is remembered with the backup.
+    static func addFreed(_ ids: [String], to c: PHAssetCollection) async throws {
+        let lid = c.localIdentifier
+        let freed = ids.compactMap { PhotoIndex.shared.item($0) }.filter { !$0.isLocal }
+        let copies = freed.compactMap(\.standIn)
+        if !copies.isEmpty {
+            let list = PHAsset.fetchAssets(withLocalIdentifiers: copies, options: nil)
+            try await PHPhotoLibrary.shared().performChanges { PHAssetCollectionChangeRequest(for: c)?.addAssets(list) }
+        }
+        for it in freed {
+            guard var r = Ledger.shared.record(asset: it.asset.id), r.freed, var s = r.snapshot, !s.albums.contains(lid) else { continue }
+            s.albums.append(lid); r.snapshot = s
+            Ledger.shared.save(r)
+        }
+    }
+    /// The compressed copies of freed items leave the album too.
+    static func removeCopies(_ ids: [String], from c: PHAssetCollection) async throws {
+        let copies = ids.compactMap { PhotoIndex.shared.item($0) }.filter { !$0.isLocal }.compactMap(\.standIn)
+        guard !copies.isEmpty else { return }
+        let list = PHAsset.fetchAssets(withLocalIdentifiers: copies, options: nil)
+        try await PHPhotoLibrary.shared().performChanges { PHAssetCollectionChangeRequest(for: c)?.removeAssets(list) }
+    }
     static func remove(_ ids: [String], from a: PhotoAlbum) async throws {
+        AndroidNotes.shared.removeExtras(ids, from: a.collection.localIdentifier)
         let list = phAssets(ids)
         if list.count > 0 {
             try await PHPhotoLibrary.shared().performChanges { PHAssetCollectionChangeRequest(for: a.collection)?.removeAssets(list) }
@@ -205,7 +233,9 @@ enum Albums {
     }
     /// Deletes the album only – its photos stay in the library.
     static func delete(_ a: PhotoAlbum) async throws {
+        let lid = a.collection.localIdentifier
         try await PHPhotoLibrary.shared().performChanges { PHAssetCollectionChangeRequest.deleteAssetCollections([a.collection] as NSArray) }
+        AndroidNotes.shared.deleted(lid)
     }
 }
 

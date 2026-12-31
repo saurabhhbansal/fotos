@@ -1007,7 +1007,9 @@ Everything that can be done without a developer account. What only the owner can
 - **Taking over never starts from a change here** (`libraryChanged` only looks for news to tell), else a favorite Photos refuses would go round in circles.
 - **Albums** (`NotesAlbum`, IDs `notesalbum-…`) are in Albums like those of Photos: rename, add, remove, key photo, order, exclude, delete, for all devices. They are not in Photos, so the
   share extension, the choice of albums to back up and the assistants don't know them. Photos not in Drime yet wait in `waiting`.
-- **Left out**: albums of Apple's Photos are not told to Android; ratings, changed dates and places, archive and stacks of Android are kept and not shown.
+- **Albums of Apple's Photos** have an entry in the file (`AndroidNotes.links`, rules in `AlbumLink`), so Android shows them. Photos can't hold what is only in Drime: `extras`, which
+  `Albums.freedMembers` adds. A photo that left Photos or was hidden is not "taken out" (`known`). An album is only told as deleted while other linked ones are still there.
+- **Left out**: ratings, changed dates and places, archive and stacks of Android are kept and not shown.
 - **Checks**: `scripts/check-notes.swift` (also runs with Swift on Linux), `HiddenSelfTest.androidNotes`. Not tried with a real iPhone beside a real Android phone.
 
 ## 31 Dec 2026: a new app ID, and everything moves once
