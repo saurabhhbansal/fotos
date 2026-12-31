@@ -7,6 +7,7 @@ What is prepared, and what only the owner can do. Nothing here publishes anythin
 | [upload.md](upload.md) | From the developer account to a build in TestFlight, step by step |
 | [encryption.md](encryption.md) | The answer about encryption, and why |
 | [privacy.md](privacy.md) | The answers under App Privacy, the same as in `PrivacyInfo.xcprivacy` and the privacy policy |
+| [tips.md](tips.md) | The tips to set up in App Store Connect |
 | [review.md](review.md) | Notes for the reviewer, demo accounts, texts for testers |
 | [listing.md](listing.md) | The entry in the App Store, age questions, screenshots |
 
@@ -16,7 +17,7 @@ What is prepared, and what only the owner can do. Nothing here publishes anythin
 |---|---|---|
 | Swift condition | none | `APPSTORE` (`FOTOS_STORE` in `project.yml`) |
 | Look for a new version | yes, at GitHub | not compiled in |
-| Support | opens the website | none, no donations and no tips |
+| Support | opens the website | tips through the App Store, hidden until the App Store has them |
 | Link to the source code in About | yes | no |
 | Privacy policy | the page on the website | the same text on a plain page, `/app/privacy/` |
 | Move to TestFlight | once `AppInfo.testFlight` has the link | takes over what was saved |

@@ -26,6 +26,9 @@ struct FotosApp: App {
         BackgroundUploader.shared.reconnect()   // Ergebnisse von Übertragungen aus früheren Sitzungen abholen
         DrimeAPI.shared.allowsCellular = !(UserDefaults.standard.object(forKey: "backup.wifiOnly") as? Bool ?? true)
         PerfLog.start()
+        #if APPSTORE
+        TipJar.shared.listen()
+        #endif
         // iOS' reports about freezes and crashes. Loading MetricKit took up to a second of the first start: not on the main thread
         DispatchQueue.global(qos: .utility).async { Diagnostics.shared.start() }
         #if DEBUG

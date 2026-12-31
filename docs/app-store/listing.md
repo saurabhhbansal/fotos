@@ -65,7 +65,7 @@ Apple works out the rating from it.
 
 ## Trader status, countries
 
-The EU wants to know whether the developer acts as a trader. A trader's address, phone number and mail address are shown in the EU.
+With tips the app earns something, and the EU wants to know whether the developer acts as a trader. A trader's address, phone number and mail address are shown in the EU.
 **The owner decides this**; it is not needed for TestFlight alone. Countries: all, unless there is a reason not to.
 
 ## Screenshots

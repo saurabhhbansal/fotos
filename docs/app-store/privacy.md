@@ -23,7 +23,7 @@ a partner of the developer is not said in Apple's text. This table takes the car
 For each: **linked to the person** yes, **used for tracking** no, purpose **App Functionality** only.
 
 Not collected, because it stays on the device: Face ID, the address book, analysis without Drime, searches, the log, crash reports the app shows. What Apple itself collects
-(crash reports of TestFlight) is Apple's and is described in the policy.
+(crash reports of TestFlight, purchases) is Apple's and is described in the policy.
 
 **Interfaces with a reason** (`NSPrivacyAccessedAPITypes`): the reasons stand beside them in the manifest. The free space of the iPhone is no longer in the list for assistants:
 Apple's reason 85F4.1 doesn't let it leave the device.

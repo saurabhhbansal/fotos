@@ -2,7 +2,9 @@ import SwiftUI
 
 /// Everything about the app itself, behind the last row of the menu: version, what is new, the log, who made it.
 struct AboutPage: View {
-    #if !APPSTORE
+    #if APPSTORE
+    @State private var tips = TipJar.shared
+    #else
     @State private var update = UpdateCheck.shared
     #endif
     @State private var log: URL?
@@ -47,7 +49,9 @@ struct AboutPage: View {
         }
         .listStyle(.insetGrouped)
         .navigationTitle("About Fotos").navigationBarTitleDisplayMode(.inline)
-        #if !APPSTORE
+        #if APPSTORE
+        .task { await tips.load() }
+        #else
         .onAppear { update.check() }
         #endif
         .task { log = await ProblemReport.make() }
@@ -70,17 +74,28 @@ struct AboutPage: View {
                 #endif
             }
             .font(.subheadline).padding(.top, 5)
-            #if !APPSTORE
             buttons
                 .frame(maxWidth: 420)
                 .padding(.top, 20)
-            #endif
         }
         .frame(maxWidth: .infinity)
         .padding(.bottom, 8)
     }
 
-    #if !APPSTORE
+    #if APPSTORE
+    /// Only while the App Store has the tips: a button that leads nowhere is worse than none.
+    @ViewBuilder private var buttons: some View {
+        if !tips.products.isEmpty {
+            NavigationLink { TipPage() } label: {
+                Label { Text("Support") } icon: { Image(systemName: "heart.fill").foregroundStyle(Self.green) }
+                    .font(.headline).foregroundStyle(Color.primary).lineLimit(1)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.large)
+            .accessibilityIdentifier("settings.support")
+        }
+    }
+    #else
     private var buttons: some View {
         GlassEffectContainer(spacing: 12) {
             HStack(spacing: 12) {
@@ -94,6 +109,7 @@ struct AboutPage: View {
             }
         }
     }
+    #endif
 
     /// The green of the heart on the website, there also in two shades: #1A8A34 on white, #58D271 on black
     private static let green = Color(uiColor: UIColor { t in
@@ -101,6 +117,7 @@ struct AboutPage: View {
                                       : UIColor(red: 26 / 255, green: 138 / 255, blue: 52 / 255, alpha: 1)
     })
 
+    #if !APPSTORE
     /// One of the two buttons in a row, in the system's glass
     @ViewBuilder private func glass(_ title: LocalizedStringKey, _ address: String, _ id: String, @ViewBuilder icon: () -> some View) -> some View {
         if let u = AgentConfig.url(address) {
