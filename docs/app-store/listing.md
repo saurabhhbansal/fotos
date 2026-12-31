@@ -78,7 +78,7 @@ down to the others.
 | iPhone, 6.9 inch | 1320 × 2868 |
 | iPad, 13 inch | 2064 × 2752 |
 
-The trial of 31 December 2026 gave library, photo, editor and collections. Library and editor are good as they are; collections looks empty without albums, so give it some with invented names
+The trial of 31 December 2026 gave library, photo, editor and collections. Library and editor are good as they are; on the iPad the fourth picture shows the years. Collections looks empty without albums, so give it some with invented names
 before the final pictures (`UITests/StoreScreenshots.swift`), or leave that picture out.
 
 Before using them: does each show the version that is submitted? No people without their consent, no real names or addresses in them.
