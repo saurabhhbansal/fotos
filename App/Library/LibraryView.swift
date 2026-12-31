@@ -7,9 +7,8 @@ struct LibraryView: View {
     /// Text over the grid. An object of its own: only the two texts are drawn again when a row scrolls by, not the
     /// Library with its grid (that configured every visible tile once more per row).
     @State private var caption = GridCaption()
-    /// Monate/Jahre werden beim ersten Öffnen gebaut und danach wie das Raster nur ausgeblendet (GitHub #44)
-    @State private var monthsBuilt = false
-    @State private var yearsBuilt = false
+    /// Months and Years are made when somebody first goes there. From then on they stay, only out of sight.
+    @State private var visited: Set<LibraryScale> = []
     /// Photo behind Months / Years (blurred and darkened), following the month or year in view
     @State private var monthsBackdrop: String?
     @State private var yearsBackdrop: String?
@@ -45,27 +44,26 @@ struct LibraryView: View {
         return ZStack(alignment: .top) {
             ScaleBackdrop(id: current == .years ? yearsBackdrop : monthsBackdrop)
                 .opacity(current == .all ? 0 : 1)
-            // Das Raster bleibt bestehen und wird nur ausgeblendet: es jedes Mal neu aufzubauen (80 000 Kacheln) ließ
-            // das Umschalten Jahre/Monate/Alle ruckeln (GitHub #37) – und so bleibt auch die Scrollposition erhalten
+            // never made anew: it keeps its place, and going back to it takes no time however large the library is
             AllGrid(caption: caption)
                 .modifier(look(.all))
                 .allowsHitTesting(current == .all)
                 .accessibilityHidden(current != .all)
-            if monthsBuilt || current == .months {
+            if current == .months || visited.contains(.months) {
                 MonthsList(backdrop: $monthsBackdrop)
                     .modifier(look(.months))
                     .allowsHitTesting(current == .months)
                     .accessibilityHidden(current != .months)
                     .transition(AnyTransition.scale(scale: 1.08).combined(with: .opacity))
-                    .onAppear { monthsBuilt = true }
+                    .onAppear { visited.insert(.months) }
             }
-            if yearsBuilt || current == .years {
+            if current == .years || visited.contains(.years) {
                 YearsList(backdrop: $yearsBackdrop)
                     .modifier(look(.years))
                     .allowsHitTesting(current == .years)
                     .accessibilityHidden(current != .years)
                     .transition(AnyTransition.scale(scale: 1.08).combined(with: .opacity))
-                    .onAppear { yearsBuilt = true }
+                    .onAppear { visited.insert(.years) }
             }
             // Photos shows no header over Months and Years; leaving "All" it is gone in ≈ 50 ms
             if current == .all {
@@ -280,7 +278,7 @@ private struct LibraryTitle: View {
         }
         .lineLimit(1).minimumScaleFactor(0.7)
         .foregroundStyle(.primary)
-        .shadow(color: Color.appBackground.opacity(0.35), radius: 6)
+        .shadow(color: Color.page.opacity(0.35), radius: 6)
     }
 }
 
@@ -374,7 +372,7 @@ private struct LibraryMenu: View {
                     }
                     .pickerStyle(.menu)
                     Toggle(isOn: $app.autoplay) { Label(String(localized: "Videos & Live Photos automatisch abspielen"), systemImage: "play.square") }
-                    Toggle(isOn: $app.alwaysOriginal) { Label(String(localized: "Original immer anzeigen (HDR)"), systemImage: "sun.max") }
+                    Toggle(isOn: $app.alwaysOriginal) { Label("Always Show Original (HDR)", systemImage: "sun.max") }
                 }
             }
         }
@@ -412,7 +410,7 @@ struct TopBlur: View {
             Rectangle().fill(.ultraThinMaterial)
                 .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.45),
                                              .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
-            LinearGradient(colors: [Color.appBackground.opacity(0.7), Color.appBackground.opacity(0.3), .clear], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [Color.page.opacity(0.7), Color.page.opacity(0.3), .clear], startPoint: .top, endPoint: .bottom)
         }
         .ignoresSafeArea(edges: .top)
         .allowsHitTesting(false)
@@ -426,7 +424,7 @@ struct BottomBlur: View {
             Rectangle().fill(.ultraThinMaterial)
                 .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.55),
                                              .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom))
-            LinearGradient(colors: [.clear, Color.appBackground.opacity(0.35), Color.appBackground.opacity(0.75)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [.clear, Color.page.opacity(0.35), Color.page.opacity(0.75)], startPoint: .top, endPoint: .bottom)
         }
         .frame(height: 190)
         .frame(maxHeight: .infinity, alignment: .bottom)
@@ -487,6 +485,20 @@ struct AllGrid: View {
         }
     }
 
+    /// The month chosen in Months, if one was, comes to the top.
+    private func goToMonth(in items: [GridItemRef]) {
+        guard let month = app.scrollTarget, let place = items.firstIndex(where: { $0.bucket == month }) else { return }
+        app.scrollTarget = nil
+        grid.scroll(to: place, anchor: .top)
+    }
+
+    /// For the bubble beside the scroll indicator
+    private func month(of i: Int, in items: [GridItemRef]) -> String? {
+        guard items.indices.contains(i) else { return nil }
+        let day = date(items[i])
+        return day == .distantPast ? nil : Fmt.monthYear.string(from: day)
+    }
+
     @State private var access = PhotoAccess.shared
     @State private var grid = GridController()
     /// Rahmen der Kachel, aus der die Einzelansicht aufzoomt (und in die sie beim Schließen zurückzoomt)
@@ -503,7 +515,7 @@ struct AllGrid: View {
                   // and the last row ends at the edge of the screen, with Years/Months/All over it; only while selecting it can go above the bar
                   topInset: app.freeScale ? 0 : access.some ? 124 + PhotoAccessBar.height : 120, bottomInset: !app.freeScale ? 95 : app.selecting ? insets.bottom + 76 : 0, topFade: !app.freeScale, controller: grid,
                   fit: app.aspectGrid, selection: app.selecting ? app.selected : nil, highlight: highlight,
-                  hiddenID: app.viewer != nil ? app.zoomID : nil, me: app.userID,
+                  awayID: app.openID, me: app.userID,
                   onTop: { i in
                       guard i < items.count else { return }
                       // dense steps: month or year as a capsule; the others show a date range (onRange)
@@ -523,8 +535,7 @@ struct AllGrid: View {
                   onOpen: { i, rect in
                       guard i < items.count, case .asset(let a, _) = items[i] else { return }
                       zoomRect = rect
-                      // noch nicht gesicherte iPhone-Fotos stehen hinter der Server-Zeitleiste
-                      let all = app.libraryCustomized ? (query.list ?? []) : timeline.shownLoaded + timeline.localAssets.sorted { $0.date < $1.date }
+                      let all = app.libraryCustomized ? query.list ?? [] : timeline.shownLoaded
                       // The grid snapshot can be ahead of the backing list during a refresh.
                       guard let index = all.firstIndex(where: { $0.id == a.id }) else {
                           // tapped in the first moments: swipe through the rows remembered from the last use
@@ -535,19 +546,13 @@ struct AllGrid: View {
                       app.open(all, at: index, from: rect)
                   },
                   onToggle: { app.toggle($0) },
-                  onSelect: { app.selected = $0.filter { !$0.hasPrefix(LocalPending.prefix) } },
+                  onSelect: { app.selected = $0 },
                   menu: { a in AssetMenuUIKit.context(a, app: app, timeline: timeline) },
                   // nicht hinter der Einzelansicht oder in anderen Tabs weiterspielen (Akku, Leitung fürs Video vorn)
                   trailingBar: app.barsAtSide ? insets.trailing : 0,
                   autoplay: app.autoplay && app.tab == .library && app.scale == .all && app.viewer == nil && app.memory == nil,
                   showsScrollIndicator: true,
-                  scrubLabel: { i in
-                      guard i < items.count else { return nil }
-                      switch items[i] {
-                      case .asset(let a, _): return Fmt.monthYear.string(from: app.sortByAdded ? (a.addedAt ?? a.date) : a.date)
-                      case .placeholder(let b, _): return timeline.buckets.first { $0.timeBucket == b }.map { Fmt.monthYear.string(from: $0.monthDate) }
-                      }
-                  },
+                  month: { i in month(of: i, in: items) },
                   onRange: { lo, hi, scroll in
                       guard lo < items.count, hi < items.count else { return }
                       if app.libraryShowsTabs != scroll.showTabs {
@@ -610,32 +615,27 @@ struct AllGrid: View {
             }
             .overlay(alignment: .topLeading) { GridCapsule(caption: caption) }
             .onAppear {
-                if let t = app.scrollTarget, let first = items.firstIndex(where: { $0.bucket == t }) {
-                    grid.scroll(to: first, anchor: .top); app.scrollTarget = nil
-                }
+                goToMonth(in: items)
                 reveal()
             }
-            // Raster bleibt im Hintergrund bestehen → Sprungziel aus Jahre/Monate beim Zurückwechseln anwenden
-            .onChange(of: app.scale) { _, s in
-                guard s == .all, let t = app.scrollTarget, let first = items.firstIndex(where: { $0.bucket == t }) else { return }
-                grid.scroll(to: first, anchor: .top); app.scrollTarget = nil
-            }
+            // a month was tapped while the grid was out of sight
+            .onChange(of: app.scale) { if app.scale == .all { goToMonth(in: items) } }
             .onChange(of: app.revealID) { reveal() }
             // In der Einzelansicht weitergewischt → Kachel dieses Fotos ins Bild holen, dorthin zurückzoomen
             .onChange(of: app.zoomID) { _, id in
                 // (the grids in Collections and Search look after their own tiles)
                 guard app.viewer != nil, app.tab == .library, !app.showSearch, let i = cellIndex[id] else { return }
                 zoomRect = grid.frame(of: i, reveal: true)
-                if app.zoomRect != nil { app.zoomRect = zoomRect }   // nur wenn die Mediathek das Foto geöffnet hat
+                if app.tileFrame != nil { app.tileFrame = zoomRect }   // (another grid may have opened the photo)
             }
             // turned while a photo is open: its tile stands somewhere else now
             .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
                 guard app.viewer != nil, app.tab == .library, !app.showSearch else { return }
                 Task {
                     try? await Task.sleep(for: .milliseconds(500))
-                    guard app.viewer != nil, app.zoomRect != nil, let i = cellIndex[app.zoomID] else { return }
+                    guard app.viewer != nil, app.tileFrame != nil, let i = cellIndex[app.zoomID] else { return }
                     zoomRect = grid.frame(of: i, reveal: true)
-                    app.zoomRect = zoomRect
+                    app.tileFrame = zoomRect
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .scrollToNewest)) { _ in grid.scrollToEnd() }
@@ -793,6 +793,7 @@ struct MonthsList: View {
     /// List rows on screen (not observed: only the month they add up to is state)
     @State private var onScreen = MonthRowsOnScreen()
     @State private var monthInView: String?
+    @State private var beenHere = false
 
     /// List (UICollectionView darunter) statt LazyVStack: springt auch bei 116 unterschiedlich hohen Monaten genau
     /// (LazyVStack verschätzte sich → schwarzer Schirm nach „Jahr antippen“). Jede Kachelreihe ist eine eigene Zeile.
@@ -815,18 +816,25 @@ struct MonthsList: View {
             .onScrollPhaseChange { _, phase in OfflineSync.shared.userBusy(phase != .idle) }
             .environment(\.defaultMinListRowHeight, 0)
             .ignoresSafeArea(edges: .top)
-            .task { await arrive(proxy, first: true) }
-            // bleibt im Hintergrund bestehen: beim Zurückkommen nur noch zum gewählten Jahr springen
-            .onChange(of: app.scale) { _, s in
-                guard s == .months, app.scrollTarget != nil else { return }
-                Task { await arrive(proxy, first: false) }
-            }
+            .task(id: app.scale == .months) { if app.scale == .months { await arrive(proxy) } }
             .onChange(of: wanted, initial: true) { _, id in if let id, id != backdrop { backdrop = id } }
             .onReceive(NotificationCenter.default.publisher(for: .scaleReselected)) { n in
                 guard n.object as? LibraryScale == .months else { return }
                 withAnimation(.smooth(duration: 0.4)) { proxy.scrollTo("ende", anchor: .bottom) }
             }
         }
+    }
+
+    /// Someone comes here from a year: to that year. The first time otherwise to the newest month, and after that to where they were.
+    private func arrive(_ list: ScrollViewProxy) async {
+        let chosen = app.scrollTarget
+        let show = chosen.map { [$0] } ?? (beenHere ? [] : timeline.shownBuckets.suffix(2).map(\.timeBucket))
+        beenHere = true
+        if chosen != nil { app.scrollTarget = nil }
+        if show.isEmpty { return }
+        for month in show { await timeline.load(month) }
+        try? await Task.sleep(for: .milliseconds(50))       // the list has the new rows by then
+        list.scrollTo(chosen ?? "ende", anchor: chosen == nil ? .bottom : .top)
     }
 
     /// A row of `bucket` came on screen or left it; the month in the middle of the visible ones is "in view".
@@ -843,22 +851,6 @@ struct MonthsList: View {
 final class MonthRowsOnScreen {
     struct Row: Hashable { let bucket: String; let row: String }
     var rows = Set<Row>()
-}
-
-extension MonthsList {
-    func arrive(_ proxy: ScrollViewProxy, first: Bool) async {
-        if let t = app.scrollTarget {
-            app.scrollTarget = nil
-            await timeline.load(t)
-            try? await Task.sleep(for: .milliseconds(50))
-            proxy.scrollTo(t, anchor: .top)
-            return
-        }
-        guard first, !timeline.shownBuckets.isEmpty else { return }
-        for b in timeline.shownBuckets.suffix(2) { await timeline.load(b.timeBucket) }
-        try? await Task.sleep(for: .milliseconds(50))
-        proxy.scrollTo("ende", anchor: .bottom)
-    }
 }
 
 private extension View {
@@ -955,7 +947,7 @@ struct MonthDays: View {
     var body: some View {
         let days = timeline.days(in: bucket.timeBucket)
         if days.isEmpty {
-            RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.appFill.opacity(0.6))
+            RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.card.opacity(0.6))
                 .frame(height: keyHeight)
                 .mosaicRow()
                 .onAppear { onScreen("p", true) }
@@ -1016,7 +1008,7 @@ struct ScaleBackdrop: View {
     @State private var imageID: String?
 
     var body: some View {
-        Color.appBackground
+        Color.page
             .overlay {
                 if let image {
                     Image(uiImage: image)
@@ -1027,7 +1019,7 @@ struct ScaleBackdrop: View {
                         .transition(.opacity)
                 }
             }
-            .overlay { Color.appBackground.opacity(0.45) }
+            .overlay { Color.page.opacity(0.45) }
             .clipped()
             .animation(.easeInOut(duration: 0.6), value: imageID)
             .ignoresSafeArea()
@@ -1093,13 +1085,20 @@ struct YearsList: View {
         }
     }
 
+    /// Oldest first, from the left
+    private static func rows(of years: [String], pairs: Bool) -> [[String]] {
+        guard pairs else { return years.map { [$0] } }
+        return years.enumerated().reduce(into: []) { rows, year in
+            if year.offset.isMultiple(of: 2) { rows.append([year.element]) } else { rows[rows.count - 1].append(year.element) }
+        }
+    }
+
     @ViewBuilder private var cards: some View {
-        // iPad: zwei Spalten statt bildschirmbreiter Karten (GitHub #47); Reihen von oben, das neueste Jahr unten rechts
-        let n = width > 700 ? 2 : 1
-        let cardHeight: CGFloat = n == 2 ? 340 : 270
+        // two side by side where a card would otherwise be far too wide
+        let pairs = width > 700
+        let cardHeight: CGFloat = pairs ? 340 : 270
         let grouped = Dictionary(grouping: timeline.shownBuckets) { String($0.timeBucket.prefix(4)) }
-        let years = grouped.keys.sorted()
-        let rows = stride(from: 0, to: years.count, by: n).map { Array(years[$0..<min($0 + n, years.count)]) }
+        let rows = Self.rows(of: grouped.keys.sorted(), pairs: pairs)
         let center = max(0, min(rows.count - 1, rowInView ?? rows.count - 1))
         let wanted = rows.isEmpty ? nil : rows[center].last.flatMap { timeline.yearKey(grouped[$0] ?? [])?.id }
         ScrollView {
@@ -1120,7 +1119,7 @@ struct YearsList: View {
                             }
                             .buttonStyle(.plain)
                         }
-                        if row.count < n { Color.clear.frame(maxWidth: .infinity) }
+                        if pairs, row.count == 1 { Color.clear.frame(maxWidth: .infinity) }      // the last one keeps its width
                     }
                 }
             }
@@ -1170,7 +1169,7 @@ struct YearCard: View {
                 // Prefer the grid thumbnail for a cloud cover without a stored preview.
                 let large = OfflineStore.shared.has(.preview, key.id) || MediaSource.shared.item(key.id)?.isLocal == true
                 AssetThumb(id: key.id, size: large ? .preview : .thumbnail).id(key.id)
-            } else { Color.appFill }
+            } else { Color.card }
         }
         .frame(height: height)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))

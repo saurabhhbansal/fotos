@@ -67,9 +67,8 @@ final class GridCollectionView: UICollectionView {
     /// Above the first item (collections: key photo with the title), inside the top inset; grows with a pull down.
     var header: UIView?
     var headerHeight: CGFloat = 0
-    /// Nach jedem Anordnen: oberste Reihe neu bestimmen (Datum in der Überschrift). Beim ersten Sprung ans Ende kam
-    /// das Scroll-Ereignis, bevor die Zellen standen → Überschrift zeigte nach dem Neustart das älteste Datum (#15).
-    var onLayout: (() -> Void)?
+    /// The tiles stand: whoever shows what is at the top looks again. (A jump reports its scrolling before there are any tiles.)
+    var laidOut: (() -> Void)?
 
     /// Where the grid stood after the last layout. Another width (turned, unfolded, sidebar, window resized) means other
     /// columns: the same offset would be thousands of photos away, so the photo in the middle stays there.
@@ -81,7 +80,7 @@ final class GridCollectionView: UICollectionView {
 
     /// Opened at the newest photo and not touched yet: then it stays there, whatever arrives meanwhile. Heights only known
     /// once the months are loaded (one photo per row) or an inset set late left it a photo above the end, its tabs folded.
-    /// Fingers, the scrubber, the status bar, VoiceOver and `scroll(to:)` end this.
+    /// Fingers, the scroll indicator, the status bar, VoiceOver and `scroll(to:)` end this.
     var holdsEnd = false { didSet { if holdsEnd { changed() } } }
     private var heldAt: CGFloat?
     /// When its photos, their heights or the insets last changed, and how often it was put back since
@@ -148,8 +147,7 @@ final class GridCollectionView: UICollectionView {
             let f = CGRect(x: 0, y: y, width: bounds.width, height: -y)
             if h.frame != f { h.frame = f }
         }
-        defer { onLayout?() }
-        defer { holdEnd() }
+        defer { holdEnd(); laidOut?() }
         guard let (index, anchor) = pending, bounds.width > 0 else { return }
         let n = numberOfItems(inSection: 0)
         guard n > 0 else { return }
@@ -177,11 +175,11 @@ struct FitGrid<Content: View>: View {
 /// Raster-Layout wie Apples Kachel-Engine: rechnet nur, was sichtbar ist. (UICollectionViewFlowLayout fragt bei
 /// jedem Neuladen die Größe aller 80 000 Kacheln ab – bei jedem nachkommenden Monat und jedem Zoomschritt.)
 final class GridLayout: UICollectionViewLayout {
-    /// Zoomstufe (gleiche Werte wie auf dem iPhone)
+    /// The step of the zoom
     var columns = 3
     /// Some photos four times as large (`Mosaic`), at the usual step only
     var mosaic = false
-    private var pattern: Mosaic? { mosaic && columns == 3 && cols >= 3 ? Mosaic(cols: cols, count: n) : nil }
+    private var pattern: Mosaic? { mosaic && columns == 3 && across >= 3 ? Mosaic(cols: across, count: n) : nil }
     func isLarge(_ i: Int) -> Bool { pattern?.place(i).span == 2 }
     /// The first item that begins in the row at this height
     func top(at y: CGFloat) -> Int? {
@@ -189,17 +187,19 @@ final class GridLayout: UICollectionViewLayout {
         guard let pattern, pitch > 0 else { return all?.lowerBound }
         return all?.first { pattern.place($0).row == Int(y / pitch) } ?? all?.lowerBound
     }
-    /// Tatsächliche Spalten: auf breiten Bildschirmen (iPad, Querformat) mehr, damit Kacheln etwa iPhone-groß
-    /// bleiben (GitHub #47) – 3 Spalten ≈ 130 pt pro Kachel. 1 Spalte bleibt 1 Foto in voller Breite.
-    private(set) var cols = 3
+    /// The tiles across that fit the width, worked out from `columns`
+    private(set) var across = 3
+    /// `columns` is meant for an iPhone. Where there is more room, as many tiles stand side by side as keep about that size;
+    /// one photo per row stays one.
     static func effective(_ columns: Int, width: CGFloat) -> Int {
-        guard columns > 1, width > 500 else { return columns }
+        if columns < 2 || width <= 500 { return columns }
         // iPad: 5 across and 7 in landscape at the usual step, as in Photos; the same number beside the sidebar
         let window = AppWindow.bounds.size
         if UIDevice.current.userInterfaceIdiom == .pad, window.width >= 700, width > window.width * 0.6 {
             return max(columns, Int((CGFloat(columns) * (window.width > window.height ? 7 : 5) / 3).rounded()))
         }
-        return max(columns, Int((CGFloat(columns) * width / 430).rounded()))
+        let tile = 430 / CGFloat(columns)      // on the widest iPhone
+        return max(columns, Int((width / tile).rounded()))
     }
     /// Seitenverhältnis je Objekt – nur für die 1-Spalten-Stufe (Fotos in voller Breite, unterschiedlich hoch).
     var ratio: (Int) -> CGFloat = { _ in 1 }
@@ -215,10 +215,10 @@ final class GridLayout: UICollectionViewLayout {
         n = cv.numberOfSections > 0 ? cv.numberOfItems(inSection: 0) : 0
         width = cv.bounds.width
         scale = cv.traitCollection.displayScale > 0 ? cv.traitCollection.displayScale : 3
-        cols = Self.effective(columns, width: width)
-        let c = CGFloat(cols)
+        across = Self.effective(columns, width: width)
+        let c = CGFloat(across)
         // Kacheln füllen die Breite exakt (kein Restspalt rechts), Kanten auf ganze Pixel
-        xs = (0..<cols).map { k in
+        xs = (0..<across).map { k in
             let x0 = px(CGFloat(k) * (width + spacing) / c), x1 = px(CGFloat(k + 1) * (width + spacing) / c - spacing)
             return (x0, x1 - x0)
         }
@@ -232,7 +232,7 @@ final class GridLayout: UICollectionViewLayout {
     }
 
     override var collectionViewContentSize: CGSize {
-        let h = columns == 1 ? (tops.last ?? 0) : CGFloat(pattern?.rows ?? (n + cols - 1) / cols) * pitch
+        let h = columns == 1 ? (tops.last ?? 0) : CGFloat(pattern?.rows ?? (n + across - 1) / across) * pitch
         return CGSize(width: width, height: max(0, h - spacing))
     }
 
@@ -242,8 +242,10 @@ final class GridLayout: UICollectionViewLayout {
             let last = xs[p.col + p.span - 1]
             return CGRect(x: xs[p.col].0, y: CGFloat(p.row) * pitch, width: last.0 + last.1 - xs[p.col].0, height: CGFloat(p.span) * pitch - spacing)
         }
-        let (x, w) = xs.isEmpty ? (0, width) : xs[i % cols]
-        return CGRect(x: x, y: CGFloat(i / cols) * pitch, width: w, height: pitch - spacing)
+        let place = i.quotientAndRemainder(dividingBy: across), y = CGFloat(place.quotient) * pitch
+        guard xs.indices.contains(place.remainder) else { return CGRect(x: 0, y: y, width: width, height: pitch - spacing) }
+        let column = xs[place.remainder]
+        return CGRect(x: column.0, y: y, width: column.1, height: pitch - spacing)
     }
 
     private func attributes(_ i: Int) -> UICollectionViewLayoutAttributes {
@@ -270,9 +272,8 @@ final class GridLayout: UICollectionViewLayout {
         } else {
             let first = max(0, Int(rect.minY / pitch)), lastRow = max(0, Int(rect.maxY / pitch))
             if let pattern { return pattern.items(first...max(first, lastRow)) }
-            let lo = first * cols, hi = min(n - 1, (lastRow + 1) * cols - 1)
-            guard lo <= hi else { return nil }
-            return lo...hi
+            let start = first * across
+            return start < n ? start...max(start, min(n, (lastRow + 1) * across) - 1) : nil
         }
     }
 
@@ -292,10 +293,7 @@ final class AssetCell: UICollectionViewCell {
     private let dim = UIView()
     private let check = UIImageView()
     private let flash = UIView()
-    /// Noch nicht gesichertes iPhone-Foto: durchgestrichene Wolke bzw. Fortschrittsring (wie die Immich-App, plus Ring)
-    private let cloud = UIImageView()
-    private let ring = CAShapeLayer()
-    private let ringTrack = CAShapeLayer()
+    private let backup = BackupMark()
     /// The tiny picture of the item (MicroThumbs), below `image`: there in the first frame, whatever comes later
     private let under = CALayer()
     private(set) var id = ""
@@ -334,17 +332,9 @@ final class AssetCell: UICollectionViewCell {
             .applyingSymbolConfiguration(.init(paletteColors: [.white, .systemBlue]))
         check.backgroundColor = .white
         check.layer.shadowColor = UIColor.black.cgColor; check.layer.shadowOpacity = 0.4; check.layer.shadowRadius = 2; check.layer.shadowOffset = .zero
-        cloud.tintColor = .white; cloud.contentMode = .scaleAspectFit
-        cloud.layer.shadowColor = UIColor.black.cgColor; cloud.layer.shadowOpacity = 0.55; cloud.layer.shadowRadius = 2; cloud.layer.shadowOffset = .zero
-        for l in [ringTrack, ring] {
-            l.fillColor = UIColor.clear.cgColor; l.lineWidth = 2.5; l.lineCap = .round; l.isHidden = true
-            contentView.layer.addSublayer(l)
-        }
-        ringTrack.strokeColor = UIColor(white: 1, alpha: 0.3).cgColor
-        ring.strokeColor = UIColor.white.cgColor
-        for v in [image, dim, duration, heart, shared, check, flash, cloud] { contentView.addSubview(v) }
+        for v in [image, dim, duration, heart, shared, check, flash, backup] { contentView.addSubview(v) }
         // by selector: goes away with the cell (a block would stay registered for good); always posted on the main thread
-        NotificationCenter.default.addObserver(self, selector: #selector(badgesChanged), name: .localBadgesChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(readBadge), name: .backupBadgesChanged, object: nil)
         isAccessibilityElement = true
         accessibilityTraits = .image
     }
@@ -367,33 +357,11 @@ final class AssetCell: UICollectionViewCell {
         let diameter: CGFloat = b.width < 100 ? 16 : 22
         check.layer.cornerRadius = diameter / 2
         check.frame = CGRect(x: b.maxX - diameter - 6, y: b.maxY - diameter - 6, width: diameter, height: diameter)
-        let c: CGFloat = b.width < 80 ? 13 : 16
-        cloud.frame = CGRect(x: b.maxX - c - 5, y: 5, width: c, height: c)
-        let r = CGRect(x: b.maxX - c - 7, y: 3, width: c + 4, height: c + 4)
-        let path = UIBezierPath(arcCenter: CGPoint(x: r.midX, y: r.midY), radius: r.width / 2, startAngle: -.pi / 2, endAngle: 1.5 * .pi, clockwise: true).cgPath
-        ring.path = path; ringTrack.path = path
+        let mark = BackupMark.side(on: b.width)
+        backup.frame = CGRect(x: b.maxX - mark - 3, y: 3, width: mark, height: mark)
     }
 
-    /// Wolke/Ring für noch nicht gesicherte Fotos (LocalPending)
-    @objc private func badgesChanged() { updateCloud() }
-    func updateCloud() {
-        guard let b = LocalPending.shared.badges[id] else {
-            cloud.isHidden = true; ring.isHidden = true; ringTrack.isHidden = true; return
-        }
-        cloud.isHidden = false
-        switch b {
-        case .waiting:
-            cloud.image = UIImage(systemName: "icloud.slash"); ring.isHidden = true; ringTrack.isHidden = true
-        case .uploading(let p):
-            cloud.image = UIImage(systemName: "arrow.up"); cloud.transform = CGAffineTransform(scaleX: 0.6, y: 0.6)
-            ring.isHidden = false; ringTrack.isHidden = false
-            CATransaction.begin(); CATransaction.setDisableActions(true); ring.strokeEnd = max(0.03, p); CATransaction.commit()
-            return
-        case .processing:
-            cloud.image = UIImage(systemName: "checkmark.icloud"); ring.isHidden = true; ringTrack.isHidden = true
-        }
-        cloud.transform = .identity
-    }
+    @objc private func readBadge() { backup.badge = BackupBadges.shared[id] }
 
     override func prepareForReuse() {
         super.prepareForReuse()
@@ -424,7 +392,7 @@ final class AssetCell: UICollectionViewCell {
 
     /// `later`: the grid rushes past – the small picture will do, `ensure()` fetches the sharp one when it slows down.
     func show(_ a: Asset, size: ImmichClient.Size, fit: Bool, selected: Bool?, highlighted: Bool, sharedFromOther: Bool,
-              hidden: Bool = false, later: Bool = false) {
+              away: Bool = false, later: Bool = false) {
         let other = id != a.id || self.size != size
         if other || asset != a || self.fit != fit || fromOther != sharedFromOther {
             id = a.id; asset = a; self.size = size; self.fit = fit; fromOther = sharedFromOther
@@ -432,10 +400,10 @@ final class AssetCell: UICollectionViewCell {
             duration.text = a.isVideo ? Fmt.duration(a.durationMs) : nil
             heart.isHidden = !a.isFavorite
             shared.isHidden = !sharedFromOther
-            updateCloud()
+            readBadge()
             setNeedsLayout()
         }
-        update(selected: selected, highlighted: highlighted, hidden: hidden)
+        update(selected: selected, highlighted: highlighted, away: away)
         if other { loadImage(later: later) } else if !later { ensure() }
     }
 
@@ -444,7 +412,6 @@ final class AssetCell: UICollectionViewCell {
         get {
             guard let a = asset else { return nil }
             return (a.isVideo ? String(localized: "Video, ") : String(localized: "Foto, ")) + Fmt.dayLongMonthYear.string(from: a.date)
-                + (a.isLocalOnly ? String(localized: ", noch nicht gesichert") : "")
         }
         set {}
     }
@@ -456,9 +423,9 @@ final class AssetCell: UICollectionViewCell {
     }
     #endif
 
-    func update(selected: Bool?, highlighted: Bool, hidden: Bool = false) {
-        // wie in Fotos: die Kachel des geöffneten Fotos bleibt leer, dorthin fliegt es beim Schließen zurück (#63)
-        contentView.alpha = hidden ? 0 : 1
+    /// `away`: the photo is open in the viewer. Its place stays empty until it flies back.
+    func update(selected: Bool?, highlighted: Bool, away: Bool = false) {
+        contentView.alpha = away ? 0 : 1
         dim.isHidden = selected != true
         check.isHidden = selected != true
         duration.isHidden = selected == true || duration.text == nil
@@ -596,8 +563,8 @@ struct PhotoGrid: UIViewRepresentable {
     /// nil = keine Auswahl aktiv, sonst die ausgewählten IDs
     let selection: Set<String>?
     let highlight: String?
-    /// gerade in der Einzelansicht geöffnetes Objekt – seine Kachel bleibt leer (GitHub #63)
-    var hiddenID: String? = nil
+    /// The item that is open in the viewer, away from its tile
+    var awayID: String? = nil
     /// Eigenes Konto (Kennzeichen „geteilt“ für Fotos anderer)
     let me: String
     /// Oberstes sichtbares Objekt (für Datum/Monat/Jahr in der Überschrift)
@@ -622,8 +589,8 @@ struct PhotoGrid: UIViewRepresentable {
     var startAtTop = false
     /// Normale iOS-Scrollleiste: lässt sich greifen und ziehen → schnell durch große Mediatheken (Idee: Fork vands2013)
     var showsScrollIndicator = false
-    /// Schneller Rollbalken mit Datumsblase (ersetzt die iOS-Leiste): Text für das oberste sichtbare Objekt
-    var scrubLabel: ((Int) -> String?)? = nil
+    /// Month and year of an item, for the bubble beside the scroll indicator (`MonthBubble`). nil: no bubble
+    var month: ((Int) -> String?)? = nil
     /// First and last visible item, and the state of the floating Library controls.
     var onRange: ((Int, Int, LibraryScrollState) -> Void)? = nil
     /// SwiftUI-Fußzeile unter dem letzten Objekt (wie Apples Mediathek-Fußzeile)
@@ -638,7 +605,7 @@ struct PhotoGrid: UIViewRepresentable {
         let layout = GridLayout()
         let v = GridCollectionView(frame: .zero, collectionViewLayout: layout)
         v.backgroundColor = .clear
-        v.showsVerticalScrollIndicator = showsScrollIndicator || scrubLabel != nil   // the native, flickable indicator
+        v.showsVerticalScrollIndicator = showsScrollIndicator || month != nil   // the native, flickable indicator
         if let footer {
             let h = UIHostingController(rootView: footer)
             h.view.backgroundColor = .clear
@@ -657,25 +624,23 @@ struct PhotoGrid: UIViewRepresentable {
         }
         v.contentInsetAdjustmentBehavior = .never
         // The grid supplies the entire track inset, including the header and bottom controls.
-        if scrubLabel != nil { v.automaticallyAdjustsScrollIndicatorInsets = false }
+        if month != nil { v.automaticallyAdjustsScrollIndicatorInsets = false }
         v.alwaysBounceVertical = true
         let c = context.coordinator
         c.view = v; c.layout = layout; controller.view = v
-        v.onLayout = { [weak c] in
+        if month != nil {
+            let bubble = MonthBubble(on: v)
+            bubble.held = { [weak c] in c?.indicatorHeld($0) }
+            bubble.text = { [weak c] in
+                guard let c, let top = c.topIndex() else { return nil }
+                return c.parent.month?(top)
+            }
+            c.bubble = bubble
+        }
+        v.laidOut = { [weak c] in
             c?.checkTop()
             c?.checkRange()   // after visible cells settle, including initial layout and size changes
-            c?.scrubber?.update(scrolling: false)
-        }
-        if scrubLabel != nil {
-            let s = GridScrubber()
-            s.scrollView = v
-            s.label = { [weak c] in
-                guard let c, let i = c.topIndex() else { return nil }
-                return c.parent.scrubLabel?(i)
-            }
-            s.onDrag = { [weak c] on in c?.scrubbing(on) }
-            v.addSubview(s)
-            c.scrubber = s
+            c?.bubble?.follow()
         }
         c.columns = columns; layout.columns = columns; layout.mosaic = mosaic
         layout.ratio = { [weak c] i in
@@ -687,7 +652,7 @@ struct PhotoGrid: UIViewRepresentable {
             c.configure(cell, c.parent.items[i], at: i)
         }
         c.placeholderRegistration = UICollectionView.CellRegistration<UICollectionViewCell, Int> { cell, _, _ in
-            cell.contentView.backgroundColor = .systemGray6
+            cell.contentView.backgroundColor = UIColor.systemGray6
         }
         c.denseRegistration = UICollectionView.CellRegistration<DenseCell, Int> { [weak c] cell, _, i in
             guard let c, i < c.parent.items.count else { return }
@@ -766,7 +731,7 @@ struct PhotoGrid: UIViewRepresentable {
             c.refreshVisible(content: true)
         } else if sameCount, columns >= GridZoom.dense {
             // nothing on a dense tile but its picture
-        } else if old.selection != selection || old.highlight != highlight || old.hiddenID != hiddenID {
+        } else if old.selection != selection || old.highlight != highlight || old.awayID != awayID {
             // Auswahl/Markierung: nur die sichtbaren Kacheln umschalten
             c.refreshVisible()
         } else {
@@ -789,14 +754,14 @@ struct PhotoGrid: UIViewRepresentable {
                              UICollectionViewDataSourcePrefetching, UIGestureRecognizerDelegate, UICollectionViewDragDelegate {
         var footerHost: UIHostingController<AnyView>?
         var headerHost: UIHostingController<AnyView>?
-        var scrubber: GridScrubber?
-        /// Ziehen am schnellen Rollbalken wirkt wie Scrollen: Videos anhalten, Offline-Laden pausieren
-        func scrubbing(_ on: Bool) {
-            if on {
-                view?.holdsEnd = false
-                view?.visibleCells.forEach { ($0 as? AssetCell)?.stopPlayback() }
-                OfflineSync.shared.userBusy(true)
-            } else { motionEnded() }
+        var bubble: MonthBubble?
+        /// The scroll indicator in the hand is a scroll like any other: videos stop, and loading for offline waits.
+        func indicatorHeld(_ held: Bool) {
+            guard held else { return motionEnded() }
+            OfflineSync.shared.userBusy(true)
+            guard let v = view else { return }
+            v.holdsEnd = false
+            for case let tile as AssetCell in v.visibleCells { tile.stopPlayback() }
         }
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool {
             g !== swipe && o !== swipe
@@ -858,7 +823,7 @@ struct PhotoGrid: UIViewRepresentable {
             let p = parent!
             cell.show(a, size: columns == 1 || layout?.isLarge(i) == true && largeOK(a.id) ? .preview : .thumbnail, fit: p.fit && columns > 1,
                       selected: p.selection.map { $0.contains(a.id) }, highlighted: p.highlight == a.id,
-                      sharedFromOther: !p.me.isEmpty && a.ownerId != nil && a.ownerId != p.me, hidden: p.hiddenID == a.id,
+                      sharedFromOther: !p.me.isEmpty && a.ownerId != nil && a.ownerId != p.me, away: p.awayID == a.id,
                       later: rushing)
             if !kept.isEmpty, let img = kept[a.id] { cell.stay(img) }
         }
@@ -885,8 +850,10 @@ struct PhotoGrid: UIViewRepresentable {
             for ip in v.indexPathsForVisibleItems where ip.item < parent.items.count {
                 guard let cell = v.cellForItem(at: ip) as? AssetCell, case .asset(let a, _) = parent.items[ip.item] else { continue }
                 if content { configure(cell, parent.items[ip.item], at: ip.item) }
-                else { cell.update(selected: parent.selection.map { $0.contains(a.id) }, highlighted: parent.highlight == a.id,
-                                   hidden: parent.hiddenID == a.id) }
+                else {
+                    let marked = parent.highlight == a.id, away = parent.awayID == a.id
+                    cell.update(selected: parent.selection?.contains(a.id), highlighted: marked, away: away)
+                }
             }
         }
 
@@ -943,7 +910,7 @@ struct PhotoGrid: UIViewRepresentable {
 
         func collectionView(_ cv: UICollectionView, contextMenuConfigurationForItemsAt ips: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? {
             guard parent.selection == nil, columns < GridZoom.dense, let ip = ips.first, ip.item < parent.items.count,
-                  case .asset(let a, _) = parent.items[ip.item], !a.isLocalOnly else { return nil }
+                  case .asset(let a, _) = parent.items[ip.item] else { return nil }
             let menu = parent.menu
             return UIContextMenuConfiguration(identifier: ip.item as NSNumber, previewProvider: { PreviewController(asset: a) },
                                               actionProvider: { _ in menu(a) })
@@ -998,7 +965,7 @@ struct PhotoGrid: UIViewRepresentable {
             for c in cells {
                 guard let ip = v.indexPath(for: c), ip.item < parent.items.count, case .asset(let a, _) = parent.items[ip.item] else { continue }
                 let vid = a.isVideo ? a.id : a.livePhotoVideoId
-                guard let vid, !a.isLocalOnly else { continue }   // Abspielen im Raster nur vom Server
+                guard let vid else { continue }
                 let d = abs(c.frame.midY - mid)
                 if best == nil || d < best!.2 { best = (c, vid, d) }
             }
@@ -1132,7 +1099,7 @@ struct PhotoGrid: UIViewRepresentable {
         func scrollViewDidScroll(_ sv: UIScrollView) {
             measureSpeed(sv)
             checkTop()
-            scrubber?.update(scrolling: true)
+            bubble?.scrolled()
             loadAround()
         }
 
@@ -1218,13 +1185,12 @@ struct PhotoGrid: UIViewRepresentable {
         }
 
         func checkTop() {
-            guard let i = topIndex(), i != lastTop else { return }
-            lastTop = i; parent.onTop(i)
+            if let top = topIndex(), top != lastTop { lastTop = top; parent.onTop(top) }
         }
 
         func topIndex() -> Int? {
             guard let v = view else { return nil }
-            // Reihe direkt unter der Überschrift (≈ 120 pt ab Oberkante, unabhängig vom oberen Abstand)
+            // the row right below the title
             let y = max(0, v.contentOffset.y + 120)
             return layout?.top(at: y)
                 ?? v.indexPathsForVisibleItems.map(\.item).min()
