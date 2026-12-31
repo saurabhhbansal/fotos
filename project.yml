@@ -78,7 +78,8 @@ targets:
           - CFBundleTypeName: Fotos Export
             CFBundleTypeRole: Viewer
             LSHandlerRank: Owner
-            LSItemContentTypes: [dev.saurabhbansal.fotos.move]
+            # only the new app opens an export. The old one would stand beside it in the share sheet, with the same name and icon: its type is on no file
+            LSItemContentTypes: ["$(FOTOS_ID).move"]
         LSSupportsOpeningDocumentsInPlace: false
         # the old and the new app look for each other (`MoveArchive`)
         LSApplicationQueriesSchemes: [org.homeroll.drime, dev.saurabhbansal.fotos]

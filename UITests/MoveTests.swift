@@ -72,10 +72,9 @@ final class MoveTests: XCTestCase {
 
         let sheet = old.otherElements["ActivityListView"]
         XCTAssertTrue(sheet.waitForExistence(timeout: 60), "the share sheet"); sleep(3); shot("2-share")
-        let cells = old.cells.allElementsBoundByIndex.map(\.label)
-        print("MOVE share sheet: \(cells)")
-        XCTAssertEqual(cells.filter { $0.contains("Fotos") && !$0.contains("Export") }.count, 1, "one Fotos to choose, the other app")
-        XCTAssertTrue(tap([old.cells["Fotos"].firstMatch, old.cells.matching(NSPredicate(format: "label CONTAINS 'Fotos' AND NOT label CONTAINS 'Export'")).firstMatch], timeout: 10))
+        let fotos = sheet.cells.matching(NSPredicate(format: "label == 'Fotos'"))
+        XCTAssertEqual(fotos.count, 1, "one Fotos to choose, the new app")
+        XCTAssertTrue(tap([fotos.firstMatch], timeout: 10))
 
         XCTAssertTrue(new.wait(for: .runningForeground, timeout: 60), "the new app opens")
         XCTAssertTrue(tap(allow, timeout: 60), "iOS asks for the photos")
