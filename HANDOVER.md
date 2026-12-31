@@ -981,10 +981,9 @@ Everything that can be done without a developer account. What only the owner can
 - **Delete Drime Account** (`DeleteAccountPage`) says what is lost and opens Drime's page. Drime has no call for it that an app may use.
 - **Privacy**: `docs/app-store/privacy.md`, the manifest and the policy say the same. The iPhone's free space is no longer in the list for assistants.
 - **Acknowledgements** (`Resources/acknowledgements.json`, `scripts/check-acknowledgements.py`): every model and source with its licence. Add new ones there.
-- **Moving from the IPA** (`MoveOut`, `MoveIn`, `MoveFile`, `docs/devices-format.md` section 6): hidden until `AppInfo.testFlight` has a link. Settings are read by the whole app at its start,
-  so the setup page asks to close and open the app once. New settings that should move along have to be added to `MoveSettings`.
+- **Moving from the old app**: replaced on the same day, see the section about the new app ID.
 - **Screenshots** (`.github/workflows/screenshots.yml`): by hand. Name (Fotos), icon and look stay as they are (owner, 31 December 2026).
-- **Checks**: `scripts/check-move.swift`, `HiddenSelfTest.moving`, `StoreTests`. Not tried: a real upload, TestFlight, a real iPhone.
+- **Checks**: `StoreTests`. Not tried: a real upload, TestFlight, a real iPhone.
 - **Licence** (owner, 31 December 2026): all rights reserved, for this app only (`LICENSE`, README, About Fotos, `worker/`). Versions up to 1.2 stay under the GPL-3.0. Don't take in code under
   the GPL or AGPL, also not from Fotos for Android, and take in code by others only with their written OK. The MIT notice of HomeRoll stays in `LICENSE` and in the acknowledgements.
 
@@ -1010,3 +1009,11 @@ Everything that can be done without a developer account. What only the owner can
   share extension, the choice of albums to back up and the assistants don't know them. Photos not in Drime yet wait in `waiting`.
 - **Left out**: albums of Apple's Photos are not told to Android; ratings, changed dates and places, archive and stacks of Android are kept and not shown.
 - **Checks**: `scripts/check-notes.swift` (also runs with Swift on Linux), `HiddenSelfTest.androidNotes`. Not tried with a real iPhone beside a real Android phone.
+
+## 31 Dec 2026: a new app ID, and everything moves once
+
+- **Owner's wish**: a new app ID, with one export and one import, and nothing done again. `dev.saurabhbansal.fotos` (chosen by the owner) for TestFlight and the App Store; the app people have
+  stays `org.homeroll.drime` and goes on getting updates under it. Same code, `FOTOS_ID` in `project.yml`. All about it: `docs/new-app-id.md`.
+- **Replaces** the copy in Drime (`MoveOut`, `MoveIn`, `MoveFile`), which was in no version: it left out previews and analysis and was needed only while both apps had the same ID.
+- **Kept with "homeroll" in both apps**: marks of saved edits, Keychain services, background task names, the log, product IDs of the tips. They are names inside the app, not its ID.
+- **Not tried**: a real iPhone, a library of many gigabytes, the Files app itself (the tests hand the file over directly).
