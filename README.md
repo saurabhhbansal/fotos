@@ -5,14 +5,14 @@
 <h1 align="center">Fotos</h1>
 
 <p align="center">
-  The photo library you know from your iPhone and iPad, with <a href="https://drime.cloud">Drime</a> as its cloud.<br>
-  Free and open source.
+  Your photos backed up to <a href="https://drime.cloud">Drime</a>, space freed on your iPhone and iPad, and everything in one library.<br>
+  Free.
 </p>
 
 <p align="center">
   <a href="https://github.com/saurabhhbansal/fotos/releases/latest"><img src="https://img.shields.io/github/v/release/saurabhhbansal/fotos?label=version&color=147a30" alt="Newest version"></a>
   <img src="https://img.shields.io/badge/iOS%20%C2%B7%20iPadOS-26%20and%20above-147a30" alt="iOS and iPadOS 26 and above">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-147a30" alt="License: GPL-3.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-all%20rights%20reserved-147a30" alt="License: all rights reserved"></a>
 </p>
 
 <p align="center">
@@ -104,7 +104,9 @@ Found a problem? In the app, open **About Fotos** and share the log, then [open 
 
 Made by [Saurabh Bansal](https://github.com/saurabhhbansal).
 
-Fotos was inspired by [HomeRoll](https://github.com/silentprovider423/HomeRoll) by silentprovider423 and uses parts of its code. Both are free software under the [GPL-3.0](LICENSE).
+Fotos was inspired by [HomeRoll](https://github.com/silentprovider423/HomeRoll) by silentprovider423 and uses parts of its code that are under the MIT license.
+
+© 2026 Saurabh Bansal, all rights reserved. You can install Fotos, use it for yourself and read the code here. Copying, changing, passing on or selling it needs permission first, see [LICENSE](LICENSE). Versions up to 1.2 were published under the GPL-3.0 and stay under it.
 
 Models: [GhostFaceNetV1](https://github.com/HamadYA/GhostFaceNets) (© 2022 HamadYA, MIT), SFace (OpenCV Zoo, Apache-2.0), MobileCLIP (Apple, Apple Sample Code License), Depth Anything V2 Small (Apache-2.0, Core ML version by Apple), [LaMa](https://github.com/advimman/lama) (Samsung, Apache-2.0), CLIP tokenizer merges (OpenAI, MIT). Names of towns: [GeoNames](https://www.geonames.org) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), shortened to names, positions and sizes). The photos in the pictures come from [Unsplash](https://unsplash.com); the photographers are named [here](https://fotos.saurabhbansal.dev/terms/#credits).
 

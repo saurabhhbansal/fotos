@@ -233,7 +233,9 @@ final class SmokeTests: XCTestCase {
         if tapFirst([app.buttons["More"]], timeout: 3) {
             sleep(1); shot("2a-selected-menu")
             XCTAssertTrue(app.buttons["Adjust Info"].exists, "The menu of a selection")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap(); sleep(1)
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap()
+            // while the menu closes, a tap beside it goes nowhere
+            XCTAssertTrue(app.buttons["Adjust Info"].waitForNonExistence(timeout: 10), "The menu closes"); sleep(1)
         }
         // only what is chosen, on a sheet; the check goes back
         app.buttons["library.selectionCount"].tap()
@@ -372,7 +374,8 @@ final class SmokeTests: XCTestCase {
                 // Extend: the right edge is pulled outwards, the new part is filled
                 app.buttons["editor.tool.extend"].tap()
                 let wide = app.images["editor.extend"]
-                XCTAssertTrue(wide.waitForExistence(timeout: 10), "Extend shows the photo in its frame")
+                // the photo without what was just removed is made first, which takes longer on a slow test machine
+                XCTAssertTrue(wide.waitForExistence(timeout: 30), "Extend shows the photo in its frame")
                 sleep(1)
                 let room = wide.frame, half = min(room.width - 104, (room.height - 124) * shape) / 2
                 let edge = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: room.midX + half, dy: room.midY))
@@ -595,11 +598,12 @@ final class SmokeTests: XCTestCase {
             back()   // from AI
             // Restore Originals: the choices, and the notice that has to be accepted
             let restore = any["account.restore"].firstMatch
-            for _ in 0..<4 where !(restore.exists && restore.isHittable) { app.swipeUp() }
+            // a row that only looks out at the lower edge lies under iOS' own line: a tap there goes nowhere
+            for _ in 0..<4 where !(restore.exists && restore.isHittable && restore.frame.maxY < app.frame.maxY - 60) { app.swipeUp(); sleep(1) }
             XCTAssertTrue(tapFirst([restore], timeout: 3))
             XCTAssertTrue(any["restore.own"].firstMatch.waitForExistence(timeout: 5), "Restore Originals must open"); shot("10-restore")
             let start = app.buttons["restore.start"]
-            for _ in 0..<4 where !(start.exists && start.isHittable) { app.swipeUp() }
+            for _ in 0..<4 where !(start.exists && start.isHittable && start.frame.maxY < app.frame.maxY - 60) { app.swipeUp(); sleep(1) }
             XCTAssertTrue(tapFirst([start], timeout: 3))
             XCTAssertTrue(app.alerts["Restore Originals?"].waitForExistence(timeout: 4), "It must ask first"); shot("10-restore-notice")
             XCTAssertTrue(tapFirst([app.alerts.buttons["Cancel"]], timeout: 3))

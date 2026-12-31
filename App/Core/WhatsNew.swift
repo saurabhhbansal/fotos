@@ -20,7 +20,11 @@ struct WhatsNew: Decodable, Identifiable {
     }()
 
     private static let key = "whatsnew.seen"
-    private static var build: Int { Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0 }
+    private static var build: Int {
+        // an upload to App Store Connect counts behind the dot: "11.4"
+        let v = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+        return v.split(separator: ".").first.flatMap { Int($0) } ?? 0
+    }
 
     /// What to show after an update, once per version. Someone who has just installed the app sees what it can do: the long list
     /// of version 1.0.

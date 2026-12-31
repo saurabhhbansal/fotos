@@ -19,8 +19,10 @@ enum AgentConfig {
         #endif
         return registeredDrimeServerClientID
     }
-    /// "Support the Developer" at the end of the settings
+    #if !APPSTORE
+    /// The Support button in About Fotos. In the App Store build it opens the tips (`TipPage`).
     static let donate = "https://fotos.saurabhbansal.dev/donate/"
+    #endif
 
     static let port: UInt16 = 8765
 

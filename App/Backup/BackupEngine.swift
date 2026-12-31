@@ -1192,6 +1192,7 @@ final class BackupEngine {
         await matchAlternates(items, except: unsized)
         await HiddenSync.sync()   // with the records matched above
         PhotoIndex.shared.ledgerChanged()
+        MoveIn.shared.listed()
         current = ""
     }
 

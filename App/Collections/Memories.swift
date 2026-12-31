@@ -25,6 +25,13 @@ struct Memory: Identifiable, Hashable, Codable {
         return Memory(id: id, title: title, subtitle: MemoryEngine.range(photos), assets: photos, key: picture, date: date,
                       custom: custom, place: place, personID: personID, personName: personName)
     }
+    /// The same memory in everything but its photos and its picture
+    func showing(_ photos: [Asset], picture: Asset) -> Memory {
+        var copy = Memory(id: id, title: title, subtitle: subtitle, assets: photos, key: picture, date: date)
+        copy.custom = custom
+        (copy.place, copy.personID, copy.personName) = (place, personID, personName)
+        return copy
+    }
 }
 
 /// Was der Nutzer an Rückblicken geändert hat (nur auf diesem Gerät).
@@ -332,8 +339,7 @@ final class MemoryCenter {
             let rest = m.assets.filter { !bad.contains($0.id) }
             guard rest.count >= 3 else { return nil }   // wie beim Bauen: unter 3 Fotos ist es kein Rückblick
             let key = bad.contains(m.key.id) ? (MemoryEngine.keyPhoto(rest) ?? rest[0]) : m.key
-            return Memory(id: m.id, title: m.title, subtitle: m.subtitle, assets: rest, key: key, date: m.date, custom: m.custom,
-                          place: m.place, personID: m.personID, personName: m.personName)
+            return m.showing(rest, picture: key)
         }
     }
 
@@ -387,8 +393,7 @@ final class MemoryCenter {
             }
             guard gen == generation else { return }
             guard let alt, i < items.count, items[i].id == m.id else { continue }
-            items[i] = Memory(id: m.id, title: m.title, subtitle: m.subtitle, assets: m.assets, key: alt, date: m.date, custom: m.custom,
-                              place: m.place, personID: m.personID, personName: m.personName)
+            items[i] = m.showing(m.assets, picture: alt)
         }
     }
 
