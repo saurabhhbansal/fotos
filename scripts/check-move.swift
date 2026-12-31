@@ -73,7 +73,7 @@ import SQLite3
         for n in ["support/../x", "support", "support//x", "/etc/x", "other/x", "support/Drime/../../x", "shared/zugang.json", "support/move-in/x", ""] { check(!MoveBox.safe(n), "not a place: \(n)") }
 
         // sign-ins and what belongs to one app only stay behind, everything else goes, also what is new later
-        for k in ["agents.link", "agents.setup", "devices.inKeychain", "spotlight.account", "move.away", "log.front", "NSWindow", "AppleLanguages", "backup.continueWorks"] { check(!MoveBox.goes(setting: k), "stays: \(k)") }
+        for k in ["agents.link", "agents.setup", "devices.inKeychain", "spotlight.account", "move.away", "log.front", "NSWindow", "AppleLanguages", "backup.continueWorks", "drime.reconnect.told"] { check(!MoveBox.goes(setting: k), "stays: \(k)") }
         for k in ["devices.id", "drime.account", "backup.consented", "backup.enabled", "pinned", "people.allowed", "whatsnew.seen", "something.new"] { check(MoveBox.goes(setting: k), "goes: \(k)") }
         print("move: ok")
     }
