@@ -319,7 +319,7 @@ struct EditState: Equatable, Codable {
     }
     var hasPro: Bool {
         (curves.map { c in zip(c, [0, 0.25, 0.5, 0.75, 1]).contains { abs($0 - $1) > 0.003 } } ?? false)
-            || (levels.map { $0.count == 3 && (abs($0[0]) > 0.003 || abs($0[1] - 1) > 0.003 || abs($0[2] - 1) > 0.003) } ?? false)
+            || (levels.map { l in l.count == 3 && zip(l, [0, 1, 1]).contains { abs($0 - $1) > 0.003 } } ?? false)
             || selective.values.contains { $0.contains { abs($0) > 0.003 } }
     }
     /// Blur or light shows: the picture can’t be made without its depth

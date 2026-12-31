@@ -84,7 +84,9 @@ enum ProblemReport {
         say("optimize", "\(yes(o.auto)), \(o.ready.count) ready (\(size(o.readyBytes)))")
         say("search & people", "\(VisionIndexer.shared.shortState), \(FaceStore.usesApple ? "Apple's" : "own") face grouping")
         say("AI assistants", yes(AgentCenter.inUse))
+        #if !APPSTORE
         say("newer version", UpdateCheck.shared.newer?.name ?? "none known")
+        #endif
         let store = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Drime")
         for f in ["library.sqlite", "analysis.sqlite", "faces.sqlite", "faces-apple.sqlite"] {
             if let n = try? store.appendingPathComponent(f).resourceValues(forKeys: [.fileSizeKey]).fileSize { say(f, size(Int64(n))) }

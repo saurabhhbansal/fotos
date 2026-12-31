@@ -12,7 +12,7 @@ enum AppFolder {
 
     /// What the app puts into it
     static func isOurs(_ content: [String]) -> Bool {
-        content.contains { $0 == "Shared" || $0 == "Synced Albums" || $0 == "AI Assistants" || $0.hasPrefix("analysis-v") }
+        content.contains { $0 == "Shared" || $0 == "Synced Albums" || $0 == "AI Assistants" || $0.hasPrefix("analysis-v") || $0.hasPrefix("move-v") }
     }
 
     enum Choice: Equatable, Sendable { case use(Int64), make(String) }

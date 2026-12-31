@@ -156,6 +156,7 @@ final class FakeDrime: @unchecked Sendable {
         switch (method, path) {
         case ("GET", "users/me"): return ok(["user": ["id": 1, "email": "test@example.invalid"]])
         case ("GET", "drive/file-entries"):
+            if q["sharedOnly"] == "true" { return ok(["data": [Any](), "last_page": 1]) }     // nobody shares anything: else the app's own folder would count as somebody else's
             let list = files.filter { f in
                 if String(f.workspace) != q["workspaceId"] ?? "0" { return false }
                 if q["deletedOnly"] == "true" { return f.trashed && !f.folder }

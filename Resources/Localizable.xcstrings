@@ -8691,6 +8691,75 @@
           }
         }
       }
+    },
+    "Unlock your iPhone and make sure Drime is connected, then try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Unlock your iPad and make sure Drime is connected, then try again."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Unlock your iPhone and make sure Drime is connected, then try again."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Delete Fotos from this iPhone. Don’t disconnect Drime before.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Delete Fotos from this iPad. Don’t disconnect Drime before."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Delete Fotos from this iPhone. Don’t disconnect Drime before."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Choose “Continue from” this iPhone when Fotos asks about the backup.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Choose “Continue from” this iPad when Fotos asks about the backup."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Choose “Continue from” this iPhone when Fotos asks about the backup."
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "version": "1.1"

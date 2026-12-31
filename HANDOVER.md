@@ -39,7 +39,7 @@ Requirements that were stated explicitly:
 - **Update notice** (`UpdateCheck`, rules in `AppVersion.swift`, `scripts/check-version.swift`): asks GitHub's list of releases at the start and after
   6 hours. Finished versions hear of finished ones only, betas of both; a release counts once its `.ipa` is attached and if it is newer than
   25 Dec 2026, 12:00 UTC. Shown as a mark on the profile picture, a row in the menu and in red on About Fotos.
-- **Installed by Apple** (`AppInfo.fromApple`: TestFlight, App Store): no update notice and no Support button, Apple's rules want neither. Everybody else keeps both.
+- **The App Store build** (`APPSTORE`, last section of this page) has no update notice and no way to the donation page, Apple's rules want neither. The IPA has both.
   `PrivacyInfo.xcprivacy` (app and share extension) names the reasons for interfaces Apple asks about: add one there when a new one is used, or App Store Connect refuses the upload.
 - **Log** (`PerfLog`, `ProblemReport`): everything that goes through `Log.note` is also kept on the iPhone, cleaned of names, files, addresses and keys
   (`LogText.clean`, `scripts/check-log.swift`), with the time of day, hangs, memory, heat, refused Drime requests, "The last run ended while the app
@@ -967,6 +967,26 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Gone, because nothing used it**: photos of the iPhone beside a server's timeline (`LocalLibrary`), sheets for links of a server, stacks, folders of a server.
 - **Texts** of these parts stand in English in the code and need no entry in `Localizable.xcstrings`.
 - `scripts/compare-looks.swift` draws portrait light, blur, texture and grain with two versions of the code and compares them.
+
+## 31 Dec 2026: the build for TestFlight and the App Store (#216 to #220, #225, #227, #229, #231, #232)
+
+Everything that can be done without a developer account. What only the owner can do is a list in `docs/app-store/README.md`. Nothing is sent by itself.
+
+- **Two builds** (`FOTOS_STORE` in `project.yml`, `#if APPSTORE`): what Apple doesn't want is not compiled in, instead of being switched off by a look at the receipt, as before.
+  `scripts/check-store-build.sh` looks into both finished apps. `scripts/compile.sh store` compiles it in every full test.
+- **Upload** (`.github/workflows/store.yml`, `scripts/store-build.sh`): an archive without a signature, signed by Apple when it is exported, checked, then sent. Needs four secrets and the
+  word "upload".
+- **Tips** (`TipPage`, StoreKit 2): consumables that unlock nothing, only in the App Store build. `UITests/StoreTests` buys them from Xcode's own store.
+- **Encryption**: `ITSAppUsesNonExemptEncryption` is `false`, for the reasons in `docs/app-store/encryption.md`.
+- **Delete Drime Account** (`DeleteAccountPage`) says what is lost and opens Drime's page. Drime has no call for it that an app may use.
+- **Privacy**: `docs/app-store/privacy.md`, the manifest and the policy say the same. The iPhone's free space is no longer in the list for assistants.
+- **Acknowledgements** (`Resources/acknowledgements.json`, `scripts/check-acknowledgements.py`): every model and source with its licence. Add new ones there.
+- **Moving from the IPA** (`MoveOut`, `MoveIn`, `MoveFile`, `docs/devices-format.md` section 6): hidden until `AppInfo.testFlight` has a link. Settings are read by the whole app at its start,
+  so the setup page asks to close and open the app once. New settings that should move along have to be added to `MoveSettings`.
+- **Screenshots** (`.github/workflows/screenshots.yml`): by hand. Name (Fotos), icon and look stay as they are (owner, 31 December 2026).
+- **Checks**: `scripts/check-move.swift`, `HiddenSelfTest.moving`, `StoreTests`. Not tried: a real upload, TestFlight, a real iPhone.
+- **Licence** (owner, 31 December 2026): all rights reserved, for this app only (`LICENSE`, README, About Fotos, `worker/`). Versions up to 1.2 stay under the GPL-3.0. Don't take in code under
+  the GPL or AGPL, also not from Fotos for Android, and take in code by others only with their written OK. The MIT notice of HomeRoll stays in `LICENSE` and in the acknowledgements.
 
 ## 31 Dec 2026: an edit that is no longer used leaves Drime (#247)
 

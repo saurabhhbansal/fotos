@@ -1,13 +1,16 @@
 #!/bin/bash
-# compile.sh simulator|iphone – do the app and its tests compile? Nothing is run and nothing is kept. In the current folder, needs XcodeGen.
+# compile.sh simulator|iphone|store – do the app and its tests compile? Nothing is run and nothing is kept. In the current folder, needs XcodeGen.
 #   simulator   what the simulator tests build
 #   iphone      what is only for real iPhones (`!targetEnvironment(simulator)`), as in the IPA but without optimizing: half the time
+#   store       the same for the App Store build (`#if APPSTORE`). Right after "iphone" it only compiles what differs.
 # Without the models (scripts/*-model.sh): the app builds without them, and fetching them takes longer than it tells.
 set -uo pipefail
+flavor=""
 case "${1:-}" in
   simulator) to="generic/platform=iOS Simulator" ;;
   iphone) to="generic/platform=iOS" ;;
-  *) echo "compile.sh simulator|iphone" >&2; exit 2 ;;
+  store) to="generic/platform=iOS"; flavor=APPSTORE ;;
+  *) echo "compile.sh simulator|iphone|store" >&2; exit 2 ;;
 esac
 log=${TMPDIR:-/tmp}/compile.log
 xcodebuild -version
@@ -16,7 +19,7 @@ start=$(date +%s)
 result=0
 # goes on after an error, so that one run names as many as possible
 xcodebuild -project Fotos.xcodeproj -scheme Fotos -configuration Debug -destination "$to" -derivedDataPath build-compile \
-  -IDEBuildingContinueBuildingAfterErrors=YES ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO \
+  -IDEBuildingContinueBuildingAfterErrors=YES ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO FOTOS_STORE="$flavor" \
   build-for-testing >"$log" 2>&1 || result=$?
 echo "$1: $([ "$result" -eq 0 ] && echo compiles || echo "DOES NOT COMPILE"), $(($(date +%s) - start)) s"
 if [ "$result" -ne 0 ]; then

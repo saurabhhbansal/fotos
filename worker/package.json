@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "description": "Lets your AI assistant work with your Fotos photo library, from your own Cloudflare account.",
-  "license": "GPL-3.0-only",
+  "license": "UNLICENSED",
   "type": "module",
   "engines": { "node": ">=22.18" },
   "scripts": {

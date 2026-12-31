@@ -203,6 +203,7 @@ struct RootView: View {
         .task {
             PhotoIndex.shared.start()
             await timeline.showCached()
+            MoveIn.shared.goOn()     // the answer about the backup was given before the start, with the settings of the earlier install
             // nothing else is open yet, unless a widget or a notification led here: then the next start shows it
             if app.viewer == nil, app.memory == nil, app.sheet == nil { news = WhatsNew.afterUpdate(newHere: BackupEngine.shared.needsConsent) }
             Task { await ImmichClient.shared.prepareVideo() }
@@ -250,7 +251,9 @@ struct RootView: View {
             #endif
             if BackupEngine.shared.needsConsent, news == nil { backupConsent = true }   // else after that page
             else if news == nil { askAboutPeople() }
+            #if !APPSTORE
             UpdateCheck.shared.check()
+            #endif
             LongWork.shared.returned()
             PhotosWatch.shared.start()
             BackupBadges.shared.recount()
@@ -313,7 +316,10 @@ struct RootView: View {
             if p == .active { PrivacyShield.hide() } else if app.privateUnlocked { PrivacyShield.show() }
             // erst nachladen, wenn das Konto feststeht (beim Start erledigt das .task)
             if p == .active { PhotoIndex.shared.start(); VisionIndexer.shared.kick(); Task { await PhotosCaptions.sync() }; fillSmallPictures(); AgentCenter.appeared { app.toast($0) } }
-            if p == .active { LongWork.shared.returned(); UpdateCheck.shared.check() }
+            if p == .active { LongWork.shared.returned() }
+            #if !APPSTORE
+            if p == .active { UpdateCheck.shared.check() }
+            #endif
             if p == .active { DrimeConnection.shared.refresh(); Task { await ShareInboxSender.shared.send() } }
             if p == .active, !app.userID.isEmpty {
                 PhotosWatch.shared.start(); BackupBadges.shared.recount()

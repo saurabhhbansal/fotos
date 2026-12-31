@@ -1,0 +1,133 @@
+name: App Store build
+# The build for TestFlight and the App Store (scripts/store-build.sh, docs/app-store/upload.md). It never goes anywhere by itself: only
+# "Run workflow" on main with the word "upload" sends it, and that needs the keys in the environment "app-store".
+on:
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Type "upload" to send it to App Store Connect. Empty = only build it and look into it
+        default: ""
+  push:
+    # tries itself when something about it was changed
+    paths: [".github/workflows/store.yml", "scripts/store-build.sh", "scripts/check-store-build.sh", "App/Collections/TipPage.swift", "UITests/StoreTests.swift", "UITests/Tips.storekit"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  check:
+    if: inputs.upload != 'upload'
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: brew install -q xcodegen
+      # without the models: they are the same as in the IPA
+      - run: scripts/store-build.sh check
+
+  tips:
+    if: inputs.upload != 'upload'
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Start an iOS 26.1 or 26.2 iPhone meanwhile
+        # not a newer one: from iOS 26.3 on xcodebuild doesn't give Xcode's own store to the simulator, and there are no tips to buy (https://developer.apple.com/forums/thread/826971)
+        run: |
+          xcrun simctl list runtimes
+          UDID=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | test("iOS-26-[12]$")) | .value[] | select(.name | startswith("iPhone"))] | last | .udid')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID" || true
+      - run: brew install -q xcodegen
+      - name: Build for the simulator
+        run: |
+          xcodegen generate -q
+          xcodebuild -project Fotos.xcodeproj -scheme Fotos -configuration Debug -destination "generic/platform=iOS Simulator" -derivedDataPath build-sim \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO FOTOS_STORE=APPSTORE build-for-testing > compile.log 2>&1 || { grep -E 'error:|BUILD FAILED' compile.log | tail -60; exit 1; }
+      - name: Leave tips
+        run: |
+          xcrun simctl bootstatus "$UDID" -b >/dev/null
+          app=$(ls -d build-sim/Build/Products/*/Fotos.app); xcrun simctl install "$UDID" "$app"
+          xcrun simctl privacy "$UDID" grant photos org.homeroll.drime || true
+          xcodebuild test-without-building -xctestrun "$(ls "$PWD"/build-sim/Build/Products/*.xctestrun)" -destination "platform=iOS Simulator,id=$UDID" \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 600 -only-testing:FotosUITests/StoreTests > test.log 2>&1 || { grep -E "error:|XCTAssert|Failing|failed" test.log | head -30; tail -40 test.log; exit 1; }
+          grep -E "Test Case .* passed" test.log
+      - name: Print screenshots
+        if: always()
+        run: |
+          for f in /tmp/hr-shots/store-*.png; do
+            [ -f "$f" ] || continue
+            sips -s format jpeg -s formatOptions 40 -Z 700 "$f" --out "${f%.png}.jpg" >/dev/null
+            echo "=====BEGIN $(basename "${f%.png}")"; base64 -i "${f%.png}.jpg" | tr -d '\n'; echo; echo "=====END"
+          done
+
+  upload:
+    # nobody but the owner, and only what is on main
+    if: inputs.upload == 'upload' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: xcode-27
+    timeout-minutes: 60
+    environment: app-store
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Face model cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            App/Models/FaceIdentity.mlpackage
+            App/Models/FaceEmbedding.mlpackage
+          key: face-model-${{ hashFiles('scripts/face-model.py', 'scripts/face-model.sh') }}
+      - name: MobileCLIP cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            App/Models/CLIPImage.mlpackage
+            App/Models/CLIPText.mlpackage
+          key: clip-model-${{ hashFiles('scripts/clip-model.py', 'scripts/clip-model.sh') }}
+      - name: Clean Up model cache
+        uses: actions/cache@v4
+        with:
+          path: App/Models/CleanUp.mlpackage
+          key: inpaint-model-${{ hashFiles('scripts/inpaint-model.py', 'scripts/inpaint-model.sh') }}
+      - name: LaMa (Clean Up on the iPhone)
+        run: scripts/inpaint-model.sh
+      - name: Depth model cache
+        uses: actions/cache@v4
+        with:
+          path: App/Models/DepthAnything.mlpackage
+          key: depth-model-${{ hashFiles('scripts/depth-model.py', 'scripts/depth-model.sh') }}
+      - name: Depth Anything V2 Small (Apple's Core ML version)
+        run: scripts/depth-model.sh
+      - name: MobileCLIP (Apple, Core ML)
+        run: scripts/clip-model.sh
+      - name: Face model (SFace → Core ML)
+        run: scripts/face-model.sh
+      - run: brew install -q xcodegen
+      - name: Build, sign and send
+        env:
+          TEAM_ID: ${{ secrets.TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY: ${{ secrets.ASC_KEY }}
+          UPLOAD: ${{ github.run_number }}
+        run: scripts/store-build.sh upload
+      # to read crash reports of exactly this build with. Nothing that could be installed is kept.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: app-store-symbols-${{ github.run_number }}
+          path: build-store/Fotos.xcarchive/dSYMs
+          retention-days: 90
