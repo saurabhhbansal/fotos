@@ -1,7 +1,7 @@
 # Encryption
 
 Apple asks about encryption for every upload. `ITSAppUsesNonExemptEncryption` in `project.yml` answers it for the app, the share extension and the widget: `false`, which means
-no encryption, or only encryption that is exempt. **It is a legal statement of the owner.** If they answer differently, take the key out of all three places, and App Store
+no encryption, or only encryption that is exempt. **It is a legal statement of the owner, who confirmed it on 31 December 2026.** If it ever has to be answered differently, take the key out of all three places, and App Store
 Connect asks again.
 
 What is in the app (looked through on 31 December 2026):

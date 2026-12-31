@@ -28,7 +28,7 @@ What is prepared, and what only the owner can do. Nothing here publishes anythin
 
 - [ ] Join the Apple Developer Program and accept its agreements
 - [ ] Register the App IDs and the app group early (upload.md, step 2)
-- [ ] Confirm the answer about encryption (encryption.md)
+- [x] Confirm the answer about encryption (encryption.md; confirmed on 31 December 2026)
 - [ ] Make the two demo accounts at Drime, and get Drime's approval in writing (review.md)
 - [ ] Declare the trader status for the EU, choose countries (listing.md)
 - [ ] Put the page `/app/privacy/` online before the first review, together with the next version
