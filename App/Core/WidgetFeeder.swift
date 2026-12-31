@@ -98,9 +98,9 @@ enum WidgetFeeder {
 
     /// Vorschau verkleinert (≤ 700 px) als JPEG – Widgets haben wenig Arbeitsspeicher.
     private static func write(_ id: String, to dir: URL) async -> String? {
-        let version = ImageCache.shared.version(id) ?? "v0"
-        let safeVersion = String(version.prefix(24)).replacingOccurrences(of: "/", with: "_")
-        let name = "\(id)-\(safeVersion).jpg"
+        // another name once the picture was edited, so that the widget takes the new one
+        let edition = (ImageCache.shared.version(id) ?? "v0").prefix(24).map { $0 == "/" ? "_" : $0 }
+        let name = id + "-" + String(edition) + ".jpg"
         if FileManager.default.fileExists(atPath: dir.appendingPathComponent(name).path) { return name }
         guard let img = await ImageCache.shared.load(id, .preview) else { return nil }
         // in echten Pixeln (Faktor 1) – Widgets lehnen Bilder über ~1,2 Megapixel ab

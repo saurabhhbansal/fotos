@@ -46,7 +46,7 @@ targets:
         # iPhone Pro: without it iOS holds every animation of an app's own (viewer, bars, springs) at 60 Hz
         CADisableMinimumFrameDurationOnPhone: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        # iPad: alle vier Richtungen (Voraussetzung für Split View/Stage Manager, GitHub #47)
+        # an iPad app that shares the screen with others has to turn every way
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UIBackgroundModes: [fetch, processing]
         BGTaskSchedulerPermittedIdentifiers: [org.homeroll.drime.backup, org.homeroll.drime.refresh, org.homeroll.drime.analyze, org.homeroll.drime.work, org.homeroll.drime.*]

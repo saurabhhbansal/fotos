@@ -49,11 +49,11 @@ final class ImmichClient: @unchecked Sendable {
     /// both ways to disconnect; only the previews are a choice (`AppModel.signOut`).
     @MainActor private static func clearTraces() {
         DrimeLayout.shared.reset()
-        WidgetFeeder.clear(); SpotlightIndex.clear(); FolderStore.shared.reset()
+        WidgetFeeder.clear(); SpotlightIndex.clear(); DrimeFolders.shared.forget()
         DrimeConnection.shared.refresh()   // takes the token from the share extension, too
         Task {
             // waits for the library without the account's photos
-            await FolderStore.shared.load()
+            await DrimeFolders.shared.load()
             MemoryCenter.shared.removeUnavailable()
         }
     }
@@ -107,24 +107,12 @@ final class ImmichClient: @unchecked Sendable {
     /// iCloud Shared Albums (view-only; not part of the library or its backup).
     func sharedAlbums() async throws -> [AlbumDTO] { try await request("albums", query: ["shared": "true"]) }
     func album(_ id: String) async throws -> AlbumDTO { try await request("albums/\(id)") }
-    func folderPaths() async throws -> [String] { try await request("view/folder/unique-paths") }
-    func folderAssets(_ path: String) async throws -> [AssetDTO] { try await request("view/folder", query: ["path": path]) }
     /// People found by the on-device face analysis (People album).
     func people() async throws -> [PersonDTO] {
         let p: PeopleDTO = try await request("people", query: ["withHidden": "false"])
         return p.people.filter { !($0.isHidden ?? false) }
     }
     func mapMarkers() async throws -> [MapMarkerDTO] { try await request("map/markers") }
-
-    // MARK: Sharing links (not available with Drime here – the file share sheet is)
-
-    func createShareLink(_ ids: [String], album: String? = nil, options o: ShareLinkOptions) async throws -> URL {
-        throw APIError.http(0, String(localized: "Share links are created in the Drime app."))
-    }
-    func linkURL(key: String, slug: String?) async -> URL? { nil }
-    func sharedLinks(containing ids: [String], album: String? = nil) async throws -> [SharedLinkDTO] { [] }
-    func updateSharedLink(_ id: String, options o: ShareLinkOptions, hadSlug: Bool) async throws { throw APIError.badURL }
-    func deleteSharedLink(_ id: String) async throws { throw APIError.badURL }
 
     func suggestions(_ type: String) async throws -> [String] { try await request("search/suggestions", query: ["type": type]) }
 
@@ -163,16 +151,15 @@ final class ImmichClient: @unchecked Sendable {
         return (r.assets.items, r.assets.nextCursor)
     }
 
-    @MainActor func searchStream(filter: [String: Any], order: String = "desc", first: Int = 300, page: Int = 1000,
-                                 onPage: ([AssetDTO]) -> Void) async throws {
-        var cursor: String?
-        var size = first
-        repeat {
-            let r = try await searchPage(filter: filter, size: size, cursor: cursor, order: order)
-            onPage(r.items)
-            cursor = r.next
-            size = page
-        } while cursor != nil && !Task.isCancelled
+    /// Everything that matches. A large album or person need not wait for its last photo: `first` gets a screenful at once.
+    @MainActor func matches(_ filter: [String: Any], newestFirst: Bool, first: ([Asset]) -> Void) async throws -> [Asset] {
+        let order = newestFirst ? "desc" : "asc", screenful = 300
+        let start = try await searchPage(filter: filter, size: screenful, order: order)
+        let shown = start.items.map(\.asset)
+        first(shown)
+        guard start.next != nil else { return shown }
+        try Task.checkCancellation()
+        return try await search(filter: filter, size: 200_000, order: order).map(\.asset)
     }
 
     func personCount(_ id: String) async -> Int? {
@@ -229,10 +216,6 @@ final class ImmichClient: @unchecked Sendable {
         try await raw("assets", method: "PUT", body: json(body))
     }
 
-    nonisolated func setCaptureTime(_ id: String, _ when: String) {
-        Task { try? await self.update([id], ["dateTimeOriginal": when]) }
-    }
-
     func addToAlbum(_ albumID: String, _ ids: [String]) async throws {
         try await raw("albums/\(albumID)/assets", method: "PUT", body: json(["ids": ids]))
     }
@@ -270,13 +253,13 @@ final class ImmichClient: @unchecked Sendable {
     func deleteStack(_ id: String) async throws {}
 
     /// New photo in the library (Photos), backed up to Drime like any other. Returns its ID.
-    func upload(_ data: Data, filename: String, created: String, mime: String = "image/jpeg") async throws -> String {
+    func upload(_ data: Data, filename: String, created: String, mime: String = "image/jpeg", place: CLLocation? = nil) async throws -> String {
         let ext = UTType(mimeType: mime)?.preferredFilenameExtension ?? (filename as NSString).pathExtension
         let f = FileManager.default.temporaryDirectory.appendingPathComponent("new-\(UUID().uuidString).\(ext.isEmpty ? "jpg" : ext)")
         try data.write(to: f)
         defer { try? FileManager.default.removeItem(at: f) }
         let date = ISO8601DateFormatter().date(from: created) ?? DateParsing.wallClock(created)
-        let id = try await Actions.add(file: f, video: UTType(mimeType: mime)?.conforms(to: .movie) == true, created: date, location: nil)
+        let id = try await Actions.add(file: f, video: UTType(mimeType: mime)?.conforms(to: .movie) == true, created: date, location: place)
         await PhotoIndex.shared.rebuild()
         await PhotoIndex.shared.settled()
         return id

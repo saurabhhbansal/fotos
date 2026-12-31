@@ -4,21 +4,6 @@ import ImageIO
 import AVFoundation
 import UniformTypeIdentifiers
 
-/// Teilen-Optionen wie in Fotos (gemerkt fürs nächste Teilen): Ort, Bildunterschriften, Format, unbearbeitetes Original.
-struct ShareOptions: Codable, Equatable {
-    var location = true
-    var captions = true
-    /// „Kompatibelstes“: Fotos als JPEG, Videos als H.264 statt HEIC/HEVC
-    var compatible = false
-    var unedited = false
-
-    static var saved: ShareOptions {
-        get { UserDefaults.standard.data(forKey: "shareOptions").flatMap { try? JSONDecoder().decode(ShareOptions.self, from: $0) } ?? ShareOptions() }
-        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "shareOptions") }
-    }
-    var needsProcessing: Bool { !location || !captions || compatible }
-}
-
 /// Teilen wie in Fotos: lädt die Originale (inkl. Bearbeitung) als Dateien und öffnet das System-Teilen-Fenster.
 /// Ein reiner Link ginge nicht – der Server verlangt Anmeldung.
 ///
@@ -201,18 +186,14 @@ enum ShareService {
     /// Rewriting decodes the whole picture: one at a time
     private static let rewriteGate = ShareGate()
 
-    /// Datei nach den Optionen umschreiben: Ort/Bildunterschrift entfernen, Fotos als JPEG, Videos als H.264 (MP4).
-    /// Off the main thread; the result keeps the original's name (with the new extension) and replaces the input.
+    /// The file as the options ask for it, in place of the one given (with the extension of the new format).
+    /// Off the main thread. nil: it could not be done, and the file as it was must not go out instead.
     nonisolated static func prepare(_ file: URL, _ o: ShareOptions) async -> URL? {
-        let type = UTType(filenameExtension: file.pathExtension.lowercased())
-        let out: URL?
-        if type?.conforms(to: .movie) == true || type?.conforms(to: .video) == true {
-            out = await prepareVideo(file, o)
-        } else {
-            out = autoreleasepool { Self.prepareImage(file, o) }
-        }
-        guard let out else { return nil }
-        return replace(file, with: out)
+        let kind = UTType(filenameExtension: file.pathExtension.lowercased())
+        let isMovie = kind.map { $0.conforms(to: .movie) || $0.conforms(to: .video) } ?? false
+        let new: URL?
+        if isMovie { new = await rewriteMovie(file, o) } else { new = autoreleasepool { rewritePicture(file, o) } }
+        return new.flatMap { replace(file, with: $0) }
     }
 
     /// Temporary output next to the input
@@ -231,40 +212,55 @@ enum ShareService {
         do { try fm.moveItem(at: out, to: final); return final } catch { try? fm.removeItem(at: out); return nil }
     }
 
-    nonisolated private static func prepareImage(_ file: URL, _ o: ShareOptions) -> URL? {
-        guard let src = CGImageSourceCreateWithURL(file as CFURL, nil), let srcType = CGImageSourceGetType(src) else { return nil }
-        var props = (CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]) ?? [:]
-        if !o.location { props[kCGImagePropertyGPSDictionary] = nil }
+    /// Where a caption can stand in a picture's data
+    private nonisolated static let captionFields: [(block: CFString, field: CFString)] = [
+        (kCGImagePropertyIPTCDictionary, kCGImagePropertyIPTCCaptionAbstract),
+        (kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFImageDescription),
+        (kCGImagePropertyExifDictionary, kCGImagePropertyExifUserComment)]
+
+    /// Decoded and written anew with only the data that may go along. (XMP is not taken over: a place or a caption could be in it, too.)
+    nonisolated private static func rewritePicture(_ file: URL, _ o: ShareOptions) -> URL? {
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil), let format = CGImageSourceGetType(source),
+              let picture = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        var data = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
+        if !o.location { data.removeValue(forKey: kCGImagePropertyGPSDictionary) }
         if !o.captions {
-            if var t = props[kCGImagePropertyTIFFDictionary] as? [CFString: Any] { t[kCGImagePropertyTIFFImageDescription] = nil; props[kCGImagePropertyTIFFDictionary] = t }
-            if var i = props[kCGImagePropertyIPTCDictionary] as? [CFString: Any] { i[kCGImagePropertyIPTCCaptionAbstract] = nil; props[kCGImagePropertyIPTCDictionary] = i }
-            if var e = props[kCGImagePropertyExifDictionary] as? [CFString: Any] { e[kCGImagePropertyExifUserComment] = nil; props[kCGImagePropertyExifDictionary] = e }
+            for (block, field) in captionFields {
+                guard var fields = data[block] as? [CFString: Any] else { continue }
+                fields.removeValue(forKey: field)
+                data[block] = fields
+            }
         }
-        let outType = o.compatible ? UTType.jpeg.identifier as CFString : srcType
-        let out = scratch(file, ext: o.compatible ? "jpg" : file.pathExtension)
-        guard let dst = CGImageDestinationCreateWithURL(out as CFURL, outType, 1, nil),
-              let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
-        props[kCGImageDestinationLossyCompressionQuality] = 0.92
-        CGImageDestinationAddImage(dst, img, props as CFDictionary)
-        // XMP wird nicht übernommen – so rutscht kein Ort über den Metadaten-Baum mit
-        guard CGImageDestinationFinalize(dst) else { try? FileManager.default.removeItem(at: out); return nil }
-        return out
+        data[kCGImageDestinationLossyCompressionQuality] = 0.92
+        let new = scratch(file, ext: o.compatible ? "jpg" : file.pathExtension)
+        if let target = CGImageDestinationCreateWithURL(new as CFURL, o.compatible ? UTType.jpeg.identifier as CFString : format, 1, nil) {
+            CGImageDestinationAddImage(target, picture, data as CFDictionary)
+            if CGImageDestinationFinalize(target) { return new }
+        }
+        try? FileManager.default.removeItem(at: new)
+        return nil
     }
 
-    nonisolated private static func prepareVideo(_ file: URL, _ o: ShareOptions) async -> URL? {
-        let asset = AVURLAsset(url: file)
-        let preset = o.compatible ? AVAssetExportPresetHighestQuality : AVAssetExportPresetPassthrough   // HighestQuality = H.264
-        guard let ex = AVAssetExportSession(asset: asset, presetName: preset) else { return nil }
-        let out = scratch(file, ext: o.compatible ? "mp4" : file.pathExtension)
-        var meta = (try? await asset.load(.metadata)) ?? []
-        if !o.location {
-            meta = meta.filter { $0.commonKey != .commonKeyLocation && $0.identifier != .quickTimeMetadataLocationISO6709 && $0.identifier != .commonIdentifierLocation }
+    /// Only the data around the video changes, unless it has to become H.264.
+    nonisolated private static func rewriteMovie(_ file: URL, _ o: ShareOptions) async -> URL? {
+        let movie = AVURLAsset(url: file)
+        let quality = o.compatible ? AVAssetExportPresetHighestQuality : AVAssetExportPresetPassthrough
+        guard let export = AVAssetExportSession(asset: movie, presetName: quality) else { return nil }
+        export.metadata = ((try? await movie.load(.metadata)) ?? []).filter { item in
+            let isPlace = item.commonKey == .commonKeyLocation || item.identifier == .commonIdentifierLocation
+                || item.identifier == .quickTimeMetadataLocationISO6709
+            let isCaption = item.commonKey == .commonKeyDescription
+            return !(isPlace && !o.location) && !(isCaption && !o.captions)
         }
-        if !o.captions { meta = meta.filter { $0.commonKey != .commonKeyDescription } }
-        ex.metadata = meta
-        do { try await ex.export(to: out, as: o.compatible ? .mp4 : (UTType(filenameExtension: file.pathExtension).flatMap { AVFileType(rawValue: $0.identifier) } ?? .mov)) }
-        catch { try? FileManager.default.removeItem(at: out); return nil }
-        return out
+        let same = UTType(filenameExtension: file.pathExtension).map { AVFileType($0.identifier) } ?? .mov
+        let new = scratch(file, ext: o.compatible ? "mp4" : file.pathExtension)
+        do {
+            try await export.export(to: new, as: o.compatible ? .mp4 : same)
+            return new
+        } catch {
+            try? FileManager.default.removeItem(at: new)
+            return nil
+        }
     }
 
     /// Teilen-Fenster für fertige Dateien (z. B. Rückblick-Video). `removing`: folder deleted once the sheet has
@@ -294,12 +290,7 @@ enum ShareService {
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { try? FileManager.default.removeItem(at: dir) }
     }
 
-    static func topController() -> UIViewController? {
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-        var c = scene?.windows.first(where: \.isKeyWindow)?.rootViewController
-        while let p = c?.presentedViewController { c = p }
-        return c
-    }
+    static func topController() -> UIViewController? { AppWindow.key?.rootViewController?.inFront }
 
     // MARK: Progress
 

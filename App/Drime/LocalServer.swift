@@ -124,9 +124,6 @@ final class LocalServer {
                 return d
             })
         case "tags": return try json(tags())
-        case "view":
-            if p.last == "unique-paths" { return try json(folders()) }
-            return try json(folderItems(q["path"] ?? "").map { dto($0) })
         case "memories": return try json(memories())
         case "search":
             // places of the library, the ones with the most photos first; hidden photos are not in `months`
@@ -593,21 +590,6 @@ final class LocalServer {
     /// Edited in this app (tag set by the editor) or in Photos.
     private func edited(_ tag: String) -> [String] {
         Ledger.shared.extras.filter { ($0.value.metadata["tags"] ?? "").split(separator: "\n").contains(Substring(tag)) }.map(\.key)
-    }
-
-    // MARK: Folders (the real structure in Drime)
-
-    private func folders() -> [String] {
-        Array(Set(Ledger.shared.cloud.values.map(\.folder))).sorted()
-    }
-
-    private func folderItems(_ path: String) -> [CatalogItem] {
-        let entries = Set(Ledger.shared.cloud.values.filter { $0.folder == path }.map(\.entryID))
-        var out: [CatalogItem] = []
-        for it in index.items.values where !it.asset.isHidden {
-            if let e = it.entryID, entries.contains(e) { out.append(it) }
-        }
-        return out.sorted { $0.taken < $1.taken }
     }
 
     // MARK: Memories (on this day)

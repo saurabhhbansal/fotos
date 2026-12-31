@@ -36,7 +36,7 @@ struct AlbumSyncPage: View {
                     }
                 }
             }
-            .background(Color.appBackground)
+            .background(Color.page)
             .overlay { if loaded, rows.isEmpty { ContentUnavailableView(String(localized: "No Photos"), systemImage: "photo.on.rectangle") } }
             .safeAreaBar(edge: .bottom) { if !rows.isEmpty { bottom } }
             .navigationTitle(selected.count == 1 ? String(localized: "1 Selected") : String(localized: "\(selected.count) Selected"))

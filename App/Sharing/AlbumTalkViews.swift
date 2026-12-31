@@ -124,7 +124,7 @@ struct SharedAlbumUpdates: View {
                     .padding(.horizontal, 16).padding(.bottom, 90)
             }
         }
-        .background(Color.appBackground)
+        .background(Color.page)
         .overlay {
             if list.isEmpty {
                 ContentUnavailableView("No Updates", systemImage: "hand.thumbsup", description: Text("Likes and comments on photos in this album appear here."))
@@ -148,14 +148,14 @@ struct SharedAlbumUpdates: View {
                     Text(u.at, format: .relative(presentation: .named)).font(.system(size: 13)).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                Color.appFill.frame(width: 56, height: 56)
+                Color.card.frame(width: 56, height: 56)
                     .overlay { if let first = assets.first { AssetThumb(id: first.id) } }
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(alignment: .bottomTrailing) {
                         if u.text == nil {
                             Image(systemName: "hand.thumbsup.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
                                 .frame(width: 22, height: 22).background(.blue, in: .circle)
-                                .overlay { Circle().stroke(Color.appBackground, lineWidth: 2) }
+                                .overlay { Circle().stroke(Color.page, lineWidth: 2) }
                                 .offset(x: 6, y: 6)
                         }
                     }

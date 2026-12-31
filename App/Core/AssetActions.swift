@@ -1,5 +1,4 @@
 import SwiftUI
-import AVFoundation
 import MapKit
 import UniformTypeIdentifiers
 import ImageIO
@@ -15,12 +14,9 @@ enum ActionSheet: Identifiable {
     case dateTime([Asset])
     case location([Asset])
     case slideshow([Asset])
-    case shareLink([String])
-    /// Link auf ein ganzes Album (Immich: type ALBUM) – Empfänger sehen auch später hinzugefügte Fotos
-    case albumLink(String)
     /// A whole album: link, people or copies
     case shareAlbum(AlbumRef, [String])
-    /// Teilen-Optionen (Ort, Bildunterschriften, Format, Original) und danach teilen
+    /// What goes along when photos are shared, then the share sheet
     case shareOptions([String])
     /// Rückfragen wie bei Apple; `done` läuft nach der Aktion (z. B. Einzelansicht weiterblättern).
     case confirmHide([Asset], done: () -> Void)
@@ -36,8 +32,6 @@ enum ActionSheet: Identifiable {
         case .dateTime(let a): "date\(a.map(\.id))"
         case .location(let a): "loc\(a.map(\.id))"
         case .slideshow(let a): "show\(a.map(\.id))"
-        case .shareLink(let i): "link\(i)"
-        case .albumLink(let i): "albumlink\(i)"
         case .shareAlbum(let r, _): "sharealbum\(r.id)"
         case .shareOptions(let i): "shareopts\(i)"
         case .confirmHide(let a, _): "hide\(a.map(\.id))"
@@ -52,86 +46,6 @@ enum ActionSheet: Identifiable {
 /// Aktionen wie im Fotos-Menü „…“ / Kontextmenü.
 @MainActor
 enum AssetActions {
-    // MARK: Datum/Ort kopieren und einsetzen (wie Fotos „Datum & Uhrzeit kopieren“)
-    static var copiedDate: Date?
-    static var copiedLocation: (lat: Double, lon: Double)?
-
-    static func copyDate(_ a: Asset, app: AppModel) {
-        copiedDate = a.date
-        app.toast(String(localized: "Datum & Uhrzeit kopiert"))
-    }
-    static func pasteDate(_ assets: [Asset], app: AppModel, timeline: TimelineStore) async {
-        guard let d = copiedDate else { return }
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = DateParsing.utc
-        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
-        let api = ImmichClient.shared
-        for a in assets { try? await api.raw("assets/\(a.id)", method: "PUT", body: api.json(["dateTimeOriginal": f.string(from: d)])) }
-        app.toast(assets.count == 1 ? String(localized: "Datum & Uhrzeit eingesetzt") : String(localized: "Datum & Uhrzeit für \(assets.count) Objekte eingesetzt"))
-        try? await Task.sleep(for: .seconds(2))   // Server liest Metadaten neu ein
-        await timeline.reload()
-    }
-    static func copyLocation(_ a: Asset, app: AppModel) async {
-        guard let e = try? await ImmichClient.shared.asset(a.id).exifInfo, let lat = e.latitude, let lon = e.longitude else {
-            app.toast(String(localized: "Dieses Foto hat keinen Ort")); return
-        }
-        copiedLocation = (lat, lon)
-        app.toast(String(localized: "Ort kopiert"))
-    }
-    static func pasteLocation(_ assets: [Asset], app: AppModel, timeline: TimelineStore) async {
-        guard let l = copiedLocation else { return }
-        try? await ImmichClient.shared.update(assets.map(\.id), ["latitude": l.lat, "longitude": l.lon])
-        app.toast(assets.count == 1 ? String(localized: "Ort eingesetzt") : String(localized: "Ort für \(assets.count) Objekte eingesetzt"))
-        try? await Task.sleep(for: .seconds(2))
-        await timeline.reload()
-    }
-
-    // MARK: Videobild / Live-Video als eigenes Objekt sichern (Datum und Ort vom Original)
-    static func saveVideoFrame(_ a: Asset, at seconds: Double, app: AppModel, timeline: TimelineStore) async {
-        guard let url = ImmichClient.shared.originalURL(a.id, edited: true) else { return }
-        app.busy = String(localized: "Wird gesichert …")
-        defer { app.busy = nil }
-        do {
-            let api = ImmichClient.shared
-            let data = try await api.data(url)
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent("frame-\(UUID().uuidString).mov")
-            try data.write(to: file); defer { try? FileManager.default.removeItem(at: file) }
-            let gen = AVAssetImageGenerator(asset: AVURLAsset(url: file))
-            gen.appliesPreferredTrackTransform = true
-            gen.requestedTimeToleranceBefore = .zero; gen.requestedTimeToleranceAfter = .zero
-            let cg = try await gen.image(at: CMTime(seconds: seconds, preferredTimescale: 600)).image
-            guard let jpeg = UIImage(cgImage: cg).jpegData(compressionQuality: 0.95) else { return }
-            let dto = try await api.asset(a.id)
-            let base = ((dto.originalFileName ?? "VIDEO") as NSString).deletingPathExtension
-            let id = try await api.upload(jpeg, filename: base + "_bild.jpg", created: dto.fileCreatedAt)
-            await copyPlace(from: dto, to: id)
-            await PrivateHide.inherit(from: a.id, to: id)
-            app.toast(String(localized: "Videobild als Foto gesichert"))
-            await timeline.reload()
-        } catch { app.toast(String(localized: "Videobild konnte nicht gesichert werden")) }
-    }
-    static func saveLiveAsVideo(_ a: Asset, app: AppModel, timeline: TimelineStore) async {
-        guard let vid = a.livePhotoVideoId, let url = ImmichClient.shared.videoURL(vid) else { return }
-        app.busy = String(localized: "Wird gesichert …")
-        defer { app.busy = nil }
-        do {
-            let api = ImmichClient.shared
-            let data = try await api.data(url)
-            let dto = try await api.asset(a.id)
-            let base = ((dto.originalFileName ?? "LIVE") as NSString).deletingPathExtension
-            let id = try await api.upload(data, filename: base + "_video.mov", created: dto.fileCreatedAt, mime: "video/quicktime")
-            await copyPlace(from: dto, to: id)
-            await PrivateHide.inherit(from: a.id, to: id)
-            app.toast(String(localized: "Als Video gesichert"))
-            await timeline.reload()
-        } catch { app.toast(String(localized: "Video konnte nicht gesichert werden")) }
-    }
-    /// Ort vom Original übernehmen (das neue Objekt hat sonst keinen)
-    private static func copyPlace(from dto: AssetDTO, to id: String) async {
-        if let lat = dto.exifInfo?.latitude, let lon = dto.exifInfo?.longitude {
-            try? await ImmichClient.shared.update([id], ["latitude": lat, "longitude": lon])
-        }
-    }
-
     /// „Kopieren“ – Bild in die Zwischenablage (zum Einsetzen in Nachrichten, Notizen …).
     static func copy(_ assets: [Asset], app: AppModel) async {
         let api = ImmichClient.shared
@@ -202,11 +116,6 @@ enum AssetActions {
         guard let dst = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(dst, img, props as CFDictionary)
         return CGImageDestinationFinalize(dst) ? out as Data : nil
-    }
-
-    /// „Link teilen“: öffnet den Bogen mit den Link-Optionen (Passwort, Ablauf, Herunterladen … wie in Immich).
-    static func shareLink(_ ids: [String], app: AppModel) async {
-        app.sheet = .shareLink(ids)
     }
 
     /// Hidden belongs to this app: hiding takes the photo out of iPhone Photos once it is proven in Drime
@@ -351,8 +260,7 @@ struct AddToAlbumSheet: View {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 18) {
                     Button { askName = true } label: {
                         VStack(alignment: .leading, spacing: 6) {
-                            RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.appFill2)
-                                .aspectRatio(1, contentMode: .fit)
+                            Color.raised.aspectRatio(1, contentMode: .fit).clipShape(.rect(cornerRadius: 16, style: .continuous))
                                 .overlay { Image(systemName: "plus").font(.system(size: 34, weight: .medium)).foregroundStyle(.blue) }
                             Text(String(localized: "Neues Album …")).font(.system(size: 15, weight: .semibold))
                             Text(" ").font(.system(size: 13))
@@ -361,8 +269,8 @@ struct AddToAlbumSheet: View {
                     ForEach(albums) { a in
                         Button { add(a.id) } label: {
                             VStack(alignment: .leading, spacing: 6) {
-                                Group { if let t = a.albumThumbnailAssetId { AssetThumb(id: t, size: .preview) } else { Color.appFill2 } }
-                                    .aspectRatio(1, contentMode: .fit)
+                                Color.raised.aspectRatio(1, contentMode: .fit)
+                                    .overlay { if let t = a.albumThumbnailAssetId { AssetThumb(id: t, size: .preview) } }
                                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                                 Text(a.albumName).font(.system(size: 15, weight: .semibold)).lineLimit(1)
                                 Text("\(a.assetCount)").font(.system(size: 13)).foregroundStyle(.secondary)
@@ -639,7 +547,7 @@ struct AssetMenu: View {
             Section {
                 pasteEditsButton
                 Menu("More", systemImage: "ellipsis.circle") {
-                    copyPasteInfo
+                    CopiedInfoMenu(assets: assets)
                     printButton
                     memoryButton
                 }
@@ -661,7 +569,7 @@ struct AssetMenu: View {
             pasteEditsButton
             Menu("More", systemImage: "ellipsis.circle") {
                 if picture { copyEditsButton }
-                copyPasteInfo
+                CopiedInfoMenu(assets: assets)
                 printButton
                 extra
             }
@@ -698,9 +606,7 @@ struct AssetMenu: View {
         if let a = assets.first, assets.count == 1 {
             ForEach(FaceStore.shared.people(in: a.id).filter { !$0.hidden && !NotFeatured.contains($0.id) }.prefix(3), id: \.id) { p in
                 Button(p.name.isEmpty ? "Don’t Feature This Person" : "Don’t Feature \(p.name)", systemImage: "xmark.circle", role: .destructive) {
-                    NotFeatured.set(p.id, true)
-                    app.toast(String(localized: "Kommt nicht mehr in Rückblicke und Empfehlungen"))
-                    NotificationCenter.default.post(name: .notFeaturedChanged, object: nil)
+                    NotFeatured.set(p.id, true, app: app)
                 }
             }
         }
@@ -755,18 +661,18 @@ struct AssetMenu: View {
         }
     }
 
-    /// Eigener Rückblick aus den ausgewählten Fotos (GitHub #55): Titel = häufigster Ort, sonst „Mein Rückblick“;
-    /// spielt gleich ab und lässt sich im Rückblick umbenennen.
+    /// A memory of the selected photos, named after the place most of them show. It plays at once and can be renamed there.
     @ViewBuilder private var memoryButton: some View {
         let photos = assets.filter(\.isImage)
         // memories are shown in Collections and on the widget: never made of hidden photos
-        if photos.count >= 3, !photos.contains(where: \.isHidden) {
-            Button(String(localized: "Rückblick erstellen"), systemImage: "sparkles") {
-                let cities = Dictionary(grouping: photos.compactMap(\.city), by: { $0 })
-                let title = cities.max { $0.value.count < $1.value.count }?.key ?? String(localized: "Mein Rückblick")
-                guard let m = MemoryCenter.shared.addCustom(title: title, assets: photos) else { return }
-                onDelete()
-                Task { try? await Task.sleep(for: .milliseconds(300)); app.memory = m }
+        if photos.count > 2, photos.allSatisfy({ !$0.isHidden }) {
+            Button("Create Memory", systemImage: "sparkles") {
+                let places = photos.reduce(into: [String: Int]()) { n, a in if let c = a.city { n[c, default: 0] += 1 } }
+                let title = places.max { $0.value < $1.value }?.key ?? "My Memory"
+                if let new = MemoryCenter.shared.addCustom(title: title, assets: photos) {
+                    onDelete()      // ends the selection
+                    Task { try? await Task.sleep(for: .seconds(0.3)); app.memory = new }
+                }
             }
         }
     }
@@ -774,26 +680,6 @@ struct AssetMenu: View {
     private var favButton: some View {
         Button(allFav ? "Unfavourite" : "Favourite", systemImage: allFav ? "heart.slash" : "heart") {
             AssetActions.setFavorite(assets, !allFav, timeline: timeline)
-        }
-    }
-
-    /// Datum und Ort kopieren/einsetzen
-    private var copyPasteInfo: some View {
-        Menu(String(localized: "Kopieren & Einsetzen"), systemImage: "doc.on.clipboard") {
-            if assets.count == 1, let a = assets.first {
-                Button(String(localized: "Datum & Uhrzeit kopieren"), systemImage: "calendar") { AssetActions.copyDate(a, app: app) }
-                Button(String(localized: "Ort kopieren"), systemImage: "mappin") { Task { await AssetActions.copyLocation(a, app: app) } }
-            }
-            if AssetActions.copiedDate != nil {
-                Button(String(localized: "Datum & Uhrzeit einsetzen"), systemImage: "calendar.badge.plus") {
-                    Task { await AssetActions.pasteDate(assets, app: app, timeline: timeline) }
-                }
-            }
-            if AssetActions.copiedLocation != nil {
-                Button(String(localized: "Ort einsetzen"), systemImage: "mappin.and.ellipse") {
-                    Task { await AssetActions.pasteLocation(assets, app: app, timeline: timeline) }
-                }
-            }
         }
     }
 }
@@ -943,7 +829,7 @@ struct SelectedSheet: View {
     private func tile(_ a: Asset) -> some View {
         let on = app.selected.contains(a.id)
         return Button { Haptics.selection(); app.toggle(a.id) } label: {
-            Color.appFill.aspectRatio(large ? a.ratio : 1, contentMode: .fit)
+            Color.card.aspectRatio(large ? a.ratio : 1, contentMode: .fit)
                 .overlay { AssetThumb(id: a.id, size: large ? .preview : .thumbnail) }
                 .overlay { if !on { Color.black.opacity(0.35) } }
                 .overlay(alignment: .bottomTrailing) {
@@ -973,8 +859,6 @@ extension View {
                 case .selected(let a): SelectedSheet(assets: a)
                 case .dateTime(let a): DateTimeSheet(assets: a).presentationDetents([.large])
                 case .location(let a): LocationSheet(assets: a)
-                case .shareLink(let ids): ShareLinkSheet(ids: ids).presentationDetents([.large])
-                case .albumLink(let id): ShareLinkSheet(ids: [], album: id).presentationDetents([.large])
                 case .shareAlbum(let ref, let ids): AlbumShareSheet(ref: ref, ids: ids)
                 case .report(let s, let done): ReportSheet(subject: s, done: done)
                 case .shareOptions(let ids): ShareOptionsSheet(ids: ids).presentationDetents([.medium, .large])

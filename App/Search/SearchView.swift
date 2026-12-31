@@ -10,15 +10,15 @@ enum SearchToken: Hashable, Identifiable {
     /// Ort aus Apple Karten (auch ohne Fotos mit genau diesem Ortsnamen): Fotos im Umkreis
     case area(name: String, lat: Double, lon: Double, km: Double)
     case album(id: String, name: String)
-    /// Server-Ordner (GitHub #45): öffnet den Ordner statt zu filtern
+    /// A folder in Drime, by its path. It is opened, it does not narrow the search.
     case folder(String)
     case category(Category)
     case year(Int)
-    /// gleichnamige Ordner an verschiedenen Stellen sind verschiedene Treffer
+    /// (several folders may have the same name)
     var id: String { if case .folder(let p) = self { "folder:" + p } else { title } }
     var title: String {
         switch self {
-        case .person(_, let n): n; case .place(let p): p; case .album(_, let n): n; case .folder(let p): FolderStore.name(p); case .country(let c): c; case .area(let n, _, _, _): n
+        case .person(_, let n): n; case .place(let p): p; case .album(_, let n): n; case .folder(let p): DrimeFolders.name(p); case .country(let c): c; case .area(let n, _, _, _): n
         case .category(let c): c.title; case .year(let y): String(y)
         }
     }
@@ -32,9 +32,8 @@ enum SearchToken: Hashable, Identifiable {
         switch self {
         case .person: String(localized: "Person"); case .place: String(localized: "Ort"); case .country: String(localized: "Land"); case .area: String(localized: "Karte"); case .album: String(localized: "Album")
         case .folder(let p): MainActor.assumeIsolated {
-            let parent = (p as NSString).deletingLastPathComponent
-            let kind = String(localized: "folder.kind", defaultValue: "Ordner")
-            return parent == FolderStore.shared.root ? kind : kind + " · " + FolderStore.name(parent)
+            let above = DrimeFolders.parent(p)      // says which of several folders of the same name it is
+            return above == DrimeFolders.shared.top ? "Folder" : "Folder · " + DrimeFolders.name(above)
         }
         case .category: String(localized: "Medienart"); case .year: String(localized: "Jahr")
         }
@@ -88,7 +87,7 @@ struct SearchView: View {
     var body: some View {
         NavigationStack(path: $path) {
             ZStack(alignment: .bottom) {
-                Color.appBackground.ignoresSafeArea()
+                Color.page.ignoresSafeArea()
                 ScrollView {
                     if active { activeView } else { start }
                 }
@@ -120,7 +119,7 @@ struct SearchView: View {
         }
         .onSubmit(of: .search) { remember() }
         .actionSheets($sheet)
-        .task { if !FolderStore.shared.loaded { await FolderStore.shared.load() } }
+        .task { if !DrimeFolders.shared.loaded { await DrimeFolders.shared.load() } }
         .task { await ClipSearch.warm() }   // load the sentence model while the person starts typing
         .task {
             async let c = try? ImmichClient.shared.cities()
@@ -276,7 +275,7 @@ struct SearchView: View {
             case .shared: path.append(CollectionRoute.category(.recentlyShared))
             }
         } label: {
-            Color.appFill
+            Color.card
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
                     if let cover {
@@ -319,7 +318,7 @@ struct SearchView: View {
                 Button { apply(idea) } label: {
                     Text(idea.label).font(.system(size: 17)).foregroundStyle(.primary).lineLimit(1)
                         .padding(.horizontal, 16).frame(height: 44)
-                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.appFill2))
+                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.raised))
                         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
                         .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
@@ -402,7 +401,7 @@ struct SearchView: View {
             }
         }
         out += model.albums.filter { hit($0.albumName) }.prefix(3).map { .album(id: $0.id, name: $0.albumName) }
-        out += FolderStore.shared.allDirectories.filter { hit(FolderStore.name($0)) }.prefix(3).map { .folder($0) }
+        out += DrimeFolders.shared.everyFolder.filter { hit(DrimeFolders.name($0)) }.prefix(3).map { .folder($0) }
         // (the two that are worked out on opening are no filter for the search: found under Collections)
         out += Category.allCases.filter { c in !c.locked && c != .map && c != .capturedByMe && c != .identityDocuments && (hit(c.title) || c.synonyms.contains { $0.hasPrefix(q) }) }
             .prefix(3).map { .category($0) }
@@ -424,7 +423,7 @@ struct SearchView: View {
         for p in people where hit(p.name) {
             out.append((.person(id: p.id, name: p.name), .person(PersonRef(id: p.id, name: p.name))))
         }
-        for f in FolderStore.shared.allDirectories where hit(FolderStore.name(f)) { out.append((.folder(f), .folder(f))) }
+        for f in DrimeFolders.shared.everyFolder where hit(DrimeFolders.name(f)) { out.append((.folder(f), .folder(f))) }
         for c in Category.allCases where !c.locked && c != .map && hit(c.title) { out.append((.category(c), .category(c))) }
         return out
     }
@@ -736,7 +735,7 @@ struct SearchPlan {
             case .place(let c): filter["city"] = ["eq": c]
             case .country(let c): filter["country"] = ["eq": c]
             case .area: break   // wird nach der Suche über die Kartenpunkte gefiltert
-            case .folder: break   // öffnet den Ordner, kein Filter
+            case .folder: break   // opened, never part of a search
             case .album(let id, _): filter["albumIds"] = ["any": [id]]
             case .year(let y):
                 let iso = ISO8601DateFormatter(); var cal = Calendar(identifier: .gregorian); cal.timeZone = .gmt
