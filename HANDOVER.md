@@ -956,3 +956,14 @@ review at most 25 people can sign in; the access token has no such limit.
   on an iPhone (#203). Uploads in the background stay as they were (#202).
 - **Checks**: `scripts/check-album-talk.swift`, `LiveCheck`, the walkthrough (11h to 11m). Not tried: a second Drime account (may somebody who can only view write a comment? Does Drime
   send mail for one?) and a real iPhone.
+
+## 31 Dec 2026: parts written anew
+
+- **Same behaviour, own code**: appearance (`Look`), zoom of a photo (`PhotoZoom`), month bubble (`MonthBubble`), backup marks on tiles (`BackupBadges`, `BackupMark`), folders in
+  Collections (`LibraryFolders`), smart albums, share options, copied date and place (`CopiedInfo`), arranging a memory (`MemoryArranger`), people and contacts (`PersonLinks`),
+  portrait light, blur, texture and grain (`PortraitLook`), sending in the background (`BackgroundUploader.sendNow`, `Outbox`).
+- **Kept on purpose**: every stored name (`folderSort`, `smartAlbums.<account>`, `shareOptions`, `contactLinks`, `people.notFeatured`, `app.theme`, the fields of `EditState`) and every
+  number in `PortraitLook`: saved edits have to look the same.
+- **Gone, because nothing used it**: photos of the iPhone beside a server's timeline (`LocalLibrary`), sheets for links of a server, stacks, folders of a server.
+- **Texts** of these parts stand in English in the code and need no entry in `Localizable.xcstrings`.
+- `scripts/compare-looks.swift` draws portrait light, blur, texture and grain with two versions of the code and compares them.

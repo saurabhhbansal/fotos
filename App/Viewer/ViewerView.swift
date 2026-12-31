@@ -1286,7 +1286,11 @@ private struct InfoPanel: View {
                 if let source, !screen {
                     Label(source, systemImage: "square.and.arrow.down").font(.system(size: 15)).foregroundStyle(.secondary)
                 }
-                if cleanedUp { Label("Edited with Clean Up", systemImage: "eraser").font(.system(size: 15)).foregroundStyle(.secondary) }
+                if cleanedUp {
+                    let title = "Edited with Clean Up"
+                    Button(title, systemImage: "eraser") { route = .assets(title: title, ids: [asset.id]) }
+                        .font(.system(size: 15)).foregroundStyle(.secondary).buttonStyle(.plain)
+                }
             }
             .padding(14)
             let values: [String] = ([e?.iso.map { "ISO \(Int($0))" }, e?.focalLength.map { "\(Int($0)) mm" },
