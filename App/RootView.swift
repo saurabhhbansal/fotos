@@ -3,6 +3,7 @@ import SwiftUI
 struct RootView: View {
     #if DEBUG && targetEnvironment(simulator)
     @State private var sampleAlbum = false
+    @State private var sampleTalk = false
     @State private var sampleClips = false
     @State private var sampleSpace = false
     #endif
@@ -186,6 +187,9 @@ struct RootView: View {
         }
         #if DEBUG && targetEnvironment(simulator)
         .sheet(isPresented: $sampleAlbum) { NewSharedAlbumSheet() }
+        .sheet(isPresented: $sampleTalk) {
+            NavigationStack { ScrollView { SharedInvitations().padding(16); NavigationLink("Activity") { SharedAlbumActivity(album: AlbumRef(id: SharedAlbums.albumID(3), name: "Summer")) } } }
+        }
         .sheet(isPresented: $sampleClips) { NavigationStack { ClipsPage() } }
         .sheet(isPresented: $sampleSpace) {
             List {
@@ -218,11 +222,14 @@ struct RootView: View {
             if ProcessInfo.processInfo.environment["HR_TEST_EXCLUDED"] == "1" { await ExcludedSample.add() }
             if let page = ProcessInfo.processInfo.environment["HR_ALBUM_SHARE"] {
                 await index.settled()
-                if !page.hasPrefix("sync") { SharedAlbums.shared.sample(linked: page == "linked") }
+                if page.hasPrefix("talk") { SharedAlbums.shared.sampleTalk(); await index.settled() }
+                else if !page.hasPrefix("sync") { SharedAlbums.shared.sample(linked: page == "linked") }
                 if page.hasPrefix("sync") {
                     AlbumSync.shared.sample(fresh: page == "sync")
                     index.rebuild()
                 }
+                else if page == "talk" { sampleTalk = true }
+                else if page == "talkPhoto" { app.open((901...908).compactMap { index.anyItem(SharedAlbums.itemID($0))?.asset }, at: 0) }
                 else if page == "new" { sampleAlbum = true }
                 else if page == "space" { sampleSpace = true }
                 else if page == "clips" {

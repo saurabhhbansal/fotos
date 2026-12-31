@@ -51,6 +51,7 @@ final class SharedAlbums {
     nonisolated static let folderName = "Shared"
     nonisolated static func albumID(_ folder: Int64) -> String { "drimeshare-\(folder)" }
     nonisolated static func itemID(_ entry: Int64) -> String { "sharedfile-\(entry)" }
+    nonisolated static func entry(of item: String) -> Int64? { item.hasPrefix("sharedfile-") ? Int64(item.dropFirst("sharedfile-".count)) : nil }
 
     struct Person: Codable, Identifiable, Hashable {
         var userID: Int64?
@@ -68,6 +69,9 @@ final class SharedAlbums {
         /// nil = Drime did not say; it decides when adding is tried
         var canAdd: Bool?
         var owner: String?
+        /// Drime's number of the owner's account, and the address: names can be made up
+        var ownerID: Int64? = nil
+        var ownerEmail: String? = nil
         var people: [Person]
         /// Drime has told who has access (an empty `people` then means nobody)
         var peopleKnown: Bool?
@@ -121,6 +125,7 @@ final class SharedAlbums {
         guard let d = try? Data(contentsOf: Self.store), let s = try? JSONDecoder().decode(Saved.self, from: d) else { return }
         account = s.account; albums = s.albums; folders = Set(s.folders)
         published = Set(s.albums.flatMap(\.rows).map { Self.itemID($0.file.id) })
+        AlbumGuard.shared.begin(s.account, known: s.albums.filter { !$0.mine })
     }
 
     private func save() {
@@ -156,6 +161,7 @@ final class SharedAlbums {
         if account != id {
             account = id; albums = []; folders = []; notes = [:]; ownFoldersListed = false; refreshed = .distantPast
         }
+        AlbumGuard.shared.begin(id)
         return id
     }
 
@@ -168,6 +174,22 @@ final class SharedAlbums {
         guard linked else { return }
         albums = [Album(folderID: 1, hash: "x", name: "Summer", mine: true, canAdd: true, owner: nil, people: [], peopleKnown: true, rows: [],
                         link: DrimeLink(hash: "sample", download: true, expires: nil, locked: false), source: "sample-album", copied: [])]
+    }
+    /// An album of somebody else with a like and a comment, and an invitation
+    func sampleTalk() {
+        isSample = true; account = 1
+        let now = Date()
+        let rows = (1...8).map { i in
+            SharedRow(file: SharedFile(id: Int64(900 + i), hash: "s\(i)", name: "IMG_\(i).JPG", type: "image", created: now.addingTimeInterval(-Double(i) * 60)),
+                      taken: now.addingTimeInterval(-Double(i) * 3600), writer: i < 7 ? 7 : 8, writerName: i < 7 ? "Anna Meyer" : "Ben Ode")
+        }
+        albums = [Album(folderID: 3, hash: "z", name: "Summer", mine: false, canAdd: false, owner: "Anna Meyer", ownerID: 7, people: [], peopleKnown: true, rows: rows),
+                  Album(folderID: 4, hash: "w", name: "Hike", mine: false, canAdd: false, owner: "Carla Diaz", ownerID: 9, ownerEmail: "carla@example.com", people: [], peopleKnown: true, rows: [])]
+        AlbumGuard.shared.set([(.album, 3, "Summer")], hidden: false)
+        AlbumTalk.shared.sample(folder: 3, [
+            TalkComment(id: 1, entry: 901, user: 8, name: "Ben Ode", text: "👍", at: now.addingTimeInterval(-50)),
+            TalkComment(id: 2, entry: 901, user: 8, name: "Ben Ode", text: "What a view!", at: now.addingTimeInterval(-40)),
+            TalkComment(id: 3, entry: 907, user: 7, name: "Anna Meyer", text: "👍", at: now.addingTimeInterval(-30))])
     }
     #else
     let isSample = false
@@ -182,6 +204,25 @@ final class SharedAlbums {
     var withMe: [Album] { visible.filter { !$0.mine } }
     /// Nothing of an account that is no longer connected
     private var visible: [Album] {
+        let hidden = AlbumGuard.shared
+        return reachable.filter { $0.mine || !hidden.hides($0) && hidden.letIn.contains($0.folderID) }.map { a in
+            guard a.rows.contains(where: { hidden.hides($0) }) else { return a }
+            var a = a
+            a.rows.removeAll { hidden.hides($0) }
+            return a
+        }
+    }
+    /// Albums of other people that this account has not let in yet: only who invites is shown.
+    var invitations: [Album] {
+        let hidden = AlbumGuard.shared
+        return reachable.filter { !$0.mine && !hidden.hides($0) && !hidden.letIn.contains($0.folderID) }
+    }
+    /// The owner blocked somebody, hid something or let an album in
+    func guardChanged() {
+        for id in AlbumGuard.shared.photos.map(Self.itemID) where published.contains(id) { OfflineStore.shared.remove(id) }
+        publish()
+    }
+    private var reachable: [Album] {
         if isSample { return albums }
         guard api.isConnected || api.needsReconnect, let account, DrimeAccountStore.account.map({ $0.id == account }) ?? true else { return [] }
         return albums
@@ -190,11 +231,13 @@ final class SharedAlbums {
     /// The albums in the catalog's terms, merged into `PhotoIndex.sharedItems` / `sharedAlbums` after each build.
     func catalog() -> (items: [String: CatalogItem], albums: [SharedAlbum], thumbs: [Int64: String]) {
         var items: [String: CatalogItem] = [:], list: [SharedAlbum] = [], thumbs: [Int64: String] = [:]
+        home = [:]
         for a in visible {
             var members: [String] = []
             for r in a.rows {
                 let id = Self.itemID(r.file.id)
                 items[id] = Self.item(id, r)
+                home[id] = a.id
                 members.append(id)
                 if let t = r.file.thumbnail { thumbs[r.file.id] = t }
             }
@@ -202,6 +245,14 @@ final class SharedAlbums {
                                     start: a.rows.first?.taken, end: a.rows.last?.taken))
         }
         return (items, list, thumbs)
+    }
+
+    /// item → its album, as of the last build
+    @ObservationIgnored private var home: [String: String] = [:]
+    /// Where a photo of a shared album lies
+    func place(of item: String) -> (album: Album, entry: Int64)? {
+        guard let entry = Self.entry(of: item), let a = home[item].flatMap(album) else { return nil }
+        return (a, entry)
     }
 
     private static func item(_ id: String, _ r: SharedRow) -> CatalogItem {
@@ -221,14 +272,15 @@ final class SharedAlbums {
         running?.cancel()
         for id in published { OfflineStore.shared.remove(id) }
         account = nil; albums = []; folders = []; notes = [:]; hasNotes = []; published = []
-        ownFoldersListed = false; refreshed = .distantPast; problem = nil
+        ownFoldersListed = false; refreshed = .distantPast; problem = nil; home = [:]
+        AlbumGuard.shared.forget(); AlbumTalk.shared.forget()
         try? FileManager.default.removeItem(at: Self.store)
     }
 
     /// The rest of the app follows a moment later: with a big library, or while a backup runs, that takes a while, and
     /// nobody should wait for it to see that an album was made.
     private func publish() {
-        save()
+        if !isSample { save() }
         let now = Set(albums.flatMap(\.rows).map { Self.itemID($0.file.id) })
         for id in published.subtracting(now) { OfflineStore.shared.remove(id) }
         published = now
@@ -255,6 +307,8 @@ final class SharedAlbums {
             let me = try await user()
             let known = Set(albums.map(\.folderID))
             let own = try await ownFolders()
+            // before the albums of others are shown: who is blocked on another device
+            await AlbumGuard.shared.sync()
             var list: [Album] = []
             for f in own { list.append(try await read(f, mine: true, me: me)) }
             do {
@@ -302,7 +356,7 @@ final class SharedAlbums {
     }
 
     /// "Shared" in the app's folder; nil if there is none and it is not to be made.
-    private func root(create: Bool) async throws -> DrimeEntry? {
+    func root(create: Bool) async throws -> DrimeEntry? {
         if create { return try await api.folder(named: Self.folderName, in: try await api.ownAppFolder()) }
         guard let home = try await api.appFolder(create: false) else { return nil }
         return try await api.children(of: home, type: "folder").first { $0.isFolder && $0.name == Self.folderName }
@@ -350,8 +404,10 @@ final class SharedAlbums {
         let old = albums.first { $0.folderID == f.id }
         var users = listed
         if users == nil { users = (try? await api.sharedFolder(f.id))?.users }
+        let owner = users?.first { $0.owns == true }
         return Album(folderID: f.id, hash: f.hash, name: SharedText.title(f.name, fallback: String(localized: "Shared Album")), mine: mine,
-                     canAdd: mine ? true : old?.canAdd, owner: users?.first { $0.owns == true }.flatMap(Self.label) ?? old?.owner,
+                     canAdd: mine ? true : old?.canAdd, owner: owner.flatMap(Self.label) ?? old?.owner,
+                     ownerID: owner?.id ?? old?.ownerID, ownerEmail: owner.map { SharedText.title($0.email, fallback: "") } ?? old?.ownerEmail,
                      people: users.map { Self.people($0, me: me, known: old?.people ?? []) } ?? old?.people ?? [],
                      peopleKnown: users != nil ? true : old?.peopleKnown, rows: rows,
                      link: old?.link, source: old?.source, copied: old?.copied, guestsAdd: old?.guestsAdd)
@@ -810,7 +866,7 @@ final class SharedAlbums {
     }
 
     private func reload(_ id: String) async {
-        guard let a = album(id), let me = account else { return }
+        guard let a = albums.first(where: { $0.id == id }), let me = account else { return }
         if let fresh = try? await read(a.folder, mine: a.mine, me: me) {
             let whole = keepingOwn(fresh)
             change(id) { $0 = whole }

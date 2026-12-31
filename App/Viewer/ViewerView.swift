@@ -43,6 +43,8 @@ struct ViewerView: View {
     @Environment(TimelineStore.self) private var timeline
     @Environment(AppModel.self) private var app
 
+    @State private var commenting: CommentsPlace?
+
     init(assets: [Asset], start: Int, from: CGRect? = nil) {
         _assets = State(initialValue: assets)
         self.start = start
@@ -86,7 +88,7 @@ struct ViewerView: View {
         .onDisappear { spatial.on = false; SpatialScenes.shared.clear(); video.stop(); Orientation.set(.portrait); ViewerZoom.zoomed = false; ViewerZoom.holding = false }
         .onAppear { ViewerZoom.zoomed = false }
         // Quer drehen nur in der Einzelansicht selbst – Bearbeiten, Info und Teilen bleiben im Hochformat
-        .onChange(of: !stage.landed || editing != nil || stage.infoOpen || sheet != nil) { _, busy in
+        .onChange(of: !stage.landed || editing != nil || stage.infoOpen || sheet != nil || commenting != nil) { _, busy in
             Orientation.set(busy ? .portrait : .allButUpsideDown)
             spatial.covered = busy
         }
@@ -100,6 +102,7 @@ struct ViewerView: View {
         }
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .actionSheets($sheet)
+        .sheet(item: $commenting) { CommentsSheet(place: $0).preferredColorScheme(.dark) }
     }
 
     // MARK: Stage
@@ -449,7 +452,9 @@ struct ViewerView: View {
 
     @ViewBuilder private func bottomBar(_ a: Asset) -> some View {
         if a.isLocalOnly { localBar(a) } else if a.trashedAt != nil { trashBar(a) }
-        else if PhotoIndex.shared.isShared(a.id) { sharedBar(a) } else { normalBar(a) }
+        else if PhotoIndex.shared.isShared(a.id) {
+            if let p = SharedAlbums.shared.place(of: a.id) { talkBar(a, p.album, p.entry) } else { sharedBar(a) }
+        } else { normalBar(a) }
     }
 
     private func shareButton(_ a: Asset) -> some View {
@@ -459,6 +464,35 @@ struct ViewerView: View {
         .buttonStyle(.glass).buttonBorderShape(.circle)
         .accessibilityLabel(String(localized: "Teilen"))
         .accessibilityIdentifier("viewer.share")
+    }
+
+    /// An album shared through Drime, as in Photos: Share, thumb and comments, Info. (Save to Library is in the menu.)
+    private func talkBar(_ a: Asset, _ album: SharedAlbums.Album, _ entry: Int64) -> some View {
+        GlassEffectContainer {
+            HStack(spacing: 12) {
+                shareButton(a)
+                Spacer()
+                HStack(spacing: 0) {
+                    LikeButton(entries: [entry], folder: album.folderID, size: CGSize(width: 54, height: BarSize.bottom))
+                    CommentsButton(entry: entry, folder: album.folderID, size: CGSize(width: 54, height: BarSize.bottom)) {
+                        commenting = CommentsPlace(entry: entry, folder: album.folderID)
+                    }
+                }
+                .glassEffect(.regular.interactive(), in: .capsule)
+                Spacer()
+                Button { stage.setInfo(!stage.infoOpen) } label: {
+                    Image(systemName: stage.infoOpen ? "info.circle.fill" : "info.circle").frame(width: BarSize.inBottom, height: BarSize.inBottom).contentShape(.rect)
+                }
+                .buttonStyle(.glass).buttonBorderShape(.circle)
+                .accessibilityLabel(String(localized: "Info"))
+            }
+            .font(BarSize.symbol)
+            .foregroundStyle(.white)
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, BarSize.side - BarSize.slack)
+        .padding(.bottom, BarSize.below)
+        .task(id: album.id) { await AlbumTalk.shared.refresh(album.id) }
     }
 
     /// iCloud Shared Album: view only – share, info and "Save to Library" (no favorite, edit or delete:
@@ -1087,71 +1121,6 @@ private struct VitalityVideo: UIViewRepresentable {
     final class Coord { var player: AVPlayer?; var end: NSObjectProtocol? }
 }
 
-/// Geteiltes Album wie bei Apple: „Gefällt mir“ und Kommentare zum Foto (Immich-Aktivitäten).
-private struct AlbumActivityView: View {
-    let album: AlbumDTO
-    let assetId: String
-    @Environment(AppModel.self) private var app
-    @State private var items: [ActivityDTO] = []
-    @State private var draft = ""
-    @State private var sending = false
-
-    private var likes: [ActivityDTO] { items.filter { $0.type == "like" } }
-    private var comments: [ActivityDTO] { items.filter { $0.type == "comment" } }
-    private var myLike: ActivityDTO? { likes.first { $0.user.id == app.userID } }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("„\(album.albumName)“").font(.system(size: 15, weight: .semibold)).foregroundStyle(.secondary)
-                Spacer()
-                Button { Task { await toggleLike() } } label: {
-                    Label(likes.isEmpty ? String(localized: "Gefällt mir") : "\(likes.count)", systemImage: myLike == nil ? "hand.thumbsup" : "hand.thumbsup.fill")
-                        .font(.system(size: 15, weight: .medium))
-                }
-                .accessibilityLabel(myLike == nil ? String(localized: "Gefällt mir") : String(localized: "Gefällt mir nicht mehr"))
-            }
-            ForEach(comments) { c in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(c.user.name).font(.system(size: 13, weight: .semibold))
-                    Text(c.comment ?? "").font(.system(size: 15))
-                }
-                .contextMenu {
-                    if c.user.id == app.userID {
-                        Button(String(localized: "Kommentar löschen"), systemImage: "trash", role: .destructive) { Task { await remove(c) } }
-                    }
-                }
-            }
-            HStack {
-                TextField(String(localized: "Kommentar hinzufügen"), text: $draft, axis: .vertical).textFieldStyle(.roundedBorder)
-                Button(String(localized: "Senden")) { Task { await send() } }
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
-            }
-        }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(white: 0.12)))
-        .task { items = (try? await ImmichClient.shared.activities(album: album.id, asset: assetId)) ?? [] }
-    }
-
-    private func toggleLike() async {
-        if let l = myLike {
-            try? await ImmichClient.shared.deleteActivity(l.id); items.removeAll { $0.id == l.id }
-        } else if let a = try? await ImmichClient.shared.addActivity(album: album.id, asset: assetId, comment: nil) {
-            items.append(a)
-        }
-    }
-    private func send() async {
-        let t = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return }
-        sending = true; defer { sending = false }
-        if let a = try? await ImmichClient.shared.addActivity(album: album.id, asset: assetId, comment: t) { items.append(a); draft = "" }
-        else { app.toast(String(localized: "Kommentar nicht gesendet")) }
-    }
-    private func remove(_ c: ActivityDTO) async {
-        try? await ImmichClient.shared.deleteActivity(c.id); items.removeAll { $0.id == c.id }
-    }
-}
-
 /// Info wie in Fotos, inline unter dem Foto: Nachschlagen, Untertitel, eine Karte mit Datum, Dateiname, Kamera
 /// und Größe, dann der Ort; danach Personen, Alben und Kommentare.
 private struct InfoPanel: View {
@@ -1174,7 +1143,6 @@ private struct InfoPanel: View {
     @State private var cleanedIDs: [String]?
     @State private var nearbyChecked = false
     @State private var albums: [AlbumDTO] = []
-    @State private var sharedAlbums: Set<String> = []
     @State private var naming: PersonDTO?
     @State private var newName = ""
     @State private var caption = ""
@@ -1242,7 +1210,6 @@ private struct InfoPanel: View {
                     peopleRow
                     albumsRow
                 }
-                ForEach(albums.filter { sharedAlbums.contains($0.id) }) { AlbumActivityView(album: $0, assetId: asset.id) }
             }
             .padding(.horizontal, 16).padding(.top, 16 + (edges?.top ?? 0)).padding(.trailing, edges?.trailing ?? 0)
             .padding(.bottom, edges.map { $0.bottom + 16 } ?? 120)   // room for the toolbar that stays over the info
@@ -1264,7 +1231,6 @@ private struct InfoPanel: View {
             }
             await loadCleaned()
             albums = (try? await ImmichClient.shared.albums(containing: asset.id)) ?? []
-            if !albums.isEmpty { sharedAlbums = await ImmichClient.shared.sharedAlbumIDs() }
         }
         .actionSheets($sheet)
         .sheet(isPresented: Binding(get: { route != nil }, set: { if !$0 { route = nil } })) {

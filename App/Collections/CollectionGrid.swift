@@ -330,11 +330,16 @@ struct AssetGridScreen: View {
 
     private func sharedMenu(_ a: Asset) -> UIMenu {
         let ids = [a.id], app = self.app
+        var report: [UIMenuElement] = []
+        if let s = ReportSubject.photos(ids) {
+            report = [UIMenu(options: .displayInline, children: [
+                UIAction(title: "Report…", image: UIImage(systemName: "exclamationmark.bubble"), attributes: .destructive) { _ in app.sheet = .report(s, done: {}) }])]
+        }
         return UIMenu(children: [
             UIAction(title: String(localized: "Teilen"), image: UIImage(systemName: "square.and.arrow.up")) { _ in Task { await ShareService.share(ids, app: app) } },
             UIAction(title: String(localized: "Save to Library"), image: UIImage(systemName: "square.and.arrow.down")) { _ in Task { await SharedItems.save(ids, app: app) } },
             UIAction(title: String(localized: "Kopieren"), image: UIImage(systemName: "doc.on.doc")) { _ in Task { await AssetActions.copy([a], app: app) } },
-        ])
+        ] + report)
     }
 }
 

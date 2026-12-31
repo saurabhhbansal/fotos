@@ -386,6 +386,8 @@ struct SharedPeopleView: View {
     @State private var addProblem: String?
     @State private var shown = true
     @State private var step: SharedAlbumStep?
+    @State private var report: ReportSubject?
+    @State private var blocking: (id: Int64, name: String)?
 
     var body: some View {
         let album = SharedAlbums.shared.album(id)
@@ -411,6 +413,8 @@ struct SharedPeopleView: View {
             }
         }
         .disabled(working)
+        .sheet(item: $report) { ReportSheet(subject: $0) }
+        .blocksPerson(blocking) { blocking = nil }
         .onAppear { shown = true; if name.isEmpty { fill(album?.name) } }
         .onDisappear { shown = false }
         .onChange(of: album?.name) { _, new in if !naming, renaming == nil { fill(new) } }
@@ -525,12 +529,16 @@ struct SharedPeopleView: View {
                 let me = DrimeAccountStore.account
                 PersonRow(name: "You", detail: me?.email, initials: me?.displayName ?? me?.email ?? "", value: String(localized: "Owner"))
             } else {
-                PersonRow(name: a.owner ?? String(localized: "Another Drime account"), detail: nil, initials: a.owner ?? "", value: String(localized: "Owner"))
+                HStack(spacing: 4) {
+                    PersonRow(name: a.owner ?? String(localized: "Another Drime account"), detail: a.ownerEmail == a.owner ? nil : a.ownerEmail, initials: a.owner ?? "", value: String(localized: "Owner"))
+                    personMenu(.owner(of: a))
+                }
             }
             ForEach(a.people) { p in
                 let row = PersonRow(name: p.name ?? p.email, detail: p.name == p.email ? nil : p.email, initials: p.name ?? p.email,
                                     value: SharedPeopleView.permission(p.canEdit), more: a.mine)
-                if a.mine { Button { person = p } label: { row.contentShape(.rect) }.buttonStyle(.plain) } else { row }
+                if a.mine { Button { person = p } label: { row.contentShape(.rect) }.buttonStyle(.plain) }
+                else { HStack(spacing: 4) { row; personMenu(.person(p, in: a)) } }
             }
             if a.mine {
                 Button("Invite Participants") { inviting = true }.accessibilityIdentifier("sharedAlbum.invite")
@@ -539,6 +547,15 @@ struct SharedPeopleView: View {
             if a.peopleKnown != true { Text(String(localized: "Drime didn’t say who else has access.")) }
             else if a.mine, let from = sender { Text("Invitation will be sent from \(from).") }
         }
+    }
+
+    /// Somebody in an album of another person
+    private func personMenu(_ s: ReportSubject) -> some View {
+        Menu {
+            if let id = s.person { Button("Block Person…", systemImage: "hand.raised", role: .destructive) { blocking = (id, s.name ?? "") } }
+            Button("Report…", systemImage: "exclamationmark.bubble", role: .destructive) { report = s }
+        } label: { Image(systemName: "ellipsis").foregroundStyle(.secondary).frame(width: 36, height: 38).contentShape(.rect) }
+            .accessibilityLabel("More").accessibilityIdentifier("person.more")
     }
 
     private var sender: String? {
@@ -619,6 +636,8 @@ private struct ParticipantPage: View {
     let person: SharedAlbums.Person
     @Environment(\.dismiss) private var dismiss
     @State private var removing = false
+    @State private var report: ReportSubject?
+    @State private var blocking: (id: Int64, name: String)?
     @State private var working = false
     @State private var message: String?
 
@@ -635,10 +654,16 @@ private struct ParticipantPage: View {
                 choice(String(localized: "Can add and remove photos"), true)
             } header: { Text(String(localized: "Permission")) } footer: { if let message { Text(message).foregroundStyle(.red) } }
             Section { Button("Remove Participant", role: .destructive) { removing = true } }
+            Section {
+                if let id = now.userID { Button("Block Person…", role: .destructive) { blocking = (id, now.name ?? now.email) } }
+                if let a = SharedAlbums.shared.album(album) { Button("Report…", role: .destructive) { report = .person(now, in: a) } }
+            }
         }
         .navigationTitle(now.name ?? now.email)
         .navigationBarTitleDisplayMode(.inline)
         .disabled(working)
+        .sheet(item: $report) { ReportSheet(subject: $0) }
+        .blocksPerson(blocking) { blocking = nil }
         .alert(String(localized: "Remove this person?"), isPresented: $removing) {
             Button(String(localized: "Abbrechen"), role: .cancel) {}
             Button(String(localized: "Remove"), role: .destructive) {

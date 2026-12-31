@@ -844,7 +844,7 @@ final class SmokeTests: XCTestCase {
         // Sharing an album asks how; a new shared album opens its people page.
         // The first round on an iPhone set to German: the app stays English.
         let arguments = app.launchArguments
-        for page in ["choose", "linked", "new", "clips", "space", "sync", "synced"] {
+        for page in ["choose", "linked", "new", "clips", "space", "sync", "synced", "talk", "talkPhoto"] {
             app.terminate()
             app.launchArguments = arguments + (page == "choose" ? ["-AppleLanguages", "(de)", "-AppleLocale", "de_DE"] : [])
             app.launchEnvironment["HR_ALBUM_SHARE"] = page
@@ -872,6 +872,44 @@ final class SmokeTests: XCTestCase {
                     XCTAssertTrue(bar.label.replacingOccurrences(of: "\u{a0}", with: " ").contains(part), "\(part) in \(bar.label)")
                 }
                 sleep(1); shot("11e-drime-space")
+            case "talk":
+                // somebody else's album appears only after it is said who invites
+                let show = app.buttons["invitation.show"]
+                XCTAssertTrue(show.waitForExistence(timeout: 20), "an invitation says who it is from")
+                XCTAssertTrue(app.staticTexts["Carla Diaz invites you to “Hike”"].exists)
+                sleep(1); shot("11h-invitation")
+                show.tap()
+                XCTAssertTrue(show.waitForNonExistence(timeout: 5), "an album that was let in is no invitation any more")
+                app.buttons["Activity"].firstMatch.tap()
+                let like = app.buttons["talk.like"].firstMatch
+                XCTAssertTrue(like.waitForExistence(timeout: 8), "a thumb below each post")
+                XCTAssertEqual(like.value as? String, "1 like")
+                like.tap()
+                expectation(for: NSPredicate(format: "value == '2 likes'"), evaluatedWith: like); waitForExpectations(timeout: 5)
+                sleep(1); shot("11i-activity")
+                app.buttons["activity.updates"].tap()
+                XCTAssertTrue(app.buttons["update.row"].firstMatch.waitForExistence(timeout: 5), "who liked and commented")
+                XCTAssertEqual(app.buttons.matching(identifier: "update.row").count, 4)
+                sleep(1); shot("11j-updates")
+                app.navigationBars.buttons.firstMatch.tap()
+            case "talkPhoto":
+                let like = app.buttons["talk.like"].firstMatch
+                XCTAssertTrue(like.waitForExistence(timeout: 20), "thumb and comments below a photo of a shared album")
+                sleep(1); shot("11k-shared-photo")
+                app.buttons["talk.comments"].firstMatch.tap()
+                XCTAssertTrue(app.staticTexts["What a view!"].waitForExistence(timeout: 5), "the comments")
+                let field = app.descendants(matching: .any)["comment.field"].firstMatch
+                field.tap(); field.typeText("Hello")
+                app.buttons["comment.send"].tap()
+                XCTAssertTrue(app.staticTexts["Hello"].waitForExistence(timeout: 5), "a comment appears at once")
+                sleep(1); shot("11l-comments")
+                app.buttons["comment.more"].firstMatch.tap()
+                app.buttons["Report…"].firstMatch.tap()
+                app.buttons["Spam or fraud"].firstMatch.tap()
+                XCTAssertTrue(app.switches["report.block"].exists, "the person can be blocked with it")
+                sleep(1); shot("11m-report")
+                app.buttons["report.send"].tap()
+                XCTAssertTrue(app.staticTexts["What a view!"].waitForNonExistence(timeout: 5), "what is reported is hidden at once")
             case "sync":
                 // an iCloud Shared Album: everything is selected at first, what is left out …
                 XCTAssertTrue(app.navigationBars["6 Selected"].waitForExistence(timeout: 20), "the review opens with everything selected")

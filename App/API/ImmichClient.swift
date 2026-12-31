@@ -127,10 +127,6 @@ final class ImmichClient: @unchecked Sendable {
     func deleteSharedLink(_ id: String) async throws { throw APIError.badURL }
 
     func suggestions(_ type: String) async throws -> [String] { try await request("search/suggestions", query: ["type": type]) }
-    func sharedAlbumIDs() async -> Set<String> { [] }
-    func activities(album: String, asset: String) async throws -> [ActivityDTO] { [] }
-    func addActivity(album: String, asset: String, comment: String?) async throws -> ActivityDTO { throw APIError.badURL }
-    func deleteActivity(_ id: String) async throws {}
 
     func albums(containing id: String) async throws -> [AlbumDTO] { try await request("albums", query: ["assetId": id]) }
     func allPeople(withHidden: Bool) async throws -> [PersonDTO] {
