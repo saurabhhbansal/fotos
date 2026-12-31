@@ -1,5 +1,5 @@
 name: Compare looks
-# Draws portrait light, blur, texture and grain with the code of main and with this branch, and compares the pictures.
+# Run by a change of this file. Draws portrait light, blur, texture and grain with the code of main and with this branch, and compares the pictures.
 on:
   push:
     paths: [".github/workflows/compare-looks.yml"]

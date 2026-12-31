@@ -5,15 +5,16 @@ import CoreImage.CIFilterBuiltins
 // The numbers decide how saved edits look. Changing one changes every portrait edited before.
 
 extension CIImage {
-    /// Every channel becomes `start + slope × value`, kept between 0 and 1
-    func ramp(_ slope: Double, from start: Double) -> CIImage {
+    /// Every channel becomes `start + slope × value`, kept between 0 and 1 unless `open`
+    func ramp(_ slope: Double, from start: Double, open: Bool = false) -> CIImage {
         let f = CIFilter.colorMatrix()
         f.inputImage = self
         let row = CIVector(x: slope, y: 0, z: 0, w: 0)
         (f.rVector, f.gVector, f.bVector) = (row, row, row)
         f.aVector = CIVector(x: 0, y: 0, z: 0, w: 0)
         f.biasVector = CIVector(x: start, y: start, z: start, w: 1)
-        return f.outputImage?.applyingFilter("CIColorClamp") ?? self
+        guard let out = f.outputImage else { return self }
+        return open ? out : out.applyingFilter("CIColorClamp")
     }
     /// Part of the way to another picture: 0 stays here, 1 is there
     func toward(_ other: CIImage, by amount: Double) -> CIImage {
@@ -238,7 +239,8 @@ extension EditRenderer {
         let frame = img.extent, size = max(1, max(frame.width, frame.height) / 1500 * 1.2), depth = 0.55 * amount
         let lay = CGAffineTransform(translationX: frame.minX, y: frame.minY).scaledBy(x: size, y: size)
         let film = CIFilter.softLightBlendMode()
-        film.inputImage = noise.transformed(by: lay).ramp(depth, from: (1 - depth) / 2).cropped(to: frame)
+        // (the noise goes beyond white in places: those are the bright specks)
+        film.inputImage = noise.transformed(by: lay).ramp(depth, from: (1 - depth) / 2, open: true).cropped(to: frame)
         film.backgroundImage = img
         return film.outputImage ?? img
     }
