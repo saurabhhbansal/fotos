@@ -203,7 +203,8 @@ enum MoveArchive {
     }
 
     #if DEBUG && targetEnvironment(simulator)
-    /// scripts/check-move-apps.sh: two real apps with different IDs. HR_MOVE=out|in, HR_MOVE_FILE: the file, `<file>.done` says how it went.
+    /// scripts/check-move-apps.sh: two real apps with different IDs. HR_MOVE=fill (something to move) | out (that, and the export) | in | look,
+    /// HR_MOVE_FILE: the file, `<file>.done` says how it went.
     static func test() {
         let env = ProcessInfo.processInfo.environment
         guard let what = env["HR_MOVE"], let path = env["HR_MOVE_FILE"] else { return }
@@ -211,12 +212,16 @@ enum MoveArchive {
         Task {
             var said = "ok"
             do {
-                if what == "out" {
+                if what == "out" || what == "fill" {
                     let e = Ledger.shared
                     e.updateExtra("move-test") { $0.caption = "At the lake" }
                     e.addCloud(CloudItem(entryID: 7, hash: "h", name: "a.jpg", size: 1, fileHash: nil, parentID: nil, folder: "", mime: "image/jpeg", captured: nil, modified: Date(), thumbnail: nil, workspace: nil))
                     _ = FaceStore.shared.createPerson("Ada")
                     UserDefaults.standard.set(17, forKey: "freeup.days")
+                }
+                if what == "fill" {
+                    said = Devices.shared.id ?? "?"
+                } else if what == "out" {
                     rest(true)
                     let made = try await export(previews: true) { _ in }
                     try? FileManager.default.removeItem(at: file)

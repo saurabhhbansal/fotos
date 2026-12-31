@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     # tries itself when something about it was changed
-    paths: [".github/workflows/move.yml", "scripts/check-move-apps.sh", "scripts/check-move.swift", "App/Backup/Move*.swift", "project.yml"]
+    paths: [".github/workflows/move.yml", "scripts/check-move-apps.sh", "scripts/check-move.swift", "UITests/MoveTests.swift", "App/Backup/Move*.swift", "project.yml"]
 
 permissions:
   contents: read
@@ -35,6 +35,9 @@ jobs:
         if: always()
         with:
           name: move-${{ github.run_number }}
-          path: /tmp/move-*.png
+          path: |
+            /tmp/move-*.png
+            /tmp/move-*.log
+            /tmp/move-crash-*
           if-no-files-found: ignore
           retention-days: 14
