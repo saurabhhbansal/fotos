@@ -20,11 +20,8 @@ struct BackupConsentView: View {
     @State private var tries = 0
     @State private var name = Devices.shared.name
     @State private var folder = Folder.new
-    /// What earlier installs left for this one (`MoveFile`), and the one to go on from
-    @State private var offers: [MoveIn.Offer] = []
-    @State private var from: Int64?
     /// Everything is read, but the app has to start once more
-    @State private var restart = MoveIn.ready
+    @State private var restart = MoveArchive.ready
     private struct Look: Hashable { let connected: Bool; let library: Int64; let tries: Int }
 
     private enum Folder: Hashable { case new, loose(String), of(String) }
@@ -43,8 +40,8 @@ struct BackupConsentView: View {
                 Image(systemName: "arrow.triangle.2.circlepath.icloud").font(.system(size: 52)).foregroundStyle(.tint)
                     .padding(.top, 24)
                 Text(further ? "Add This \(Devices.kind) to Your Library?" : String(localized: "Back up your photos to Drime?")).font(.title2.bold()).multilineTextAlignment(.center)
+                if MoveArchive.mayImport { MoveImport { restart = true } }
                 if connected, mayChoose { libraries }
-                if !offers.isEmpty { earlier }
                 if further { others }
                 if !further || folder == .new { VStack(spacing: 8) {
                     Text("Originals go to this folder in your Drime:").foregroundStyle(.secondary)
@@ -94,44 +91,9 @@ struct BackupConsentView: View {
         }
     }
 
-    // MARK: Going on from an earlier install
+    // MARK: Taken over from the other app
 
-    private var earlier: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Picker("Settings", selection: $from) {
-                ForEach(offers) { Text("Continue from “\(title($0))”").tag(Int64?.some($0.id)) }
-                Text("Start Anew").tag(Int64?.none)
-            }
-            .labelsHidden().accessibilityIdentifier("consent.from")
-            Text(from == nil ? "Fotos starts with its usual settings. What was saved stays in Drime."
-                 : "Takes over the settings, captions, favorites and albums that were saved there, and goes on in its folder. Choose this only if this app takes the place of that one.")
-                .font(.footnote).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16).background(Color.card, in: .rect(cornerRadius: 20))
-        .onChange(of: from) { follow() }
-    }
-    private func title(_ o: MoveIn.Offer) -> String {
-        let d = devices.others.first { $0.id == o.device }
-        return d.map { $0.name.isEmpty ? $0.model : $0.name } ?? Devices.kind
-    }
-    /// Its folder and its name go along.
-    private func follow() {
-        guard let o = offers.first(where: { $0.id == from }), let d = devices.others.first(where: { $0.id == o.device }) else { folder = .new; return }
-        if d.hasFolder { folder = .of(d.id) }
-        if !d.name.isEmpty { name = d.name }
-    }
-    private var again: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "checkmark.circle").font(.system(size: 52)).foregroundStyle(.tint)
-            Text("Everything Is Ready").font(.title2.bold())
-            Text("Close Fotos in the App Switcher and open it again. It then starts with your settings, and names and captions follow once your library in Drime is listed.")
-                .foregroundStyle(.secondary).multilineTextAlignment(.center)
-        }
-        .padding(28).frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .combine).accessibilityIdentifier("consent.again")
-        .interactiveDismissDisabled()
-    }
+    private var again: some View { MoveReady() }
 
     // MARK: Which library, and who is in it
 
@@ -209,13 +171,8 @@ struct BackupConsentView: View {
             if fresh, place.undecided || place.home != library {
                 place.choose(library: library, name: spaces.first { $0.id == library }?.name)
             }
-            folder = .new; offers = []; from = nil
+            folder = .new
             try await devices.look()
-            if fresh {
-                offers = try await MoveIn.shared.offers()
-                from = offers.first?.id
-                follow()
-            }
         } catch {
             guard !Task.isCancelled else { return }
             problem = "Drime could not be asked which devices are in this library: \(error.localizedDescription)"
@@ -241,12 +198,6 @@ struct BackupConsentView: View {
         looking = true
         Task {
             if let old, (try? await DrimeFolders.sorted(old)) == true { place.sort(.month) }
-            if let o = offers.first(where: { $0.id == from }) {
-                // nothing is sent before the settings count: they say what is to be backed up, and when
-                do { try await MoveIn.shared.take(o, backup: yes); restart = true } catch { problem = error.localizedDescription }
-                looking = false
-                return
-            }
             engine.consent(yes)
             dismiss()
         }

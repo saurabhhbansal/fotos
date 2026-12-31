@@ -321,38 +321,6 @@ final class FaceStore: @unchecked Sendable {
         }
     }
 
-    /// Who is on which photo, as another install of the app knew it (`MoveIn`). A face at the same place that is here already keeps
-    /// what the analysis says and becomes that person; what was corrected here since counts more.
-    func bring(_ who: [PersonRecord], _ found: [String: [FaceRecord]]) {
-        for p in who where person(p.id) == nil && !isMergedAway(p.id) { save(p) }
-        for (asset, list) in found {
-            writing.withLock {
-                let changed = lock.withLock { () -> [FaceRecord] in
-                    var here = (byAsset[asset] ?? []).compactMap { faces[$0] }, used = Set<String>(), out: [FaceRecord] = []
-                    for f in list {
-                        let near = here.filter { !used.contains($0.id) }.map { ($0, Self.overlap($0.face, f.face)) }.max { $0.1 < $1.1 }
-                        if var old = near?.0, let much = near?.1, much >= 0.4 {
-                            used.insert(old.id)
-                            guard !old.manual, old.rejected.isEmpty else { continue }
-                            old.person = f.person; old.manual = f.manual; old.rejected = f.rejected
-                            out.append(old)
-                        } else {
-                            var f = f, n = 0
-                            while here.contains(where: { $0.id == "\(asset)#\(n)" }) { n += 1 }
-                            f.id = "\(asset)#\(n)"; f.asset = asset
-                            here.append(f); used.insert(f.id); out.append(f)
-                        }
-                    }
-                    for r in out { faces[r.id] = r }
-                    byAsset[asset] = here.map(\.id)
-                    byPerson = nil; revision += 1
-                    return out
-                }
-                transaction { for r in changed { write(face: r) } }
-            }
-        }
-    }
-
     /// Faces were aligned wrongly before (the model saw an eye, not a face), so their vectors and the automatic
     /// grouping are worthless: drop both and let the analysis run again for photos with faces. Kept: faces put
     /// to a person by hand, "Not this person", and every named person.

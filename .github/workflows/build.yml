@@ -7,6 +7,11 @@ on:
     # what cannot change the app (a tag always builds)
     paths: ["**", "!**.md", "!docs/**", "!LICENSE", "!worker/**", "!codemagic.yaml", "!scripts/compile.sh", "!.github/workflows/compile.yml"]
   workflow_dispatch:
+    inputs:
+      new_id:
+        description: Build the app with the new ID instead (dev.saurabhbansal.fotos)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -84,8 +89,8 @@ jobs:
       - name: Build unsigned IPA
         run: |
           xcodebuild -version
-          ./build-ipa.sh
-          shasum -a 256 build-ipa/Fotos.ipa | tee build-ipa/Fotos.ipa.sha256
+          ./build-ipa.sh ${{ inputs.new_id && '--new-id' || '' }}
+          for f in build-ipa/*.ipa; do shasum -a 256 "$f" | tee "$f.sha256"; done
       - name: Warnings in the Drime layer
         if: always()
         run: |
@@ -99,9 +104,9 @@ jobs:
         with:
           name: Fotos-${{ github.run_number }}
           path: |
-            build-ipa/Fotos.ipa
-            build-ipa/Fotos.ipa.sha256
-            build-ipa/Fotos-symbols.zip
+            build-ipa/*.ipa
+            build-ipa/*.ipa.sha256
+            build-ipa/*-symbols.zip
             build-ipa.log
           if-no-files-found: warn
       - name: Attach to release

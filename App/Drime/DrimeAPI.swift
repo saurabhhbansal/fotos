@@ -207,9 +207,14 @@ final class DrimeAPI: @unchecked Sendable {
         return URLSession(configuration: c)
     }()
 
+    /// Everything was handed to the app with the new ID (`MoveArchive`), or is just being written down for it: as if not connected.
+    /// The sign-in stays in the Keychain.
+    nonisolated(unsafe) static var resting = false
+
     /// The token to send now: of the sign-in, else the personal access token. A sign-in's token lasts an hour and may
     /// just have run out: `send` and the other helpers here renew it, so requests go through them.
     var token: String? {
+        if Self.resting { return nil }
         if let t = lock.withLock({ processToken ? cachedToken : nil }) { return t }
         switch oauth.state {
         case .usable(let t): return t

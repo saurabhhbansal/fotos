@@ -8,6 +8,7 @@ struct RootView: View {
     @State private var sampleSpace = false
     #endif
     @State private var backupConsent = false
+    @State private var moveArrived = false
     @State private var askPeople = false
     @State private var news: WhatsNew?
     @State private var index = PhotoIndex.shared
@@ -199,13 +200,14 @@ struct RootView: View {
         }
         #endif
         .sheet(isPresented: Binding(get: { backupConsent }, set: { if !$0 { backupConsent = false } }), onDismiss: { askAboutPeople() }) { BackupConsentView() }
+        .sheet(isPresented: $moveArrived, onDismiss: { if BackupEngine.shared.needsConsent { backupConsent = true } else { askAboutPeople() } }) { MoveArrivedPage() }
         .sheet(isPresented: $askPeople) { FaceConsentPage() }
         .task {
             PhotoIndex.shared.start()
             await timeline.showCached()
-            MoveIn.shared.goOn()     // the answer about the backup was given before the start, with the settings of the earlier install
+            if MoveArchive.arrived { moveArrived = true }
             // nothing else is open yet, unless a widget or a notification led here: then the next start shows it
-            if app.viewer == nil, app.memory == nil, app.sheet == nil { news = WhatsNew.afterUpdate(newHere: BackupEngine.shared.needsConsent) }
+            if !moveArrived, app.viewer == nil, app.memory == nil, app.sheet == nil { news = WhatsNew.afterUpdate(newHere: BackupEngine.shared.needsConsent) }
             Task { await ImmichClient.shared.prepareVideo() }
             var reloaded = false
             if let me = try? await ImmichClient.shared.me() {
@@ -249,8 +251,8 @@ struct RootView: View {
             #if DEBUG
             if ProcessInfo.processInfo.environment["FOTOS_BACKUP_NOW"] != nil, BackupEngine.shared.needsConsent { BackupEngine.shared.consent(true) }
             #endif
-            if BackupEngine.shared.needsConsent, news == nil { backupConsent = true }   // else after that page
-            else if news == nil { askAboutPeople() }
+            // one page at a time: after the news, and after the one about the move, this comes when they are closed
+            if news == nil, !moveArrived { if BackupEngine.shared.needsConsent { backupConsent = true } else { askAboutPeople() } }
             #if !APPSTORE
             UpdateCheck.shared.check()
             #endif

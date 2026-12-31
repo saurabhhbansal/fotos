@@ -143,6 +143,14 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
     }
 
     func cancelAll() { session.getAllTasks { $0.forEach { $0.cancel() } } }
+    /// Nothing is sent any more, and what had just arrived in Drime is noted (at most 5 s)
+    func stopAll() async {
+        for t in await open() { t.cancel() }
+        for _ in 0..<25 {
+            try? await Task.sleep(for: .milliseconds(200))
+            if lock.withLock({ settling.isEmpty }) { return }
+        }
+    }
 
     private static func meta(_ t: URLSessionTask) -> Meta? {
         t.taskDescription.flatMap { try? JSONDecoder().decode(Meta.self, from: Data($0.utf8)) }

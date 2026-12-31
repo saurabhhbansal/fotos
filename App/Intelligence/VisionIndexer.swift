@@ -76,7 +76,7 @@ final class VisionIndexer {
     }
 
     func schedule() {
-        guard enabled else { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.taskID); return }
+        guard enabled, !DrimeAPI.resting else { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.taskID); return }
         let r = BGProcessingTaskRequest(identifier: Self.taskID)
         r.requiresExternalPower = true
         r.requiresNetworkConnectivity = false
@@ -965,9 +965,7 @@ enum VisionSync {
         let api = DrimeAPI.shared
         guard let folder = try await api.appFolder(create: false, workspace: api.home) else { UserDefaults.standard.set(false, forKey: copyKey); return }
         let stem = (AnalysisFile.fileName as NSString).deletingPathExtension
-        // what was saved for moving to another install, if people are in it (`MoveFile`)
         var gone = Set<Int64>(), first = true
-        for e in try await api.children(of: folder) where !e.isFolder && MoveFile.parse(e.name)?.people == true { try await api.trash([e.id]); gone.insert(e.id) }
         let old = try await api.children(of: folder).filter { !$0.isFolder && ($0.name.hasPrefix(stem) || AnalysisParts.parse($0.name) != nil) }.sorted { $0.id > $1.id }
         for e in old {
             let earlier = AnalysisParts.parse(e.name) == nil
@@ -988,7 +986,7 @@ enum VisionSync {
             try await api.trash([e.id]); gone.insert(e.id)
         }
         let trashed = try await api.trashedMedia(all: true).filter {
-            !$0.isFolder && $0.id > 0 && ($0.name.hasPrefix(stem) && $0.name.hasSuffix(".lzfse") || AnalysisParts.parse($0.name) != nil || MoveFile.parse($0.name)?.people == true)
+            !$0.isFolder && $0.id > 0 && ($0.name.hasPrefix(stem) && $0.name.hasSuffix(".lzfse") || AnalysisParts.parse($0.name) != nil)
                 && (gone.contains($0.id) || $0.parentId == folder.id)
         }
         try await api.eraseTrashed(trashed.map(\.id))
