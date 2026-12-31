@@ -1,5 +1,6 @@
 import Foundation
 import Photos
+import UIKit
 
 /// An album made in Fotos for Android. It lives in the shared file only, not in Photos: it can hold photos that are not on this iPhone.
 struct NotesAlbum: Equatable, Sendable {
@@ -30,6 +31,10 @@ final class AndroidNotes {
         var agreed: [String: Agreed]?
         /// Put into an album before they were in Drime (album → item IDs): it knows photos by their files there
         var waiting: [String: Set<String>]?
+        /// Albums of Photos (localIdentifier) and their entries in the file
+        var links: [String: AlbumLink]?
+        /// The file was seen in Drime
+        var seen: Bool?
     }
     struct Agreed: Codable, Equatable, Sendable {
         /// The items it was about. If one of them is gone, nobody changed anything: they meet anew.
@@ -39,9 +44,15 @@ final class AndroidNotes {
     private var notes = LibraryNotes()
     private var agreed: [String: Agreed] = [:]
     private var waiting: [String: Set<String>] = [:]
+    private var links: [String: AlbumLink] = [:]
+    private var seen = false
+    /// Counts changes of `notes`, for work on them off the main thread
+    private var edits = 0
 
     private(set) var albums: [NotesAlbum] = []
     private var map = FileMap()
+    /// Albums of Photos that Android shows as well (localIdentifier) → what is in them but not in Photos, because it is only in Drime
+    private(set) var extras: [String: Set<String>] = [:]
 
     private init() {}
 
@@ -70,7 +81,8 @@ final class AndroidNotes {
             }.value
             guard ok, at == epoch else { return false }
             if let kept, let n = LibraryNotes(tree: kept.notes) {
-                notes = n; agreed = kept.agreed ?? [:]; waiting = kept.waiting ?? [:]
+                notes = n; agreed = kept.agreed ?? [:]; waiting = kept.waiting ?? [:]; links = kept.links ?? [:]
+                seen = kept.seen ?? !n.isEmpty
             }
             loaded = true
             return true
@@ -83,10 +95,10 @@ final class AndroidNotes {
 
     private func save() {
         guard loaded else { return }
-        let notes = self.notes, agreed = self.agreed, waiting = self.waiting, before = saving
+        let notes = self.notes, agreed = self.agreed, waiting = self.waiting, links = self.links, seen = self.seen, before = saving
         saving = Task.detached(priority: .utility) {
             await before?.value
-            guard let all = try? JSONEncoder().encode(Kept(notes: notes.tree, agreed: agreed, waiting: waiting)) else { return }
+            guard let all = try? JSONEncoder().encode(Kept(notes: notes.tree, agreed: agreed, waiting: waiting, links: links, seen: seen)) else { return }
             try? all.write(to: Self.file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
     }
@@ -95,7 +107,7 @@ final class AndroidNotes {
     func forget() {
         epoch += 1
         pending?.cancel(); looking?.cancel()
-        notes = LibraryNotes(); agreed = [:]; waiting = [:]; albums = []; map = FileMap()
+        notes = LibraryNotes(); agreed = [:]; waiting = [:]; albums = []; map = FileMap(); links = [:]; extras = [:]; seen = false; edits += 1
         loaded = true; lastRead = .distantPast
         takeExcluded()
         let before = saving
@@ -139,13 +151,15 @@ final class AndroidNotes {
     func libraryChanged() {
         looking?.cancel()
         looking = Task {
-            guard await load(), !notes.isEmpty else { return }
+            guard await load(), seen else { return }
             await resolve()
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled, running == nil, PhotoIndex.shared.ready, DrimeAPI.shared.isConnected else { return }
             let found = await meet()
             guard !Task.isCancelled else { return }
-            if found.contains(where: { $0.tells }) || joins(found) { syncSoon() }
+            if found.contains(where: { $0.tells }) || joins(found) { return syncSoon() }
+            let plan = await compare()
+            if !Task.isCancelled, plan.news { syncSoon() }
         }
     }
 
@@ -168,14 +182,27 @@ final class AndroidNotes {
                 if let data = d, let n = await Task.detached(operation: { LibraryNotes.read(data) }).value { copies.append(Copy(id: f.id, notes: n)) }
             }
             guard at == epoch else { return }
-            var news = false
-            for c in copies { if notes.add(c.notes) { news = true } }
-            if news { save(); takeExcluded() }
+            let theirs = copies.map(\.notes), mine = notes, edit = edits
+            var (all, news) = await Task.detached(priority: .utility) { () -> (LibraryNotes, Bool) in
+                var n = mine, news = false
+                for c in theirs { if n.add(c) { news = true } }
+                return (n, news)
+            }.value
+            guard at == epoch else { return }
+            if news {
+                if edits != edit { all.add(notes) }   // changed here meanwhile
+                notes = all; edits += 1
+            }
+            if news || !seen { seen = true; save(); takeExcluded() }
             await resolve()
             try await agree()
-            guard at == epoch, !notes.isEmpty, notes.writable, copies.allSatisfy(\.notes.writable) else { return }
-            var there = copies.first?.notes ?? LibraryNotes()
-            if copies.count != 1 || there.add(notes) { try await write(in: root, replacing: copies.map(\.id)) }
+            guard at == epoch else { return }
+            try await agreeAlbums()
+            guard at == epoch, !notes.isEmpty, notes.writable, theirs.allSatisfy(\.writable) else { return }
+            let now = notes
+            let differs = await Task.detached(priority: .utility) { var there = theirs.first ?? LibraryNotes(); return there.add(now) }.value
+            guard at == epoch else { return }
+            if copies.count != 1 || differs { try await write(in: root, replacing: copies.map(\.id)) }
         } catch { Log.note("notes of Android: not synced – \(error.localizedDescription)") }
     }
 
@@ -185,7 +212,8 @@ final class AndroidNotes {
         let dir = FileManager.default.temporaryDirectory, id = UUID().uuidString
         let file = dir.appendingPathComponent("notes-\(id).json"), body = dir.appendingPathComponent("notes-body-\(id)")
         defer { try? FileManager.default.removeItem(at: file); try? FileManager.default.removeItem(at: body) }
-        try notes.data().write(to: file, options: .atomic)
+        let now = notes
+        try await Task.detached(priority: .utility) { try now.data().write(to: file, options: .atomic) }.value
         let (sha, size) = try BackupEngine.sha256(of: file), api = DrimeAPI.shared
         let u = DrimeAPI.Upload(file: file, name: LibraryNotes.name, size: size, mime: "application/json", parentID: root.id, sha256: sha,
                                 lastModified: Int64(Date().timeIntervalSince1970 * 1000), workspace: root.workspaceId ?? 0)
@@ -222,7 +250,7 @@ final class AndroidNotes {
     private func resolve() async {
         await PhotoIndex.shared.settled()
         let items = PhotoIndex.shared.items, records = Ledger.shared.records, cloud = Ledger.shared.cloud
-        guard !notes.albums.isEmpty || !albums.isEmpty else { return }
+        guard seen else { return }
         map = await Task.detached(priority: .utility) {
             var m = FileMap()
             for it in items.values {
@@ -241,7 +269,10 @@ final class AndroidNotes {
     /// The albums as the screens see them
     private func show() {
         let index = PhotoIndex.shared
-        let new = notes.albums.map { a -> NotesAlbum in
+        let all = notes.albums, linked = Dictionary(links.compactMap { l, k in k.id.map { ($0, l) } }, uniquingKeysWith: { a, _ in a })
+        var more: [String: Set<String>] = [:]
+        for a in all { if let l = linked[a.id] { more[l] = Set(a.photos.compactMap { map[$0, notes.content($0)] }).filter { index.item($0)?.isLocal == false } } }
+        let new = all.filter { linked[$0.id] == nil }.map { a -> NotesAlbum in
             var ids = Set(a.photos.compactMap { map[$0, notes.content($0)] })
             ids.formUnion(waiting[a.id] ?? [])
             let found = ids.compactMap { index.item($0) }.filter { !$0.asset.isHidden }.sorted { ($0.taken, $0.asset.id) < ($1.taken, $1.asset.id) }
@@ -249,9 +280,9 @@ final class AndroidNotes {
             return NotesAlbum(id: Self.prefix + a.id, title: a.name.isEmpty ? "Untitled" : a.name, created: a.created, newestFirst: a.newestFirst,
                               cover: cover.flatMap { members.contains($0) ? $0 : nil } ?? members.last, excluded: a.excluded, members: members)
         }
-        guard new != albums else { return }
-        albums = new
-        if new.contains(where: \.excluded) { PhotoIndex.shared.findLeftOut() }
+        guard new != albums || more != extras else { return }
+        albums = new; extras = more
+        if new.contains(where: \.excluded) || more.keys.contains(where: { ExcludedAlbums.shared.ids.contains(Albums.id(forLocal: $0)) }) { PhotoIndex.shared.findLeftOut() }
         AlbumActions.changed()
     }
 
@@ -263,7 +294,9 @@ final class AndroidNotes {
     }
     /// The photos of these albums that stay out of All Photos
     func members(of excluded: Set<String>) -> Set<String> {
-        albums.reduce(into: []) { if excluded.contains($1.id) { $0.formUnion($1.members) } }
+        guard !excluded.isEmpty else { return [] }
+        let more = extras.reduce(into: Set<String>()) { if excluded.contains(Albums.id(forLocal: $1.key)) { $0.formUnion($1.value) } }
+        return albums.reduce(into: more) { if excluded.contains($1.id) { $0.formUnion($1.members) } }
     }
 
     // MARK: Favorites and captions
@@ -310,6 +343,7 @@ final class AndroidNotes {
     private func agree() async throws {
         let at = epoch, found = await meet()
         guard at == epoch, !found.isEmpty else { return }
+        edits += 1
         let now = Date().timeIntervalSince1970, same = notes.byContent()
         var told = 0
         for m in found where m.tells {
@@ -380,6 +414,7 @@ final class AndroidNotes {
 
     private func change(_ id: String, _ work: (_ key: String, _ now: Double) -> Void) throws {
         guard loaded, notes.writable, album(id) != nil else { throw LocalServer.Failure.notFound }
+        edits += 1
         work(String(id.dropFirst(Self.prefix.count)), Date().timeIntervalSince1970)
         save(); show(); syncSoon()
     }
@@ -425,6 +460,166 @@ final class AndroidNotes {
     /// A duplicate, or the one of several that stays, gets the albums of the others.
     func passOn(from others: [String], to item: String) {
         for a in albums where !a.members.contains(item) && others.contains(where: { a.members.contains($0) }) { try? add([item], to: a.id) }
+    }
+
+    // MARK: Albums of Apple's Photos
+
+    private struct InPhotos: Sendable { let lid: String, title: String, start: Date?, items: Set<String> }
+    /// What `agreeAlbums` would do
+    private struct Plan: Sendable {
+        var full = false
+        /// Not linked yet: to which entry (nil: a new one)
+        var new: [(album: InPhotos, id: String?)] = []
+        var linked: [(album: InPhotos, id: String, moves: AlbumLink.Moves, both: Set<String>, tellName: Bool, takeName: String?)] = []
+        /// Deleted here, deleted on another device, and links to a photo library that is not here any more
+        var goneHere: Set<String> = [], goneThere: Set<String> = [], lost: Set<String> = []
+        /// Something to tell the others
+        var news: Bool { !new.isEmpty || !goneHere.isEmpty || linked.contains { $0.moves.tells || $0.tellName } }
+    }
+
+    /// The albums in Photos beside those in the file. Several items can be one photo there (`FileMap`): the first stands for all of them.
+    private func compare() async -> Plan {
+        // with some photos only, nobody can tell what is missing
+        guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized, PhotoIndex.shared.ready, notes.writable else { return Plan() }
+        let items = PhotoIndex.shared.items, byLocal = PhotoIndex.shared.byLocal, records = Ledger.shared.records, cloud = Ledger.shared.cloud
+        let map = self.map, links = self.links, notes = self.notes
+        return await Task.detached(priority: .utility) {
+            var plan = Plan(); plan.full = true
+            var stands: [String: String] = [:], known = Set<String>()
+            for it in items.values {
+                guard let f = Self.files(it, records, cloud), let s = map.item[f.main] else { continue }
+                stands[it.asset.id] = s
+            }
+            for it in items.values { if it.asset.isHidden { continue }; if case .cloud = it.source { continue }; if let s = stands[it.asset.id] { known.insert(s) } }
+            for it in items.values where it.asset.isHidden { if let s = stands[it.asset.id] { known.remove(s) } }
+            var freed: [String: Set<String>] = [:]
+            for r in records.values where r.freed { for a in r.snapshot?.albums ?? [] { if let s = stands[r.assetID] { freed[a, default: []].insert(s) } } }
+
+            var there: [InPhotos] = []
+            PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumRegular, options: nil).enumerateObjects { c, _, _ in
+                var ids = freed[c.localIdentifier] ?? []
+                PHAsset.fetchAssets(in: c, options: PhotoIndex.fetchOptions(hidden: false)).enumerateObjects { a, _, _ in
+                    if let s = byLocal[a.localIdentifier].flatMap({ stands[$0] }) { ids.insert(s) }
+                }
+                there.append(InPhotos(lid: c.localIdentifier, title: c.localizedTitle ?? "", start: c.startDate, items: ids.intersection(known)))
+            }
+            let present = Set(there.map(\.lid)), ours = Set(links.filter { $0.value.id != nil }.keys)
+            plan.goneHere = AlbumLink.deleted(ours, there: present)
+            plan.lost = Set(links.keys).subtracting(present).subtracting(plan.goneHere)
+
+            let noted = Dictionary(notes.albums.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            var taken = Set(links.filter { present.contains($0.key) }.compactMap(\.value.id))
+            for p in there.sorted(by: { $0.lid < $1.lid }) {
+                if let l = links[p.lid] {
+                    guard let id = l.id else { continue }
+                    guard let a = noted[id] else { plan.goneThere.insert(p.lid); continue }
+                    let theirs = Set(a.photos.compactMap { map[$0, notes.content($0)] })
+                    let m = AlbumLink.moves(here: p.items, there: theirs, base: l.items, known: known)
+                    let both = p.items.union(m.add).subtracting(m.remove)
+                    let tell = p.title != l.name && p.title != a.name && !p.title.isEmpty
+                    plan.linked.append((p, id, m, both, tell, !tell && a.name != p.title && !a.name.isEmpty ? a.name : nil))
+                } else if !p.title.isEmpty {
+                    // after a reinstall, or on a second iPhone: the entry this album has already
+                    let id = noted.values.filter { $0.apple && $0.name == p.title && !taken.contains($0.id) }.map(\.id).min()
+                    guard id != nil || !p.items.isEmpty else { continue }
+                    if let id { taken.insert(id) }
+                    plan.new.append((p, id))
+                }
+            }
+            return plan
+        }.value
+    }
+
+    private func agreeAlbums() async throws {
+        let at = epoch
+        var plan = await compare()
+        guard at == epoch, plan.full else { return }
+        let now = Date().timeIntervalSince1970
+        func main(_ ids: Set<String>) -> [Int64] { ids.compactMap(entry) }
+        if plan.news || !plan.lost.isEmpty { edits += 1 }
+        for l in plan.goneHere { if let id = links[l]?.id { notes.set(album: id, "deleted", .bool(true), now: now) }; links[l] = nil }
+        for l in plan.lost { links[l] = nil }
+        if !plan.new.isEmpty {
+            for (p, known) in plan.new {
+                let id = known ?? UUID().uuidString.lowercased()
+                if known == nil { notes.make(album: id, name: p.title, created: p.start ?? Date(), now: now) }
+                links[p.lid] = AlbumLink(id: id, name: p.title)
+            }
+            Log.note("notes of Android: \(plan.new.count) albums of Photos are new")
+            plan = await compare()   // now with their entries
+            guard at == epoch else { return }
+        }
+        for x in plan.linked {
+            if x.tellName { notes.set(album: x.id, "name", .string(x.album.title), now: now) }
+            if x.moves.tells {
+                notes.set(album: x.id, main(x.moves.tellAdded), inside: true, now: now)
+                let out = x.moves.tellRemoved
+                if !out.isEmpty {
+                    notes.set(album: x.id, notes.albums.first { $0.id == x.id }?.photos.filter { map[$0, notes.content($0)].map { out.contains($0) } ?? false } ?? [], inside: false, now: now)
+                }
+            }
+            if !x.moves.takes, x.takeName == nil { links[x.album.lid] = AlbumLink(id: x.id, name: x.album.title, items: x.both) }
+        }
+        save(); show()
+
+        for x in plan.linked where x.moves.takes || x.takeName != nil {
+            guard let c = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [x.album.lid], options: nil).firstObject else { continue }
+            do {
+                let a = PhotoAlbum(id: Albums.id(c), title: x.album.title, collection: c, count: 0)
+                if let n = x.takeName { try await Albums.rename(a, to: n) }
+                if !x.moves.add.isEmpty { try await Albums.add(Array(x.moves.add), to: a); try await Albums.addFreed(Array(x.moves.add), to: c) }
+                if !x.moves.remove.isEmpty {
+                    let all = copies(of: x.moves.remove)
+                    try await Albums.remove(all, from: a); try await Albums.removeCopies(all, from: c)
+                }
+                guard at == epoch else { return }
+                links[x.album.lid] = AlbumLink(id: x.id, name: x.takeName ?? x.album.title, items: x.both)
+            } catch { Log.note("notes of Android: an album in Photos was not changed – \(error.localizedDescription)") }
+        }
+        if plan.linked.contains(where: { $0.moves.takes || $0.takeName != nil }) { save(); AlbumActions.changed() }
+        await deleteHere(plan.goneThere)
+    }
+
+    /// The items that share a file with one of these
+    private func copies(of items: Set<String>) -> [String] {
+        let records = Ledger.shared.records, cloud = Ledger.shared.cloud
+        return PhotoIndex.shared.items.values.filter { it in Self.files(it, records, cloud).flatMap { map.item[$0.main] }.map { items.contains($0) } ?? false }.map(\.asset.id)
+    }
+
+    /// Deleted on another device: iOS asks before an app deletes an album. After a no it stays, on this iPhone only.
+    private func deleteHere(_ lids: Set<String>) async {
+        guard !lids.isEmpty, UIApplication.shared.applicationState == .active else { return }
+        let found = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: Array(lids), options: nil), at = epoch
+        let done = (try? await PHPhotoLibrary.shared().performChanges { PHAssetCollectionChangeRequest.deleteAssetCollections(found) }) != nil
+        guard at == epoch else { return }
+        for l in lids { links[l] = done ? nil : AlbumLink(id: nil) }
+        save(); show()
+        if done { AlbumActions.changed() }
+    }
+
+    /// Deleted in this app
+    func deleted(_ lid: String) {
+        guard let id = links[lid]?.id else { return }
+        edits += 1
+        notes.set(album: id, "deleted", .bool(true), now: Date().timeIntervalSince1970)
+        links[lid] = nil
+        save(); show(); syncSoon()
+    }
+    /// Photos can't hold what is only in Drime: that part of an album is in the file alone.
+    func addExtras(_ items: [String], to lid: String) {
+        let new = items.filter { i in if case .cloud = PhotoIndex.shared.item(i)?.source { return true }; return false }
+        changeExtras(new.compactMap(entry), lid, true)
+    }
+    func removeExtras(_ items: [String], from lid: String) {
+        guard let id = links[lid]?.id, let has = extras[lid] else { return }
+        let gone = has.intersection(items)
+        changeExtras(notes.albums.first { $0.id == id }?.photos.filter { map[$0, notes.content($0)].map { gone.contains($0) } ?? false } ?? [], lid, false)
+    }
+    private func changeExtras(_ entries: some Collection<Int64>, _ lid: String, _ inside: Bool) {
+        guard !entries.isEmpty, notes.writable, let id = links[lid]?.id else { return }
+        edits += 1
+        notes.set(album: id, entries, inside: inside, now: Date().timeIntervalSince1970)
+        save(); show(); syncSoon()
     }
 
     private func entry(_ item: String) -> Int64? {

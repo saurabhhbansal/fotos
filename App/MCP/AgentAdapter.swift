@@ -72,30 +72,14 @@ final class AgentLibraryAdapter: AgentLibrary {
         let new = items.filter { !inside.contains($0) }
         guard !new.isEmpty else { return }
         try await Albums.add(new, to: a)
-        // Freed items: the compressed copy in Photos joins the album, and the membership is remembered with the backup.
-        let lid = a.collection.localIdentifier
-        let freed = new.compactMap { PhotoIndex.shared.item($0) }.filter { !$0.isLocal }
-        let copies = freed.compactMap(\.standIn)
-        if !copies.isEmpty {
-            let list = PHAsset.fetchAssets(withLocalIdentifiers: copies, options: nil)
-            try await PHPhotoLibrary.shared().performChanges { PHAssetCollectionChangeRequest(for: a.collection)?.addAssets(list) }
-        }
-        for it in freed {
-            guard var r = Ledger.shared.record(asset: it.asset.id), r.freed, var s = r.snapshot, !s.albums.contains(lid) else { continue }
-            s.albums.append(lid); r.snapshot = s
-            Ledger.shared.save(r)
-        }
+        try await Albums.addFreed(new, to: a.collection)
         AlbumActions.changed()
         touched = true
     }
     func removeFromAlbum(_ album: String, _ items: [String]) async throws {
         guard let a = ref(album) else { throw Gone() }
         try await Albums.remove(items, from: a)
-        let copies = items.compactMap { PhotoIndex.shared.item($0) }.filter { !$0.isLocal }.compactMap(\.standIn)
-        if !copies.isEmpty {
-            let list = PHAsset.fetchAssets(withLocalIdentifiers: copies, options: nil)
-            try await PHPhotoLibrary.shared().performChanges { PHAssetCollectionChangeRequest(for: a.collection)?.removeAssets(list) }
-        }
+        try await Albums.removeCopies(items, from: a.collection)
         AlbumActions.changed()
         touched = true
     }

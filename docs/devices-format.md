@@ -222,13 +222,14 @@ What people say about photos in the app. Fotos for Android made this file, so it
 - `<file>` is Drime's ID of the file, as text. A leaf is always `[value, time of the change]`, the time in seconds since 1970 with fractions. `hash` is no leaf: it is the SHA-256 of the file.
 - **Photos:** `favorite` (true, false), `description` (text; `null` or empty: none). Android also has `rating`, `taken`, `place`, `archived` and `editedFile`.
 - **Albums:** `<id>` is a UUID in small letters. `name`, `description`, `created` (here the value is in **milliseconds** since 1970), `order` (`desc` newest first, also if missing; `asc`), `cover` (ID of
-  a file, a number), `excluded` (true: kept out of All Photos), `pinned`, `deleted` (true: gone; the entry stays, or an older copy would bring it back). In `photos`, `true` is in the album and
+  a file, a number), `apple` (true: an album of Apple's Photos on an iPhone), `excluded` (true: kept out of All Photos), `pinned`, `deleted` (true: gone; the entry stays, or an older copy would bring it back). In `photos`, `true` is in the album and
   `false` was taken out.
 - **Combining** goes leaf by leaf: the later time counts, at the same time the value whose JSON text sorts later. A branch only one side has is taken over whole. If something is a leaf on one side
   and a branch on the other, everybody keeps their own.
 - A change gets the time now, but always at least 0.001 later than the leaf it replaces.
 - **Everything a device doesn't know stays as it is**, in every branch. If `version` is above 1, the file is only read.
-- What counts as a copy, and how to write: as in section 2. `fotos-android (<n>).json` is a copy as well. If Drime gave the new file such a name, the copies before it stay.
+- What counts as a copy, and how to write: as in section 2. `fotos-android (<n>).json` is a copy as well. If Drime gave the new file such a name, the iPhone
+  leaves the copies before it: older versions for Android only find the plain name.
 
 ### Which photo is meant
 
@@ -244,11 +245,15 @@ What people say about photos in the app. Fotos for Android made this file, so it
   appears (section 3).
 - Its favorites are those of Apple's Photos, its captions are its own or, since iOS 27, those of Photos. They have no time. So it remembers what both sides said when they last agreed: who moved
   away from that is the one that changed something. If they never met, a favorite on one side becomes one on both. If a caption was written on both sides, both stay, one below the other.
-- Albums of this file are shown in Albums beside those of Apple's Photos and can be changed there. They are not made in Photos, which can't hold photos that are only in Drime. A photo added before
-  its backup is noted here as soon as it is in Drime.
-- Albums made in Apple's Photos are not written into this file. `rating`, `taken`, `place`, `archived`, `pinned`, `stacks` and an album's `description` are kept and not shown.
+- Albums made on Android are shown in Albums beside those of Apple's Photos and can be changed there. They are not made in Photos, which can't hold photos that are only in Drime. A photo added
+  before its backup is noted here as soon as it is in Drime.
+- **Albums of Apple's Photos** get an entry each, with `apple`, once one of their photos is in Drime. Name and photos then go both ways, by what both sides had when they last agreed. What is only in
+  Drime stays in this file and shows in the album in the app, not in Apple's Photos. Albums synced from a computer, shared and smart albums are not in it.
+  After a reinstall and on another iPhone, an album takes the `apple` entry of the same name, and both have all photos.
+- Deleted on another device: iOS asks before the album is deleted in Photos. After a no it stays on that iPhone only. Deleted in Photos: `deleted` is noted, unless all albums are gone at once.
+- Order, key photo and `excluded` of these albums are not shared. `rating`, `taken`, `place`, `archived`, `pinned`, `stacks` and an album's `description` are kept and not shown.
 
 ### What Android has to do
 
-- Read and replace `fotos-android (<n>).json` as well: today it only looks for the plain name.
+- Nothing more for the albums of Apple's Photos: they are albums like its own. `apple` has to stay in the entry.
 - Expect leaves from an iPhone: also `description` with the value `null`, and whole seconds in a time.
