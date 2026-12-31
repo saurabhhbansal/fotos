@@ -233,7 +233,9 @@ final class SmokeTests: XCTestCase {
         if tapFirst([app.buttons["More"]], timeout: 3) {
             sleep(1); shot("2a-selected-menu")
             XCTAssertTrue(app.buttons["Adjust Info"].exists, "The menu of a selection")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap(); sleep(1)
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap()
+            // while the menu closes, a tap beside it goes nowhere
+            XCTAssertTrue(app.buttons["Adjust Info"].waitForNonExistence(timeout: 10), "The menu closes"); sleep(1)
         }
         // only what is chosen, on a sheet; the check goes back
         app.buttons["library.selectionCount"].tap()
