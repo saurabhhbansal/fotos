@@ -40,7 +40,7 @@ jobs:
         # from Unsplash through Lorem Picsum, free to use, chosen without people
         run: |
           mkdir -p media/store
-          ids="10 11 12 13 14 15 16 17 18 19 20 24 27 28 29 37 40 42 46 48 49 50 53 57 58 63 74 76 84 88 89 102 104 106 110 112 116 118 119 120 122 124 128 130 133 134 136 137 139 142"
+          ids="10 11 12 13 14 15 16 17 18 19 24 27 28 29 37 40 42 46 48 49 50 53 57 58 63 74 76 84 88 89 102 104 106 110 112 116 118 119 120 122 124 128 130 133 134 136 137 139 142"
           export day=$(date +%s)
           one() { if [ $(($1 % 4)) = 0 ]; then s=1600/2000; else s=2000/1500; fi; curl -fsSL --retry 3 -o "media/store/$1.jpg" "https://picsum.photos/id/$1/$s.jpg" && touch -t "$(date -r $((day - $1 * 40000)) +%Y%m%d%H%M.%S)" "media/store/$1.jpg" || rm -f "media/store/$1.jpg"; }
           export -f one

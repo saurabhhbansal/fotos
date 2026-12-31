@@ -10,7 +10,7 @@ final class StoreScreenshots: XCTestCase {
     }
     @MainActor private func launch(_ album: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-backup.consented", "YES", "-people.allowed", "<false/>", "-whatsnew.seen", "99.0"]
+        app.launchArguments = ["-backup.consented", "YES", "-people.allowed", "<false/>", "-analysis.enabled", "<false/>", "-whatsnew.seen", "99.0"]
         app.launchEnvironment = ["HR_ACCOUNT_SAMPLE": "you@example.com"]
         if let album { app.launchEnvironment["HR_ALBUM_SHARE"] = album }
         app.launch()

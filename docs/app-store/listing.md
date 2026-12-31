@@ -70,12 +70,15 @@ With tips the app earns something, and the EU wants to know whether the develope
 
 ## Screenshots
 
-Real pictures of the app, made by `.github/workflows/screenshots.yml` ("Run workflow"): free photos, invented album names, no prices, no other platforms. App Store Connect scales the largest size
+Real pictures of the app, made by `.github/workflows/screenshots.yml` ("Run workflow"): free photos, no prices, no other platforms. App Store Connect scales the largest size
 down to the others.
 
 | Device | Pixels |
 |---|---|
 | iPhone, 6.9 inch | 1320 × 2868 |
 | iPad, 13 inch | 2064 × 2752 |
+
+The trial of 31 December 2026 gave library, photo, editor and collections. Library and editor are good as they are; collections looks empty without albums, so give it some with invented names
+before the final pictures (`UITests/StoreScreenshots.swift`), or leave that picture out.
 
 Before using them: does each show the version that is submitted? No people without their consent, no real names or addresses in them.
