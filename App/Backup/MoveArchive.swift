@@ -70,7 +70,7 @@ enum MoveArchive {
         _ = Devices.shared.id        // in the settings from now on, if it wasn't yet
         await BackgroundUploader.shared.stopAll()
         let own = Bundle.main.bundleIdentifier.flatMap { d.persistentDomain(forName: $0) } ?? [:]
-        let settings = try PropertyListSerialization.data(fromPropertyList: own.filter { MoveBox.goes(setting: $0.key) }, format: .binary, options: 0)
+        let settings = try PropertyListSerialization.data(fromPropertyList: own.filter { MoveBox.settingGoes($0.key) }, format: .binary, options: 0)
         let info = MoveBox.Info(build: build, app: Bundle.main.bundleIdentifier ?? "", saved: Date().timeIntervalSince1970, photos: somePhotos())
         let work = Task.detached(priority: .userInitiated) { () throws -> URL in
             let fm = FileManager.default, dir = fm.temporaryDirectory.appendingPathComponent("move-out", isDirectory: true)
@@ -168,7 +168,7 @@ enum MoveArchive {
                   let settings = try PropertyListSerialization.propertyList(from: d, format: nil) as? [String: Any] else { return }
             // `container` is nil where the app has no group (an unsigned test build)
             try MoveBox.place(staged, support: support, shared: AppGroup.container)
-            for (k, v) in settings where MoveBox.goes(setting: k) { UserDefaults.standard.set(v, forKey: k) }
+            for (k, v) in settings where MoveBox.settingGoes(k) { UserDefaults.standard.set(v, forKey: k) }
             // the same device goes on, with its folder in Drime
             if let id = settings["devices.id"] as? String { Devices.adopt(id) }
             UserDefaults.standard.set(true, forKey: arrivedKey)

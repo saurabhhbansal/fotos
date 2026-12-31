@@ -47,7 +47,7 @@ enum MoveBox {
     static let folder = "move-in"
 
     /// Settings, all but: sign-ins and what depends on keys in the Keychain (assistants), what iOS keeps for one app only, and notes about this app's own run.
-    static func goes(setting k: String) -> Bool {
+    static func settingGoes(_ k: String) -> Bool {
         !["agents.", "move.", "log.", "Apple", "NS", "com.apple.", "WebKit"].contains(where: k.hasPrefix)
             && !["devices.inKeychain", "spotlight.account", "backup.continueWorks", "drime.reconnect.told", "update.newest"].contains(k)
     }
