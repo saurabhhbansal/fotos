@@ -81,7 +81,8 @@ final class MoveTests: XCTestCase {
         let again = new.descendants(matching: .any)["consent.again"].firstMatch
         XCTAssertTrue(again.waitForExistence(timeout: 90), "everything is read"); shot("3-ready")
         new.terminate(); new.launch()
-        XCTAssertTrue(new.staticTexts["arrived.title"].waitForExistence(timeout: 60), "it says that everything is here"); sleep(1); shot("4-arrived")
+        XCTAssertTrue(new.staticTexts["arrived.title"].waitForExistence(timeout: 60), "it says that everything is here"); sleep(8); shot("4-arrived")
+        XCTAssertTrue(new.staticTexts["arrived.title"].isHittable, "and no other question takes its place")
         old.activate()
         XCTAssertTrue(old.staticTexts["moved.title"].waitForExistence(timeout: 30), "the old app rests"); sleep(1); shot("5-old")
         XCTAssertEqual(try step(new, "look"), everything(device))
