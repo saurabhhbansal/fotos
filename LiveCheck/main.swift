@@ -364,12 +364,17 @@ do {
                 print("INFO a folder takes a comment: \(keys(v)); listed: \(list(try await raw("comments/getAll/\(album.id)")).count)")
             } catch { print("INFO a folder takes no comment: \(error)") }
             // one request for a whole album?
-            for (what, id) in [("file", file.id), ("folder", album.id)] {
-                do {
-                    let v = try await raw("file-activities/\(id)") as? [String: Any]
-                    let acts = (v?["activities"] as? [[String: Any]]) ?? ((v?["activities"] as? [String: Any])?["data"] as? [[String: Any]]) ?? []
-                    print("INFO activities of the \(what): \(acts.count), kinds \(Set(acts.compactMap { $0["type"] as? String }).sorted()), one has: \(keys(acts.first)); reply: \(keys(v))")
-                } catch { print("INFO activities of the \(what): \(error)") }
+            let v = try await raw("file-activities/\(album.id)") as? [String: Any]
+            let acts = v?["activities"] as? [[String: Any]] ?? []
+            func number(_ d: [String: Any]?, _ k: String) -> Int64? { (d?[k] as? NSNumber)?.int64Value }
+            let inside = Set(many.map(\.id)), said = acts.filter { $0["type"] as? String == "commented" }
+            print("INFO activities of the folder: \(acts.count), of files in it: \(acts.count { number($0, "entry_id").map(inside.contains) == true })")
+            print("INFO comments among them: \(said.count), on files in it: \(said.count { number($0, "entry_id").map(inside.contains) == true }); metadata: \(said.map { keys($0["metadata"]) })")
+            for _ in 0..<30 { _ = try await raw("comments/add", "POST", ["id": many[1].id, "text": "👍"]) }
+            for q in [[:], ["types": "commented"], ["types": "commented", "page": "2"], ["types": "commented", "perPage": "100"], ["types": "commented", "days": "1"]] {
+                let r = try await raw("file-activities/\(album.id)", query: q) as? [String: Any]
+                let l = r?["activities"] as? [[String: Any]] ?? []
+                print("INFO activities with \(q.map { "\($0.key)=\($0.value)" }.sorted()): \(l.count), newest first \((number(l.first, "id") ?? 0) > (number(l.last, "id") ?? 0)), first \((number(l.first, "id") ?? 0) - (number(acts.last, "id") ?? 0)) after the oldest")
             }
             let entries = try await raw("drive/file-entries", query: ["workspaceId": "0", "folderId": album.hash, "parentIds": String(album.id), "perPage": "5"]) as? [String: Any]
             print("INFO a listed file has: \(keys((entries?["data"] as? [Any])?.first))")
