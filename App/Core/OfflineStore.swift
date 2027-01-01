@@ -357,14 +357,22 @@ final class OfflineSync {
     }
 
     @ObservationIgnored private var lastTidy = Date.distantPast
+    /// One clean-up at a time: while many previews arrive over the limit, each of them asks for one.
+    @ObservationIgnored private var tidying = false, tidyAgain = false
     /// Clears out large previews that are done with (`OfflineStore.tidy`): a few times a day and after a change of
     /// the setting. Never while items are leaving Photos.
     func tidy(now: Bool = false) {
         guard now || Date().timeIntervalSince(lastTidy) > 6 * 3600,
               PhotoIndex.shared.ready, OfflineStore.shared.ready, !FreeUp.shared.removing else { return }
+        guard !tidying else { tidyAgain = true; return }
+        tidying = true
         lastTidy = Date()
         let undecided = LargePreviews.limitGB == nil
         Task {
+            defer {
+                tidying = false
+                if tidyAgain { tidyAgain = false; tidy(now: true) }
+            }
             if undecided {
                 // First time with a limit: one that keeps every preview there is of photos only in Drime.
                 let bytes = await Task.detached(priority: .utility) { OfflineStore.shared.cacheBytes() }.value

@@ -301,19 +301,19 @@ final class ImageLoader: @unchecked Sendable {
     private func limit(_ j: Job, _ run: Int, seconds: Double) {
         issue.asyncAfter(deadline: .now() + seconds) { [weak self, weak j] in
             guard let self, let j else { return }
-            var stop: (() -> Void)?
-            let again = self.lock.withLock { () -> Bool? in
-                guard self.current(j, run) else { return nil }
-                stop = self.halt(j)
-                guard !j.retried else { return false }
+            var stop: (() -> Void)?, giveUp: Int?
+            let drainNow = self.lock.withLock { () -> Bool in
+                guard self.current(j, run) else { return false }
+                stop = self.halt(j)                          // ends this run: what still comes of it is ignored
+                guard !j.retried else { giveUp = j.run; return false }
                 j.retried = true
                 self.pending.append(j)
                 defer { self.draining = true }
                 return !self.draining
             }
             stop?()
-            if again == true { self.drain() }
-            if again == false { self.finish(j, run, nil) }
+            if drainNow { self.drain() }
+            if let giveUp { self.finish(j, giveUp, nil) }
         }
     }
 
