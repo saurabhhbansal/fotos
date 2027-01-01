@@ -80,7 +80,9 @@ final class OfflineStore: @unchecked Sendable {
         let cached = optionalCopy && kind == .preview
         if cached, !LargePreviews.stored { return }
         write(kind, id, d)
-        if cached, let limit = LargePreviews.limitBytes, bytes(.preview) - lock.withLock({ protectedBytes }) > limit { tidy() }
+        if cached, let limit = LargePreviews.limitBytes, bytes(.preview) - lock.withLock({ protectedBytes }) > limit {
+            Task { @MainActor in OfflineSync.shared.tidy(now: true) }
+        }
     }
 
     private func write(_ kind: Kind, _ id: String, _ d: Data) {
@@ -143,17 +145,39 @@ final class OfflineStore: @unchecked Sendable {
         }
     }
 
-    private func largeEntries() -> [PreviewPolicy.Entry] {
+    private func largeEntries() -> [PreviewPolicy.Entry] { largeSnapshots().entries }
+
+    private func largeSnapshots() -> (entries: [PreviewPolicy.Entry], files: [String: (name: String, used: Date?)]) {
         var out: [PreviewPolicy.Entry] = []
+        var files: [String: (name: String, used: Date?)] = [:]
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
         guard let e = FileManager.default.enumerator(at: root.appendingPathComponent(Kind.preview.rawValue),
-                                                     includingPropertiesForKeys: Array(keys)) else { return out }
+                                                     includingPropertiesForKeys: Array(keys)) else { return (out, files) }
         for case let u as URL in e where !u.hasDirectoryPath {
-            guard let us = u.lastPathComponent.firstIndex(of: "_") else { continue }
-            let id = String(u.lastPathComponent[..<us]), v = try? u.resourceValues(forKeys: keys)
-            out.append(PreviewPolicy.Entry(id: id, place: Self.place(id), used: v?.contentModificationDate ?? Date(), size: v?.fileSize ?? 0))
+            let fileName = u.lastPathComponent
+            guard let us = fileName.firstIndex(of: "_") else { continue }
+            let id = String(fileName[..<us]), v = try? u.resourceValues(forKeys: keys)
+            let mtime = v?.contentModificationDate
+            out.append(PreviewPolicy.Entry(id: id, place: Self.place(id), used: mtime ?? Date(), size: v?.fileSize ?? 0))
+            files[id] = (fileName, mtime)
         }
-        return out
+        return (out, files)
+    }
+
+    private func removeIfUnchanged(_ kind: Kind, _ id: String, expected: (name: String, used: Date?)) -> Bool {
+        writeLock.lock(); defer { writeLock.unlock() }
+        lock.lock(); let current = keys[kind]?[id]; lock.unlock()
+        guard let current, current == expected.name else { return false }
+        let u = url(kind, current)
+        let mtime = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        guard mtime == expected.used else { return false }
+        let size = (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        try? FileManager.default.removeItem(at: u)
+        lock.lock()
+        _ = keys[kind]?.removeValue(forKey: id)
+        sizes[kind, default: 0] -= size
+        lock.unlock()
+        return true
     }
 
     /// Bytes of the cache: large previews of photos that are only in Drime
@@ -164,14 +188,17 @@ final class OfflineStore: @unchecked Sendable {
     /// Off the main thread, with the library loaded.
     func tidy() {
         guard ready else { return }
-        let entries = largeEntries()
+        let (entries, files) = largeSnapshots()
         let present = Self.inPhotos(entries.compactMap(\.place.photosID))
         let gone = Set(PreviewPolicy.removable(entries, present: present, limit: LargePreviews.limitBytes,
                                                keepAll: LargePreviews.keep, now: Date()))
-        for id in gone { remove(.preview, id) }
-        let kept = entries.reduce(0) { $1.place.isCache || gone.contains($1.id) ? $0 : $0 + $1.size }
+        var removed = Set<String>()
+        for id in gone {
+            if let expected = files[id], removeIfUnchanged(.preview, id, expected: expected) { removed.insert(id) }
+        }
+        let kept = entries.reduce(0) { $1.place.isCache || removed.contains($1.id) ? $0 : $0 + $1.size }
         lock.withLock { protectedBytes = kept }
-        if !gone.isEmpty { Log.note("large previews tidied: \(gone.count) removed") }
+        if !removed.isEmpty { Log.note("large previews tidied: \(removed.count) removed") }
         tidyVideoCopies()
     }
 
