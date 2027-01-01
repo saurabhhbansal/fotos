@@ -195,10 +195,11 @@ final class AndroidNotes {
             }
             if news || !seen { seen = true; save(); takeExcluded() }
             await resolve()
+            guard at == epoch, notes.writable, theirs.allSatisfy(\.writable) else { return }
             try await agree()
             guard at == epoch else { return }
             try await agreeAlbums()
-            guard at == epoch, !notes.isEmpty, notes.writable, theirs.allSatisfy(\.writable) else { return }
+            guard at == epoch, !notes.isEmpty else { return }
             let now = notes
             let differs = await Task.detached(priority: .utility) { var there = theirs.first ?? LibraryNotes(); return there.add(now) }.value
             guard at == epoch else { return }

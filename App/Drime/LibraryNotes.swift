@@ -55,7 +55,12 @@ struct LibraryNotes: Equatable, Sendable {
     /// Takes over what the other one knows better. true: something changed here.
     @discardableResult
     mutating func add(_ o: LibraryNotes) -> Bool {
-        let a = Self.combine(&photos, o.photos), b = Self.combine(&sets, o.sets), c = Self.combine(&top, o.top)
+        let a = Self.combine(&photos, o.photos), b = Self.combine(&sets, o.sets)
+        var c = Self.combine(&top, o.top)
+        if let mineV = top["version"]?.number, let otherV = o.top["version"]?.number, otherV > mineV {
+            top["version"] = o.top["version"]
+            c = true
+        }
         return a || b || c
     }
 
