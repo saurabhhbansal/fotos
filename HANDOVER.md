@@ -1027,7 +1027,7 @@ Everything that can be done without a developer account. What only the owner can
   and `check-store-build.sh` looks for the address in the finished app.
 - **How**: `UpdateCheck` finds the release, `AppUpdate` fetches `Fotos.ipa` (background session) and compares it with GitHub's SHA-256 (`digest` of the asset; without one there is no update in the app),
   `AppRepack` signs it, `InstallServer` gives it to iOS on 127.0.0.1, and `itms-services://` makes iOS ask. iOS reads a short list first and takes it only from an address with a certificate: the
-  website makes it (`/install/manifest.plist` in `fotos-website`, from ID, version, port and a random name; it can name nothing but 127.0.0.1).
+  website makes it (`/download/manifest.plist` in `fotos-website`, from ID, version, port and a random name; it can name nothing but 127.0.0.1).
 - **The installed app decides** (`InstalledApp`): bundle IDs, rights, app group, name and profile come out of its own files, so an update can't land beside it or lose its data. The release only brings the code.
   The owner adds the .p12; the profile is in the app already, and a newer one is needed only when that has run out. Another developer account is refused. Extensions a signer app left out stay out.
 - **One file for both app IDs**: `FOTOS_ID` stands only in the Info.plists, and `AppRepack.info` turns them. Put it anywhere else in the app and that breaks.

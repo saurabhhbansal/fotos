@@ -9,7 +9,7 @@ bad=0
 no() { echo "NOT OK: $*"; bad=1; }
 has() { grep -raqF -e "$1" "$app"; }
 
-for a in fotos.saurabhbansal.dev/donate fotos.saurabhbansal.dev/setup fotos.saurabhbansal.dev/install api.github.com/repos/saurabhhbansal/fotos/releases; do
+for a in fotos.saurabhbansal.dev/donate fotos.saurabhbansal.dev/setup fotos.saurabhbansal.dev/download/manifest api.github.com/repos/saurabhhbansal/fotos/releases; do
   if [ "$kind" = store ]; then ! has "$a" || no "$a is in the App Store build"; else has "$a" || no "$a is missing"; fi
 done
 if [ "$kind" = store ]; then
