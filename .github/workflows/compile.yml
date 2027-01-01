@@ -79,4 +79,4 @@ jobs:
         run: |
           curl -fsSL -o /tmp/Fotos.ipa https://github.com/saurabhhbansal/fotos/releases/download/v1.3/Fotos.ipa
           scripts/check-update.sh /tmp/Fotos.ipa
-# run 1798823880
+# run 1798824058
