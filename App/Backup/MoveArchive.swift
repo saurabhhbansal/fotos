@@ -127,7 +127,18 @@ enum MoveArchive {
     }
     /// Nothing is known here yet that an import would replace.
     static var mayImport: Bool {
-        Ledger.shared.records.isEmpty && Ledger.shared.cloud.isEmpty && !FaceStore.shared.allPeople().contains { !$0.name.isEmpty }
+        let fm = FileManager.default
+        let drime = support.appendingPathComponent("Drime", isDirectory: true)
+        let hasFiles = { (u: URL) in !((try? fm.contentsOfDirectory(atPath: u.path)) ?? []).isEmpty }
+        return !ready
+            && Ledger.shared.records.isEmpty
+            && Ledger.shared.cloud.isEmpty
+            && Ledger.shared.extras.isEmpty
+            && !FaceStore.shared.allPeople().contains { !$0.name.isEmpty }
+            && !fm.fileExists(atPath: drime.appendingPathComponent("shared-hidden.json").path)
+            && !fm.fileExists(atPath: drime.appendingPathComponent("album-sync.json").path)
+            && !hasFiles(drime.appendingPathComponent("ai-edits", isDirectory: true))
+            && (AppGroup.shareInbox.map { !hasFiles($0) } ?? true)
     }
     /// Read, but the app has to start once more
     static var ready: Bool { MoveBox.isReady(staged) }
