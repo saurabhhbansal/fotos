@@ -867,6 +867,8 @@ final class BackupEngine {
         guard var r = Ledger.shared.record(local: a.localIdentifier) else { return false }
         let mod = (a.modificationDate ?? Date()).timeIntervalSince1970
         guard let full = res.first(where: { $0.type == (a.mediaType == .video ? .fullSizeVideo : .fullSizePhoto) }) else {
+            // An empty/incomplete resource list from Photos must not be mistaken for a reverted edit.
+            guard res.contains(where: { $0.type == (a.mediaType == .video ? .video : .photo) }) else { throw BackupError.noOriginal }
             // favorite, album, reverted edit … nothing new to upload
             r.setEdit(nil, modified: mod, several: othersMayShow(r.editedEntryID))
             Ledger.shared.save(r)
