@@ -128,8 +128,9 @@ enum CodeSign {
         var e = Data()
         func text(_ d: Data) { e.be(UInt32(d.count)); e.append(d); e.append(Data(count: (4 - d.count % 4) % 4)) }
         func op(_ n: UInt32) { e.be(n) }
-        op(1); op(6); op(2); text(Data(identifier.utf8)); op(6); op(15)
-        op(6); op(11); op(0); text(Data("subject.CN".utf8)); op(1); text(Data(name.utf8))
+        // ((identifier and anchor) and leaf) and the one above it
+        op(1); op(6); op(6); op(6); op(2); text(Data(identifier.utf8)); op(15)
+        op(11); op(0); text(Data("subject.CN".utf8)); op(1); text(Data(name.utf8))
         op(14); op(1); text(DER.oid("1.2.840.113635.100.6.2.1").dropFirst(2)); op(0)
         let one = blob(0xfade_0c00, e)
         var all = Data(); all.be(UInt32(0xfade_0c01)); all.be(UInt32(20 + one.count)); all.be(UInt32(1)); all.be(UInt32(3)); all.be(UInt32(20))

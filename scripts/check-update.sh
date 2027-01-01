@@ -27,8 +27,8 @@ extendedKeyUsage = critical,codeSigning
 basicConstraints = critical,CA:true
 C
 name="Apple Development: Fotos Check (ABCDE12345)"
-openssl req -x509 -newkey rsa:2048 -nodes -keyout root.key -out root.pem -days 30 -subj "/CN=Check Root" -config ca.cnf -extensions root 2>/dev/null
-openssl req -newkey rsa:2048 -nodes -keyout mid.key -out mid.csr -subj "/CN=Check Developer Relations" -config ca.cnf 2>/dev/null
+openssl req -x509 -newkey rsa:2048 -nodes -keyout root.key -out root.pem -days 30 -subj "/CN=Check Root $$" -config ca.cnf -extensions root 2>/dev/null
+openssl req -newkey rsa:2048 -nodes -keyout mid.key -out mid.csr -subj "/CN=Check Developer Relations $$" -config ca.cnf 2>/dev/null
 openssl x509 -req -in mid.csr -CA root.pem -CAkey root.key -CAcreateserial -out mid.pem -days 30 -extfile ca.cnf -extensions mid 2>/dev/null
 openssl req -newkey rsa:2048 -nodes -keyout leaf.key -out leaf.csr -subj "/CN=$name/OU=TESTTEAM01/O=Check" -config ca.cnf 2>/dev/null
 openssl x509 -req -in leaf.csr -CA mid.pem -CAkey mid.key -CAcreateserial -out leaf.pem -days 20 -extfile ca.cnf -extensions leaf 2>/dev/null
