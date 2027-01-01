@@ -39,8 +39,14 @@ before it may publish. Fotos for Android is built on Immich and stays under the 
 
 ## The source code
 
-No change is needed to keep it readable and nothing more: `LICENSE` is "all rights reserved" and allows reading. GitHub's own terms let others view and fork a public repository on
-GitHub. Versions up to 1.2 stay under the GPL-3.0.
+The app can stay readable and nothing more: `LICENSE` is "all rights reserved" and allows reading. GitHub's own terms let others view and fork a public repository on GitHub.
+Versions up to 1.2 stay under the GPL-3.0.
+
+**Open: the server for AI assistants says two things.** `LICENSE`, `worker/README.md` and `worker/package.json` reserve all rights, but `worker/LICENSE` is still the GPL-3.0, and
+`worker/scripts/app-bundle.mjs` still writes a GPL-3.0 notice into `Resources/agent-server.js`, which the app ships. Fotos for Android copied that file on 26 December 2026, when
+everything here was under the GPL. That copy is fine: the GPL-3.0 may be combined with the AGPL-3.0 (section 13), and what was given under it can't be taken back.
+
+Proposed: leave the server (`worker/` and `Resources/agent-server.js`) under the GPL-3.0 and say so in `LICENSE` and the READMEs. Nothing changes until the owner has decided.
 
 ## To settle before the app is sold
 
