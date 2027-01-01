@@ -47,7 +47,7 @@ jobs:
           xcrun simctl privacy "$UDID" grant photos org.homeroll.drime || true
           run=$(ls "$PWD"/build-sim/Build/Products/*.xctestrun)
           mkdir -p /tmp/rec; touch /tmp/rec/marks.txt
-          for t in testA_Library testB_Mosaic testD_Activity testE_Comment; do
+          for t in testA_Library testB_Mosaic testC_Memory testD_Activity testE_Comment testF_People; do
             echo "$(date +%s) $t record" >> /tmp/rec/marks.txt
             xcrun simctl io "$UDID" recordVideo --codec=h264 --force /tmp/rec/$t.mp4 > /tmp/rec/$t.rec 2>&1 & rec=$!
             for i in $(seq 40); do grep -q "Recording started" /tmp/rec/$t.rec && break; sleep 0.25; done

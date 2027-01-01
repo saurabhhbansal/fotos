@@ -87,7 +87,7 @@ final class RecordTests: XCTestCase {
         like.tap(); mark("liked"); wait(1.2)
         app.buttons["talk.comments"].firstMatch.tap(); wait(1.5); shot("comments-open")
         let field = app.descendants(matching: .any)["comment.field"].firstMatch
-        field.tap(); wait(1); mark("type"); field.typeText("Where was this?"); wait(0.6)
+        field.tap(); wait(1); mark("type"); field.typeText("Beautiful!"); wait(0.6)
         app.buttons["comment.send"].tap(); mark("sent"); wait(2.5); shot("comments")
         mark("end"); app.terminate()
     }
