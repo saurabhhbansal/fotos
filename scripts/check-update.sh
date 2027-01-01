@@ -34,7 +34,9 @@ openssl req -newkey rsa:2048 -nodes -keyout leaf.key -out leaf.csr -subj "/CN=$n
 openssl x509 -req -in leaf.csr -CA mid.pem -CAkey mid.key -CAcreateserial -out leaf.pem -days 20 -extfile ca.cnf -extensions leaf 2>/dev/null
 for c in root mid leaf; do openssl x509 -in $c.pem -outform DER -out $c.der; done
 openssl rsa -in leaf.key -outform DER -out leaf-key.der 2>/dev/null
-openssl pkcs12 -export -inkey leaf.key -in leaf.pem -certfile mid.pem -out leaf.p12 -passout pass:check
+# (the Mac's keychain only knows the old way of locking such a file)
+old=(); openssl pkcs12 -export -help 2>&1 | grep -q -- -legacy && old=(-legacy)
+openssl pkcs12 -export ${old[@]+"${old[@]}"} -inkey leaf.key -in leaf.pem -certfile mid.pem -out leaf.p12 -passout pass:check
 security create-keychain -p check "$key"; security unlock-keychain -p check "$key"
 security import leaf.p12 -k "$key" -P check -T /usr/bin/codesign >/dev/null
 security import root.pem -k "$key" >/dev/null 2>&1 || true
