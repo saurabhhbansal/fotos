@@ -1042,9 +1042,11 @@ enum VisionSync {
                         s.add(part)
                         return s
                     }).value else { continue }
-                    sum = next; merged.append(f.entry)
+                    sum = next
+                    if withPeople || !next.hasPeople { merged.append(f.entry) }
                 }
                 if var s = sum {
+                    if !withPeople { s = s.withoutPeople }
                     s.add(out)
                     s.version = out.version; s.device = out.device; s.part = out.part; s.base = true; s.finds = nil; s.clipModel = out.clipModel
                     out = s
