@@ -19,7 +19,10 @@ struct AboutPage: View {
 
             Section {
                 NavigationLink("What’s New") { WhatsNewPage() }.accessibilityIdentifier("account.news")
-                Button("Report a Problem…") { reporting = true }.foregroundStyle(Color.primary).accessibilityIdentifier("about.report")
+                // new, and not tried on many devices yet: marked as the owner marks such things
+                Button { reporting = true } label: { LabeledContent("Report a Problem…") { Text("Beta") } }
+                    .foregroundStyle(Color.primary)
+                    .accessibilityIdentifier("about.report")
                 HStack {
                     if let log {
                         ShareLink(item: log, preview: SharePreview("Fotos Log")) { Text("Share Log") }

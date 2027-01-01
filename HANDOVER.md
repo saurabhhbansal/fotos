@@ -1026,7 +1026,7 @@ Everything that can be done without a developer account. What only the owner can
   The owner chose (decision, 2 January 2027 IST) that reports arrive **by email through the website's worker** (`fotos-website`, `src/report.js`, `POST /report`), which describes the request.
   The app holds no key. Share Log stays, and *Share It Instead* is offered when sending fails.
 - **In the app**: `ReportRules` and `ReportSender` (Foundation only, `scripts/check-report.swift`), `ReportPage`, `CrashAsk`. The text is `ProblemReport.make`, the same as Share Log, capped at
-  200 KB (oldest log lines first).
+  200 KB (oldest log lines first). *Report a Problem* is marked Beta until it was tried on real devices (owner's rule: what is not tested in depth is marked beta).
 - **When it asks**: the last run ended while the app was in front (`log.front`, now cleared on `willResignActive`, so swiping it away in the app switcher is no crash), or iOS' own crash report
   comes (`Diagnostics`, also for crashes in the background; each of its reports is now kept once). At most once a day, not about crashes older than 3 days, switched off on the report page.
 - **Debug builds** never ask (tests end the app all the time) unless `HR_TEST_CRASH_ASK` is set, and in the simulator never send to the real address (`HR_REPORT_TO`).
