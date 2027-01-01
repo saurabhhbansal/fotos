@@ -136,9 +136,10 @@ async function file(request: Request, token: string, open: (id: string, secret: 
   try {
     r = await download(f.token, f.hash, { range });
     if (r.status === 401) {
+      await r.body?.cancel().catch(() => {});
       // Was the sign-in renewed between the two? That ends the token at once.
       const g = await open(t[1]!, t[2]!, f.token);
-      if (!('status' in g)) { await r.body?.cancel(); r = await download(g.token, g.hash, { range }); }
+      if (!('status' in g)) r = await download(g.token, g.hash, { range });
     }
   } catch (e) {
     return text(502, e instanceof Problem ? e.message : 'Drime could not be reached. Try again later.');

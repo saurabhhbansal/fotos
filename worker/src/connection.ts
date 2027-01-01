@@ -53,8 +53,21 @@ class Limit {
     return l.length >= this.most;
   }
   add(who: string) {
-    if (this.times.size > 5000) this.times.clear();
-    this.times.set(who, [...(this.times.get(who) ?? []), Date.now()]);
+    const now = Date.now(), cutoff = now - MINUTE;
+    if (this.times.size >= 5000) {
+      for (const [k, v] of this.times) {
+        const kept = v.filter((t) => t > cutoff);
+        if (kept.length) this.times.set(k, kept); else this.times.delete(k);
+      }
+      while (this.times.size >= 5000 && !this.times.has(who)) {
+        const oldest = this.times.keys().next().value;
+        if (oldest === undefined) break;
+        this.times.delete(oldest);
+      }
+    }
+    const prev = (this.times.get(who) ?? []).filter((t) => t > cutoff);
+    prev.push(now);
+    this.times.set(who, prev);
   }
 }
 
@@ -137,12 +150,13 @@ export class Connection extends DurableObject<Env> {
     this.sql.exec('INSERT INTO attempts (address, at) VALUES (?, ?)', address, now);
     if (typeof secret !== 'string' || !(await same(secret.trim(), chosen.trim()))) return refuse(403, 'wrong_secret', 'The setup secret is not right.');
     this.sql.exec('DELETE FROM attempts WHERE address = ?', address);
+    const hadSignin = !!this.signin()?.access;
     const id = random(12), access = random(32), manage = `hrm_${random(32)}`;
     const [a, m] = [await hash(access), await hash(manage)];
     this.end();
     this.sql.exec('INSERT OR REPLACE INTO connection (one, id, access, manage) VALUES (1, ?, ?, ?)', id, a, m);
     this.sql.exec('DELETE FROM signin');
-    return json(200, { access_key: `hrk_${id}_${access}`, manage_key: manage, mcp_url: `${origin}/mcp` });
+    return json(200, { access_key: `hrk_${id}_${access}`, manage_key: manage, mcp_url: `${origin}/mcp`, ...(hadSignin ? { had_signin: true } : {}) });
   }
 
   /** `token`: made by hand. `consent`: this server's own sign-in, not redeemed yet. */
