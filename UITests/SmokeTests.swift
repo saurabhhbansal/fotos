@@ -187,7 +187,7 @@ final class SmokeTests: XCTestCase {
         // permission sheet. Tapping the app meanwhile can dismiss it as denied.
         let access = ["Allow Full Access", "Allow Access to All Photos", "Allow"].map { springboard.buttons[$0] }
         #if targetEnvironment(simulator)
-        let granted = tapFirst(access, timeout: 60)
+        let granted = tapStill(access, timeout: 60)      // tapped while it slides in, "Don't Allow" can be what is hit
         note("Photos permission prompt handled: \(granted)")
         #endif
         sleep(2)
