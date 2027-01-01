@@ -2,8 +2,8 @@ import Foundation
 import MetricKit
 
 /// What iOS tells the app about itself, usually the day after: where it hung or crashed (with places in the code) and what it used.
-/// All of it stays on this iPhone unless the person shares or sends it. The reports lie as JSON in Application Support/diagnose/ with a line in the log for each;
-/// `ProblemReport` takes them from there (`LogText.report`).
+/// All of it stays on this iPhone unless the person shares or sends it. The reports lie as JSON in Application Support/diagnose/ with a
+/// line in the log for each; `ProblemReport` takes them from there (`LogText.report`).
 final class Diagnostics: NSObject, MXMetricManagerSubscriber, Sendable {
     static let shared = Diagnostics()
     static let folder = URL.applicationSupportDirectory.appending(path: "diagnose")
