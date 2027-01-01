@@ -459,7 +459,7 @@ enum PrivateHide {
                 // upload the original, then prove it
                 if proof == .missing {
                     watch.now(lid, .upload)
-                    if await engine.backUpAgain(a, not: trashed) { proof = await FreeUp.shared.prove(a, trashed: trashed) }
+                    if await engine.backUpAgain(a) { proof = await FreeUp.shared.prove(a, trashed: trashed) }
                 }
                 guard proof == .proven else { return false }
                 return await sendParts(a, wholes[lid]?.others ?? [], trashed)

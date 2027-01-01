@@ -637,7 +637,7 @@ final class BackupEngine {
 
     /// The record says "backed up", but Drime could not prove its file: sent again unless Drime still has these bytes.
     /// A damaged file is no backup, although Drime still finds it by the photo's hash.
-    func backUpAgain(_ a: PHAsset, not extraExcluded: Set<Int64> = []) async -> Bool {
+    func backUpAgain(_ a: PHAsset) async -> Bool {
         await openLayout()
         guard await claim(a.localIdentifier) else { return false }
         defer { uploading[a.localIdentifier] = nil }
@@ -645,7 +645,7 @@ final class BackupEngine {
             // (replaced once: if Drime can't confirm the new file either, it is not sent over and over)
             let damaged = resent.contains(a.localIdentifier) ? [] : FreeUp.damaged
             let replaces = Ledger.shared.record(local: a.localIdentifier)?.entries.contains(where: damaged.contains) == true
-            _ = try await again(a, PHAssetResource.assetResources(for: a), not: damaged.union(extraExcluded))
+            _ = try await again(a, PHAssetResource.assetResources(for: a), not: damaged)
             if replaces { resent.insert(a.localIdentifier) }
             return true
         } catch {
