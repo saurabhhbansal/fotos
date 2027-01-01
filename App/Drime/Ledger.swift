@@ -375,8 +375,9 @@ final class Ledger {
 
     /// Disconnect: forget everything about the Drime account.
     func reset() {
-        exec("DELETE FROM backup; DELETE FROM cloud;")
+        exec("DELETE FROM backup; DELETE FROM cloud; DELETE FROM extra WHERE asset_id LIKE 'drime-%';")
         records = [:]; byAsset = [:]; cloud = [:]; standIns = [:]; folderNames = [:]
+        extras = extras.filter { !$0.key.hasPrefix("drime-") }
         HiddenSync.reset()   // read Drime's hidden list again
         revision += 1; tookAway()
     }

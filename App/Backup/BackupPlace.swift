@@ -141,14 +141,17 @@ final class BackupPlace {
     /// All folders of this library any device ever backed up to, from the lists in "Camera uploads" and this device. What Drime does not
     /// know yet is added. `root` nil: there is no "Camera uploads" yet
     func gather(_ files: [DrimeEntry], in root: DrimeEntry?) async throws -> [BackupLocation] {
+        let session = DrimeAPI.shared.accountSession, startedAccount = DrimeAccountStore.account?.id
         var stored: [BackupLocation] = [], read: [Int64] = []
         for f in files.sorted(by: { ($0.clientLastModified ?? 0, $0.id) < ($1.clientLastModified ?? 0, $1.id) }) {
             do {
                 // one that can't be understood stays where it is
                 guard let l = LocationFile.read(try await DrimeAPI.shared.data(f.hash)) else { continue }
+                guard DrimeAPI.shared.accountSession == session, DrimeAccountStore.account?.id == startedAccount else { throw CancellationError() }
                 stored = Rules.union(stored, l.folders); read.append(f.id)
             } catch DrimeError.http(404, _) {}   // listed, but its content is gone
         }
+        guard DrimeAPI.shared.accountSession == session, DrimeAccountStore.account?.id == startedAccount else { throw CancellationError() }
         let mine = known, all = Rules.union(mine, stored)
         if all != mine { change { $0.known = all } }
         if let root, Rules.incomplete(stored, known: mine) {

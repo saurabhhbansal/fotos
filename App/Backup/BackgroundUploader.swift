@@ -229,17 +229,21 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
     }
 
     private func settle(_ data: Data, _ response: URLResponse?, _ error: Error?, _ meta: Meta) async {
-        let api = DrimeAPI.shared
+        let api = DrimeAPI.shared, session = api.accountSession
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let outcome = error != nil ? OAuthRules.Outcome.failed
             : OAuthRules.outcome(status: status, presigned: meta.storage != nil, oauth: api.signedIn || api.needsReconnect, tries: meta.tries ?? 0)
+        func sameAccount() -> Bool {
+            if let was = meta.account, DrimeAccountStore.account?.id != was { return false }
+            return api.accountSession == session
+        }
         // disconnected, or another account by now: nothing about it may get into this account's ledger
-        if let was = meta.account, DrimeAccountStore.account?.id != was {
+        if !sameAccount() {
             try? FileManager.default.removeItem(atPath: meta.body)
             lock.withLock { waiting.removeValue(forKey: meta.body) }?.resume(throwing: CancellationError())
             return
         }
-        if outcome == .again, await sendAgain(meta) { return }
+        if outcome == .again, await sendAgain(meta, session: session) { return }
         try? FileManager.default.removeItem(atPath: meta.body)
         var result: Result<DrimeEntry, Error>
         var blameless = outcome == .again || outcome == .takeBack
@@ -252,6 +256,10 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
             }
         } else {
             do { result = .success(try await Self.result(data, response, meta)) } catch { result = .failure(error) }
+        }
+        if !sameAccount() {
+            lock.withLock { waiting.removeValue(forKey: meta.body) }?.resume(throwing: CancellationError())
+            return
         }
         if let c = lock.withLock({ waiting.removeValue(forKey: meta.body) }) {
             if blameless, case .failure = result { result = .failure(TakenBack()) }
@@ -267,12 +275,14 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
     }
 
     /// The upload iOS held for too long, with a new address. false: not possible now.
-    private func sendAgain(_ meta: Meta) async -> Bool {
+    private func sendAgain(_ meta: Meta, session: UUID) async -> Bool {
         let body = URL(fileURLWithPath: meta.body)
         guard let old = meta.storage, FileManager.default.fileExists(atPath: body.path) else { return false }
         let u = DrimeAPI.Upload(file: body, name: old.name, size: meta.size, mime: old.mime, parentID: old.parentID,
                                 sha256: meta.sha256, lastModified: old.lastModified, workspace: old.workspace ?? 0)
         guard let (req, ref) = try? await DrimeAPI.shared.presignedUpload(u) else { return false }
+        if let was = meta.account, DrimeAccountStore.account?.id != was { return false }
+        guard DrimeAPI.shared.accountSession == session else { return false }
         var next = meta
         next.storage = ref; next.tries = (meta.tries ?? 0) + 1
         transfer(req, next).resume()

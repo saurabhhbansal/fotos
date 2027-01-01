@@ -51,8 +51,10 @@ enum HiddenSync {
     /// tried again with the next run.
     static func beforeListing(_ items: [CloudItem]) async throws {
         guard DrimeAPI.shared.isConnected else { return }
+        let session = DrimeAPI.shared.accountSession
         do {
             let list = try await read()
+            guard DrimeAPI.shared.accountSession == session else { return }
             unreadable = list.newestBroken
             // nothing readable: the backup must not stop for good because of it; asked again with every listing
             guard list.files.isEmpty || !list.readable.isEmpty else { return }
@@ -61,7 +63,7 @@ enum HiddenSync {
             UserDefaults.standard.set(true, forKey: restoredKey)
         } catch {
             Log.note("hidden list: not read – \(error.localizedDescription)")
-            if !known { throw error }
+            if !known, DrimeAPI.shared.accountSession == session { throw error }
         }
     }
 
@@ -76,8 +78,10 @@ enum HiddenSync {
     private static func exchange() async {
         // never before Drime was asked for the list on this install (`beforeListing`)
         guard DrimeAPI.shared.isConnected, known || unreadable else { return }
+        let session = DrimeAPI.shared.accountSession
         do {
             let list = try await read()
+            guard DrimeAPI.shared.accountSession == session else { return }
             unreadable = list.newestBroken
             lastRead = Date()
             let (merged, changes) = own().combined(with: list.state)
@@ -85,6 +89,7 @@ enum HiddenSync {
             // nothing new for Drime: its only copy already says the same
             if !merged.isEmpty, list.readable.count != 1 || list.readable[0].manifest != merged.manifest {
                 try await write(merged.manifest, replacing: list)
+                guard DrimeAPI.shared.accountSession == session else { return }
                 unreadable = false
             }
         } catch {

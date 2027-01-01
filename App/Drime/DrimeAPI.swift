@@ -245,8 +245,9 @@ final class DrimeAPI: @unchecked Sendable {
     }
 
     /// Connects with a personal access token, or disconnects (nil).
-    func setToken(_ token: String?) {
-        if let token { DrimeToken.save(token) } else { DrimeToken.remove() }
+    @discardableResult
+    func setToken(_ token: String?) -> Bool {
+        if let token { guard DrimeToken.save(token) else { return false } } else { DrimeToken.remove() }
         lock.withLock {
             if cachedToken != token || token == nil { credentialGeneration = UUID() }
             cachedToken = token; processToken = false
@@ -254,6 +255,7 @@ final class DrimeAPI: @unchecked Sendable {
         let old = oauth.remove(disconnecting: token == nil)
         // Only Disconnect ends the sign-in at Drime: that ends it for all of the account's devices.
         if token == nil, let old { endSignIn(old) }
+        return true
     }
 
     /// Connects with a finished sign-in whose account was checked. The access token is let go only after the sign-in is
