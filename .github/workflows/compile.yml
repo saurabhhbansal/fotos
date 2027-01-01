@@ -64,3 +64,19 @@ jobs:
         run: |
           [ -z "$XCODE" ] || export DEVELOPER_DIR="$XCODE"
           "$RUNNER_TEMP/compile.sh" ${{ matrix.for }}
+
+  sign:      # taken out again
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: swiftc -parse-as-library App/Core/AppVersion.swift scripts/check-version.swift -o /tmp/check-version && /tmp/check-version
+      - if: always()
+        run: scripts/check-update.sh
+      - if: always()
+        run: |
+          curl -fsSL -o /tmp/Fotos.ipa https://github.com/saurabhhbansal/fotos/releases/download/v1.3/Fotos.ipa
+          scripts/check-update.sh /tmp/Fotos.ipa
+# run 1798823740
