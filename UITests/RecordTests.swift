@@ -98,4 +98,17 @@ final class RecordTests: XCTestCase {
         drag(app, 0.6, 0.4, 400); wait(2); shot("people-2"); mark("end")
         app.terminate()
     }
+    /// Touch and hold a video in the library: it plays above the menu
+    @MainActor func testG_Hold() throws {
+        let app = start()
+        let all = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Full Access"]
+        if all.waitForExistence(timeout: 30) { all.tap() }
+        XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 120)); sleep(20)
+        shot("hold-before"); mark("go")
+        let video = app.images.matching(NSPredicate(format: "label BEGINSWITH 'Video'")).firstMatch
+        XCTAssertTrue(video.waitForExistence(timeout: 10)); print(video.frame)
+        video.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.3)
+        for i in 1...4 { wait(0.7); shot("hold-\(i)") }
+        mark("end"); app.terminate()
+    }
 }

@@ -30,6 +30,7 @@ jobs:
           one() { if [ $(($1 % 4)) = 0 ]; then s=1600/2000; else s=2000/1500; fi; curl -fsSL --retry 3 -o "media/store/$1.jpg" "https://picsum.photos/id/$1/$s.jpg" && touch -t "$(date -r $((day - $1 * 40000)) +%Y%m%d%H%M.%S)" "media/store/$1.jpg" || rm -f "media/store/$1.jpg"; }
           export -f one
           echo $ids | tr ' ' '\n' | xargs -P 6 -I{} bash -c 'one {}'
+          cp sample-clip.mp4 media/store/clip.mp4; touch media/store/clip.mp4
           n=$(ls media/store | wc -l); echo "$n photos"; [ "$n" -gt 30 ]
       - run: brew install -q xcodegen
       - name: Build
@@ -47,7 +48,7 @@ jobs:
           xcrun simctl privacy "$UDID" grant photos org.homeroll.drime || true
           run=$(ls "$PWD"/build-sim/Build/Products/*.xctestrun)
           mkdir -p /tmp/rec; touch /tmp/rec/marks.txt
-          for t in testA_Library testB_Mosaic testC_Memory testD_Activity testE_Comment testF_People; do
+          for t in testG_Hold; do
             echo "$(date +%s) $t record" >> /tmp/rec/marks.txt
             xcrun simctl io "$UDID" recordVideo --codec=h264 --force /tmp/rec/$t.mp4 > /tmp/rec/$t.rec 2>&1 & rec=$!
             for i in $(seq 40); do grep -q "Recording started" /tmp/rec/$t.rec && break; sleep 0.25; done
