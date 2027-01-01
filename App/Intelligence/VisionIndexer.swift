@@ -849,7 +849,7 @@ enum VisionSync {
                 func rank(_ f: (entry: DrimeEntry, device: String?, part: Int)) -> Int { f.device == nil ? 2 : f.device == mine ? 0 : 1 }
                 return (rank(a), a.device ?? "", -a.part, -a.entry.id) < (rank(b), b.device ?? "", -b.part, -b.entry.id)
             }
-            var n = 0, loaded = 0, over = Set<String>(), told = Set<String>()
+            var n = 0, loaded = 0, over = Set<String>(), lists: [String: [PersonRecord]] = [:]
             for f in list {
                 let device = f.device ?? "v1"
                 guard !over.contains(device) else { read.done(f.entry.id, shas: [String]()); continue }     // a newer one holds it all
@@ -866,8 +866,9 @@ enum VisionSync {
                 if file.hasPeople { UserDefaults.standard.set(true, forKey: copyKey) }
                 read.done(f.entry.id, shas: Set(file.items.keys).union(file.faces.map { Array($0.keys) } ?? []).union(file.clip.map { Array($0.keys) } ?? []))
                 if f.device == nil || file.base == true { over.insert(device) }
-                // every list of people is whole: only the newest one of a device
-                if file.people != nil, !told.insert(device).inserted { file.people = nil }
+                // Every list of people is whole: the newest one of a device counts, also for its older parts, whose faces
+                // may belong to people the newest part itself has no face of.
+                if let newest = lists[device] { file.people = newest } else { lists[device] = file.people }
                 let take = file
                 n += await Task.detached(priority: .utility) { adopt(take, bySHA: bySHA, library: library, people: people) }.value
             }

@@ -230,6 +230,7 @@ final class EditSession {
         guard let source, await v.load(source, trim: state.video) else { return fail("This video can’t be loaded right now.") }
         v.still = { [weak self] in await self?.useVideoFrame() }
         base = await v.frame()
+        guard !closed else { return }   // following would give the stopped player its video again
         v.follow(state)
         if base == nil { fail(String(localized: "Bild konnte nicht geladen werden")) }
     }
@@ -289,8 +290,10 @@ final class EditSession {
 
     /// Files made only for this editor (what a killed app leaves behind is swept at the next launch, see TempFiles)
     @ObservationIgnored private var temporary: [URL] = []
+    @ObservationIgnored private var closed = false
     /// The editor is gone from the screen.
     func close() {
+        closed = true
         video?.stop()
         ready = false
         for f in temporary { try? FileManager.default.removeItem(at: f) }
@@ -606,6 +609,11 @@ final class EditSession {
     /// Files made since the editor was opened, and those the saved settings need
     @ObservationIgnored private var made: Set<String> = []
     @ObservationIgnored private var kept: Set<String> = []
+    /// A file made for this editor. One that is ready only after it has closed would stay on the iPhone for good: it goes.
+    private func track(_ patch: AIPatch) throws {
+        guard !closed else { AIPatchStore.delete([patch.id]); throw CancellationError() }
+        made.insert(patch.id)
+    }
 
     /// The marks where they are on the shown picture
     var shownMarks: [CleanStroke] {
@@ -707,7 +715,7 @@ final class EditSession {
                 try Task.checkCancellation()
                 let filled = try await VisionWork.run(.userInitiated) { Result { try model.fill(image, mask: mask) } }.get()
                 let patch = try await EditWork.run { Result { try AIPicture.patch(filled, job, context: r.context) } }.get()
-                made.insert(patch.id); new.append(patch)
+                try track(patch); new.append(patch)
                 try Task.checkCancellation()
                 photo = AIPicture.laid([patch], on: now)
             }
@@ -718,7 +726,7 @@ final class EditSession {
             let picture = try await AIClient.picture(service, job, own: own)
             try Task.checkCancellation()
             let patch = try await EditWork.run { Result { try AIPicture.patch(picture, job, context: r.context) } }.get()
-            made.insert(patch.id); new = [patch]
+            try track(patch); new = [patch]
             try Task.checkCancellation()
         }
         // with a wish something else may stand there now: that keeps the depth it had
@@ -752,7 +760,7 @@ final class EditSession {
         let picture = try await AIClient.picture(service, job, own: own)
         try Task.checkCancellation()
         let patch = try await EditWork.run { Result { try AIPicture.patch(picture, job, context: r.context) } }.get()
-        made.insert(patch.id)
+        try track(patch)
         try Task.checkCancellation()
         // what was drawn stays on its place of the photo
         let ink = drawing(in: draft)
