@@ -139,9 +139,12 @@ func check(_ ok: Bool, _ what: String) { if !ok { failed += 1; print("FAILED:", 
             // (an app's list holds the programs of its parts, whose signatures differ in the time)
             func own(_ v: Any?) -> NSDictionary { NSDictionary(dictionary: (v as! [String: Any]).filter { !$0.key.hasPrefix("PlugIns/") }) }
             for k in ["files", "files2", "rules", "rules2"] { check(own(one[k]).isEqual(own(two[k])), "\(program), \(k) in CodeResources") }
-            // the list of checksums: with the same CodeResources, byte for byte.
-            if folder.isEmpty { check(heads(a[0]!) == heads(b[0]!), "\(program), head of the list: \(hex(heads(a[0]!))) | \(hex(heads(b[0]!)))") }
-            else { check(a[0] == b[0], "\(program), list of checksums: \(hex(heads(a[0]!))) | \(hex(heads(b[0]!)))") }
+            // The list of checksums. The first page names the length of the signature, for which codesign leaves more room than is needed, and the
+            // lines of CodeResources may be set differently: what is in both was compared above, and check-update.sh has codesign look at ours.
+            check(heads(a[0]!) == heads(b[0]!), "\(program), head of the list: \(hex(heads(a[0]!))) | \(hex(heads(b[0]!)))")
+            check(a[0]!.count == b[0]!.count, "\(program), number of checksums")
+            let first = Int(a[0]!.be32(16)) - 7 * 32, other = (0..<(a[0]!.count - first) / 32).filter { a[0]!.part(first + $0 * 32, 32) != b[0]!.part(first + $0 * 32, 32) }
+            check(Set(other).isSubset(of: [4, 7]), "\(program), checksums that differ: \(other)")
         }
     }
     static func heads(_ cd: Data) -> Data { Data(cd.prefix(Int(cd.be32(16)) - 7 * 32)) }
