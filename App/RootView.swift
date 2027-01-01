@@ -1,4 +1,7 @@
 import SwiftUI
+#if DEBUG
+import Photos
+#endif
 
 struct RootView: View {
     #if DEBUG && targetEnvironment(simulator)
@@ -225,13 +228,14 @@ struct RootView: View {
             if ProcessInfo.processInfo.environment["HR_TEST_EXCLUDED"] == "1" { await ExcludedSample.add() }
             if let page = ProcessInfo.processInfo.environment["HR_ALBUM_SHARE"] {
                 await index.settled()
-                if page.hasPrefix("talk") { SharedAlbums.shared.sampleTalk(); await index.settled() }
+                if page.hasPrefix("talk") { Self.samplePictures(); SharedAlbums.shared.sampleTalk(); await index.settled() }
                 else if !page.hasPrefix("sync") { SharedAlbums.shared.sample(linked: page == "linked") }
                 if page.hasPrefix("sync") {
                     AlbumSync.shared.sample(fresh: page == "sync")
                     index.rebuild()
                 }
                 else if page == "talk" { sampleTalk = true }
+                else if page == "talkAlbum" { index.rebuild(); AlbumActions.changed() }
                 else if page == "talkPhoto" { app.open((901...908).compactMap { index.anyItem(SharedAlbums.itemID($0))?.asset }, at: 0) }
                 else if page == "new" { sampleAlbum = true }
                 else if page == "space" { sampleSpace = true }
@@ -765,3 +769,23 @@ private struct ScaleTabBar: UIViewRepresentable {
             .image { _ in text.draw(at: .zero) }.withRenderingMode(.alwaysTemplate)
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+extension RootView {
+    /// The sample album shows photos of the simulator's library in place of files from Drime
+    static func samplePictures() {
+        let o = PHFetchOptions(); o.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        let all = PHAsset.fetchAssets(with: .image, options: o), r = PHImageRequestOptions()
+        r.isSynchronous = true; r.deliveryMode = .highQualityFormat; r.resizeMode = .exact
+        for (i, n) in [3, 5, 9, 12, 14, 17, 20, 23].enumerated() where n < all.count {
+            let a = all.object(at: n), id = SharedAlbums.itemID(Int64(901 + i))
+            Ledger.shared.updateExtra(id) { $0.ratio = Double(a.pixelWidth) / Double(max(1, a.pixelHeight)) }
+            for (kind, edge) in [(OfflineStore.Kind.thumbnail, 500.0), (.preview, 2000.0)] {
+                PHImageManager.default().requestImage(for: a, targetSize: CGSize(width: edge, height: edge), contentMode: .aspectFit, options: r) { img, _ in
+                    if let d = img?.jpegData(compressionQuality: 0.92) { OfflineStore.shared.store(kind, id, d) }
+                }
+            }
+        }
+    }
+}
+#endif

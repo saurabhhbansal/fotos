@@ -1,0 +1,68 @@
+name: Record the app
+# Only on this branch, never merged: a screen recording of the app in the simulator with free photos.
+on:
+  push:
+permissions:
+  contents: read
+concurrency:
+  group: record-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  record:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Start an iPhone meanwhile
+        run: |
+          UDID=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | test("iOS-26")) | .value[] | select(.name == "iPhone 17 Pro")] | last | .udid')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID" || true
+      - name: Free photos
+        run: |
+          mkdir -p media/store
+          ids="10 11 12 13 14 15 16 17 18 19 24 27 28 29 37 40 42 46 48 49 50 53 57 58 63 74 76 84 88 89 102 104 106 110 112 116 118 119 120 122 124 128 130 133 134 136 137 139 142"
+          export day=$(date +%s)
+          one() { if [ $(($1 % 4)) = 0 ]; then s=1600/2000; else s=2000/1500; fi; curl -fsSL --retry 3 -o "media/store/$1.jpg" "https://picsum.photos/id/$1/$s.jpg" && touch -t "$(date -r $((day - $1 * 40000)) +%Y%m%d%H%M.%S)" "media/store/$1.jpg" || rm -f "media/store/$1.jpg"; }
+          export -f one
+          echo $ids | tr ' ' '\n' | xargs -P 6 -I{} bash -c 'one {}'
+          n=$(ls media/store | wc -l); echo "$n photos"; [ "$n" -gt 30 ]
+      - run: brew install -q xcodegen
+      - name: Build
+        run: |
+          xcodegen generate -q
+          xcodebuild -project Fotos.xcodeproj -scheme Fotos -configuration Debug -destination "generic/platform=iOS Simulator" -derivedDataPath build-sim \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build-for-testing > compile.log 2>&1 || { grep -E 'error:|BUILD FAILED' compile.log | tail -60; exit 1; }
+      - name: Record
+        run: |
+          xcrun simctl bootstatus "$UDID" -b >/dev/null
+          xcrun simctl ui "$UDID" appearance light
+          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4
+          xcrun simctl addmedia "$UDID" media/store/*
+          app=$(ls -d build-sim/Build/Products/*/Fotos.app); xcrun simctl install "$UDID" "$app"
+          xcrun simctl privacy "$UDID" grant photos org.homeroll.drime || true
+          run=$(ls "$PWD"/build-sim/Build/Products/*.xctestrun)
+          mkdir -p /tmp/rec; touch /tmp/rec/marks.txt
+          for t in testA_Library testB_Mosaic testC_Memory testD_Activity testE_Comment testF_People; do
+            echo "$(date +%s) $t record" >> /tmp/rec/marks.txt
+            xcrun simctl io "$UDID" recordVideo --codec=h264 --force /tmp/rec/$t.mp4 > /tmp/rec/$t.rec 2>&1 & rec=$!
+            for i in $(seq 40); do grep -q "Recording started" /tmp/rec/$t.rec && break; sleep 0.25; done
+            echo "$(perl -MTime::HiRes=time -e 'printf "%.2f", time') $t started" >> /tmp/rec/marks.txt
+            xcodebuild test-without-building -xctestrun "$run" -destination "platform=iOS Simulator,id=$UDID" -test-timeouts-enabled YES \
+              -default-test-execution-time-allowance 400 -only-testing:FotosUITests/RecordTests/$t > $t.log 2>&1 || { echo "$t: not all of it"; grep -E "error:" $t.log | head -5; }
+            kill -INT $rec; wait $rec || true
+          done
+          cat /tmp/rec/marks.txt; ls -la /tmp/rec
+      - name: Print it
+        if: always()
+        run: |
+          for f in /tmp/rec/*.png; do [ -f "$f" ] || continue
+            sips -s format jpeg -s formatOptions 92 "$f" --out "${f%.png}.jpg" >/dev/null
+            echo "=====BEGIN $(basename "${f%.png}").jpg"; base64 -i "${f%.png}.jpg" | fold -w 8000; echo; echo "=====END"; done
+          for f in /tmp/rec/*.mp4; do [ -f "$f" ] || continue
+            if [ $(stat -f %z "$f") -gt 25000000 ]; then avconvert --source "$f" --preset PresetHEVCHighestQuality --output "${f%.mp4}.mov" --replace >/dev/null && f="${f%.mp4}.mov"; fi
+            echo "=====BEGIN $(basename "$f")"; base64 -i "$f" | fold -w 8000; echo; echo "=====END"; done
