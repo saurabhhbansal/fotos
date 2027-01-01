@@ -58,10 +58,11 @@ enum MoveArchive {
     static func rest(_ on: Bool) {
         DrimeAPI.resting = on
         guard on else {
-            BackupEngine.shared.runIfDue(); VisionIndexer.shared.kick(); OfflineSync.shared.kick()
+            BackupEngine.shared.runIfDue(); VisionIndexer.shared.kick(); OfflineSync.shared.kick(); RestoreOriginals.shared.kick()
             return
         }
         BackupEngine.shared.cancel(); AlbumSync.shared.stop(); VisionIndexer.shared.stop(); OfflineSync.shared.stop()
+        RestoreOriginals.shared.stop(); PrivateHide.stop()
     }
 
     /// The finished file, still in this app's temporary folder

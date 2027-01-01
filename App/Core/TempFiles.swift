@@ -27,6 +27,8 @@ enum TempFiles {
                 || $0.hasPrefix("notes-") || $0.hasPrefix("devices-") || $0.hasPrefix("shared-hidden-")
                 || $0 == "move-out" || $0 == "kuerzen" || $0.hasPrefix("rueckblick")
         }
+        // an export the other app sent here: removed once read, left behind when iOS ends the app before that
+        clean(URL.documentsDirectory.appendingPathComponent("Inbox"), olderThan: day) { $0.lowercased().hasSuffix(".fotosmove") }
         clean(BackgroundUploader.bodies, olderThan: hour) { !uploads.contains($0) }
         // compressed copies made for Photos (Free Up Space): moved into Photos at once, left only by a killed run
         clean(StandIn.folder, olderThan: day)

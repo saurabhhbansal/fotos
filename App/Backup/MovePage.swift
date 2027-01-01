@@ -88,7 +88,7 @@ struct MovePage: View {
         let time = BackgroundTime.begin("move")
         work = Task {
             do {
-                let gate = MoveProgressGate.export
+                let gate = MoveProgressGate()
                 file = try await MoveArchive.export(previews: previews) { p in
                     if gate.shouldSend(p) { Task { @MainActor in if done != nil { done = p } } }
                 }
@@ -127,8 +127,8 @@ struct MovePage: View {
     }
 }
 
+/// The bar moves ten times a second at most, not with every file
 private final class MoveProgressGate: @unchecked Sendable {
-    static var export: MoveProgressGate { MoveProgressGate() }
     private let lock = NSLock()
     private var lastTime: TimeInterval = 0
     private var lastValue: Double = -1
@@ -204,7 +204,7 @@ struct MoveImport: View {
         problem = nil; done = 0
         ScreenAwake.set(.move, true)
         let time = BackgroundTime.begin("move")
-        let gate = MoveProgressGate.export
+        let gate = MoveProgressGate()
         work = Task {
             do { try await MoveArchive.take(u) { p in if gate.shouldSend(p) { Task { @MainActor in if done != nil { done = p } } } }; ready() } catch {
                 if !(error is CancellationError) { problem = error.localizedDescription }

@@ -38,6 +38,9 @@ enum AgentAccess {
         return revoked == true ? nil : "If Drime still lists the server under Settings, Devices & apps, disconnect it there."
     }
 
+    /// A server that is set up anew forgets the sign-in it had, without ending it.
+    static let forgotten = "If Drime still lists the server’s earlier sign-in under Settings, Devices & apps, disconnect it there."
+
     /// The server did not answer when it should have let go.
     static func unreachable(signIn: Bool) -> String {
         signIn ? "The server could not be reached and still has its access. End it in Drime under Settings, Devices & apps."

@@ -530,6 +530,7 @@ review at most 25 people can sign in; the access token has no such limit.
   one from a slow and broken server. Other places (stills, AirPlay, private albums) use the storage address (`lastingStream`).
 - **Share extension** never renews. It uses the app's token while that is good, else the file goes to `share-inbox` in the app group
   (`ShareInbox`), and `ShareInboxSender` sends it when the app opens or iOS wakes it. Files for another account stay there.
+  One that Drime says it has already goes there too: that may be a file in its trash or in a shared album, which only the app can tell.
 - **Accounts** (`DrimeConnection.signIn`): same `users/me` id → everything is kept, the access token leaves the Keychain last. Another
   account → refused, "Disconnect first". That path never calls `logout` or `Ledger.reset`.
 - **The account changes while the app is open**: signing in and disconnecting post `.drimeAccountChanged`; `AppModel.followAccount` then moves
@@ -792,7 +793,8 @@ review at most 25 people can sign in; the access token has no such limit.
   owner: photos removed from this iPhone by default, other devices on request, Shared Albums only when they were synced and are gone from iCloud
   (ticked by default), 10 GB stay free (5 at least), Wi-Fi and charger as in the backup, nothing is deleted in Drime.
 - **One photo's way back** is that of Save to Device (`PrivateHide.bring`). An original counts when the file from Drime had the right checksum and Photos
-  hands out the same bytes. Bursts and Apple's Hidden album can't be compared; there iOS' word counts.
+  hands out the same bytes. Bursts and Apple's Hidden album can't be compared; there iOS' word counts. A photo's small copy is noted before the
+  original is made (`restore.json`, `unchecked`): a run that ends before the comparison does it next time, and the copy waits until then.
 - **Small copies** can't leave one by one, because iOS asks each time. They are collected (`restore.json`) and the owner removes all that are ready with a button,
   as often as they like, also while the restore runs (the owner's decision). They land in Apple's Recently Deleted, which no app can empty: the page says so, because only that frees the space.
   A small copy edited in Photos stays.
