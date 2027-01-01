@@ -13,7 +13,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 LOCAL_SIGN=0
-ID=org.homeroll.drime NAME=Fotos
+ID=dev.saurabhbansal.fotos.trial NAME=Fotos-Test
 SIGN_ID="-"   # "-" = ad-hoc
 while [ $# -gt 0 ]; do
   case "$1" in

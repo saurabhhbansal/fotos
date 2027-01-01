@@ -79,7 +79,13 @@ struct InstalledApp {
             guard let p = read(plugins.appendingPathComponent(n)) else { return nil }
             all["PlugIns/" + n] = p.part
         }
-        parts = all
+        // (trial only) nor may the 1.3 that replaces it: each part keeps to itself in the Keychain
+        parts = all.mapValues { p in
+            var w = p.wanted
+            if let id = w["application-identifier"] as? String, w["keychain-access-groups"] != nil { w["keychain-access-groups"] = [id] }
+            guard let xml = try? PropertyListSerialization.data(fromPropertyList: w, format: .xml, options: 0) else { return p }
+            return Part(id: p.id, rights: .init(xml: xml, der: nil), hasProfile: p.hasProfile)
+        }
         appID = m.info["FotosID"] as? String ?? "org.homeroll.drime"
         name = m.info["CFBundleDisplayName"] as? String ?? ""
         build = Int((m.info["CFBundleVersion"] as? String ?? "").split(separator: ".").first ?? "") ?? 0

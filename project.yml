@@ -9,8 +9,8 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
-    MARKETING_VERSION: "1.3"
-    CURRENT_PROJECT_VERSION: "14"   # only ever up, whatever the version is called
+    MARKETING_VERSION: "1.2.9"
+    CURRENT_PROJECT_VERSION: "13"   # only ever up, whatever the version is called
     FOTOS_BETA: ""                 # the number of a beta ("2" → "1.2 beta 2", released as v1.2-beta.2); empty: a finished version
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
@@ -19,7 +19,7 @@ settings:
     FOTOS_STORE: ""
     # The app ID, chosen by the owner: org.homeroll.drime is the app people have, dev.saurabhbansal.fotos the new one (App Store, TestFlight,
     # build-ipa.sh --new-id). Data moves from one to the other once (`MoveArchive`). Never change either: everybody's data belongs to it.
-    FOTOS_ID: org.homeroll.drime
+    FOTOS_ID: dev.saurabhbansal.fotos.trial
     SWIFT_EMIT_LOC_STRINGS: YES
     LOCALIZATION_PREFERS_STRING_CATALOGS: YES
 targets:
@@ -46,7 +46,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         FotosID: $(FOTOS_ID)
         FotosBeta: $(FOTOS_BETA)
-        CFBundleDisplayName: Fotos
+        CFBundleDisplayName: Fotos Test
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en]
         # HTTPS of the system, the Keychain and checksums only: reasons in docs/app-store/encryption.md
@@ -131,7 +131,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         FotosID: $(FOTOS_ID)
-        CFBundleDisplayName: Fotos
+        CFBundleDisplayName: Fotos Test
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en]
         # HTTPS of the system, the Keychain and checksums only: reasons in docs/app-store/encryption.md
@@ -166,7 +166,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         FotosID: $(FOTOS_ID)
-        CFBundleDisplayName: Fotos
+        CFBundleDisplayName: Fotos Test
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en]
         # HTTPS of the system, the Keychain and checksums only: reasons in docs/app-store/encryption.md

@@ -69,7 +69,7 @@ final class Devices {
         store(id)
     }
     private static func query() -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "org.homeroll.app", kSecAttrAccount as String: secret]
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "org.homeroll.app.trial", kSecAttrAccount as String: secret]
     }
     private static func stored() -> (OSStatus, String?) {
         var q = query()

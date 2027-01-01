@@ -103,7 +103,7 @@ enum DrimeError: LocalizedError, Equatable {
 
 /// Personal access token in the Keychain. Readable after the first unlock so the night backup works while locked.
 enum DrimeToken {
-    private static let service = "org.homeroll.drime"
+    private static let service = "org.homeroll.drime.trial"
     private static let account = "personal-access-token"
     private static var base: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
@@ -135,7 +135,7 @@ enum DrimeToken {
 /// The tokens of "Sign in with Drime" (`OAuthTokens`), one Keychain item of its own next to the access token's, with the
 /// same accessibility.
 enum DrimeOAuthStore {
-    private static let service = "org.homeroll.drime"
+    private static let service = "org.homeroll.drime.trial"
     /// `tokens`: this iPhone's sign-in; `revocation`: one that was disconnected and still has to be ended at Drime
     enum Item: String { case tokens = "oauth-tokens", revocation = "oauth-revocation" }
     private static func base(_ i: Item) -> [String: Any] {

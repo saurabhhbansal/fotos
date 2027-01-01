@@ -3,7 +3,7 @@ import Security
 
 /// Minimaler Keychain-Speicher für Server-Token (nie in UserDefaults).
 enum Keychain {
-    private static let service = "org.homeroll.app"
+    private static let service = "org.homeroll.app.trial"
 
     private static let lock = NSLock()
 
