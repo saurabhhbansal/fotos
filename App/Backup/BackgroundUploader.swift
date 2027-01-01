@@ -93,16 +93,30 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
         let task = transfer(req, meta)
         if handOff { task.resume(); throw HandedOff() }
         let key = meta.body
+        let cancelFlag = CancelFlag()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { c in
-                lock.withLock { waiting[key] = c }
-                task.resume()
+                let cancelled = lock.withLock {
+                    if cancelFlag.cancelled { return true }
+                    waiting[key] = c
+                    return false
+                }
+                if cancelled {
+                    try? FileManager.default.removeItem(at: body)
+                    c.resume(throwing: CancellationError())
+                } else { task.resume() }
             }
         } onCancel: {
             // stop waiting – the transfer itself continues and is adopted later
-            if let c = lock.withLock({ waiting.removeValue(forKey: key) }) { c.resume(throwing: CancellationError()) }
+            let c = lock.withLock {
+                cancelFlag.cancelled = true
+                return waiting.removeValue(forKey: key)
+            }
+            c?.resume(throwing: CancellationError())
         }
     }
+
+    private final class CancelFlag: @unchecked Sendable { var cancelled = false }
 
     private func transfer(_ req: URLRequest, _ meta: Meta) -> URLSessionUploadTask {
         let t = session.uploadTask(with: req, fromFile: URL(fileURLWithPath: meta.body))
