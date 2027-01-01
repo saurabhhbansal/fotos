@@ -114,9 +114,10 @@ struct AgentWorker: Sendable {
         }
         _ = try await info()
     }
-    func connect(consent: AgentConsent, folder: Int64, _ k: AgentKeys) async throws -> Connected {
+    func connect(consent: AgentConsent, folder: Int64, _ k: AgentKeys, allowFallback: Bool = true) async throws -> Connected {
         try await reached()
         do { return try await call("api/connect", "POST", body: ["consent": consent.body, "folder_id": folder], access: k.access, manage: k.manage, seconds: 60) } catch let e as URLError {
+            guard allowFallback else { throw e }
             // only the answer was lost? The permission works once, so asking the server saves the user another round
             guard let s = try? await status(k), s.connected, s.sign_in == true else { throw e }
             return Connected(connected: true)

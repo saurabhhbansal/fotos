@@ -422,7 +422,8 @@ final class AgentCenter {
             // what Drime gave works once: iOS should let the app hear the answer
             let time = BackgroundTime.begin("agent-connect")
             defer { time.end() }
-            done = try await w.connect(consent: consent, folder: folder.id, keys); signIn = true
+            let allowFallback = !(link?.base == w.base && link?.signIn == true && !serverSignedOut)
+            done = try await w.connect(consent: consent, folder: folder.id, keys, allowFallback: allowFallback); signIn = true
         }
         guard done.connected else { throw AgentWorker.Failure(text: String(localized: "The server sent an unexpected reply.")) }
         keys.save()

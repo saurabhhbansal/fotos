@@ -102,9 +102,14 @@ func safeFilename(_ raw: String, fallback: String = "file") -> String {
     var s = String(String.UnicodeScalarView(raw.unicodeScalars.filter { !bad.contains($0) }))
     s = s.trimmingCharacters(in: .whitespaces)
     while s.hasPrefix(".") { s.removeFirst() }          // keine versteckten Dateien, kein „..“
-    if s.count > 200 {
-        let ext = (s as NSString).pathExtension
-        s = String(s.prefix(190)) + (ext.isEmpty ? "" : "." + String(ext.prefix(9)))
+    if s.count > 200 || s.utf8.count > 240 {
+        let rawExt = (s as NSString).pathExtension
+        var ext = rawExt.isEmpty ? "" : String(rawExt.prefix(9))
+        while ext.utf8.count > 20 { ext.removeLast() }
+        let stem = rawExt.isEmpty ? s : (s as NSString).deletingPathExtension
+        var short = String(stem.prefix(190))
+        while short.utf8.count > 200 { short.removeLast() }
+        s = short + (ext.isEmpty ? "" : "." + ext)
     }
     return s.isEmpty ? fallback : s
 }
