@@ -102,6 +102,7 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
                     return false
                 }
                 if cancelled {
+                    task.cancel()       // never begun: left as it is, iOS would go on counting it as an upload under way
                     try? FileManager.default.removeItem(at: body)
                     c.resume(throwing: CancellationError())
                 } else { task.resume() }
@@ -310,7 +311,11 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
     private var eventsToken = UUID()
 
     func eventsWaiting(_ done: @escaping () -> Void) {
-        lock.withLock { finishEvents = done; eventsToken = UUID() }
+        let (token, early) = lock.withLock { () -> (UUID, Bool) in
+            finishEvents = done; eventsToken = UUID()
+            return (eventsToken, eventsDelivered)
+        }
+        if early { DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in self?.finishIfDone(anyway: true, token: token) } }
         reconnect()
         finishIfDone()   // the events may have come first: `reconnect` runs at launch too
     }

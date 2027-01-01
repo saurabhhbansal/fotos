@@ -232,6 +232,13 @@ enum MoveBox {
         ok = true
         return info
     }
+    /// What an import left beside `folder` when iOS ended the app in the middle of it: as large as the whole export. Not while one is being read.
+    static func sweep(beside folder: URL) {
+        let fm = FileManager.default, dir = folder.deletingLastPathComponent(), own = "." + folder.lastPathComponent
+        for n in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where n.hasPrefix(own + ".unpack-") || n.hasPrefix(own + ".old-") {
+            try? fm.removeItem(at: dir.appendingPathComponent(n))
+        }
+    }
     /// Only below the two folders, whatever a file says
     static func safe(_ name: String) -> Bool {
         let parts = name.split(separator: "/", omittingEmptySubsequences: false)
@@ -271,6 +278,10 @@ enum MoveBox {
                     throw error
                 }
                 if existed { try? fm.removeItem(at: old) }
+            }
+            // everything is in its place: what an interrupted try had set aside is not needed any more
+            for n in (try? fm.contentsOfDirectory(atPath: target.path)) ?? [] where n.hasPrefix(".") && n.contains(".move-old-") {
+                try? fm.removeItem(at: target.appendingPathComponent(n))
             }
         }
     }

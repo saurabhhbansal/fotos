@@ -127,9 +127,18 @@ enum MoveArchive {
 
     /// "Open in Fotos" in the other app's share sheet: iOS lays a copy into this app's `Documents/Inbox` and opens it.
     static func isExport(_ u: URL) -> Bool { u.isFileURL && u.pathExtension.lowercased() == "fotosmove" }
-    static func discardIncoming(_ u: URL) { if isOwn(u) { try? FileManager.default.removeItem(at: u) } }
+    /// "Not Now", also in the middle of reading it: then it must not count with the next start either
+    static func discardIncoming(_ u: URL) {
+        taking?.cancel()
+        if isOwn(u) { try? FileManager.default.removeItem(at: u) }
+    }
+    private static var taking: Task<Data?, Error>?
     private static func isOwn(_ u: URL) -> Bool {
         u.resolvingSymlinksInPath().path.hasPrefix(URL.documentsDirectory.resolvingSymlinksInPath().path + "/Inbox/")
+    }
+    /// Said by the person in this app. (Captions read from Photos on iOS 27 and sizes of pictures are noted by themselves: they don't count.)
+    nonisolated private static func own(_ e: ItemExtra) -> Bool {
+        e.hidden != nil || e.favorite != nil || !e.metadata.isEmpty || e.caption != nil && e.caption != e.captionInPhotos
     }
     /// Nothing is known here yet that an import would replace.
     static var mayImport: Bool {
@@ -139,7 +148,7 @@ enum MoveArchive {
         return !ready
             && Ledger.shared.records.isEmpty
             && Ledger.shared.cloud.isEmpty
-            && Ledger.shared.extras.isEmpty
+            && !Ledger.shared.extras.values.contains { own($0) }
             && !FaceStore.shared.allPeople().contains { !$0.name.isEmpty }
             && !fm.fileExists(atPath: drime.appendingPathComponent("shared-hidden.json").path)
             && !fm.fileExists(atPath: drime.appendingPathComponent("album-sync.json").path)
@@ -155,7 +164,7 @@ enum MoveArchive {
         if access == .notDetermined { access = await PHPhotoLibrary.requestAuthorization(for: .readWrite) }
         let account = DrimeAPI.shared.isConnected ? DrimeAccountStore.account?.id : nil, here = build
         let limited = access == .limited, may = limited || access == .authorized
-        let work = Task.detached(priority: .userInitiated) {
+        let work = Task.detached(priority: .userInitiated) { () throws -> Data? in
             let opened = file.startAccessingSecurityScopedResource()
             defer { if opened { file.stopAccessingSecurityScopedResource() } }
             guard let fileSize = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize else { throw MoveBox.Problem.damaged }
@@ -177,6 +186,8 @@ enum MoveArchive {
             try? d.setResourceValues(v)
             return try? file.bookmarkData()
         }
+        taking = work
+        defer { taking = nil }
         let place = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
         // sent straight from the other app, it is a copy of this app's own; one chosen in Files stays until the owner deletes it
         if isOwn(file) { try? FileManager.default.removeItem(at: file) } else { UserDefaults.standard.set(place, forKey: fileKey) }
@@ -187,11 +198,13 @@ enum MoveArchive {
     static func settle() {
         DrimeAPI.resting = away
         if away { discard() }       // sent long ago
+        MoveBox.sweep(beside: staged)
         guard ready else { return }
         do {
-            guard let d = try? Data(contentsOf: staged.appendingPathComponent(MoveBox.settings)),
-                  let settings = try PropertyListSerialization.propertyList(from: d, format: nil) as? [String: Any] else {
-                Log.note("move: staged settings.plist unreadable, clearing staged import")
+            // Not readable now (iOS can start the app before the iPhone was unlocked): tried again with the next start, never thrown away
+            let d = try Data(contentsOf: staged.appendingPathComponent(MoveBox.settings))
+            guard let settings = (try? PropertyListSerialization.propertyList(from: d, format: nil)) as? [String: Any] else {
+                Log.note("move: the import's settings are damaged, it is dropped")
                 MoveBox.clear(staged)
                 return
             }

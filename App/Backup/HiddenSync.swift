@@ -172,14 +172,16 @@ enum HiddenSync {
         var list = List(folder: root, files: try await api.children(of: root).filter { !$0.isFolder && HiddenListFile.matches($0.name) }
             .sorted { ($0.clientLastModified ?? 0, $0.id) > ($1.clientLastModified ?? 0, $1.id) })
         // up to 2.0.11 every change left another copy behind; the older ones say nothing new
+        var gone = Set<Int64>()
         for f in list.files.prefix(20) {
-            var d: Data?, missing = false
-            do { d = try await api.data(f.hash) } catch DrimeError.http(404, _) { missing = true }   // listed, but its content is gone
-            if missing { continue }
+            var d: Data?
+            do { d = try await api.data(f.hash) } catch DrimeError.http(404, _) { gone.insert(f.id); continue }   // listed, but its content is gone
             if let m = d.flatMap(HiddenManifest.read) {
                 list.readable.append(Copy(id: f.id, written: Double(f.clientLastModified ?? 0) / 1000, manifest: m))
             } else { list.broken.insert(f.id) }
         }
+        // None left that says anything: as with a damaged one. Otherwise a new install would never write the list, and list all of Drime with every run
+        if list.readable.isEmpty { list.broken.formUnion(gone) }
         return list
     }
 

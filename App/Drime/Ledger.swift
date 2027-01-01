@@ -380,11 +380,12 @@ final class Ledger {
         together { for (id, x) in extras where x.hidden == true && x.hiddenAt == nil { updateExtra(id) { $0.hiddenAt = now } } }
     }
 
-    /// Disconnect: forget everything about the Drime account.
+    /// Disconnect: forget the Drime account's files. What the person said about photos that are only in Drime (`extra`: favorite, caption,
+    /// hidden) stays: for an account without an Android phone it is kept nowhere else, and it counts again with the same account. Drime counts
+    /// its files over all accounts, so another account has none of these IDs.
     func reset() {
-        exec("DELETE FROM backup; DELETE FROM cloud; DELETE FROM extra WHERE asset_id LIKE 'drime-%';")
+        exec("DELETE FROM backup; DELETE FROM cloud;")
         records = [:]; byAsset = [:]; cloud = [:]; standIns = [:]; folderNames = [:]
-        extras = extras.filter { !$0.key.hasPrefix("drime-") }
         HiddenSync.reset()   // read Drime's hidden list again
         revision += 1; tookAway()
     }
