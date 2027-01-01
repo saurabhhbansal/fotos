@@ -27,8 +27,17 @@ final class AlbumGuard {
             .appendingPathComponent("Drime", isDirectory: true).appendingPathComponent("shared-hidden.json")
     }
 
+    private var unreadable = false
+
     private init() {
-        guard let d = try? Data(contentsOf: Self.store), let s = try? JSONDecoder().decode(Saved.self, from: d) else { return }
+        guard FileManager.default.fileExists(atPath: Self.store.path) else { return }
+        guard let d = try? Data(contentsOf: Self.store), let s = try? JSONDecoder().decode(Saved.self, from: d) else {
+            unreadable = true
+            let backup = Self.store.deletingPathExtension().appendingPathExtension("\(Int(Date().timeIntervalSince1970)).bad")
+            try? FileManager.default.copyItem(at: Self.store, to: backup)
+            Log.note("shared albums: shared-hidden.json could not be read, kept backup and will merge from Drime first")
+            return
+        }
         account = s.account; unsent = s.unsent; list = s.list
         sort()   // (in an initializer didSet is not called)
     }
@@ -47,10 +56,14 @@ final class AlbumGuard {
     /// `known`: the albums of others that were on this device before there was such a list. They were let in long ago.
     func begin(_ account: Int64, known: [SharedAlbums.Album] = []) {
         guard self.account != account else { return }
-        self.account = account; read = [:]; unsent = !known.isEmpty
+        self.account = account; read = [:]
+        // If local state was unreadable, do not push fresh defaults over remote hides/blocks before merging.
+        unsent = !unreadable && !known.isEmpty
         var l = GuardList()
-        for a in known { l.set(.album, a.folderID, hidden: false, name: a.name, at: Date().timeIntervalSince1970) }
+        // Ancient timestamp so any explicit hidden: true decision from another device always wins.
+        for a in known { l.set(.album, a.folderID, hidden: false, name: a.name, at: 0) }
         list = l
+        guard !unreadable else { return }
         guard let d = try? JSONEncoder().encode(Saved(account: account, list: l, unsent: unsent)) else { return }
         try? FileManager.default.createDirectory(at: Self.store.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? d.write(to: Self.store, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
@@ -58,7 +71,7 @@ final class AlbumGuard {
 
     /// Disconnect
     func forget() {
-        account = nil; read = [:]; unsent = false; list = GuardList()
+        account = nil; read = [:]; unsent = false; unreadable = false; list = GuardList()
         try? FileManager.default.removeItem(at: Self.store)
     }
 
@@ -75,7 +88,7 @@ final class AlbumGuard {
         var l = list
         let now = Date().timeIntervalSince1970
         for x in all { l.set(x.kind, x.id, hidden: hidden, name: x.name, at: now) }
-        list = l; unsent = true
+        list = l; unsent = true; unreadable = false
         save()
         SharedAlbums.shared.guardChanged()
         guard !SharedAlbums.shared.isSample else { return }
@@ -86,29 +99,36 @@ final class AlbumGuard {
 
     /// Reads what the other devices know and sends what is new here. What doesn't work now is tried again at the next look into the albums.
     func sync() async {
-        guard !working, account != nil, DrimeAPI.shared.isConnected, let device = Devices.shared.id else { return }
+        guard !working, let startedAccount = account, DrimeAPI.shared.isConnected, let device = Devices.shared.id else { return }
+        let session = DrimeAPI.shared.accountSession
+        func sameSession() -> Bool { account == startedAccount && DrimeAPI.shared.accountSession == session }
         working = true
         defer { working = false }
         do {
             for _ in 0..<3 {
                 let api = DrimeAPI.shared
-                guard let folder = try await SharedAlbums.shared.root(create: unsent) else { return }
+                guard let folder = try await SharedAlbums.shared.root(create: unsent), sameSession() else { return }
                 let files = try await api.children(of: folder).filter { !$0.isFolder && GuardList.isOne($0.name) && ($0.fileSize ?? .max) <= GuardList.maxBytes }
+                guard sameSession() else { return }
                 for f in files where read[f.id] == nil {
-                    if let l = try? JSONDecoder().decode(GuardList.self, from: try await api.data(f.hash)) { read[f.id] = l }
+                    let data = try await api.data(f.hash)
+                    guard sameSession() else { return }
+                    if let l = try? JSONDecoder().decode(GuardList.self, from: data) { read[f.id] = l }
                 }
                 let all = GuardList.merge([list] + files.compactMap { read[$0.id] })
-                if all != list { list = all; save(); SharedAlbums.shared.guardChanged() }
+                if all != list || unreadable { unreadable = false; list = all; save(); SharedAlbums.shared.guardChanged() }
                 guard unsent else { return }
                 let file = FileManager.default.temporaryDirectory.appendingPathComponent("shared-hidden-\(UUID().uuidString).json")
                 defer { try? FileManager.default.removeItem(at: file) }
                 let sending = list
                 try JSONEncoder().encode(sending).write(to: file, options: .atomic)
                 let e = try await SharedAlbums.shared.send(file, name: GuardList.fileName(device), mime: "application/json", modified: Date(), into: folder)
+                guard sameSession() else { return }
                 read[e.id] = sending
                 // this device's own earlier files, of those only what was read
                 let old = files.filter { GuardList.isOne($0.name, of: device) && $0.id != e.id && read[$0.id] != nil }
                 if !old.isEmpty { try? await api.eraseReplaced(old, in: folder) }
+                guard sameSession() else { return }
                 if list == sending { unsent = false; save(); return }   // else: changed meanwhile, once more
             }
         } catch { Log.note("shared albums: the list of what is hidden was not synced") }
