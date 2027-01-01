@@ -17,6 +17,9 @@ struct AboutPage: View {
                 .listRowSeparator(.hidden)
 
             Section {
+                #if !APPSTORE
+                NavigationLink { UpdatePage() } label: { LabeledContent("Software Update", value: update.newer == nil ? "" : "1") }.accessibilityIdentifier("about.update")
+                #endif
                 NavigationLink("What’s New") { WhatsNewPage() }.accessibilityIdentifier("account.news")
                 HStack {
                     if let log {

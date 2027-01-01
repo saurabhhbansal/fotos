@@ -207,6 +207,9 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
         } else if let id = response.notification.request.content.userInfo["albumSync"] as? String {
             await MainActor.run { AlbumSync.shared.reviewing = .init(id: id) }
         }
+        #if !APPSTORE
+        if response.notification.request.content.userInfo["update"] != nil { await MainActor.run { AppUpdate.shared.asked = true } }
+        #endif
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async

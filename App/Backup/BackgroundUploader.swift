@@ -384,6 +384,9 @@ final class FotosAppDelegate: NSObject, UIApplicationDelegate {
     }
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
                      completionHandler: @escaping () -> Void) {
+        #if !APPSTORE
+        if identifier == UpdateDownload.sessionID { UpdateDownload.shared.eventsWaiting(completionHandler); return }
+        #endif
         guard identifier == BackgroundUploader.sessionID else { completionHandler(); return }
         BackgroundUploader.shared.eventsWaiting(completionHandler)
     }
