@@ -51,8 +51,10 @@ enum HiddenSync {
     /// tried again with the next run.
     static func beforeListing(_ items: [CloudItem]) async throws {
         guard DrimeAPI.shared.isConnected else { return }
+        let session = DrimeAPI.shared.accountSession
         do {
             let list = try await read()
+            guard DrimeAPI.shared.accountSession == session else { return }
             unreadable = list.newestBroken
             // nothing readable: the backup must not stop for good because of it; asked again with every listing
             guard list.files.isEmpty || !list.readable.isEmpty else { return }
@@ -61,7 +63,7 @@ enum HiddenSync {
             UserDefaults.standard.set(true, forKey: restoredKey)
         } catch {
             Log.note("hidden list: not read – \(error.localizedDescription)")
-            if !known { throw error }
+            if !known, DrimeAPI.shared.accountSession == session { throw error }
         }
     }
 
@@ -76,8 +78,10 @@ enum HiddenSync {
     private static func exchange() async {
         // never before Drime was asked for the list on this install (`beforeListing`)
         guard DrimeAPI.shared.isConnected, known || unreadable else { return }
+        let session = DrimeAPI.shared.accountSession
         do {
             let list = try await read()
+            guard DrimeAPI.shared.accountSession == session else { return }
             unreadable = list.newestBroken
             lastRead = Date()
             let (merged, changes) = own().combined(with: list.state)
@@ -85,6 +89,7 @@ enum HiddenSync {
             // nothing new for Drime: its only copy already says the same
             if !merged.isEmpty, list.readable.count != 1 || list.readable[0].manifest != merged.manifest {
                 try await write(merged.manifest, replacing: list)
+                guard DrimeAPI.shared.accountSession == session else { return }
                 unreadable = false
             }
         } catch {
@@ -167,13 +172,16 @@ enum HiddenSync {
         var list = List(folder: root, files: try await api.children(of: root).filter { !$0.isFolder && HiddenListFile.matches($0.name) }
             .sorted { ($0.clientLastModified ?? 0, $0.id) > ($1.clientLastModified ?? 0, $1.id) })
         // up to 2.0.11 every change left another copy behind; the older ones say nothing new
+        var gone = Set<Int64>()
         for f in list.files.prefix(20) {
             var d: Data?
-            do { d = try await api.data(f.hash) } catch DrimeError.http(404, _) {}   // listed, but its content is gone
+            do { d = try await api.data(f.hash) } catch DrimeError.http(404, _) { gone.insert(f.id); continue }   // listed, but its content is gone
             if let m = d.flatMap(HiddenManifest.read) {
                 list.readable.append(Copy(id: f.id, written: Double(f.clientLastModified ?? 0) / 1000, manifest: m))
             } else { list.broken.insert(f.id) }
         }
+        // None left that says anything: as with a damaged one. Otherwise a new install would never write the list, and list all of Drime with every run
+        if list.readable.isEmpty { list.broken.formUnion(gone) }
         return list
     }
 

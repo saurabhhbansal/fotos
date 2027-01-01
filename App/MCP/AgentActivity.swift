@@ -60,6 +60,9 @@ struct AgentRequestPage: View {
             Button("OK", role: .cancel) {}
         } message: { Text(verbatim: message ?? "") }
         .onChange(of: message) { _, now in if now == nil, resolved { dismiss() } }
+        .onChange(of: agents.requests) { _, now in
+            if !busy, !resolved, message == nil, !now.contains(where: { $0.id == request.id }) { dismiss() }
+        }
     }
 
     private var header: some View {

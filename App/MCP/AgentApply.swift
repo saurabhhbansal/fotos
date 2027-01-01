@@ -12,7 +12,10 @@ protocol AgentLibrary: AnyObject {
     func albumName(_ album: String) -> String?
     func albumMembers(_ album: String) -> Set<String>
     func album(named: String) -> String?
+    func albums(named: String) -> [String]
     func personName(_ person: String) -> String?
+    /// True even when the person is hidden, so `create_person` never adds faces to a hidden person
+    func personExists(_ person: String) -> Bool
 
     func setFavorite(_ items: [String], _ value: Bool) async throws
     func setCaptions(_ captions: [String: String]) async throws
@@ -31,6 +34,11 @@ protocol AgentLibrary: AnyObject {
     func hidePerson(_ person: String) async throws -> AgentPeopleResult
     /// Returns how much is as before again
     func restorePeople(_ undo: String) async throws -> Int
+}
+
+extension AgentLibrary {
+    func albums(named: String) -> [String] { album(named: named).map { [$0] } ?? [] }
+    func personExists(_ person: String) -> Bool { personName(person) != nil }
 }
 
 struct AgentPeopleResult: Sendable, Equatable {
@@ -87,9 +95,16 @@ final class AgentApplier {
     /// refused something, the rest waits for the next pass (order matters, so nothing overtakes it).
     @discardableResult
     func apply(_ changes: [AgentChange], now: Date = Date()) async -> Bool {
-        // A cancel counts for every change that has not started yet, also one listed before it.
-        let cancelled = Set(changes.filter { !isDone($0.id) }.flatMap(\.ops).compactMap { $0?.op == "cancel" ? $0?.change : nil })
-        for c in changes where !isDone(c.id) {
+        // Walk backwards so a cancel change that is itself cancelled later does not cancel earlier changes.
+        let pending = changes.filter { !isDone($0.id) }
+        var cancelled = Set<String>()
+        for c in pending.reversed() {
+            if cancelled.contains(c.id), state.batch(c.id) == nil { continue }
+            for op in c.ops where op?.op == "cancel" {
+                if let target = op?.change { cancelled.insert(target) }
+            }
+        }
+        for c in pending {
             if cancelled.contains(c.id), state.batch(c.id) == nil {
                 finish(c.id, count: 1, client: c.client, note: c.note, result: AgentOpResult(op: "change", status: .cancelled), now: now)
                 continue
@@ -114,12 +129,12 @@ final class AgentApplier {
                 let (r, undo) = try await run(op, in: &b)
                 b.results.append(r)
                 if let undo { b.undo.insert(undo, at: 0) }
-                b.attempts = nil; b.creating = nil
+                b.attempts = nil; b.creating = nil; b.creatingBefore = nil
             } catch {
                 b.attempts = (b.attempts ?? 0) + 1
                 guard !Task.isCancelled else { return false }
                 guard (b.attempts ?? 0) >= Self.maxAttempts else { state.put(b); commit(); return false }
-                b.attempts = nil; b.creating = nil
+                b.attempts = nil; b.creating = nil; b.creatingBefore = nil
                 b.results.append(AgentOpResult(op: op.op, status: .failed, reasons: ["The iPhone could not make this change."]))
             }
             b.generation = state.generation + 1
@@ -199,18 +214,30 @@ final class AgentApplier {
             }
             if album(key) != nil { already(1); break }
             // interrupted right after the album was made: take that one (only if it holds nothing else)
-            if b.creating == key, let made = library.album(named: name), library.albumMembers(made).isSubset(of: there) {
+            let createdAlbum: String? = {
+                guard b.creating == key else { return nil }
+                if let before = b.creatingBefore {
+                    let old = Set(before)
+                    return library.albums(named: name).first { !old.contains($0) }
+                }
+                return library.album(named: name)
+            }()
+            if let made = createdAlbum, library.albumMembers(made).isSubset(of: there) {
                 let missing = there.filter { !library.albumMembers(made).contains($0) }
                 if !missing.isEmpty { try await library.addToAlbum(made, missing) }
                 state.albumIDs[key] = made
             } else {
-                let before = library.album(named: name)
+                let before = library.albums(named: name)
                 b.creating = key
+                b.creatingBefore = before
                 state.put(b); commit()
                 do { state.albumIDs[key] = try await library.createAlbum(name, there) }
                 catch {
                     // made, but not all photos are in it: the next try goes on with this one
-                    if library.album(named: name) == before { b.creating = nil }
+                    let old = Set(before)
+                    if !library.albums(named: name).contains(where: { !old.contains($0) }) {
+                        b.creating = nil; b.creatingBefore = nil
+                    }
                     throw error
                 }
             }
@@ -275,6 +302,9 @@ final class AgentApplier {
         case "create_person":
             let there = present(op.items, &r)
             guard let p = op.person, !there.isEmpty else { break }
+            if library.personExists(p) && library.personName(p) == nil {
+                r.skip(there.count, Self.personGone); break
+            }
             take(try await library.addToPerson(p, there, from: nil, new: AgentText.name(op.name ?? "")))
 
         case "add_to_person":

@@ -23,7 +23,7 @@ enum PreviewPolicy {
             case .onlyHere, .inDrime, .unknown: nil
             }
         }
-        var isCache: Bool { self == .inDrime || self == .unknown }
+        var isCache: Bool { self == .inDrime }
     }
     struct Entry: Sendable { let id: String; let place: Place; let used: Date; let size: Int }
 

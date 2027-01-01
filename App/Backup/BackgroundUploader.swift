@@ -93,16 +93,31 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
         let task = transfer(req, meta)
         if handOff { task.resume(); throw HandedOff() }
         let key = meta.body
+        let cancelFlag = CancelFlag()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { c in
-                lock.withLock { waiting[key] = c }
-                task.resume()
+                let cancelled = lock.withLock {
+                    if cancelFlag.cancelled { return true }
+                    waiting[key] = c
+                    return false
+                }
+                if cancelled {
+                    task.cancel()       // never begun: left as it is, iOS would go on counting it as an upload under way
+                    try? FileManager.default.removeItem(at: body)
+                    c.resume(throwing: CancellationError())
+                } else { task.resume() }
             }
         } onCancel: {
             // stop waiting – the transfer itself continues and is adopted later
-            if let c = lock.withLock({ waiting.removeValue(forKey: key) }) { c.resume(throwing: CancellationError()) }
+            let c = lock.withLock {
+                cancelFlag.cancelled = true
+                return waiting.removeValue(forKey: key)
+            }
+            c?.resume(throwing: CancellationError())
         }
     }
+
+    private final class CancelFlag: @unchecked Sendable { var cancelled = false }
 
     private func transfer(_ req: URLRequest, _ meta: Meta) -> URLSessionUploadTask {
         let t = session.uploadTask(with: req, fromFile: URL(fileURLWithPath: meta.body))
@@ -137,7 +152,8 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
     private static func result(_ data: Data, _ resp: URLResponse?, _ meta: Meta) async throws -> DrimeEntry {
         do { return try DrimeAPI.uploadResult(data, resp) } catch {
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            if (200..<300).contains(status), let e = try? await DrimeAPI.shared.existing(sha256: meta.sha256) { return e }
+            if (200..<300).contains(status), let e = try? await DrimeAPI.shared.existing(sha256: meta.sha256),
+               (try? await BackupEngine.shared.liesInTrash(e.id, trustCloud: false)) == false { return e }
             throw error
         }
     }
@@ -214,17 +230,21 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
     }
 
     private func settle(_ data: Data, _ response: URLResponse?, _ error: Error?, _ meta: Meta) async {
-        let api = DrimeAPI.shared
+        let api = DrimeAPI.shared, session = api.accountSession
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let outcome = error != nil ? OAuthRules.Outcome.failed
             : OAuthRules.outcome(status: status, presigned: meta.storage != nil, oauth: api.signedIn || api.needsReconnect, tries: meta.tries ?? 0)
+        func sameAccount() -> Bool {
+            if let was = meta.account, DrimeAccountStore.account?.id != was { return false }
+            return api.accountSession == session
+        }
         // disconnected, or another account by now: nothing about it may get into this account's ledger
-        if let was = meta.account, DrimeAccountStore.account?.id != was {
+        if !sameAccount() {
             try? FileManager.default.removeItem(atPath: meta.body)
             lock.withLock { waiting.removeValue(forKey: meta.body) }?.resume(throwing: CancellationError())
             return
         }
-        if outcome == .again, await sendAgain(meta) { return }
+        if outcome == .again, await sendAgain(meta, session: session) { return }
         try? FileManager.default.removeItem(atPath: meta.body)
         var result: Result<DrimeEntry, Error>
         var blameless = outcome == .again || outcome == .takeBack
@@ -237,6 +257,10 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
             }
         } else {
             do { result = .success(try await Self.result(data, response, meta)) } catch { result = .failure(error) }
+        }
+        if !sameAccount() {
+            lock.withLock { waiting.removeValue(forKey: meta.body) }?.resume(throwing: CancellationError())
+            return
         }
         if let c = lock.withLock({ waiting.removeValue(forKey: meta.body) }) {
             if blameless, case .failure = result { result = .failure(TakenBack()) }
@@ -252,12 +276,14 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
     }
 
     /// The upload iOS held for too long, with a new address. false: not possible now.
-    private func sendAgain(_ meta: Meta) async -> Bool {
+    private func sendAgain(_ meta: Meta, session: UUID) async -> Bool {
         let body = URL(fileURLWithPath: meta.body)
         guard let old = meta.storage, FileManager.default.fileExists(atPath: body.path) else { return false }
         let u = DrimeAPI.Upload(file: body, name: old.name, size: meta.size, mime: old.mime, parentID: old.parentID,
                                 sha256: meta.sha256, lastModified: old.lastModified, workspace: old.workspace ?? 0)
         guard let (req, ref) = try? await DrimeAPI.shared.presignedUpload(u) else { return false }
+        if let was = meta.account, DrimeAccountStore.account?.id != was { return false }
+        guard DrimeAPI.shared.accountSession == session else { return false }
         var next = meta
         next.storage = ref; next.tries = (meta.tries ?? 0) + 1
         transfer(req, next).resume()
@@ -267,7 +293,8 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
     /// If the reply got lost after Drime made the entry, Drime finds it by its hash.
     private func register(_ ref: DrimeAPI.StorageRef, _ meta: Meta) async throws -> DrimeEntry {
         do { return try await DrimeAPI.shared.register(ref, size: meta.size, sha256: meta.sha256) } catch {
-            if let e = try? await DrimeAPI.shared.existing(sha256: meta.sha256) { return e }
+            if let e = try? await DrimeAPI.shared.existing(sha256: meta.sha256),
+               (try? await BackupEngine.shared.liesInTrash(e.id, trustCloud: false)) == false { return e }
             throw error
         }
     }
@@ -281,24 +308,34 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
         }
     }
 
+    private var eventsToken = UUID()
+
     func eventsWaiting(_ done: @escaping () -> Void) {
-        lock.withLock { finishEvents = done }
+        let (token, early) = lock.withLock { () -> (UUID, Bool) in
+            finishEvents = done; eventsToken = UUID()
+            return (eventsToken, eventsDelivered)
+        }
+        if early { DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in self?.finishIfDone(anyway: true, token: token) } }
         reconnect()
         finishIfDone()   // the events may have come first: `reconnect` runs at launch too
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
-        lock.withLock { eventsDelivered = true }
+        let token = lock.withLock {
+            eventsDelivered = true
+            return eventsToken
+        }
         // iOS gives the app about 30 seconds for all of this
-        DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in self?.finishIfDone(anyway: true) }
-        finishIfDone()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in self?.finishIfDone(anyway: true, token: token) }
+        finishIfDone(token: token)
     }
 
     /// Lets iOS suspend the app again once every result is recorded in Drime and in the ledger.
-    private func finishIfDone(anyway: Bool = false) {
+    private func finishIfDone(anyway: Bool = false, token: UUID? = nil) {
         DispatchQueue.main.asyncAfter(deadline: .now() + (anyway ? 0 : 2)) { [weak self] in
             guard let self else { return }
             let done: (() -> Void)? = self.lock.withLock {
+                if let token, self.eventsToken != token { return nil }
                 guard let f = self.finishEvents, anyway || (self.eventsDelivered && self.settling.isEmpty) else { return nil }
                 self.finishEvents = nil; self.eventsDelivered = false
                 return f

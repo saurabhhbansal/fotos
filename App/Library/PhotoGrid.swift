@@ -912,17 +912,23 @@ struct PhotoGrid: UIViewRepresentable {
             guard parent.selection == nil, columns < GridZoom.dense, let ip = ips.first, ip.item < parent.items.count,
                   case .asset(let a, _) = parent.items[ip.item] else { return nil }
             let menu = parent.menu
-            return UIContextMenuConfiguration(identifier: ip.item as NSNumber, previewProvider: { PreviewController(asset: a) },
+            return UIContextMenuConfiguration(identifier: a.id as NSString, previewProvider: { PreviewController(asset: a) },
                                               actionProvider: { _ in menu(a) })
         }
 
         /// Tippen auf die große Vorschau öffnet das Foto (wie Apple).
         func collectionView(_ cv: UICollectionView, willPerformPreviewActionForMenuWith config: UIContextMenuConfiguration,
                             animator: UIContextMenuInteractionCommitAnimating) {
-            guard let i = (config.identifier as? NSNumber)?.intValue,
+            guard let id = config.identifier as? String,
+                  let i = parent.items.firstIndex(where: { if case .asset(let a, _) = $0 { return a.id == id }; return false }),
                   let attr = cv.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) else { return }
             animator.preferredCommitStyle = .dismiss
-            animator.addCompletion { [weak self] in self?.parent.onOpen(i, cv.convert(attr.frame, to: nil)) }
+            animator.addCompletion { [weak self] in
+                guard let self,
+                      let cur = self.parent.items.firstIndex(where: { if case .asset(let a, _) = $0 { return a.id == id }; return false }),
+                      let frame = cv.layoutAttributesForItem(at: IndexPath(item: cur, section: 0))?.frame ?? Optional(attr.frame) else { return }
+                self.parent.onOpen(cur, cv.convert(frame, to: nil))
+            }
         }
 
         /// Months about to scroll in (the pictures are up to `loadAround`).

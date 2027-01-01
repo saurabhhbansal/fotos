@@ -24,7 +24,7 @@ final class LibraryFolders {
         var folderOf: [Int64: String] = [:]
         for file in Ledger.shared.cloud.values { folderOf[file.entryID] = file.folder.split(separator: "/").joined(separator: "/") }
         let photos = PhotoIndex.shared.items.values.compactMap { item -> (id: String, folder: String, taken: Date)? in
-            guard let folder = item.entryID.flatMap({ folderOf[$0] }) else { return nil }
+            guard !item.asset.isHidden, let folder = item.entryID.flatMap({ folderOf[$0] }) else { return nil }
             return (item.asset.id, folder, item.taken)
         }
         let all = Set(folderOf.values)

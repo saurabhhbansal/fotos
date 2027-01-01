@@ -45,7 +45,10 @@ struct MarkupEditor: View {
                 }
                 .frame(width: g.size.width, height: g.size.height)
                 .onAppear { model.load(drawing, from: canvas, to: fit) }
-                .onChange(of: fit) { _, new in model.resize(to: new) }      // iPhone turned
+                .onChange(of: fit) { _, new in
+                    if model.size == .zero { model.load(drawing, from: canvas, to: new) }
+                    else { model.resize(to: new) }
+                }      // iPhone turned
             }
             .padding(.bottom, 90)       // Platz für die Werkzeugleiste
         }
@@ -82,7 +85,7 @@ final class MarkupModel {
 
     /// Frühere Zeichnung auf die aktuelle Größe umrechnen (Zeichenfläche kann anders groß sein).
     func load(_ data: Data?, from old: CGSize?, to new: CGSize) {
-        guard size == .zero else { return }
+        guard size == .zero, new.width > 0, new.height > 0 else { return }
         size = new
         guard let data, var d = try? PKDrawing(data: data) else { return }
         if let old, old.width > 0, old.height > 0 { d.transform(using: CGAffineTransform(scaleX: new.width / old.width, y: new.height / old.height)) }

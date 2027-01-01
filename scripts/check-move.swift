@@ -58,6 +58,18 @@ import SQLite3
         check(sqlite3_step(st) == SQLITE_ROW && sqlite3_column_int(st, 0) == 2, "the database, with what was not in its file yet")
         sqlite3_finalize(st); sqlite3_close(copy); sqlite3_close(db)
 
+        // ended by iOS while it was read, or between setting the old aside and putting the new in its place
+        for n in ["new/.move-in.unpack-1/support/a", "new/.move-in.old-1/ready", "new/.other/keep"] { try write(Data([1]), n) }
+        MoveBox.sweep(beside: staged)
+        check(read("new/.move-in.unpack-1/support/a") == nil && read("new/.move-in.old-1/ready") == nil && read("new/.other/keep") != nil, "leftovers of an import go")
+        try MoveBox.unpack(box, into: staged, build: 12)
+        try fm.moveItem(at: new.appendingPathComponent("Drime"), to: new.appendingPathComponent(".Drime.move-old-1"))
+        MoveBox.sweep(beside: staged)
+        check(fm.fileExists(atPath: new.appendingPathComponent(".Drime.move-old-1").path), "set aside: kept until everything is in its place")
+        try MoveBox.place(staged, support: new, shared: top.appendingPathComponent("group"))
+        check(read("new/Drime/video-copies/ü.mov") == big && !fm.fileExists(atPath: new.appendingPathComponent(".Drime.move-old-1").path), "then it goes")
+        MoveBox.clear(staged)
+
         // broken, cut off, foreign or newer: refused, and nothing is left lying around
         let whole = try Data(contentsOf: box), bad = top.appendingPathComponent("bad")
         func refused(_ d: Data, _ p: MoveBox.Problem, _ what: String, build: Int = 12) throws {

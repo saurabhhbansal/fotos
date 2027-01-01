@@ -229,6 +229,10 @@ enum StandIn {
         let dueIDs = Set(due.map(\.localID))
         for p in prepared where !dueIDs.contains(p.localID) { try? FileManager.default.removeItem(at: p.file) }
         prepared = due
+        guard !RestoreOriginals.shared.active else {
+            for p in prepared { try? FileManager.default.removeItem(at: p.file) }
+            return false
+        }
         guard !prepared.isEmpty else { return tried }   // this batch failed; the next one tries others
         let added = await add(prepared)
         for p in prepared where added[p.localID] == nil { failed.insert(p.localID) }

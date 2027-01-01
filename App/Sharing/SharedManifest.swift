@@ -190,7 +190,9 @@ struct SharedRow: Codable, Equatable, Sendable {
         // Live Photos: as the notes say, else a photo and a short-named twin video ("IMG_1.HEIC" + "IMG_1.MOV")
         var motion: [Int64: SharedFile] = [:], used = Set<Int64>()
         for p in media where p.isImage {
-            if let l = notes[p.id]?.item.live, let v = videos[l], used.insert(v.id).inserted { motion[p.id] = v }
+            if let l = notes[p.id]?.item.live, let v = videos[l],
+               notes[v.id] == nil || notes[v.id]?.writer == notes[p.id]?.writer || v.stem == p.stem,
+               used.insert(v.id).inserted { motion[p.id] = v }
         }
         for p in media where p.isImage && motion[p.id] == nil && notes[p.id] == nil {
             if let v = byStem[p.stem], notes[v.id] == nil, used.insert(v.id).inserted { motion[p.id] = v }

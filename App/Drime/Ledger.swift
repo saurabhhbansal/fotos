@@ -322,8 +322,15 @@ final class Ledger {
     }
 
     func removeCloud(_ ids: [Int64]) {
+        var removed = false
+        together {
+            for id in ids where cloud.removeValue(forKey: id) != nil {
+                delete("DELETE FROM cloud WHERE entry_id = ?", int: id)
+                removed = true
+            }
+        }
+        guard removed else { return }
         folderNames = [:]
-        for id in ids where cloud.removeValue(forKey: id) != nil { delete("DELETE FROM cloud WHERE entry_id = ?", int: id) }
         revision += 1; tookAway()
     }
 
@@ -373,7 +380,9 @@ final class Ledger {
         together { for (id, x) in extras where x.hidden == true && x.hiddenAt == nil { updateExtra(id) { $0.hiddenAt = now } } }
     }
 
-    /// Disconnect: forget everything about the Drime account.
+    /// Disconnect: forget the Drime account's files. What the person said about photos that are only in Drime (`extra`: favorite, caption,
+    /// hidden) stays: for an account without an Android phone it is kept nowhere else, and it counts again with the same account. Drime counts
+    /// its files over all accounts, so another account has none of these IDs.
     func reset() {
         exec("DELETE FROM backup; DELETE FROM cloud;")
         records = [:]; byAsset = [:]; cloud = [:]; standIns = [:]; folderNames = [:]
@@ -386,7 +395,16 @@ final class Ledger {
     private var transient: sqlite3_destructor_type { unsafeBitCast(-1, to: sqlite3_destructor_type.self) }
 
     private var writingTogether = false
-    private func exec(_ sql: String) { if let db { sqlite3_exec(db, sql, nil, nil, nil) } }
+    private func logSQLiteError(_ op: String, _ code: Int32) {
+        let msg = db.flatMap { sqlite3_errmsg($0) }.map { String(cString: $0) } ?? ""
+        Log.note("ledger: sqlite \(op) failed (\(code)): \(msg)")
+    }
+
+    private func exec(_ sql: String) {
+        guard let db else { return }
+        let code = sqlite3_exec(db, sql, nil, nil, nil)
+        if code != SQLITE_OK { logSQLiteError("exec", code) }
+    }
 
     private func rows(_ sql: String) -> [(String, Data)] {
         guard let db else { return [] }
@@ -415,7 +433,8 @@ final class Ledger {
         defer { sqlite3_finalize(st) }
         sqlite3_bind_text(st, 1, key, -1, transient)
         data.withUnsafeBytes { _ = sqlite3_bind_blob(st, 2, $0.baseAddress, Int32(data.count), transient) }
-        sqlite3_step(st)
+        let code = sqlite3_step(st)
+        if code != SQLITE_DONE { logSQLiteError("write", code) }
     }
 
     private func write<T: Encodable>(_ sql: String, _ key: Int64, _ value: T) {
@@ -425,7 +444,8 @@ final class Ledger {
         defer { sqlite3_finalize(st) }
         sqlite3_bind_int64(st, 1, key)
         data.withUnsafeBytes { _ = sqlite3_bind_blob(st, 2, $0.baseAddress, Int32(data.count), transient) }
-        sqlite3_step(st)
+        let code = sqlite3_step(st)
+        if code != SQLITE_DONE { logSQLiteError("write", code) }
     }
 
     private func delete(_ sql: String, text: String) {
@@ -434,7 +454,8 @@ final class Ledger {
         guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK else { return }
         defer { sqlite3_finalize(st) }
         sqlite3_bind_text(st, 1, text, -1, transient)
-        sqlite3_step(st)
+        let code = sqlite3_step(st)
+        if code != SQLITE_DONE { logSQLiteError("delete", code) }
     }
 
     private func delete(_ sql: String, int: Int64) {
@@ -443,6 +464,7 @@ final class Ledger {
         guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK else { return }
         defer { sqlite3_finalize(st) }
         sqlite3_bind_int64(st, 1, int)
-        sqlite3_step(st)
+        let code = sqlite3_step(st)
+        if code != SQLITE_DONE { logSQLiteError("delete", code) }
     }
 }

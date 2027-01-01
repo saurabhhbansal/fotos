@@ -5,23 +5,25 @@ import UIKit
 /// sheets are presented above the album's page, so a cover drawn by the page (`LockGate`) does not reach them.
 @MainActor
 enum PrivacyShield {
-    private static var window: UIWindow?
+    private static var windows: [ObjectIdentifier: UIWindow] = [:]
 
     static func show() {
-        guard window == nil,
-              let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
-        let w = UIWindow(windowScene: scene)
-        w.windowLevel = .alert + 1
-        w.isUserInteractionEnabled = false
-        let c = UIViewController()
-        c.view.backgroundColor = .systemBackground
-        w.rootViewController = c
-        w.isHidden = false          // never the key window: the keyboard and Face ID stay where they are
-        window = w
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+            let key = ObjectIdentifier(scene)
+            guard windows[key] == nil else { continue }
+            let w = UIWindow(windowScene: scene)
+            w.windowLevel = .alert + 1
+            w.isUserInteractionEnabled = false
+            let c = UIViewController()
+            c.view.backgroundColor = .systemBackground
+            w.rootViewController = c
+            w.isHidden = false          // never the key window: the keyboard and Face ID stay where they are
+            windows[key] = w
+        }
     }
 
     static func hide() {
-        window?.isHidden = true
-        window = nil
+        for w in windows.values { w.isHidden = true }
+        windows.removeAll()
     }
 }

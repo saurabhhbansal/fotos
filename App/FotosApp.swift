@@ -73,7 +73,12 @@ struct FotosApp: App {
             .onReceive(NotificationCenter.default.publisher(for: .openSearch)) { _ in searchAsked() }
             .onReceive(NotificationCenter.default.publisher(for: .drimeAccountChanged)) { _ in Task { await app.followAccount(timeline) } }
             .onAppear { searchAsked() }
-            .onOpenURL { if MoveArchive.isExport($0), !app.movedAway { app.incoming = $0 } }
+            .onOpenURL {
+                if MoveArchive.isExport($0), !app.movedAway {
+                    app.resetSessionState()
+                    app.incoming = $0
+                }
+            }
         }
     }
 }
@@ -153,6 +158,18 @@ final class AppModel {
     /// Makes the screens start afresh after everything of the account was erased. The app goes on with the iPhone's
     /// library, as after a plain Disconnect.
     private(set) var signOuts = 0
+    /// Clears transient viewer, unlock, sheet, selection, and navigation state across sign-out or .fotosmove import.
+    func resetSessionState() {
+        privateUnlocked = false
+        viewer = nil; memory = nil; sheet = nil
+        showBackup = false; showSettings = false; showSearch = false
+        endSelection()
+        busy = nil; toastText = nil
+        revealID = nil; scrollTarget = nil
+        zoomID = ""; tileFrame = nil
+        editorScheme = nil; pendingQuery = nil; pendingRoute = nil
+        tab = .library; side = nil
+    }
     /// Abmelden (Konto-Menü, oder „Server nicht erreichbar“ in der Mediathek → anderen Server wählen)
     func signOut(_ timeline: TimelineStore) {
         ImmichClient.shared.logout(); timeline.clearCache(); MemoryCenter.shared.reset(); LocalCopy.reset()
@@ -166,6 +183,7 @@ final class AppModel {
             try? FileManager.default.removeItem(at: support.appendingPathComponent(f))
         }
         DrimeLayout.shared.reset()
+        resetSessionState()
         userID = ""; userName = ""; device = nil
         signOuts += 1
     }

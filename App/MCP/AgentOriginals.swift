@@ -184,7 +184,9 @@ final class AgentOriginals {
         for i in 0..<CGImageSourceGetCount(s) {
             let p = CGImageSourceCopyPropertiesAtIndex(s, i, nil) as? [CFString: Any]
             if let g = p?[kCGImagePropertyGPSDictionary] as? [CFString: Any], g[kCGImagePropertyGPSLatitude] != nil || g[kCGImagePropertyGPSLongitude] != nil { return true }
-            if let m = CGImageSourceCopyMetadataAtIndex(s, i, nil), CGImageMetadataCopyTagWithPath(m, nil, "exif:GPSLatitude" as CFString) != nil { return true }
+            if let m = CGImageSourceCopyMetadataAtIndex(s, i, nil),
+               CGImageMetadataCopyTagWithPath(m, nil, "exif:GPSLatitude" as CFString) != nil ||
+               CGImageMetadataCopyTagWithPath(m, nil, "exif:GPSLongitude" as CFString) != nil { return true }
         }
         return false
     }
@@ -203,8 +205,18 @@ final class AgentOriginals {
     }
 
     nonisolated private static func hasPlace(video f: URL) async -> Bool {
-        guard let l = try? await AVURLAsset(url: f).load(.metadata) else { return true }
+        let asset = AVURLAsset(url: f)
         let places: [AVMetadataIdentifier] = [.commonIdentifierLocation, .quickTimeMetadataLocationISO6709, .quickTimeUserDataLocationISO6709]
-        return l.contains { m in m.commonKey == .commonKeyLocation || (m.identifier.map { places.contains($0) } ?? false) }
+        func mentionsLocation(_ items: [AVMetadataItem]) -> Bool {
+            items.contains { m in m.commonKey == .commonKeyLocation || (m.identifier.map { places.contains($0) } ?? false) }
+        }
+        guard let l = try? await asset.load(.metadata) else { return true }
+        if mentionsLocation(l) { return true }
+        guard let tracks = try? await asset.load(.tracks) else { return true }
+        for track in tracks {
+            guard let tm = try? await track.load(.metadata) else { return true }
+            if mentionsLocation(tm) { return true }
+        }
+        return false
     }
 }

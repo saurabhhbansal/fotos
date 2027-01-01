@@ -126,7 +126,15 @@ enum Albums {
 
     static func allMembers() -> Set<String> {
         var s = Set<String>()
-        for c in collections() { s.formUnion(members(PhotoAlbum(id: id(c), title: "", collection: c, count: 0))) }
+        let freed = freedMembers()
+        let map = PhotoIndex.shared.byLocal
+        let options = PhotoIndex.fetchOptions(hidden: false)
+        for c in collections() {
+            PHAsset.fetchAssets(in: c, options: options).enumerateObjects { x, _, _ in
+                if let id = map[x.localIdentifier] { s.insert(id) }
+            }
+            if let more = freed[c.localIdentifier] { s.formUnion(more) }
+        }
         return s
     }
 

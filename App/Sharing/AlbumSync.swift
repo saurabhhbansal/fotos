@@ -465,7 +465,8 @@ final class AlbumSync {
                 guard !known() else { continue }
                 let files = try await api.children(of: f)
                 guard let note = files.filter({ Self.isNotes($0) && ($0.fileSize ?? .max) <= SyncedAlbum.maxBytes }).max(by: { $0.id < $1.id }),
-                      let a = Rules.read(try await api.data(note.hash)) else { continue }
+                      let d = try? await api.data(note.hash),
+                      let a = Rules.read(d) else { continue }
                 let x = Rules.restored(a, folder: f.id, hash: f.hash, holds: Set(files.map(\.id)))
                 guard !known(), !x.kept.isEmpty, !albums.contains(where: { $0.id == x.id }) else { continue }
                 albums.append(x)

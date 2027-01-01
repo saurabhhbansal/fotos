@@ -1,5 +1,6 @@
 import WidgetKit
 import SwiftUI
+import ImageIO
 
 /// Widgets wie Apples „Fotos“: Rückblicke („Heute vor 2 Jahren“) und ausgewählte Fotos, stündlich wechselnd.
 /// Bilder und Titel legt die App in den gemeinsamen Speicher – das Widget selbst braucht keinen Server.
@@ -34,11 +35,25 @@ struct Provider: TimelineProvider {
         guard !items.isEmpty else { return [] }
         let start = Calendar.current.dateInterval(of: .hour, for: Date())?.start ?? Date()
         let offset = Int(start.timeIntervalSince1970 / 3600)
+        var cache: [String: UIImage] = [:]
         return (0..<min(n, max(items.count, 1) * 2)).map { h in
             let it = items[(offset + h) % items.count]
-            return PhotoEntry(date: start.addingTimeInterval(Double(h) * 3600), item: it,
-                              image: UIImage(contentsOfFile: dir.appendingPathComponent(it.file).path))
+            let img = cache[it.file] ?? Self.downsample(dir.appendingPathComponent(it.file)).map { cache[it.file] = $0; return $0 }
+            return PhotoEntry(date: start.addingTimeInterval(Double(h) * 3600), item: it, image: img)
         }
+    }
+    private static func downsample(_ url: URL, maxPixel: CGFloat = 800) -> UIImage? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return UIImage(contentsOfFile: url.path) }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: false,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel
+        ]
+        if let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) {
+            return UIImage(cgImage: cg)
+        }
+        return UIImage(contentsOfFile: url.path)
     }
 }
 

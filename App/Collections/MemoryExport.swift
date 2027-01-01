@@ -10,10 +10,16 @@ enum MemoryExport {
     nonisolated static let fps: Int32 = 30
     nonisolated static let perPhoto = 3.2, titleTime = 3.0, fade = 0.9
 
+    private static var exporting = false
+
     static func share(_ memory: Memory, slides: [Asset], title: String, style: MemoryStyle, mood: MemoryMood, app: AppModel) async {
+        guard !exporting else { return }
+        exporting = true
+        var finished = false
         app.busy = String(localized: "Video wird erstellt …")
-        defer { app.busy = nil }
+        defer { finished = true; exporting = false; app.busy = nil }
         guard let url = await render(memory, slides: slides, title: title, style: style, mood: mood, progress: { p in
+            guard !finished else { return }
             app.busy = String(localized: "Video wird erstellt … \(Int(p * 100)) %")
         }) else { app.toast(String(localized: "Video konnte nicht erstellt werden")); return }
         ShareService.present([url])
@@ -21,9 +27,10 @@ enum MemoryExport {
 
     static func render(_ memory: Memory, slides: [Asset], title: String, style: MemoryStyle, mood: MemoryMood,
                        progress: @escaping @MainActor @Sendable (Double) -> Void) async -> URL? {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rueckblick", isDirectory: true)
-        try? FileManager.default.removeItem(at: dir)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rueckblick-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var succeeded = false
+        defer { if !succeeded { try? FileManager.default.removeItem(at: dir) } }
         let safe = title.components(separatedBy: CharacterSet(charactersIn: "/:\\?%*|\"<>")).joined()
         let videoOnly = dir.appendingPathComponent("bild.mp4"), audio = dir.appendingPathComponent("ton.m4a")
         let out = dir.appendingPathComponent("\(safe.isEmpty ? "Rückblick" : safe).mp4")
@@ -31,11 +38,14 @@ enum MemoryExport {
         // Bilder laden (große Vorschau reicht für 1080p)
         var images: [CIImage] = []
         for (i, a) in slides.enumerated() {
-            progress(Double(i) / Double(slides.count) * 0.15)
-            if let img = await ImageCache.shared.load(a.id, .preview), let ci = CIImage(image: img) { images.append(ci) }
+            progress(Double(i) / Double(max(slides.count, 1)) * 0.15)
+            if let img = await ImageCache.shared.load(a.id, .preview), let ci = CIImage(image: img),
+               ci.extent.width > 0, ci.extent.height > 0, !ci.extent.isInfinite { images.append(ci) }
         }
         guard !images.isEmpty else { return nil }
-        let keyImage = await ImageCache.shared.load(memory.key.id, .preview).flatMap { CIImage(image: $0) } ?? images[0]
+        let keyImage = await ImageCache.shared.load(memory.key.id, .preview)
+            .flatMap { CIImage(image: $0) }
+            .flatMap { $0.extent.width > 0 && $0.extent.height > 0 && !$0.extent.isInfinite ? $0 : nil } ?? images[0]
         let titleCard = titleOverlay(title, memory.subtitle)
         let duration = titleTime + Double(images.count) * perPhoto + fade
 
@@ -47,10 +57,14 @@ enum MemoryExport {
         progress(0.92)
         var withMusic = false
         if mood != .none { withMusic = await Task.detached { writeAudio(to: audio, mood: mood, duration: duration) }.value }
-        guard withMusic else { try? FileManager.default.moveItem(at: videoOnly, to: out); return out }
+        guard withMusic else {
+            do { try FileManager.default.moveItem(at: videoOnly, to: out); succeeded = true; return out }
+            catch { return nil }
+        }
         let merged = await merge(video: videoOnly, audio: audio, to: out)
         progress(1)
-        return merged ? out : nil
+        if merged { succeeded = true; return out }
+        return nil
     }
 
     // MARK: Bild
@@ -97,12 +111,12 @@ enum MemoryExport {
                 }
             }
             frame = styled(frame, style).cropped(to: CGRect(origin: .zero, size: size))
-            guard let pool = adaptor.pixelBufferPool else { return false }
+            guard let pool = adaptor.pixelBufferPool else { w.cancelWriting(); return false }
             var pb: CVPixelBuffer?
             CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb)
-            guard let pb else { return false }
+            guard let pb else { w.cancelWriting(); return false }
             ctx.render(frame, to: pb)
-            guard adaptor.append(pb, withPresentationTime: CMTime(value: CMTimeValue(f), timescale: fps)) else { return false }
+            guard adaptor.append(pb, withPresentationTime: CMTime(value: CMTimeValue(f), timescale: fps)) else { w.cancelWriting(); return false }
             if f % 15 == 0 { progress(Double(f) / Double(frames)) }
         }
         input.markAsFinished()
@@ -113,6 +127,7 @@ enum MemoryExport {
     /// Bild füllend zuschneiden, langsam zoomen und schwenken (Richtung je Foto verschieden).
     private nonisolated static func kenBurns(_ img: CIImage, seed: Int, progress p: Double) -> CIImage {
         let e = img.extent
+        guard e.width > 0, e.height > 0, !e.isInfinite else { return CIImage.empty() }
         let fill = max(size.width / e.width, size.height / e.height)
         let zoomIn = seed % 2 == 0
         let z = zoomIn ? 1.04 + 0.12 * p : 1.16 - 0.12 * p
@@ -207,7 +222,11 @@ enum MemoryExport {
               let ca = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { return false }
         let range = CMTimeRange(start: .zero, duration: dur)
         try? cv.insertTimeRange(range, of: vt, at: .zero)
-        try? ca.insertTimeRange(range, of: at, at: .zero)
+        let audioDur = (try? await a.load(.duration)) ?? dur
+        let clampedAudio = CMTimeMinimum(dur, audioDur)
+        if clampedAudio > .zero {
+            try? ca.insertTimeRange(CMTimeRange(start: .zero, duration: clampedAudio), of: at, at: .zero)
+        }
         guard let ex = AVAssetExportSession(asset: comp, presetName: AVAssetExportPresetPassthrough) else { return false }
         do { try await ex.export(to: out, as: .mp4) } catch { try? FileManager.default.removeItem(at: out); return false }
         return true

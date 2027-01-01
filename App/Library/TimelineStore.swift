@@ -200,26 +200,42 @@ final class TimelineStore {
         guard look != savedLook else { return }
         let first = tiles.prefix(shown).map(\.asset.id)
         var snapshot = LaunchSnapshot(user: user, months: buckets.map { .init(key: $0.timeBucket, count: $0.count) }, tiles: tiles.reversed())
-        let keep = UIApplication.shared.beginBackgroundTask(withName: "launch snapshot")
-        var pictures: [String: UIImage] = [:]
-        await withTaskGroup(of: (String, UIImage?).self) { g in
-            for id in first { g.addTask { (id, await ImageCache.shared.load(id, .thumbnail)) } }
-            // a slow connection must not use up the time iOS gives in the background: what is there by then has to do
-            g.addTask { try? await Task.sleep(for: .seconds(8)); return ("", nil) }
-            var left = first.count
-            for await (id, img) in g {
-                if id.isEmpty { break }
-                pictures[id] = img
-                left -= 1
-                if left == 0 { break }
+        final class BgToken: @unchecked Sendable {
+            private let lock = NSLock()
+            var id: UIBackgroundTaskIdentifier = .invalid
+            func finish() {
+                let cur = lock.withLock { () -> UIBackgroundTaskIdentifier in let c = id; id = .invalid; return c }
+                if cur != .invalid { UIApplication.shared.endBackgroundTask(cur) }
             }
-            g.cancelAll()
         }
+        let bg = BgToken()
+        let loadTask = Task {
+            var pictures: [String: UIImage] = [:]
+            await withTaskGroup(of: (String, UIImage?).self) { g in
+                for id in first { g.addTask { (id, await ImageCache.shared.load(id, .thumbnail)) } }
+                // a slow connection must not use up the time iOS gives in the background: what is there by then has to do
+                g.addTask { try? await Task.sleep(for: .seconds(8)); return ("", nil) }
+                var left = first.count
+                for await (id, img) in g {
+                    if id.isEmpty { break }
+                    pictures[id] = img
+                    left -= 1
+                    if left == 0 { break }
+                }
+                g.cancelAll()
+            }
+            return pictures
+        }
+        bg.id = UIApplication.shared.beginBackgroundTask(withName: "launch snapshot") {
+            loadTask.cancel()
+            bg.finish()
+        }
+        let pictures = await loadTask.value
         // hidden or deleted while the pictures were loaded
         snapshot.tiles.removeAll { index.item($0.asset.id)?.asset.isHidden != false || Ledger.shared.extra($0.asset.id).hidden == true }
         snapshot.save(pictures: pictures, edge: edge)
         savedLook = look
-        UIApplication.shared.endBackgroundTask(keep)
+        bg.finish()
     }
 
     // MARK: Zeitleiste auf dem iPhone (sofort da beim Start, auch offline)
@@ -256,7 +272,8 @@ final class TimelineStore {
         if first { await reload(); return true }
         generation += 1
         loadAllTask?.cancel(); loadAllTask = nil
-        buckets = []; data = [:]; tail = [:]; provisional = false; restored = false
+        watcher?.cancel(); watcher = nil
+        buckets = []; data = [:]; tail = [:]; loadedSignature = [:]; inFlight = []; leftOutAssets = [:]; provisional = false; restored = false
         await rebuildNow()
         await reload()
         return true
@@ -529,7 +546,8 @@ final class TimelineStore {
         user = ""; UserDefaults.standard.removeObject(forKey: "timeline.user")
         generation += 1
         loadAllTask?.cancel(); loadAllTask = nil
-        buckets = []; data = [:]; tail = [:]; provisional = false; restored = false
+        watcher?.cancel(); watcher = nil
+        buckets = []; data = [:]; tail = [:]; loadedSignature = [:]; inFlight = []; provisional = false; restored = false
         allLoaded = []; gridCells = []; gridIndex = [:]; leftOutAssets = [:]; version += 1
     }
 }

@@ -304,16 +304,16 @@ final class ImageLoader: @unchecked Sendable {
             var stop: (() -> Void)?
             let again = self.lock.withLock { () -> Bool? in
                 guard self.current(j, run) else { return nil }
+                stop = self.halt(j)
                 guard !j.retried else { return false }
                 j.retried = true
-                stop = self.halt(j)
                 self.pending.append(j)
                 defer { self.draining = true }
                 return !self.draining
             }
             stop?()
             if again == true { self.drain() }
-            if again == false, stop == nil { self.finish(j, run, nil) }
+            if again == false { self.finish(j, run, nil) }
         }
     }
 

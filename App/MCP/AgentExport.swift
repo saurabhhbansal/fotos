@@ -83,6 +83,7 @@ extension AgentSnapshot {
         }
         for n in s.albums.indices { s.albums[n].count = max(0, s.albums[n].count - (albumLess[s.albums[n].id] ?? 0)) }
         for n in s.people.indices { s.people[n].photos = max(0, s.people[n].photos - (personLess[s.people[n].id] ?? 0)) }
+        s.people.removeAll { $0.photos == 0 }
         s.duplicates = duplicates.compactMap { g in
             guard g.items.contains(where: gone.contains) else { return g }
             var g = g

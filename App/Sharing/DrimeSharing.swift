@@ -194,15 +194,14 @@ extension DrimeAPI {
     /// nil: there is none and it is not to be made. Shared albums, synced albums and the assistants are of the account: they use the one in the
     /// personal workspace. The analysis is of the library (`home`).
     func appFolder(create: Bool = true, workspace: Int64 = 0) async throws -> DrimeEntry? {
-        if let f = try await children(of: nil, type: "folder", query: AppFolder.before, workspace: workspace).first(where: { $0.isFolder && $0.name == AppFolder.before }) { return f }
+        let old = try await children(of: nil, type: "folder", query: AppFolder.before, workspace: workspace).filter { $0.isFolder && $0.name == AppFolder.before }
         let l = try await children(of: nil, type: "folder", query: AppFolder.name, workspace: workspace).filter { $0.isFolder && [AppFolder.name, AppFolder.spare].contains($0.name) }
+        let others: Set<Int64> = (old.isEmpty && l.isEmpty) ? [] : Set(try await foldersSharedWithMe().map(\.entry.id))
+        if let f = old.first(where: { !others.contains($0.id) }) { return f }
         var found: [AppFolder.Found] = []
-        if !l.isEmpty {
-            let others = Set(try await foldersSharedWithMe().map(\.entry.id))
-            for f in l {
-                let foreign = others.contains(f.id)
-                found.append(.init(id: f.id, name: f.name, content: foreign ? [] : try await children(of: f).map(\.name), foreign: foreign))
-            }
+        for f in l {
+            let foreign = others.contains(f.id)
+            found.append(.init(id: f.id, name: f.name, content: foreign ? [] : try await children(of: f).map(\.name), foreign: foreign))
         }
         switch AppFolder.choose(found) {
         case .use(let id): return l.first { $0.id == id }

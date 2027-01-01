@@ -127,10 +127,10 @@ final class EditRenderer: @unchecked Sendable {
     private var depthLast: (of: CIImage, without: [CleanStroke], faces: Int, result: DepthMaps)?
     func depth(_ d: DepthMaps, _ s: EditState) -> DepthMaps {
         let strokes = s.removedStrokes, de = d.disparity.extent
-        guard !strokes.isEmpty, de.width >= 8, de.height >= 8 else { return d }
+        guard !strokes.isEmpty, de.width >= 8, de.height >= 8, !de.isInfinite else { return d }
         depthLock.lock(); defer { depthLock.unlock() }
         if let l = depthLast, l.of === d.disparity, l.without == strokes, l.faces == d.faces.count { return l.result }
-        let k = min(1, 320 / max(de.width, de.height)), w = Int(de.width * k), h = Int(de.height * k)
+        let k = min(1, 320 / max(de.width, de.height)), w = max(1, Int(de.width * k)), h = max(1, Int(de.height * k))
         let size = CGSize(width: w, height: h), whole = CGRect(origin: .zero, size: size)
         // depth maps are coarse: the thing reaches a little beyond its outline there
         let grow = max(1.5, CGFloat(w) * 0.018)
@@ -369,7 +369,7 @@ final class EditRenderer: @unchecked Sendable {
             let t = Affine(d: -1, ty: 2 * f.b).then(a.inverse).then(b).then(Affine(d: -1, ty: Double(e.height)))
             move = CGAffineTransform(a: t.a, b: t.b, c: t.c, d: t.d, tx: t.tx, ty: t.ty)
         }
-        guard let cg = Self.ink(drawing, canvas: canvas, scale: drawnOn.width / canvas.width) else { return img }
+        guard let cg = Self.ink(drawing, canvas: canvas, scale: drawnOn.width / canvas.width), cg.width > 0, cg.height > 0 else { return img }
         let over = CIImage(cgImage: cg)
             .transformed(by: CGAffineTransform(scaleX: drawnOn.width / CGFloat(cg.width), y: drawnOn.height / CGFloat(cg.height)).concatenating(move))
             .transformed(by: CGAffineTransform(translationX: e.minX, y: e.minY))

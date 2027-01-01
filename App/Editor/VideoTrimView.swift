@@ -201,10 +201,12 @@ final class EditVideo {
             if let slow, let comp = try? await slow.composition(source) { item = SlowMo.item(comp) } else { item = AVPlayerItem(asset: source) }
         }
         guard let item else { return }
+        let vc: AVMutableVideoComposition?
         if look.hasColor || look.hasGeometry {
-            item.videoComposition = try? await Self.composition(item.asset, look, renderer, rate: slow.map(frameRate))
-        } else if item.videoComposition != nil { item.videoComposition = nil }
+            vc = try? await Self.composition(item.asset, look, renderer, rate: slow.map(frameRate))
+        } else { vc = nil }
         guard shown?.slow == slow, shown?.look == look else { return }     // something newer is on its way
+        item.videoComposition = vc
         if player.currentItem !== item { player.replaceCurrentItem(with: item) }
         seek(time)
     }
@@ -234,7 +236,11 @@ final class EditVideo {
         let size = CGSize(width: max(16, CGFloat(f.a).rounded(.down) * 2), height: max(16, CGFloat(f.b).rounded(.down) * 2))
         let vc = try await AVMutableVideoComposition.videoComposition(with: asset, applyingCIFiltersWithHandler: { req in
             let out = r.apply(req.sourceImage, look), e = out.extent
-            let fit = out.transformed(by: CGAffineTransform(scaleX: size.width / e.width, y: size.height / e.height))
+            guard e.width > 0, e.height > 0, !e.isInfinite else {
+                req.finish(with: req.sourceImage, context: r.context); return
+            }
+            let fit = out.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+                .transformed(by: CGAffineTransform(scaleX: size.width / e.width, y: size.height / e.height))
                 .cropped(to: CGRect(origin: .zero, size: size))
             req.finish(with: fit, context: r.context)
         })

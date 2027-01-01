@@ -245,8 +245,9 @@ final class DrimeAPI: @unchecked Sendable {
     }
 
     /// Connects with a personal access token, or disconnects (nil).
-    func setToken(_ token: String?) {
-        if let token { DrimeToken.save(token) } else { DrimeToken.remove() }
+    @discardableResult
+    func setToken(_ token: String?) -> Bool {
+        if let token { guard DrimeToken.save(token) else { return false } } else { DrimeToken.remove() }
         lock.withLock {
             if cachedToken != token || token == nil { credentialGeneration = UUID() }
             cachedToken = token; processToken = false
@@ -254,6 +255,7 @@ final class DrimeAPI: @unchecked Sendable {
         let old = oauth.remove(disconnecting: token == nil)
         // Only Disconnect ends the sign-in at Drime: that ends it for all of the account's devices.
         if token == nil, let old { endSignIn(old) }
+        return true
     }
 
     /// Connects with a finished sign-in whose account was checked. The access token is let go only after the sign-in is
@@ -366,9 +368,16 @@ final class DrimeAPI: @unchecked Sendable {
 
     func request(_ path: String, query: [String: String] = [:], method: String = "GET", token: String? = nil) throws -> URLRequest {
         guard let t = token ?? self.token else { throw DrimeError.notConnected }
-        var c = URLComponents(url: Self.base.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
-        if !query.isEmpty { c.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) } }
-        var r = URLRequest(url: c.url!)
+        guard var c = URLComponents(url: Self.base.appendingPathComponent(path), resolvingAgainstBaseURL: false) else {
+            throw DrimeError.invalidResponse
+        }
+        if !query.isEmpty {
+            c.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+            // URLComponents follows RFC 3986 and leaves '+' unencoded, which PHP/Laravel decodes as space.
+            c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
+        guard let url = c.url else { throw DrimeError.invalidResponse }
+        var r = URLRequest(url: url)
         r.httpMethod = method
         r.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization")
         r.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -410,7 +419,11 @@ final class DrimeAPI: @unchecked Sendable {
     static func failure(_ status: Int, _ d: Data) -> DrimeError {
         let msg = (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["message"] as? String ?? ""
         if status == 413 { return .tooLarge }
-        if status == 422 || status == 403, msg.lowercased().contains("space") { return .storageFull }
+        let lower = msg.lowercased()
+        let isStorageFull = lower.contains("not enough space") || lower.contains("out of space")
+            || lower.contains("storage full") || lower.contains("quota")
+            || lower.range(of: "\\bspace\\b", options: .regularExpression) != nil
+        if status == 422 || status == 403, isStorageFull { return .storageFull }
         return .http(status, String(msg.prefix(160)))
     }
 
@@ -498,6 +511,7 @@ final class DrimeAPI: @unchecked Sendable {
     func children(of folder: DrimeEntry?, type: String? = nil, query: String? = nil, workspace: Int64? = nil) async throws -> [DrimeEntry] {
         let space = workspace ?? folder?.workspaceId ?? 0
         var out: [Int64: DrimeEntry] = [:]
+        var seen = Set<Int64>()
         var page = 1
         while true {
             try Task.checkCancellation()
@@ -506,8 +520,12 @@ final class DrimeAPI: @unchecked Sendable {
             if let type { q["type"] = type }
             if let query { q["query"] = query }
             let p: Page = try await json("drive/file-entries", query: q)
-            for var e in p.data where e.parentId == folder?.id { e.workspaceId = e.workspaceId ?? space; out[e.id] = e }
-            if page >= (p.lastPage ?? 1) || p.data.isEmpty { break }
+            let before = seen.count
+            for var e in p.data {
+                seen.insert(e.id)
+                if e.parentId == folder?.id { e.workspaceId = e.workspaceId ?? space; out[e.id] = e }
+            }
+            if page >= (p.lastPage ?? 1) || p.data.isEmpty || seen.count == before { break }
             page += 1
         }
         return out.values.sorted { $0.id < $1.id }

@@ -40,7 +40,9 @@ final class AgentLibraryAdapter: AgentLibrary {
     func albumName(_ album: String) -> String? { collection(album).map { $0.localizedTitle ?? "" } }
     func albumMembers(_ album: String) -> Set<String> { ref(album).map { Set(Albums.members($0)) } ?? [] }
     func album(named: String) -> String? { Albums.collections().first { $0.localizedTitle == named }.map(Albums.id) }
+    func albums(named: String) -> [String] { Albums.collections().filter { $0.localizedTitle == named }.map(Albums.id) }
     func personName(_ person: String) -> String? { FaceStore.shared.person(person).flatMap { $0.hidden ? nil : $0.name } }
+    func personExists(_ person: String) -> Bool { FaceStore.shared.person(person) != nil }
 
     func setFavorite(_ items: [String], _ value: Bool) async throws {
         try await ImmichClient.shared.update(items, ["isFavorite": value])

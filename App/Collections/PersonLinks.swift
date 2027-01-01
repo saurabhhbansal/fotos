@@ -59,6 +59,7 @@ enum NotFeatured {
     private static let key = "people.notFeatured"
     /// Their photos, looked up once while the app runs
     private static var photosOf: [String: Set<String>] = [:]
+    private static var cachedRevision = -1
 
     static var people: Set<String> { Set(UserDefaults.standard.stringArray(forKey: key) ?? []) }
     static func contains(_ person: String) -> Bool { people.contains(person) }
@@ -72,6 +73,8 @@ enum NotFeatured {
     }
 
     static func photos() async -> Set<String> {
+        let rev = FaceStore.shared.revision
+        if cachedRevision != rev { photosOf = [:]; cachedRevision = rev }
         var all = Set<String>()
         for person in people {
             if photosOf[person] == nil {

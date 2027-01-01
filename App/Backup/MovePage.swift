@@ -88,7 +88,10 @@ struct MovePage: View {
         let time = BackgroundTime.begin("move")
         work = Task {
             do {
-                file = try await MoveArchive.export(previews: previews) { p in Task { @MainActor in if done != nil { done = p } } }
+                let gate = MoveProgressGate.export
+                file = try await MoveArchive.export(previews: previews) { p in
+                    if gate.shouldSend(p) { Task { @MainActor in if done != nil { done = p } } }
+                }
                 send()
             } catch {
                 if !(error is CancellationError) { problem = error.localizedDescription }
@@ -121,6 +124,21 @@ struct MovePage: View {
     private func giveUp() {
         work?.cancel(); file = nil
         MoveArchive.discard(); MoveArchive.rest(false)
+    }
+}
+
+private final class MoveProgressGate: @unchecked Sendable {
+    static var export: MoveProgressGate { MoveProgressGate() }
+    private let lock = NSLock()
+    private var lastTime: TimeInterval = 0
+    private var lastValue: Double = -1
+    func shouldSend(_ p: Double) -> Bool {
+        let now = CFAbsoluteTimeGetCurrent()
+        return lock.withLock {
+            guard p >= 1 || now - lastTime >= 0.1 || p - lastValue >= 0.01 else { return false }
+            lastTime = now; lastValue = p
+            return true
+        }
     }
 }
 
@@ -186,8 +204,9 @@ struct MoveImport: View {
         problem = nil; done = 0
         ScreenAwake.set(.move, true)
         let time = BackgroundTime.begin("move")
+        let gate = MoveProgressGate.export
         work = Task {
-            do { try await MoveArchive.take(u) { p in Task { @MainActor in if done != nil { done = p } } }; ready() } catch {
+            do { try await MoveArchive.take(u) { p in if gate.shouldSend(p) { Task { @MainActor in if done != nil { done = p } } } }; ready() } catch {
                 if !(error is CancellationError) { problem = error.localizedDescription }
             }
             done = nil; work = nil
@@ -224,7 +243,7 @@ struct MoveIncoming: View {
                 Text("Moving Everything Here").font(.title2.bold()).accessibilityIdentifier("incoming.title")
                 Text("Keep Fotos open until this is done.").foregroundStyle(.secondary)
                 MoveImport(ready: { ready = true }, sent: file)
-                Button("Not Now") { cancel() }
+                Button("Not Now") { MoveArchive.discardIncoming(file); cancel() }
             }
             .multilineTextAlignment(.center).padding(28).frame(maxWidth: .infinity, maxHeight: .infinity)
         }

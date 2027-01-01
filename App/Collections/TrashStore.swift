@@ -120,8 +120,10 @@ final class TrashStore {
             }
             // (installs from before "one workspace, one library")
             for (i, space) in api.workspaces.filter({ $0 != home }).enumerated() {
+                guard session == api.accountSession else { clear(); return }
                 var n = 1
                 while true {
+                    guard session == api.accountSession else { clear(); return }
                     let p: Page
                     do { p = try await Self.page(n, in: space) } catch where DrimeAPI.closed(error) { break }
                     pages.add((i + 1) * 1_000_000 + n, space == 0 ? p.data : p.data.filter { DrimeLayout.shared.knows($0.parentId) })

@@ -937,7 +937,9 @@ enum VisionSync {
         for (sha, list) in remoteFaces {
             for id in bySHA[sha] ?? [] {
                 let records = list.enumerated().map { i, f in
-                    FaceRecord(id: "\(id)#\(i)", asset: id, face: f.face, person: f.p.flatMap { faces.isMergedAway($0) ? nil : $0 }, manual: f.m ?? false, rejected: f.r ?? [])
+                    FaceRecord(id: "\(id)#\(i)", asset: id, face: f.face,
+                               person: f.p.flatMap { !faces.isMergedAway($0) && faces.person($0) != nil ? $0 : nil },
+                               manual: f.m ?? false, rejected: f.r ?? [])
                 }
                 if faces.adopt(asset: id, records) { adopted += 1 }
             }
@@ -1042,9 +1044,11 @@ enum VisionSync {
                         s.add(part)
                         return s
                     }).value else { continue }
-                    sum = next; merged.append(f.entry)
+                    sum = next
+                    if withPeople || !next.hasPeople { merged.append(f.entry) }
                 }
                 if var s = sum {
+                    if !withPeople { s = s.withoutPeople }
                     s.add(out)
                     s.version = out.version; s.device = out.device; s.part = out.part; s.base = true; s.finds = nil; s.clipModel = out.clipModel
                     out = s

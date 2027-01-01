@@ -54,22 +54,21 @@ final class ShareModel {
     /// With "Sign in with Drime" the app's token lasts an hour, and only the app may renew it (two at once would end the
     /// sign-in). So it is used while it is good; if it is not, the file is left for the app.
     private func send(_ file: URL, _ name: String, _ first: AppGroup.Access) async -> Uploader.Result {
-        var a = AppGroup.loadAccess() ?? first   // the app may have renewed it meanwhile
+        guard var a = AppGroup.loadAccess(), a.account == first.account else { return .failed }
         for _ in 0..<2 {
             guard let base = URL(string: a.server) else { return .failed }
             if ShareInbox.waits(expires: a.expires, now: Date()) { return .refused }
             let r = await Uploader(base: base, token: a.token, folder: a.folder ?? "Camera uploads/iPhone/Shared", workspace: a.workspace ?? 0).upload(file, name: name)
             guard r == .refused else { return r }
             guard a.expires != nil else { return .failed }
-            guard let new = AppGroup.loadAccess(), new.token != a.token else { return .refused }
+            guard let new = AppGroup.loadAccess(), new.account == first.account, new.token != a.token else { return .refused }
             a = new
         }
         return .refused
     }
 
     private func leave(_ file: URL, _ name: String, _ first: AppGroup.Access) -> Bool {
-        guard let dir = AppGroup.shareInbox else { return false }
-        let a = AppGroup.loadAccess() ?? first
+        guard let dir = AppGroup.shareInbox, let a = AppGroup.loadAccess(), a.account == first.account else { return false }
         let created = ((try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date())
         return ShareInbox.put(file, name: safeFilename(name), created: Int64(created.timeIntervalSince1970 * 1000), account: a.account,
                               folder: a.folder ?? "Camera uploads/iPhone/Shared", workspace: a.workspace, in: dir)
@@ -91,15 +90,26 @@ final class ShareModel {
                         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
                         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                         let f = dir.appendingPathComponent("geteilt.\(ext)")
-                        cont.resume(returning: (try? d.write(to: f)) != nil ? (f, f.lastPathComponent) : nil)
+                        if (try? d.write(to: f)) != nil {
+                            cont.resume(returning: (f, f.lastPathComponent))
+                        } else {
+                            try? FileManager.default.removeItem(at: dir)
+                            cont.resume(returning: nil)
+                        }
                     }
                     return
                 }
                 // die Datei gehört dem System nur während dieses Rückrufs → kopieren
                 let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
                 try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                let f = dir.appendingPathComponent(url.lastPathComponent)
-                cont.resume(returning: (try? FileManager.default.copyItem(at: url, to: f)) != nil ? (f, url.lastPathComponent) : nil)
+                let name = safeFilename(url.lastPathComponent)
+                let f = dir.appendingPathComponent(name)
+                if (try? FileManager.default.copyItem(at: url, to: f)) != nil {
+                    cont.resume(returning: (f, name))
+                } else {
+                    try? FileManager.default.removeItem(at: dir)
+                    cont.resume(returning: nil)
+                }
             }
         }
     }

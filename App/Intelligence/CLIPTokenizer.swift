@@ -63,16 +63,20 @@ final class CLIPTokenizer: @unchecked Sendable {
         var ids: [Int32] = [Self.startToken]
         let ns = clean as NSString
         for m in pattern.matches(in: clean, range: NSRange(location: 0, length: ns.length)) {
+            if ids.count >= Self.contextLength - 1 { break }
             let token = ns.substring(with: m.range)
-            let mapped = String(token.utf8.map { byteEncoder[$0]! })
-            for piece in bpe(mapped) { if let id = encoder[piece] { ids.append(id) } }
+            let mapped = String(token.utf8.prefix(256).map { byteEncoder[$0]! })
+            for piece in bpe(mapped) {
+                if ids.count >= Self.contextLength - 1 { break }
+                if let id = encoder[piece] { ids.append(id) }
+            }
         }
         ids = Array(ids.prefix(Self.contextLength - 1)) + [Self.endToken]
         return ids + [Int32](repeating: 0, count: Self.contextLength - ids.count)
     }
 
     private func bpe(_ token: String) -> [String] {
-        if let c = lock.withLock({ cache[token] }) { return c }
+        if token.count <= 64, let c = lock.withLock({ cache[token] }) { return c }
         var word = token.map { String($0) }
         guard !word.isEmpty else { return [] }
         word[word.count - 1] += "</w>"
@@ -94,7 +98,12 @@ final class CLIPTokenizer: @unchecked Sendable {
             }
             word = merged
         }
-        lock.withLock { cache[token] = word }
+        if token.count <= 64 {
+            lock.withLock {
+                if cache.count > 2048 { cache.removeAll(keepingCapacity: true) }
+                cache[token] = word
+            }
+        }
         return word
     }
 }

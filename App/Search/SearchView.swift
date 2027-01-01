@@ -82,7 +82,7 @@ struct SearchView: View {
     }
     private var trimmed: String { query.trimmingCharacters(in: .whitespaces) }
     private var active: Bool { !trimmed.isEmpty || !tokens.isEmpty }
-    private var key: String { tokens.map(\.title).joined(separator: "|") + "#" + trimmed }
+    private var key: String { tokens.map { String(describing: $0) }.joined(separator: "|") + "#" + trimmed }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -597,7 +597,7 @@ struct SearchView: View {
     private func run() async {
         let k = key
         searching = true
-        defer { searching = false }
+        defer { if k == key { searching = false } }
         var plan = await SearchPlan.make(trimmed, cities: cities.compactMap { $0.exifInfo?.city }, people: people, forced: nil,
                                          countries: countries)
         await plan.apply(tokens)
@@ -816,7 +816,7 @@ struct FlowLayout: Layout {
             if x > 0 && x + sz.width > width { x = 0; y += rowH + spacing; rowH = 0 }
             pts.append(CGPoint(x: x, y: y)); x += sz.width + spacing; rowH = max(rowH, sz.height); maxX = max(maxX, x)
         }
-        return (pts, CGSize(width: maxX - spacing, height: y + rowH))
+        return (pts, CGSize(width: max(0, maxX - spacing), height: y + rowH))
     }
 }
 

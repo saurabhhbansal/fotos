@@ -288,10 +288,10 @@ enum PhotoParts {
     private static func inPieces(_ hash: String, to f: URL, size: Int64?) async throws -> Bool {
         guard let size, size >= 64 << 20 else { return false }
         let folder = RestoreOriginals.parts, whole = folder.appendingPathComponent(hash + ".whole")
-        try? FileManager.default.removeItem(at: whole)
         guard let file = RemoteFile.file("restore-" + hash, target: whole, folder: folder, source: { try await DrimeAPI.shared.pieceRequest(hash) }) else { return false }
         do { _ = try await file.complete() }
         catch DrimeError.http(200, _) { return false } catch DrimeError.http(416, _) { return false }
+        guard FileManager.default.fileExists(atPath: whole.path) else { return false }
         try FileManager.default.moveItem(at: whole, to: f)
         return true
     }

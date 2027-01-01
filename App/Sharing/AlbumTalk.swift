@@ -68,7 +68,7 @@ final class AlbumTalk {
         let t = Task { await load(a) }
         running[a.folderID] = t
         await t.value
-        running[a.folderID] = nil
+        if running[a.folderID] == t { running[a.folderID] = nil }
     }
 
     private func load(_ a: SharedAlbums.Album) async {
@@ -132,13 +132,17 @@ final class AlbumTalk {
     func write(_ text: String, on entry: Int64, in folder: Int64) async throws {
         let t = TalkComment.clean(text)
         guard !t.isEmpty, let me = Self.me else { return }
-        guard !SharedAlbums.shared.isSample else { put(t, on: entry, folder, me); return }
+        guard !SharedAlbums.shared.isSample else { put(t, on: entry, folder, me); save(); return }
+        busy.insert(entry)
+        defer { busy.remove(entry) }
         try await api.addComment(t, to: entry)
         // it is in Drime: if only reading it back fails, it is shown as written
-        do { try await reload(entry, in: folder) } catch { put(t, on: entry, folder, me) }
+        do { try await reload(entry, in: folder) } catch { put(t, on: entry, folder, me); save() }
     }
 
     func delete(_ c: TalkComment, in folder: Int64) async throws {
+        busy.insert(c.entry)
+        defer { busy.remove(c.entry) }
         said[folder]?[c.entry]?.removeAll { $0.id == c.id }
         try await change([c.entry], folder) { if c.id > 0 { try await self.api.deleteComment(c.id) } }
     }

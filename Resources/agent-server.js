@@ -2,7 +2,7 @@
 // Free software under the GNU General Public License, version 3 only, without any warranty: https://www.gnu.org/licenses/gpl-3.0
 // Source: https://github.com/saurabhhbansal/fotos/tree/main/worker
 // Made by worker/scripts/app-bundle.mjs from worker/src. Do not edit it here.
-// about: {"build":"6bb2cb06823b","compatibility_date":"2026-12-01","migrations":[{"tag":"v1","new_sqlite_classes":["Connection"]}],"sources":"2efafc123b5e63bb"}
+// about: {"build":"fda1f81ef9d2","compatibility_date":"2026-12-01","migrations":[{"tag":"v1","new_sqlite_classes":["Connection"]}],"sources":"f3825ec690d1c88d"}
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
@@ -456,6 +456,8 @@ var Catalog = class _Catalog {
   read = new Shelf(KEEP_READ);
   /** item → place of its shard in the index */
   where = /* @__PURE__ */ new Map();
+  /** shard indices already added to `where` for the current index */
+  indexedShards = /* @__PURE__ */ new Set();
   last;
   constructor(folder) {
     this.folder = folder;
@@ -485,22 +487,27 @@ var Catalog = class _Catalog {
     const all = await drime.children(this.folder);
     const newest = /* @__PURE__ */ __name((prefix) => all.filter((e) => !e.folder && e.name.startsWith(prefix)).at(-1), "newest");
     const index = newest("agent-index-v1"), results = newest("agent-results-v1");
-    this.changesFolder = all.find((e) => e.folder && e.name === "agent-changes");
+    const nextChangesFolder = all.find((e) => e.folder && e.name === "agent-changes");
+    let nextIndex = this.index;
+    let indexChanged = false;
+    let nextResults = this.results;
+    let nextQueue = [];
     await Promise.all([
       (async () => {
         if (!index) {
-          this.index = void 0;
+          nextIndex = void 0;
+          indexChanged = true;
           return;
         }
         if (index.id === this.index?.entry) return;
         const packed = await drime.file(index.hash, PACKED);
         const data = _Catalog.checked(parse(packed && await unpack(packed), "homeroll-agent-index"));
-        this.index = { entry: index.id, data };
-        this.where = /* @__PURE__ */ new Map();
+        nextIndex = { entry: index.id, data };
+        indexChanged = true;
       })(),
       (async () => {
         if (!results) {
-          this.results = void 0;
+          nextResults = void 0;
           return;
         }
         if (results.id === this.results?.entry) return;
@@ -511,18 +518,27 @@ var Catalog = class _Catalog {
         } catch {
           r = null;
         }
-        this.results = { entry: results.id, data: {
+        nextResults = { entry: results.id, data: {
           album_ids: r?.album_ids && typeof r.album_ids === "object" ? r.album_ids : {},
           changes: list(r?.changes).filter((c) => isChangeID(c?.id) && text(c.status)).map((c) => ({ ...c, generation: Number(c.generation) || 0, ops: list(c.ops) }))
         } };
       })(),
       (async () => {
-        this.queue = this.changesFolder ? (await drime.children(this.changesFolder)).filter((e) => !e.folder && e.name.startsWith("chg_")) : [];
-        const there = new Set(this.queue.map((e) => e.id));
-        for (const id of this.changes.keys()) if (!there.has(id)) this.changes.delete(id);
-        await this.readQueue(drime, 22);
+        nextQueue = nextChangesFolder ? (await drime.children(nextChangesFolder)).filter((e) => !e.folder && e.name.startsWith("chg_")) : [];
       })()
     ]);
+    this.changesFolder = nextChangesFolder;
+    this.index = nextIndex;
+    if (indexChanged) {
+      this.where = /* @__PURE__ */ new Map();
+      this.indexedShards = /* @__PURE__ */ new Set();
+    }
+    this.results = nextResults;
+    this.queue = nextQueue;
+    const there = new Set(this.queue.map((e) => e.id));
+    for (const id of this.changes.keys()) if (!there.has(id)) this.changes.delete(id);
+    this.last = void 0;
+    await this.readQueue(drime, 22);
     this.last = void 0;
     this.looked = Date.now();
   }
@@ -614,7 +630,10 @@ var Catalog = class _Catalog {
       this.read.put(f.name, rows2, JSON_SIZE * rows2.length);
     }
     const rows = this.read.get(f.name);
-    if (v.index === this.index?.data && rows.length && !this.where.has(rows[0].id)) for (const i of rows) this.where.set(i.id, n);
+    if (v.index === this.index?.data && !this.indexedShards.has(n)) {
+      for (const i of rows) this.where.set(i.id, n);
+      this.indexedShards.add(n);
+    }
     return rows;
   }
   async map(drime, f, format, key2) {
@@ -721,19 +740,29 @@ var View = class {
     const known = new Map(this.results.changes.map((c) => [c.id, c]));
     const all = changes.filter((c) => !!c);
     const seen = /* @__PURE__ */ new Set();
-    all.forEach((c, n) => {
-      if (seen.has(c.id)) return;
+    const open = [];
+    for (const c of all) {
+      if (seen.has(c.id)) continue;
       seen.add(c.id);
       const r = known.get(c.id);
       if (r) {
         if ((r.status === "applied" || r.status === "partial") && r.generation > index.generation) this.lay(c.ops, false);
         else if (r.status === "waiting_for_review") this.lay(c.ops.filter((o) => ASKING.has(o.op)), true);
-        return;
+        continue;
       }
-      const cancelled = all.slice(n + 1).some((l) => l.ops.some((o) => o.op === "cancel" && o.change === c.id));
-      this.pending.push({ change: c, status: cancelled ? "cancelled" : "queued" });
-      if (!cancelled) this.lay(c.ops, true);
-    });
+      open.push(c);
+    }
+    const cancelled = /* @__PURE__ */ new Set();
+    for (let i = open.length - 1; i >= 0; i--) {
+      const c = open[i];
+      if (cancelled.has(c.id)) continue;
+      for (const o of c.ops) if (o.op === "cancel" && text(o.change)) cancelled.add(o.change);
+    }
+    for (const c of open) {
+      const isCancelled = cancelled.has(c.id);
+      this.pending.push({ change: c, status: isCancelled ? "cancelled" : "queued" });
+      if (!isCancelled) this.lay(c.ops, true);
+    }
   }
   edit(ids, e) {
     for (const id of list(ids)) {
@@ -2963,8 +2992,22 @@ var Limit = class {
     return l.length >= this.most;
   }
   add(who2) {
-    if (this.times.size > 5e3) this.times.clear();
-    this.times.set(who2, [...this.times.get(who2) ?? [], Date.now()]);
+    const now = Date.now(), cutoff = now - MINUTE;
+    if (this.times.size >= 5e3) {
+      for (const [k, v] of this.times) {
+        const kept = v.filter((t) => t > cutoff);
+        if (kept.length) this.times.set(k, kept);
+        else this.times.delete(k);
+      }
+      while (this.times.size >= 5e3 && !this.times.has(who2)) {
+        const oldest = this.times.keys().next().value;
+        if (oldest === void 0) break;
+        this.times.delete(oldest);
+      }
+    }
+    const prev = (this.times.get(who2) ?? []).filter((t) => t > cutoff);
+    prev.push(now);
+    this.times.set(who2, prev);
   }
 };
 var json2 = /* @__PURE__ */ __name((status, body) => ({ status, body: JSON.stringify(body), headers: { "content-type": "application/json" } }), "json");
@@ -3043,12 +3086,13 @@ var Connection = class extends DurableObject {
     this.sql.exec("INSERT INTO attempts (address, at) VALUES (?, ?)", address2, now);
     if (typeof secret !== "string" || !await same(secret.trim(), chosen.trim())) return refuse(403, "wrong_secret", "The setup secret is not right.");
     this.sql.exec("DELETE FROM attempts WHERE address = ?", address2);
+    const hadSignin = !!this.signin()?.access;
     const id = random(12), access = random(32), manage = `hrm_${random(32)}`;
     const [a, m] = [await hash(access), await hash(manage)];
     this.end();
     this.sql.exec("INSERT OR REPLACE INTO connection (one, id, access, manage) VALUES (1, ?, ?, ?)", id, a, m);
     this.sql.exec("DELETE FROM signin");
-    return json2(200, { access_key: `hrk_${id}_${access}`, manage_key: manage, mcp_url: `${origin}/mcp` });
+    return json2(200, { access_key: `hrk_${id}_${access}`, manage_key: manage, mcp_url: `${origin}/mcp`, ...hadSignin ? { had_signin: true } : {} });
   }
   /** `token`: made by hand. `consent`: this server's own sign-in, not redeemed yet. */
   async attach(key2, manage, address2, token, folder, consent) {
@@ -3535,11 +3579,10 @@ async function file2(request, token, open) {
   try {
     r = await download(f.token, f.hash, { range });
     if (r.status === 401) {
+      await r.body?.cancel().catch(() => {
+      });
       const g = await open(t[1], t[2], f.token);
-      if (!("status" in g)) {
-        await r.body?.cancel();
-        r = await download(g.token, g.hash, { range });
-      }
+      if (!("status" in g)) r = await download(g.token, g.hash, { range });
     }
   } catch (e) {
     return text2(502, e instanceof Problem ? e.message : "Drime could not be reached. Try again later.");

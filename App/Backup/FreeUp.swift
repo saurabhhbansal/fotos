@@ -343,7 +343,7 @@ final class FreeUp {
     /// From about here on its server gives up every time (measured: after 120 s).
     private static let serverLimit: Int64 = 4_500_000_000
     private struct TooLarge: Error {}
-    private static var readBacks: [Int64: ReadBack] = [:], tooLarge = Set<Int64>()
+    private static var readBacks: [Int64: ReadBack] = [:], readingBack = Set<Int64>(), tooLarge = Set<Int64>()
 
     /// A large file: Drime's server needs minutes to read it, and gives up from about 5 GB on. Its storage keeps a checksum
     /// of what it has received, which is made here from the original in Photos: nothing is sent or loaded.
@@ -377,8 +377,11 @@ final class FreeUp {
         guard hiding else { throw URLError(.timedOut) }   // Free Up Space loads nothing back: such a video stays
         guard !Connectivity.shared.expensive, !Connectivity.shared.constrained else { throw HideWatch.Reason(.wifi) }
         guard let hash, let there = try await DrimeAPI.shared.entry(entry).fileSize, there == size else { return false }
+        guard readingBack.insert(entry).inserted else { throw URLError(.timedOut) }
+        defer { readingBack.remove(entry) }
         HideWatch.shared.now(lid, .compare)
-        let b = readBacks[entry] ?? ReadBack(hash, size: size)
+        let cached = readBacks[entry]
+        let b = (cached?.entryHash == hash && cached?.size == size ? cached : nil) ?? ReadBack(hash, size: size)
         readBacks[entry] = b
         let got = try await DrimeAPI.shared.readBack(b) { HideWatch.shared.moved(lid, part: $0) }
         readBacks[entry] = nil

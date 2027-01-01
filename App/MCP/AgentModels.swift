@@ -400,6 +400,8 @@ struct AgentBatch: Codable, Sendable, Identifiable, Equatable {
     var attempts: Int?
     /// Set right before an album is made: found again after a crash in between instead of made twice
     var creating: String?
+    /// Album IDs with the same name that already existed before `creating` started
+    var creatingBefore: [String]?
 
     var finished: Bool { results.count >= count }
     var waiting: Bool { results.contains { $0.status == .waiting } }

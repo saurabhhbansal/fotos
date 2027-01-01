@@ -109,6 +109,8 @@ export class Catalog {
   private readonly read = new Shelf<any>(KEEP_READ);
   /** item → place of its shard in the index */
   private where = new Map<string, number>();
+  /** shard indices already added to `where` for the current index */
+  private indexedShards = new Set<number>();
   private last?: View;
 
   constructor(folder: { id: number; hash: string }) { this.folder = folder; }
@@ -134,35 +136,46 @@ export class Catalog {
     // Drime renames on a clash and does not replace: the highest entry is the current one
     const newest = (prefix: string) => all.filter((e) => !e.folder && e.name.startsWith(prefix)).at(-1);
     const index = newest('agent-index-v1'), results = newest('agent-results-v1');
-    this.changesFolder = all.find((e) => e.folder && e.name === 'agent-changes');
+    const nextChangesFolder = all.find((e) => e.folder && e.name === 'agent-changes');
+    let nextIndex = this.index;
+    let indexChanged = false;
+    let nextResults = this.results;
+    let nextQueue: Entry[] = [];
     await Promise.all([
       (async () => {
-        if (!index) { this.index = undefined; return; }
+        if (!index) { nextIndex = undefined; indexChanged = true; return; }
         if (index.id === this.index?.entry) return;
         const packed = await drime.file(index.hash, PACKED);
         const data = Catalog.checked(parse(packed && await unpack(packed), 'homeroll-agent-index'));
-        this.index = { entry: index.id, data };
-        this.where = new Map();
+        nextIndex = { entry: index.id, data };
+        indexChanged = true;
       })(),
       (async () => {
-        if (!results) { this.results = undefined; return; }
+        if (!results) { nextResults = undefined; return; }
         if (results.id === this.results?.entry) return;
         const d = await drime.file(results.hash, PACKED);
         // a damaged results file must not hide the library
         let r: any;
         try { r = d && parse(new TextDecoder().decode(d), 'homeroll-agent-results'); } catch { r = null; }
-        this.results = { entry: results.id, data: {
+        nextResults = { entry: results.id, data: {
           album_ids: r?.album_ids && typeof r.album_ids === 'object' ? r.album_ids : {},
           changes: list<any>(r?.changes).filter((c) => isChangeID(c?.id) && text(c.status)).map((c) => ({ ...c, generation: Number(c.generation) || 0, ops: list(c.ops) })),
         } };
       })(),
       (async () => {
-        this.queue = this.changesFolder ? (await drime.children(this.changesFolder)).filter((e) => !e.folder && e.name.startsWith('chg_')) : [];
-        const there = new Set(this.queue.map((e) => e.id));
-        for (const id of this.changes.keys()) if (!there.has(id)) this.changes.delete(id);
-        await this.readQueue(drime, 22);
+        nextQueue = nextChangesFolder ? (await drime.children(nextChangesFolder)).filter((e) => !e.folder && e.name.startsWith('chg_')) : [];
       })(),
     ]);
+    // Commit folder, index, results, and queue together only after all three fetches succeed.
+    this.changesFolder = nextChangesFolder;
+    this.index = nextIndex;
+    if (indexChanged) { this.where = new Map(); this.indexedShards = new Set(); }
+    this.results = nextResults;
+    this.queue = nextQueue;
+    const there = new Set(this.queue.map((e) => e.id));
+    for (const id of this.changes.keys()) if (!there.has(id)) this.changes.delete(id);
+    this.last = undefined;
+    await this.readQueue(drime, 22);
     this.last = undefined;
     this.looked = Date.now();
   }
@@ -255,7 +268,10 @@ export class Catalog {
       this.read.put(f.name, rows, JSON_SIZE * rows.length);
     }
     const rows = this.read.get(f.name) as Item[];
-    if (v.index === this.index?.data && rows.length && !this.where.has(rows[0]!.id)) for (const i of rows) this.where.set(i.id, n);
+    if (v.index === this.index?.data && !this.indexedShards.has(n)) {
+      for (const i of rows) this.where.set(i.id, n);
+      this.indexedShards.add(n);
+    }
     return rows;
   }
 
@@ -353,20 +369,30 @@ export class View {
     const known = new Map(this.results.changes.map((c) => [c.id, c]));
     const all = changes.filter((c) => !!c);
     const seen = new Set<string>();
-    all.forEach((c, n) => {
-      if (seen.has(c.id)) return;
+    const open: Change[] = [];
+    for (const c of all) {
+      if (seen.has(c.id)) continue;
       seen.add(c.id);
       const r = known.get(c.id);
       if (r) {
         // done on the iPhone, but this index is older than that
         if ((r.status === 'applied' || r.status === 'partial') && r.generation > index.generation) this.lay(c.ops, false);
         else if (r.status === 'waiting_for_review') this.lay(c.ops.filter((o) => ASKING.has(o.op)), true);
-        return;
+        continue;
       }
-      const cancelled = all.slice(n + 1).some((l) => l.ops.some((o) => o.op === 'cancel' && o.change === c.id));
-      this.pending.push({ change: c, status: cancelled ? 'cancelled' : 'queued' });
-      if (!cancelled) this.lay(c.ops, true);
-    });
+      open.push(c);
+    }
+    const cancelled = new Set<string>();
+    for (let i = open.length - 1; i >= 0; i--) {
+      const c = open[i]!;
+      if (cancelled.has(c.id)) continue;
+      for (const o of c.ops) if (o.op === 'cancel' && text(o.change)) cancelled.add(o.change);
+    }
+    for (const c of open) {
+      const isCancelled = cancelled.has(c.id);
+      this.pending.push({ change: c, status: isCancelled ? 'cancelled' : 'queued' });
+      if (!isCancelled) this.lay(c.ops, true);
+    }
   }
 
   private edit(ids: unknown, e: Edit) {

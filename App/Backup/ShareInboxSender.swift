@@ -59,7 +59,7 @@ final class ShareInboxSender {
                       mime: e.mime ?? mime, captured: nil, modified: taken, thumbnail: nil,
                       workspace: e.workspaceId == 0 ? nil : e.workspaceId)
         }
-        if let e = try await api.existing(sha256: sha) {
+        if let e = try await api.existing(sha256: sha), try await !BackupEngine.shared.liesInTrash(e.id, trustCloud: false) {
             // known already with its real folder and dates: leave that as it is
             return Ledger.shared.cloud[e.id] ?? item(e, LocationRules.shown(i.folder.split(separator: "/").map(String.init)))
         }

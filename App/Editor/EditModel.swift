@@ -43,6 +43,7 @@ enum EditClipboard {
         for (i, a) in photos.enumerated() {
             app.busy = photos.count == 1 ? String(localized: "Bearbeitungen werden eingesetzt …") : String(localized: "Bearbeitungen einsetzen … \(i + 1) von \(photos.count)")
             let session = EditSession(asset: a)
+            defer { session.close() }
             await session.load(show: false)
             guard session.error == nil, session.base != nil else { continue }
             EditClipboard.apply(clip, to: &session.state, autoValues: clip.auto ? await session.suggestAuto() : [:])
@@ -58,6 +59,7 @@ enum EditClipboard {
     @MainActor
     static func copy(from a: Asset, app: AppModel) async {
         let session = EditSession(asset: a)
+        defer { session.close() }
         await session.load(show: false)
         app.toast(copy(session.state) ? String(localized: "Bearbeitungen kopiert") : String(localized: "Dieses Foto hat keine Licht- oder Farbbearbeitungen"))
     }
@@ -880,8 +882,14 @@ final class EditSession {
     private func edited(id: String) -> Asset {
         let f = state.cropFrame(photoSize)
         let ms = video.map { Int($0.playLength(state.video) * 1000) }
-        return Asset(id: id, isImage: asset.isImage, isFavorite: asset.isFavorite, date: asset.date, ratio: f.b > 0 ? f.a / f.b : asset.ratio,
-                     durationMs: ms, livePhotoVideoId: asset.livePhotoVideoId, city: asset.city, country: asset.country)
+        return Asset(id: id, isImage: asset.isImage, isFavorite: asset.isFavorite, date: asset.date,
+                     ratio: f.b > 0 ? f.a / f.b : asset.ratio,
+                     durationMs: ms ?? asset.durationMs,
+                     livePhotoVideoId: state.liveOff == true ? nil : asset.livePhotoVideoId,
+                     city: asset.city, country: asset.country,
+                     addedAt: asset.addedAt, ownerId: asset.ownerId,
+                     latitude: asset.latitude, longitude: asset.longitude,
+                     isHidden: asset.isHidden, trashedAt: asset.trashedAt)
     }
 
     /// The picture in full resolution. Fails rather than saving something else than what was on screen.

@@ -233,7 +233,10 @@ enum DateParsing {
 
     static func wallClock(_ s: String) -> Date? {
         var str = s
-        if let z = str.firstIndex(where: { $0 == "Z" || $0 == "+" }) { str = String(str[..<z]) }
+        if let t = str.firstIndex(of: "T") {
+            let afterT = str.index(after: t)
+            if let tz = str[afterT...].firstIndex(where: { $0 == "Z" || $0 == "+" || $0 == "-" }) { str = String(str[..<tz]) }
+        }
         if let dot = str.firstIndex(of: ".") { str = String(str[..<dot]) }
         return isoWall.date(from: str)
     }

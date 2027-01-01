@@ -392,9 +392,10 @@ final class SharedAlbums {
             if (newest[writer]?.id ?? 0) < f.id { newest[writer] = f }
         }
         var out: [SharedManifest] = []
-        for f in newest.values.sorted(by: { $0.id < $1.id }).suffix(SharedManifest.maxFiles) {
-            if notes[f.id] == nil, let d = try? await api.data(f.hash) { notes[f.id] = SharedManifest.read(d) }
-            if let m = notes[f.id] { out.append(m) }
+        for (writer, f) in newest.sorted(by: { $0.value.id < $1.value.id }).suffix(SharedManifest.maxFiles) {
+            guard let expected = Int64(writer) else { continue }
+            if notes[f.id] == nil, let d = try? await api.data(f.hash), let m = SharedManifest.read(d), m.writer == expected { notes[f.id] = m }
+            if let m = notes[f.id], m.writer == expected { out.append(m) }
         }
         return out
     }
@@ -846,13 +847,16 @@ final class SharedAlbums {
     private func ownNotes(_ files: [DrimeEntry], me: Int64) async throws -> (manifest: SharedManifest, files: [Int64]) {
         let own = files.filter { !$0.isFolder && SharedManifest.isManifest($0.name, of: me) && ($0.fileSize ?? .max) <= SharedManifest.maxBytes }
         var read: [SharedManifest] = []
+        var readIDs: [Int64] = []
         for f in own.sorted(by: { $0.id < $1.id }).suffix(SharedManifest.maxFiles) {
-            if notes[f.id] == nil { notes[f.id] = SharedManifest.read(try await api.data(f.hash)) }
-            if let m = notes[f.id] { read.append(m) }
+            if notes[f.id] == nil {
+                if let m = SharedManifest.read(try await api.data(f.hash)), m.writer == me { notes[f.id] = m }
+            }
+            if let m = notes[f.id], m.writer == me { read.append(m); readIDs.append(f.id) }
         }
         guard read.allSatisfy({ $0.version <= SharedManifest.currentVersion }) else { throw SharingError.newerNotes }
         let items = SharedMerge.merge(read).values.map(\.item).sorted { $0.entry < $1.entry }
-        return (SharedManifest(writer: me, writerName: Self.myName, items: items), own.map(\.id))
+        return (SharedManifest(writer: me, writerName: Self.myName, items: items), readIDs)
     }
 
     /// Uploads the new notes, then moves the versions they replace to the trash (exactly those that were read).

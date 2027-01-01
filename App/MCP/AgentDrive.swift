@@ -32,13 +32,46 @@ struct AgentDrive: Sendable {
     }
 
     func read(_ e: DrimeEntry) async throws -> Result<AgentChange, AgentChange.Rejected> {
-        // refused before it is downloaded
-        guard (e.fileSize ?? 0) <= Int64(AgentFormat.maxChangeBytes) else {
-            return .failure(.init(id: AgentChange.id(fromFile: e.name), reason: "The change file is too large."))
+        let maxBytes = AgentFormat.maxChangeBytes
+        let tooLarge = Result<AgentChange, AgentChange.Rejected>.failure(
+            .init(id: AgentChange.id(fromFile: e.name), reason: "The change file is too large.")
+        )
+        // refused before it is downloaded when the server already reports an oversized file
+        if let size = e.fileSize, size > Int64(maxBytes) { return tooLarge }
+        var r = try await api.authorized(try api.downloadRequest(e.hash))
+        var renewedOnce = false
+        while true {
+            try Task.checkCancellation()
+            let (bytes, resp) = try await api.session.bytes(for: r)
+            guard let h = resp as? HTTPURLResponse else {
+                bytes.task.cancel()
+                throw DrimeError.invalidResponse
+            }
+            if !(200..<300).contains(h.statusCode) {
+                bytes.task.cancel()
+                if !renewedOnce, let again = try await api.renewed(r, h.statusCode) {
+                    renewedOnce = true
+                    r = again
+                    continue
+                }
+                throw DrimeAPI.failure(h.statusCode, Data())
+            }
+            if h.expectedContentLength > Int64(maxBytes) {
+                bytes.task.cancel()
+                return tooLarge
+            }
+            var d = Data()
+            if h.expectedContentLength > 0 { d.reserveCapacity(Int(h.expectedContentLength)) }
+            for try await b in bytes {
+                if d.count >= maxBytes {
+                    bytes.task.cancel()
+                    return tooLarge
+                }
+                d.append(b)
+            }
+            do { return .success(try AgentChange.parse(d, file: e.name)) }
+            catch let err as AgentChange.Rejected { return .failure(err) }
         }
-        let d = try await api.data(e.hash)
-        do { return .success(try AgentChange.parse(d, file: e.name)) }
-        catch let r as AgentChange.Rejected { return .failure(r) }
     }
 
     func trash(_ entries: [Int64]) async throws {

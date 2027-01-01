@@ -117,7 +117,14 @@ enum MoveBox {
                 if isDatabase { u = temporary.appendingPathComponent(UUID().uuidString); try snapshot(f.url, to: u) }
                 defer { if isDatabase { try? fm.removeItem(at: u) } }
                 // gone meanwhile: a preview that was replaced
-                guard let h = try? FileHandle(forReadingFrom: u) else { return }
+                let h: FileHandle
+                do { h = try FileHandle(forReadingFrom: u) } catch {
+                    let ns = error as NSError
+                    let missing = (ns.domain == NSCocoaErrorDomain && ns.code == NSFileReadNoSuchFileError)
+                        || (ns.domain == NSPOSIXErrorDomain && ns.code == Int(ENOENT))
+                    if missing && f.name.hasPrefix(Self.support + "/offline/") { return }
+                    throw error
+                }
                 defer { try? h.close() }
                 let size = try h.seekToEnd()
                 try h.seek(toOffset: 0)
@@ -163,10 +170,11 @@ enum MoveBox {
         }
         guard total > Int64(magic.count) else { throw Problem.notOurs }
         guard try take(magic.count) == magic else { throw Problem.notOurs }
-        try? fm.removeItem(at: folder)
-        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let staging = folder.deletingLastPathComponent().appendingPathComponent(".\(folder.lastPathComponent).unpack-\(UUID().uuidString)", isDirectory: true)
+        try? fm.removeItem(at: staging)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
         var ok = false
-        defer { if !ok { try? fm.removeItem(at: folder) } }
+        defer { if !ok { try? fm.removeItem(at: staging) } }
 
         var info: Info?, count = 0
         while true {
@@ -188,13 +196,13 @@ enum MoveBox {
                 } else {
                     guard name == Self.settings, let info else { throw Problem.damaged }
                     try check(info, d)
-                    try d.write(to: folder.appendingPathComponent(name))
+                    try d.write(to: staging.appendingPathComponent(name))
                 }
                 continue
             }
             guard safe(name) else { throw Problem.damaged }
             try autoreleasepool {
-                let to = folder.appendingPathComponent(name)
+                let to = staging.appendingPathComponent(name)
                 try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
                 guard !fm.fileExists(atPath: to.path), fm.createFile(atPath: to.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
                 let out = try FileHandle(forWritingTo: to)
@@ -212,15 +220,39 @@ enum MoveBox {
         guard let info, count >= 2 else { throw Problem.damaged }
         let mine = Data(hash.finalize())
         guard total - at == 32, let theirs = try h.read(upToCount: 32), theirs == mine else { throw Problem.damaged }
-        try Data().write(to: folder.appendingPathComponent(ready), options: .atomic)
+        try Data().write(to: staging.appendingPathComponent(ready), options: .atomic)
+        let backup = folder.deletingLastPathComponent().appendingPathComponent(".\(folder.lastPathComponent).old-\(UUID().uuidString)", isDirectory: true)
+        let hadFolder = fm.fileExists(atPath: folder.path)
+        if hadFolder { try fm.moveItem(at: folder, to: backup) }
+        do { try fm.moveItem(at: staging, to: folder) } catch {
+            if hadFolder { try? fm.moveItem(at: backup, to: folder) }
+            throw error
+        }
+        if hadFolder { try? fm.removeItem(at: backup) }
         ok = true
         return info
+    }
+    /// What an import left beside `folder` when iOS ended the app in the middle of it: as large as the whole export. Not while one is being read.
+    static func sweep(beside folder: URL) {
+        let fm = FileManager.default, dir = folder.deletingLastPathComponent(), own = "." + folder.lastPathComponent
+        for n in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where n.hasPrefix(own + ".unpack-") || n.hasPrefix(own + ".old-") {
+            try? fm.removeItem(at: dir.appendingPathComponent(n))
+        }
     }
     /// Only below the two folders, whatever a file says
     static func safe(_ name: String) -> Bool {
         let parts = name.split(separator: "/", omittingEmptySubsequences: false)
-        return parts.count >= 2 && (parts[0] == support && goes(String(parts[1])) || parts[0] == shared && parts[1] == "share-inbox")
-            && !parts.contains { $0.isEmpty || $0 == "." || $0 == ".." } && !name.contains("\0")
+        guard let first = parts.first, !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }), !name.contains("\0") else { return false }
+        let root = String(first)
+        if root == support {
+            guard parts.count >= 2, goes(String(parts[1])) else { return false }
+            if parts.count == 2, ["Drime", "offline", "video-copies", "ai-edits"].contains(String(parts[1])) { return false }
+            return true
+        }
+        if root == shared {
+            return parts.count >= 3 && parts[1] == "share-inbox"
+        }
+        return false
     }
 
     // MARK: Putting it in place
@@ -237,8 +269,19 @@ enum MoveBox {
             if !names.isEmpty { try fm.createDirectory(at: target, withIntermediateDirectories: true) }
             for n in names {
                 let place = target.appendingPathComponent(n)
-                if fm.fileExists(atPath: place.path) { try fm.removeItem(at: place) }
-                try fm.moveItem(at: from.appendingPathComponent(n), to: place)
+                let src = from.appendingPathComponent(n)
+                let old = target.appendingPathComponent(".\(n).move-old-\(UUID().uuidString)")
+                let existed = fm.fileExists(atPath: place.path)
+                if existed { try fm.moveItem(at: place, to: old) }
+                do { try fm.moveItem(at: src, to: place) } catch {
+                    if existed { try? fm.moveItem(at: old, to: place) }
+                    throw error
+                }
+                if existed { try? fm.removeItem(at: old) }
+            }
+            // everything is in its place: what an interrupted try had set aside is not needed any more
+            for n in (try? fm.contentsOfDirectory(atPath: target.path)) ?? [] where n.hasPrefix(".") && n.contains(".move-old-") {
+                try? fm.removeItem(at: target.appendingPathComponent(n))
             }
         }
     }

@@ -254,36 +254,50 @@ final class AgentCenter {
 
     /// Does what was proposed, for the items the owner left selected, on the app's usual ways (iOS asks before it deletes).
     func confirm(_ r: AgentRequest, _ chosen: [String]) async -> Answer {
-        let ids = chosen.filter(library.exists)
-        func done(_ n: Int) { applier.resolve(r, applied: n, kept: r.items.count - n); exportSoon(urgent: n > 0, now: true) }
-        switch r.kind {
-        case "delete_items":
-            guard !ids.isEmpty else { done(0); return .done }
-            do { try await ImmichClient.shared.trash(ids) }
-            catch Actions.DeleteFailure.disconnected { return .open(String(localized: "Connect Drime before deleting backed-up items.")) }
-            catch Actions.DeleteFailure.unconfirmed(let removedLocal) {
-                guard removedLocal else { return .open(String(localized: "Couldn’t confirm deletion. Check Drime Trash and try again.")) }
+        await exclusive { [self] in
+            guard state.requests.contains(where: { $0.id == r.id }) else { return .done }
+            let allowed = Set(r.items)
+            let ids = chosen.filter { allowed.contains($0) && library.exists($0) }
+            @MainActor func done(_ n: Int) { applier.resolve(r, applied: n, kept: r.items.count - n); exportSoon(urgent: n > 0, now: true) }
+            switch r.kind {
+            case "delete_items":
+                guard !ids.isEmpty else { done(0); return .done }
+                do { try await ImmichClient.shared.trash(ids) }
+                catch Actions.DeleteFailure.disconnected { return .open(String(localized: "Connect Drime before deleting backed-up items.")) }
+                catch Actions.DeleteFailure.unconfirmed(let removedLocal) {
+                    guard removedLocal else { return .open(String(localized: "Couldn’t confirm deletion. Check Drime Trash and try again.")) }
+                    done(ids.count)
+                    return Answer(text: String(localized: "iPhone copies moved to Recently Deleted. Check Drime Trash separately."), resolved: true)
+                } catch { return .open(String(localized: "Deletion cancelled or unavailable.")) }
                 done(ids.count)
-                return Answer(text: String(localized: "iPhone copies moved to Recently Deleted. Check Drime Trash separately."), resolved: true)
-            } catch { return .open(String(localized: "Deletion cancelled or unavailable.")) }
-            done(ids.count)
-            return .done
-        case "free_up":
-            guard PhotoAccess.full else { return .open(FreeUp.needsAll) }
-            guard let plan = await freePlan(ids) else { return .open(String(localized: "None of these items can be freed: they have to be backed up and unchanged.")) }
-            await FreeUp.shared.delete(plan)
-            guard case .done(let n, _) = FreeUp.shared.phase, n > 0 else { return .open(String(localized: "Nothing was removed from the iPhone.")) }
-            done(n)
-            return .done
-        case "delete_album":
-            guard let a = r.album, library.albumName(a) != nil else { applier.resolve(r, applied: 0, kept: 1); return .done }
-            do { try await ImmichClient.shared.deleteAlbum(a) } catch { return .open(String(localized: "The album was not deleted.")) }
-            AlbumActions.changed()
-            applier.resolve(r, applied: 1)
-            exportSoon(urgent: false, now: true)
-            return .done
-        default:
-            decline(r); return .done
+                return .done
+            case "free_up":
+                guard PhotoAccess.full else { return .open(FreeUp.needsAll) }
+                guard !FreeUp.shared.removing, FreeUp.shared.phase != .checking else {
+                    return .open(String(localized: "Free Up Space is already running. Try again once it finishes."))
+                }
+                guard let plan = await freePlan(ids) else { return .open(String(localized: "None of these items can be freed: they have to be backed up and unchanged.")) }
+                guard !FreeUp.shared.removing, FreeUp.shared.phase != .checking else {
+                    return .open(String(localized: "Free Up Space is already running. Try again once it finishes."))
+                }
+                await FreeUp.shared.delete(plan)
+                guard case .done(let n, _) = FreeUp.shared.phase, n > 0 else { return .open(String(localized: "Nothing was removed from the iPhone.")) }
+                done(n)
+                return .done
+            case "delete_album":
+                guard let a = r.album, let currentName = library.albumName(a) else { applier.resolve(r, applied: 0, kept: 1); return .done }
+                if let expected = r.albumName, currentName != expected {
+                    applier.resolve(r, applied: 0, kept: 1)
+                    return Answer(text: String(localized: "The album was renamed since this request was made."), resolved: true)
+                }
+                do { try await ImmichClient.shared.deleteAlbum(a) } catch { return .open(String(localized: "The album was not deleted.")) }
+                AlbumActions.changed()
+                applier.resolve(r, applied: 1)
+                exportSoon(urgent: false, now: true)
+                return .done
+            default:
+                decline(r); return .done
+            }
         }
     }
 
@@ -408,7 +422,8 @@ final class AgentCenter {
             // what Drime gave works once: iOS should let the app hear the answer
             let time = BackgroundTime.begin("agent-connect")
             defer { time.end() }
-            done = try await w.connect(consent: consent, folder: folder.id, keys); signIn = true
+            let allowFallback = !(link?.base == w.base && link?.signIn == true && !serverSignedOut)
+            done = try await w.connect(consent: consent, folder: folder.id, keys, allowFallback: allowFallback); signIn = true
         }
         guard done.connected else { throw AgentWorker.Failure(text: String(localized: "The server sent an unexpected reply.")) }
         keys.save()

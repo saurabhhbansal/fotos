@@ -575,8 +575,13 @@ struct MemoryPlayer: View {
         guard let n = next.flatMap({ MemoryCenter.current($0) }) ?? following() else { return leave() }
         closed = true
         countdown = nil
+        let session = DrimeAPI.shared.accountSession
         app.memory = nil
-        Task { try? await Task.sleep(for: .milliseconds(700)); app.memory = n   /* after the way back into the card */ }
+        Task {
+            try? await Task.sleep(for: .milliseconds(700))
+            guard app.memory == nil, DrimeAPI.shared.accountSession == session else { return }
+            app.memory = n   /* after the way back into the card */
+        }
     }
 
     // MARK: Steuerung

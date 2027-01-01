@@ -281,7 +281,11 @@ final class RemoteFile: NSObject, AVAssetResourceLoaderDelegate, @unchecked Send
         }
         if map == nil { map = PieceMap(size: total) }
         guard var m = map, m.size == total, d.count == m.range(i).count else {
-            if map?.size != total { map = nil }     // another file than the pieces here
+            if map?.size != total {
+                ftruncate(fd, 0)
+                try? FileManager.default.removeItem(at: notes)
+                map = nil
+            }     // another file than the pieces here
             return failed(DrimeError.integrity)
         }
         let at = m.range(i).lowerBound
@@ -312,6 +316,7 @@ final class RemoteFile: NSObject, AVAssetResourceLoaderDelegate, @unchecked Send
     /// Everything is here. The open file stays readable under its new name.
     private func finish() {
         let fm = FileManager.default
+        if let size = map?.size { ftruncate(fd, off_t(size)) }
         try? fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         guard rename(part.path, target.path) == 0 else { return end(CocoaError(.fileWriteUnknown)) }
         try? fm.removeItem(at: notes)
