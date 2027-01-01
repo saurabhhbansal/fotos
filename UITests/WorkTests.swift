@@ -241,6 +241,26 @@ final class WorkTests: XCTestCase {
         any["account.news"].firstMatch.tap(); sleep(2); shot("41-news")
     }
 
+    /// Software Update: what each way of having installed Fotos offers
+    @MainActor
+    func testSoftwareUpdate() throws {
+        for (state, button) in [("bare", "update.add"), ("store", "update.store"), ("loading", "update.progress"), ("ready", "update.install"), ("installing", "update.installing")] {
+            let app = XCUIApplication(), any = app.descendants(matching: .any)
+            app.launchArguments = ["-backup.consented", "YES"]
+            app.launchEnvironment = ["HR_NEWER": "v9.1", "HR_ACCOUNT_SAMPLE": "you@example.com", "HR_UPDATE": state]
+            app.launch()
+            XCTAssertTrue(app.tabBars.buttons["Collections"].waitForExistence(timeout: 40)); sleep(2)
+            app.tabBars.buttons["Collections"].tap()
+            XCTAssertTrue(app.buttons["collections.account"].waitForExistence(timeout: 12)); app.buttons["collections.account"].tap()
+            XCTAssertTrue(any["account.update"].firstMatch.waitForExistence(timeout: 8)); any["account.update"].firstMatch.tap()
+            XCTAssertTrue(any[button].firstMatch.waitForExistence(timeout: 8), "\(state): \(button)")
+            XCTAssertTrue(any["update.version"].firstMatch.label.contains("9.1"))
+            XCTAssertEqual(any["update.choose"].firstMatch.exists, state != "store", "a certificate is of no use to an app from SideStore")
+            sleep(1); shot("42-update-\(state)")
+            app.terminate()
+        }
+    }
+
     /// Utilities: Apple's list, and Edit with Reset and a ✓ in place of the way back
     @MainActor
     func testUtilitiesList() throws {

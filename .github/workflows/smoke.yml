@@ -69,6 +69,7 @@ jobs:
           /tmp/check-backup
           swiftc -parse-as-library App/Core/LogText.swift scripts/check-log.swift -o /tmp/check-log && /tmp/check-log
           swiftc -parse-as-library App/Core/AppVersion.swift scripts/check-version.swift -o /tmp/check-version && /tmp/check-version
+          scripts/check-update.sh
           swiftc App/Drime/CatalogRules.swift scripts/check-catalog.swift -o /tmp/check-catalog && /tmp/check-catalog
           swiftc -parse-as-library App/Drime/FileMarkRules.swift scripts/check-file-marks.swift -o /tmp/check-file-marks && /tmp/check-file-marks
           swiftc App/Drime/OAuthCore.swift App/Login/OAuthLoopback.swift Shared/ShareInbox.swift scripts/check-oauth.swift -o /tmp/check-oauth && /tmp/check-oauth

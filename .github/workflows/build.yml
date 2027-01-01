@@ -91,6 +91,10 @@ jobs:
           xcodebuild -version
           ./build-ipa.sh ${{ inputs.new_id && '--new-id' || '' }}
           for f in build-ipa/*.ipa; do shasum -a 256 "$f" | tee "$f.sha256"; done
+      # A release the installed apps can't sign would leave everybody behind who updates in the app
+      - name: Can the app bring this one in itself?
+        if: ${{ !inputs.new_id }}
+        run: scripts/check-update.sh build-ipa/Fotos.ipa
       - name: Warnings in the Drime layer
         if: always()
         run: |

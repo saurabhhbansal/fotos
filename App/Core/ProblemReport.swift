@@ -86,6 +86,8 @@ enum ProblemReport {
         say("AI assistants", yes(AgentCenter.inUse))
         #if !APPSTORE
         say("newer version", UpdateCheck.shared.newer?.name ?? "none known")
+        let u = AppUpdate.shared
+        say("updates", "\(u.way), certificate \(u.certificate == nil ? "none" : u.certificateProblem.map { "\($0)" } ?? "fits"), automatic \(yes(u.auto)), \(u.phase)")
         #endif
         let store = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Drime")
         for f in ["library.sqlite", "analysis.sqlite", "faces.sqlite", "faces-apple.sqlite"] {

@@ -1,6 +1,6 @@
 #!/bin/bash
 # check-store-build.sh store|ipa <Fotos.app> – is this the build it should be? Looks into the finished app, not into the code.
-#   store   for TestFlight and the App Store: no donation page, no look for new versions, no way to install the app elsewhere; the tips are in
+#   store   for TestFlight and the App Store: no donation page, no look for new versions and no updating itself, no way to install the app elsewhere; the tips are in
 #   ipa     for signer apps: the other way round
 set -uo pipefail
 kind=${1:-} app=${2:-}
@@ -9,7 +9,7 @@ bad=0
 no() { echo "NOT OK: $*"; bad=1; }
 has() { grep -raqF -e "$1" "$app"; }
 
-for a in fotos.saurabhbansal.dev/donate fotos.saurabhbansal.dev/setup api.github.com/repos/saurabhhbansal/fotos/releases; do
+for a in fotos.saurabhbansal.dev/donate fotos.saurabhbansal.dev/setup fotos.saurabhbansal.dev/download/manifest api.github.com/repos/saurabhhbansal/fotos/releases; do
   if [ "$kind" = store ]; then ! has "$a" || no "$a is in the App Store build"; else has "$a" || no "$a is missing"; fi
 done
 if [ "$kind" = store ]; then

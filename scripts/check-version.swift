@@ -31,6 +31,17 @@ func check(_ ok: Bool, _ what: String) { if !ok { failed += 1; print("FAILED:", 
         check(newest([release("v1.2", file: "notes.txt"), release("v1.3", draft: true), release("v1.1")], betas: false) == "1.1", "only what can be installed")
         check(newest(["{}"], betas: false) == nil, "nothing readable")
 
+        check(v("v1.2-beta.3").tag == "1.2-beta.3" && v("1.4.0").tag == "1.4", "as in a release's name")
+
+        // The file the app may fetch itself
+        func file(_ tag: String, _ name: String = "Fotos.ipa", digest: String? = "sha256:" + String(repeating: "ab", count: 32), host: String = "github.com/saurabhhbansal") -> UpdateFile? {
+            let all = #"[{"tag_name":"\#(tag)","prerelease":false,"draft":false,"published_at":"2027-01-05T10:00:00Z","assets":[{"name":"\#(name)","size":5,"digest":\#(digest.map { "\"\($0)\"" } ?? "null"),"browser_download_url":"https://\#(host)/fotos/releases/download/\#(tag)/\#(name)"}]}]"#
+            return AppRelease.file(AppRelease.decode(Data(all.utf8)), betas: false, from: "https://github.com/saurabhhbansal/fotos")
+        }
+        check(file("v1.4")?.version == "1.4" && file("v1.4")?.sha256.count == 64, "the app file with its checksum")
+        check(file("v1.4", digest: nil) == nil && file("v1.4", digest: "sha256:12") == nil, "never without a checksum")
+        check(file("v1.4", "Other.ipa") == nil && file("v1.4", host: "example.com") == nil, "only the project's own file")
+
         print(failed == 0 ? "Version: ok" : "Version: \(failed) failed")
         exit(failed == 0 ? 0 : 1)
     }
