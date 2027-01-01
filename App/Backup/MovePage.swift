@@ -88,10 +88,10 @@ struct MovePage: View {
         let time = BackgroundTime.begin("move")
         work = Task {
             do {
-                file = try await MoveArchive.export(previews: previews) {
-                    let gate = MoveProgressGate.export
-                    return { p in if gate.shouldSend(p) { Task { @MainActor in if done != nil { done = p } } } }
-                }()
+                let gate = MoveProgressGate.export
+                file = try await MoveArchive.export(previews: previews) { p in
+                    if gate.shouldSend(p) { Task { @MainActor in if done != nil { done = p } } }
+                }
                 send()
             } catch {
                 if !(error is CancellationError) { problem = error.localizedDescription }

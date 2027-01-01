@@ -258,7 +258,7 @@ final class AgentCenter {
             guard state.requests.contains(where: { $0.id == r.id }) else { return .done }
             let allowed = Set(r.items)
             let ids = chosen.filter { allowed.contains($0) && library.exists($0) }
-            func done(_ n: Int) { applier.resolve(r, applied: n, kept: r.items.count - n); exportSoon(urgent: n > 0, now: true) }
+            @MainActor func done(_ n: Int) { applier.resolve(r, applied: n, kept: r.items.count - n); exportSoon(urgent: n > 0, now: true) }
             switch r.kind {
             case "delete_items":
                 guard !ids.isEmpty else { done(0); return .done }
