@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Everything about the app itself, behind the last row of the menu: version, what is new, the log, who made it.
+/// Everything about the app itself, behind the last row of the menu: version, what is new, problems and the log, who made it.
 struct AboutPage: View {
     #if APPSTORE
     @State private var tips = TipJar.shared
@@ -8,6 +8,7 @@ struct AboutPage: View {
     @State private var update = UpdateCheck.shared
     #endif
     @State private var log: URL?
+    @State private var reporting = false
 
     var body: some View {
         List {
@@ -18,6 +19,7 @@ struct AboutPage: View {
 
             Section {
                 NavigationLink("What’s New") { WhatsNewPage() }.accessibilityIdentifier("account.news")
+                Button("Report a Problem…") { reporting = true }.foregroundStyle(Color.primary).accessibilityIdentifier("about.report")
                 HStack {
                     if let log {
                         ShareLink(item: log, preview: SharePreview("Fotos Log")) { Text("Share Log") }
@@ -54,7 +56,8 @@ struct AboutPage: View {
         #else
         .onAppear { update.check() }
         #endif
-        .task { log = await ProblemReport.make() }
+        .sheet(isPresented: $reporting) { ReportPage(kind: .problem) }
+        .task { log = await ProblemReport.make().file }
     }
 
     /// Laid out like the head of the menu (`AccountSheet.header`): the picture 90 pt, the name 28 pt bold, below it what is smaller

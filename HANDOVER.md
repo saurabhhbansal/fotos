@@ -1019,3 +1019,17 @@ Everything that can be done without a developer account. What only the owner can
 - **Replaces** the copy in Drime (`MoveOut`, `MoveIn`, `MoveFile`), which was in no version: it left out previews and analysis and was needed only while both apps had the same ID.
 - **Kept with "homeroll" in both apps**: marks of saved edits, Keychain services, background task names, the log. They are names inside the app, not its ID.
 - **Not tried**: a real iPhone, a library of many gigabytes, the share sheet and the Files app (the tests hand the file over directly).
+
+## 1 Jan 2027: problem reports with a Send button (#275)
+
+- **What**: About Fotos → *Report a Problem*, and the same page offered after a crash (*Fotos Closed Unexpectedly*). Nothing is sent before Send, and the page shows what goes along.
+  The owner chose (decision, 2 January 2027 IST) that reports arrive **by email through the website's worker** (`fotos-website`, `src/report.js`, `POST /report`), which describes the request.
+  The app holds no key. Share Log stays, and *Share It Instead* is offered when sending fails.
+- **In the app**: `ReportRules` and `ReportSender` (Foundation only, `scripts/check-report.swift`), `ReportPage`, `CrashAsk`. The text is `ProblemReport.make`, the same as Share Log, capped at
+  200 KB (oldest log lines first).
+- **When it asks**: the last run ended while the app was in front (`log.front`, now cleared on `willResignActive`, so swiping it away in the app switcher is no crash), or iOS' own crash report
+  comes (`Diagnostics`, also for crashes in the background; each of its reports is now kept once). At most once a day, not about crashes older than 3 days, switched off on the report page.
+- **Debug builds** never ask (tests end the app all the time) unless `HR_TEST_CRASH_ASK` is set, and in the simulator never send to the real address (`HR_REPORT_TO`).
+- **Owner, once, in Cloudflare**: Email Sending for `saurabhbansal.dev`, a verified destination address, the worker secret `REPORT_TO` (fotos-website's README). Until then the app says reports
+  can't be taken. The website's privacy policy has to be online with the release that has the button.
+- Not tried on a real iPhone, and no report has gone through the real website yet.

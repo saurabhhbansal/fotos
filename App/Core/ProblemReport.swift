@@ -3,29 +3,43 @@ import Photos
 import SwiftUI
 import UserNotifications
 
-/// One text file to send when something doesn't work: how the app stands, what iOS reported, and the log. Without photos, names,
-/// places, addresses of files or keys: the app's own notes are written that way, and iOS' texts go through `LogText.clean`.
+/// The text about a problem, to share as a file or to send (`ReportPage`): how the app stands, what iOS reported, and the log. Without
+/// photos, names, places, addresses of files or keys: the app's own notes are written that way, and iOS' texts go through `LogText.clean`.
 enum ProblemReport {
-    @MainActor static func make() async -> URL? {
+    struct Made: Sendable {
+        let text: String
+        /// A few words that are the same for the same crash
+        let title: String
+        /// The text as a file to share; nil if it could not be written
+        let file: URL?
+    }
+
+    /// - Parameter limit: bytes; the oldest lines of the log make room
+    @MainActor static func make(limit: Int = .max) async -> Made {
         let head = await state()
         await PerfLog.flush()
         let log = PerfLog.url, reports = Diagnostics.folder
-        return await Task.detached(priority: .userInitiated) { () -> URL? in
-            var text = head
+        return await Task.detached(priority: .userInitiated) { () -> Made in
             let files = ((try? FileManager.default.contentsOfDirectory(at: reports, includingPropertiesForKeys: nil)) ?? [])
                 .sorted { $0.lastPathComponent < $1.lastPathComponent }.suffix(8)
-            text += "\n== Reports from iOS\n"
+            var fromSystem = "", crash: [String] = []
             for f in files {
                 guard let d = try? Data(contentsOf: f) else { continue }
                 let lines = LogText.report(d)
-                if !lines.isEmpty { text += f.lastPathComponent.prefix(15) + "\n" + lines.joined(separator: "\n") + "\n" }
+                if lines.isEmpty { continue }
+                fromSystem += f.lastPathComponent.prefix(15) + "\n" + lines.joined(separator: "\n") + "\n"
+                if let at = Diagnostics.date(of: f), Date().timeIntervalSince(at) < ReportRules.fresh, lines.contains(where: { $0.hasPrefix("CRASH") }) {
+                    crash = lines
+                }
             }
-            text += "\n== Log\n" + ((try? String(contentsOf: log, encoding: .utf8)) ?? "")
+            let written = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+            let text = ReportRules.compose(head: head, reports: fromSystem, log: written, limit: limit)
             #if DEBUG && targetEnvironment(simulator)
             try? Data(text.utf8).write(to: URL(fileURLWithPath: "/tmp/hr-shots/log.txt"))      // to look at after the tests
             #endif
             let file = FileManager.default.temporaryDirectory.appendingPathComponent("Fotos Log.txt")
-            do { try Data(text.utf8).write(to: file, options: .atomic); return file } catch { return nil }
+            let shared: URL? = (try? Data(text.utf8).write(to: file, options: .atomic)) == nil ? nil : file
+            return Made(text: text, title: ReportRules.title(crash: crash, log: written), file: shared)
         }.value
     }
 

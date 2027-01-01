@@ -2,13 +2,19 @@ import Foundation
 import MetricKit
 
 /// What iOS tells the app about itself, usually the day after: where it hung or crashed (with places in the code) and what it used.
-/// All of it stays on this iPhone. The reports lie as JSON in Application Support/diagnose/ with a line in the log for each;
+/// All of it stays on this iPhone unless the person shares or sends it. The reports lie as JSON in Application Support/diagnose/ with a line in the log for each;
 /// `ProblemReport` takes them from there (`LogText.report`).
 final class Diagnostics: NSObject, MXMetricManagerSubscriber, Sendable {
     static let shared = Diagnostics()
     static let folder = URL.applicationSupportDirectory.appending(path: "diagnose")
     /// Older reports make room
     private static let kept = 30
+    /// The names of the files: they sort by age
+    private static let stamp: DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyyMMdd-HHmmss"; return f
+    }()
+    /// When the report in such a file ends
+    static func date(of file: URL) -> Date? { stamp.date(from: String(file.lastPathComponent.prefix(15))) }
 
     func start() {
         let iOS = MXMetricManager.shared
@@ -19,15 +25,20 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber, Sendable {
 
     func didReceive(_ payloads: [MXDiagnosticPayload]) { keep(payloads) }
 
-    private func keep(_ reports: [MXDiagnosticPayload]) {
-        if reports.isEmpty { return }
+    private func keep(_ all: [MXDiagnosticPayload]) {
+        // iOS hands out the last days again at every start: each only once
+        let key = "log.diagnostics", d = UserDefaults.standard
+        let known = d.object(forKey: key) as? Date ?? .distantPast
+        let reports = all.filter { $0.timeStampEnd > known }
+        guard let newest = reports.map(\.timeStampEnd).max() else { return }
+        d.set(newest, forKey: key)
+        if let crash = reports.filter({ $0.crashDiagnostics?.isEmpty == false }).map(\.timeStampEnd).max() {
+            Task { @MainActor in CrashAsk.shared.crashed(at: crash) }
+        }
         let disk = FileManager.default
         try? disk.createDirectory(at: Self.folder, withIntermediateDirectories: true)
-        let day = DateFormatter()
-        day.locale = Locale(identifier: "en_US_POSIX")
-        day.dateFormat = "yyyyMMdd-HHmmss"      // so that the names sort by age
         for report in reports {
-            let file = "\(day.string(from: report.timeStampEnd))-\(UUID().uuidString.prefix(4)).json"
+            let file = "\(Self.stamp.string(from: report.timeStampEnd))-\(UUID().uuidString.prefix(4)).json"
             try? report.jsonRepresentation().write(to: Self.folder.appending(path: file))
             if let line = Self.summary(report) { PerfLog.mark("Report from iOS: \(line) → diagnose/\(file)") }
         }
