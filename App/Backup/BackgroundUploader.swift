@@ -137,7 +137,8 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
     private static func result(_ data: Data, _ resp: URLResponse?, _ meta: Meta) async throws -> DrimeEntry {
         do { return try DrimeAPI.uploadResult(data, resp) } catch {
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            if (200..<300).contains(status), let e = try? await DrimeAPI.shared.existing(sha256: meta.sha256) { return e }
+            if (200..<300).contains(status), let e = try? await DrimeAPI.shared.existing(sha256: meta.sha256),
+               (try? await BackupEngine.shared.liesInTrash(e.id, trustCloud: false)) == false { return e }
             throw error
         }
     }
@@ -267,7 +268,8 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
     /// If the reply got lost after Drime made the entry, Drime finds it by its hash.
     private func register(_ ref: DrimeAPI.StorageRef, _ meta: Meta) async throws -> DrimeEntry {
         do { return try await DrimeAPI.shared.register(ref, size: meta.size, sha256: meta.sha256) } catch {
-            if let e = try? await DrimeAPI.shared.existing(sha256: meta.sha256) { return e }
+            if let e = try? await DrimeAPI.shared.existing(sha256: meta.sha256),
+               (try? await BackupEngine.shared.liesInTrash(e.id, trustCloud: false)) == false { return e }
             throw error
         }
     }

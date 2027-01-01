@@ -637,7 +637,7 @@ final class BackupEngine {
 
     /// The record says "backed up", but Drime could not prove its file: sent again unless Drime still has these bytes.
     /// A damaged file is no backup, although Drime still finds it by the photo's hash.
-    func backUpAgain(_ a: PHAsset) async -> Bool {
+    func backUpAgain(_ a: PHAsset, not extraExcluded: Set<Int64> = []) async -> Bool {
         await openLayout()
         guard await claim(a.localIdentifier) else { return false }
         defer { uploading[a.localIdentifier] = nil }
@@ -645,7 +645,7 @@ final class BackupEngine {
             // (replaced once: if Drime can't confirm the new file either, it is not sent over and over)
             let damaged = resent.contains(a.localIdentifier) ? [] : FreeUp.damaged
             let replaces = Ledger.shared.record(local: a.localIdentifier)?.entries.contains(where: damaged.contains) == true
-            _ = try await again(a, PHAssetResource.assetResources(for: a), not: damaged)
+            _ = try await again(a, PHAssetResource.assetResources(for: a), not: damaged.union(extraExcluded))
             if replaces { resent.insert(a.localIdentifier) }
             return true
         } catch {
@@ -1011,14 +1011,16 @@ final class BackupEngine {
 
     /// Drime may name a file that lies in its trash (deleted here, then recovered in Photos): that is no backup, it goes away
     /// for good. What is in the listing is not in the trash; only for anything else the trash is read.
-    private func liesInTrash(_ entry: Int64) async throws -> Bool {
-        if Ledger.shared.cloud[entry] != nil { return false }
-        if let t = trash, Date().timeIntervalSince(t.read) < 120 { return t.ids.contains(entry) }
+    func liesInTrash(_ entry: Int64, trustCloud: Bool = true) async throws -> Bool {
+        if trustCloud, Ledger.shared.cloud[entry] != nil { return false }
+        let session = DrimeAPI.shared.accountSession
+        if let t = trash, t.session == session, Date().timeIntervalSince(t.read) < 120 { return t.ids.contains(entry) }
         let ids = Set(try await DrimeAPI.shared.trashedMedia(all: true).map(\.id))
-        trash = (Date(), ids)
+        guard DrimeAPI.shared.accountSession == session else { throw CancellationError() }
+        trash = (Date(), session, ids)
         return ids.contains(entry)
     }
-    @ObservationIgnored private var trash: (read: Date, ids: Set<Int64>)?
+    @ObservationIgnored private var trash: (read: Date, session: UUID, ids: Set<Int64>)?
 
     /// Copies a file out of Photos. PhotoKit offers no time limit and sometimes never answers for originals in iCloud –
     /// one such item kept a run (and every run after it) waiting. Nothing arriving for 5 minutes counts as failed.
