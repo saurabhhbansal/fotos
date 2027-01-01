@@ -72,11 +72,13 @@ app=installed/Fotos.app
 version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" $app/Info.plist); beta=$(/usr/libexec/PlistBuddy -c "Print :FotosBeta" $app/Info.plist 2>/dev/null || true)
 plist $app/Info.plist "Set :CFBundleVersion 1"; plist $app/Info.plist "Set :CFBundleIdentifier com.example.signed"; plist $app/Info.plist "Set :CFBundleDisplayName My Fotos"
 rights main.rights com.example.signed true
-rm -f profile.plist
-/usr/libexec/PlistBuddy -c "Add :Name string Check" -c "Add :TeamIdentifier array" -c "Add :TeamIdentifier:0 string TESTTEAM01" -c "Add :ExpirationDate date $(LC_ALL=C date -v+10d '+%a %b %d %T %Z %Y')" \
-  -c "Add :DeveloperCertificates array" -c "Import :DeveloperCertificates:0 leaf.der" -c "Add :Entitlements dict" -c "Add :Entitlements:application-identifier string TESTTEAM01.*" \
-  -c "Add :Entitlements:com.apple.developer.team-identifier string TESTTEAM01" -c "Add :Entitlements:get-task-allow bool true" -c "Add :Entitlements:keychain-access-groups array" -c "Add :Entitlements:keychain-access-groups:0 string TESTTEAM01.*" \
-  -c "Add :Entitlements:com.apple.security.application-groups array" -c "Add :Entitlements:com.apple.security.application-groups:0 string group.com.example.signed" profile.plist >/dev/null
+python3 - <<P
+import plistlib, datetime
+team = "TESTTEAM01"
+plistlib.dump({"Name": "Check", "TeamIdentifier": [team], "ExpirationDate": datetime.datetime.now() + datetime.timedelta(days=10), "DeveloperCertificates": [open("leaf.der", "rb").read()],
+    "Entitlements": {"application-identifier": team + ".*", "com.apple.developer.team-identifier": team, "get-task-allow": True, "keychain-access-groups": [team + ".*"],
+                     "com.apple.security.application-groups": ["group.com.example.signed"]}}, open("profile.plist", "wb"))
+P
 (printf 'signed'; cat profile.plist; printf 'by Apple') >$app/embedded.mobileprovision
 for p in $app/PlugIns/*.appex; do
   end=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$p/Info.plist"); end=com.example.signed.${end##*.}

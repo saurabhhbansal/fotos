@@ -8,6 +8,7 @@ func check(_ ok: Bool, _ what: String) { if !ok { failed += 1; print("FAILED:", 
 
 @main enum Check {
     static func main() throws {
+        setbuf(stdout, nil)
         let a = CommandLine.arguments
         switch a.dropFirst().first {
         case "make": try make(a[2], a[3], a[4], a[5])
@@ -82,7 +83,9 @@ func check(_ ok: Bool, _ what: String) { if !ok { failed += 1; print("FAILED:", 
     }
 
     static func make(_ ipa: String, _ installed: String, _ version: String, _ to: String) throws {
-        let app = InstalledApp(URL(fileURLWithPath: installed))!, leaf = Certificate(try data("leaf.der"))!
+        guard let app = InstalledApp(URL(fileURLWithPath: installed)) else { check(false, "the installed app can't be read"); return }
+        guard app.profile != nil else { check(false, "its profile can't be read"); return }
+        let leaf = Certificate(try data("leaf.der"))!
         check(app.main?.id == "com.example.signed" && app.build == 1 && app.name == "My Fotos" && !app.fromStore && app.parts.count > 1, "how it is installed")
         check(leaf.name.hasPrefix("Apple Development: Fotos Check") && leaf.unit == "TESTTEAM01" && leaf.until > Date(), "the certificate")
         check(app.certificates.contains(leaf.data), "the certificates in the app's signature")
