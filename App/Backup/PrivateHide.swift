@@ -312,10 +312,16 @@ enum PrivateHide {
 
     /// The answer of `work`, or nil once it has taken `total` seconds, or nothing about this photo has moved for `idle` –
     /// also when the work itself does not listen. Seconds in which iOS had stopped the app don't count.
+    private static var limitedIDs = Set<String>()
+
     private static func limited(_ id: String, total: Int? = nil, idle: Int, _ work: @escaping @MainActor () async -> Bool) async -> Bool? {
+        guard limitedIDs.insert(id).inserted else { return nil }
         let watch = HideWatch.shared
         watch.begin(id)
-        let t = Task { await work() }, answer = FirstAnswer()
+        let t = Task {
+            defer { limitedIDs.remove(id) }
+            return await work()
+        }, answer = FirstAnswer()
         let r: Bool? = await withTaskCancellationHandler {
             await withCheckedContinuation { c in
                 answer.waiting = c
@@ -842,7 +848,7 @@ enum PrivateHide {
         if back.editedEntryHash != nil { back.editedModified = back.modified }   // the edit in Photos is the one in Drime
         Ledger.shared.remove(local: r.localID)
         Ledger.shared.save(back)
-        OfflineStore.shared.remove(r.assetID)   // Photos has the item again: no second copy of its previews
+        if !conceal { OfflineStore.shared.remove(r.assetID) }   // Photos has the item again (readable): no second copy of its previews
         return editDone
     }
 
