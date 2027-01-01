@@ -77,7 +77,11 @@ enum MoveArchive {
             try? fm.removeItem(at: dir)
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
             let list = files(previews: previews, inbox: inbox), total = list.reduce(0) { $0 + $1.size }
-            try room(for: total)
+            let extraDB = list.filter { $0.name.hasSuffix(".sqlite") }.map { f -> Int64 in
+                let wal = (try? URL(fileURLWithPath: f.url.path + "-wal").resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                return f.size + Int64(wal)
+            }.max() ?? 0
+            try room(for: total + extraDB)
             let to = dir.appendingPathComponent("Fotos Export.fotosmove")
             do { try MoveBox.pack(info, settings: settings, files: list, to: to, temporary: dir) { progress(Double($0) / Double(max(total, 1))) } } catch {
                 try? fm.removeItem(at: dir)
@@ -105,8 +109,9 @@ enum MoveArchive {
     static func handOver() {
         UserDefaults.standard.set(Date(), forKey: awayKey)
         rest(true)
+        BackgroundUploader.shared.cancelAll()
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
-        VisionIndexer.shared.schedule()
+        BackupEngine.shared.schedule(); VisionIndexer.shared.schedule()
         DrimeConnection.shared.refresh()    // the share menu gets no more access
         Log.note("move: handed over")
     }
@@ -122,6 +127,7 @@ enum MoveArchive {
 
     /// "Open in Fotos" in the other app's share sheet: iOS lays a copy into this app's `Documents/Inbox` and opens it.
     static func isExport(_ u: URL) -> Bool { u.isFileURL && u.pathExtension.lowercased() == "fotosmove" }
+    static func discardIncoming(_ u: URL) { if isOwn(u) { try? FileManager.default.removeItem(at: u) } }
     private static func isOwn(_ u: URL) -> Bool {
         u.resolvingSymlinksInPath().path.hasPrefix(URL.documentsDirectory.resolvingSymlinksInPath().path + "/Inbox/")
     }
@@ -152,7 +158,8 @@ enum MoveArchive {
         let work = Task.detached(priority: .userInitiated) {
             let opened = file.startAccessingSecurityScopedResource()
             defer { if opened { file.stopAccessingSecurityScopedResource() } }
-            try room(for: Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0))
+            guard let fileSize = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize else { throw MoveBox.Problem.damaged }
+            try room(for: Int64(fileSize))
             try MoveBox.unpack(file, into: staged, build: here, check: { info, settings in
                 if !info.photos.isEmpty {
                     guard may else { throw Problem.photos }
@@ -183,7 +190,11 @@ enum MoveArchive {
         guard ready else { return }
         do {
             guard let d = try? Data(contentsOf: staged.appendingPathComponent(MoveBox.settings)),
-                  let settings = try PropertyListSerialization.propertyList(from: d, format: nil) as? [String: Any] else { return }
+                  let settings = try PropertyListSerialization.propertyList(from: d, format: nil) as? [String: Any] else {
+                Log.note("move: staged settings.plist unreadable, clearing staged import")
+                MoveBox.clear(staged)
+                return
+            }
             // `container` is nil where the app has no group (an unsigned test build)
             try MoveBox.place(staged, support: support, shared: AppGroup.container)
             for (k, v) in settings where MoveBox.settingGoes(k) { UserDefaults.standard.set(v, forKey: k) }

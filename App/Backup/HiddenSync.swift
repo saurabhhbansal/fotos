@@ -173,8 +173,9 @@ enum HiddenSync {
             .sorted { ($0.clientLastModified ?? 0, $0.id) > ($1.clientLastModified ?? 0, $1.id) })
         // up to 2.0.11 every change left another copy behind; the older ones say nothing new
         for f in list.files.prefix(20) {
-            var d: Data?
-            do { d = try await api.data(f.hash) } catch DrimeError.http(404, _) {}   // listed, but its content is gone
+            var d: Data?, missing = false
+            do { d = try await api.data(f.hash) } catch DrimeError.http(404, _) { missing = true }   // listed, but its content is gone
+            if missing { continue }
             if let m = d.flatMap(HiddenManifest.read) {
                 list.readable.append(Copy(id: f.id, written: Double(f.clientLastModified ?? 0) / 1000, manifest: m))
             } else { list.broken.insert(f.id) }

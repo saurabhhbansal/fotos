@@ -307,24 +307,30 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
         }
     }
 
+    private var eventsToken = UUID()
+
     func eventsWaiting(_ done: @escaping () -> Void) {
-        lock.withLock { finishEvents = done }
+        lock.withLock { finishEvents = done; eventsToken = UUID() }
         reconnect()
         finishIfDone()   // the events may have come first: `reconnect` runs at launch too
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
-        lock.withLock { eventsDelivered = true }
+        let token = lock.withLock {
+            eventsDelivered = true
+            return eventsToken
+        }
         // iOS gives the app about 30 seconds for all of this
-        DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in self?.finishIfDone(anyway: true) }
-        finishIfDone()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in self?.finishIfDone(anyway: true, token: token) }
+        finishIfDone(token: token)
     }
 
     /// Lets iOS suspend the app again once every result is recorded in Drime and in the ledger.
-    private func finishIfDone(anyway: Bool = false) {
+    private func finishIfDone(anyway: Bool = false, token: UUID? = nil) {
         DispatchQueue.main.asyncAfter(deadline: .now() + (anyway ? 0 : 2)) { [weak self] in
             guard let self else { return }
             let done: (() -> Void)? = self.lock.withLock {
+                if let token, self.eventsToken != token { return nil }
                 guard let f = self.finishEvents, anyway || (self.eventsDelivered && self.settling.isEmpty) else { return nil }
                 self.finishEvents = nil; self.eventsDelivered = false
                 return f

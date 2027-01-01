@@ -1377,8 +1377,9 @@ final class BackupEngine {
                 guard let c = forms.first(where: { $0.isVideo == (a.mediaType == .video) }),
                       let motion = live ? forms.first(where: \.isVideo) : c else { return }
                 // Drime has this photo only in another form: count it as backed up, don't upload the original again
+                let edited = PHAssetResource.assetResources(for: a).contains { $0.type == .fullSizePhoto || $0.type == .fullSizeVideo }
                 var r = BackupRecord(localID: lid, assetID: PhotoIndex.assetID(forLocal: lid),
-                                     modified: (a.modificationDate ?? a.creationDate ?? Date()).timeIntervalSince1970,
+                                     modified: edited ? 0 : (a.modificationDate ?? a.creationDate ?? Date()).timeIntervalSince1970,
                                      entryID: c.entryID, entryHash: c.hash, sha256: nil, size: c.size, name: c.name)
                 if live { r.liveEntryID = motion.entryID; r.liveEntryHash = motion.hash }
                 r.alternates = ids.filter { $0 != r.entryID && $0 != r.liveEntryID }; r.alternateOnly = true

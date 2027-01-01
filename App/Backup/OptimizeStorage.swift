@@ -102,8 +102,9 @@ final class OptimizeStorage {
         let open = plan.assets.filter { !have.contains($0.localIdentifier) }
         let turn = Array((open.filter { !failed.contains($0.localIdentifier) } + open.filter { failed.contains($0.localIdentifier) }).prefix(limit))
         let ok = await FreeUp.shared.proven(turn) { _ in }
+        guard auto, !RestoreOriginals.shared.active, !Task.isCancelled else { return }
         list += ok.map(\.localIdentifier)
-        if !Task.isCancelled { failed.formUnion(turn.map(\.localIdentifier)) }
+        failed.formUnion(turn.map(\.localIdentifier))
         failed.subtract(ok.map(\.localIdentifier))
         let set = Set(list)
         let assets = plan.assets.filter { set.contains($0.localIdentifier) }
