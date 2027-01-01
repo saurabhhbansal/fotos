@@ -180,6 +180,9 @@ struct RootView: View {
         }
         .sheet(isPresented: $optimize.reviewing) { OptimizeReview() }
         .sheet(item: $albumSync.reviewing) { AlbumSyncPage(id: $0.id) }
+        #if !APPSTORE
+        .modifier(UpdatePage.Asked())
+        #endif
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .actionSheets($app.sheet)
         .sheet(isPresented: $app.showSettings) { SettingsView() }

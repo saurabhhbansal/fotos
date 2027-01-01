@@ -161,6 +161,9 @@ final class BackupEngine {
         schedule()   // first: the next wake-up must not hang on this one ending well
         let end = TaskEnd(t)
         if connected, !paused { Task { await ShareInboxSender.shared.send() } }
+        #if !APPSTORE
+        if AppUpdate.shared.auto { UpdateCheck.shared.check() }
+        #endif
         t.expirationHandler = {
             end.soon()
             Task { @MainActor in

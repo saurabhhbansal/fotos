@@ -105,6 +105,8 @@ enum AppInfo {
     static let releases = "https://api.github.com/repos/saurabhhbansal/fotos/releases?per_page=20"
     /// How to get and update the app
     static let getPage = "https://fotos.saurabhbansal.dev/setup/"
+    /// The list iOS reads before it installs an update (`AppUpdate`)
+    static let installList = "https://fotos.saurabhbansal.dev/download/manifest.plist"
     /// Where to get Fotos under its new app ID (TestFlight's public link). nil: there is none yet; the old app then speaks of moving (`MovePage`)
     /// only if the new one is on the iPhone already
     static let newApp: String? = nil

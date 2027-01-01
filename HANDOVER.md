@@ -38,8 +38,9 @@ Requirements that were stated explicitly:
   sums them up in an entry of its own.
 - **Update notice** (`UpdateCheck`, rules in `AppVersion.swift`, `scripts/check-version.swift`): asks GitHub's list of releases at the start and after
   6 hours. Finished versions hear of finished ones only, betas of both; a release counts once its `.ipa` is attached and if it is newer than
-  25 Dec 2026, 12:00 UTC. Shown as a mark on the profile picture, a row in the menu and in red on About Fotos.
-- **The App Store build** (`APPSTORE`, last section of this page) has no update notice and no way to the donation page, Apple's rules want neither. The IPA has both.
+  25 Dec 2026, 12:00 UTC. Shown as a mark on the profile picture, a row in the menu and in red on About Fotos. The row opens Software Update
+  (`App/Update`, see "Fotos updates itself").
+- **The App Store build** (`APPSTORE`, last section of this page) has no update notice, nothing of `App/Update` and no way to the donation page, Apple's rules want neither. The IPA has both.
   `PrivacyInfo.xcprivacy` (app and share extension) names the reasons for interfaces Apple asks about: add one there when a new one is used, or App Store Connect refuses the upload.
 - **Log** (`PerfLog`, `ProblemReport`): everything that goes through `Log.note` is also kept on the iPhone, cleaned of names, files, addresses and keys
   (`LogText.clean`, `scripts/check-log.swift`), with the time of day, hangs, memory, heat, refused Drime requests, "The last run ended while the app
@@ -1019,3 +1020,21 @@ Everything that can be done without a developer account. What only the owner can
 - **Replaces** the copy in Drime (`MoveOut`, `MoveIn`, `MoveFile`), which was in no version: it left out previews and analysis and was needed only while both apps had the same ID.
 - **Kept with "homeroll" in both apps**: marks of saved edits, Keychain services, background task names, the log. They are names inside the app, not its ID.
 - **Not tried**: a real iPhone, a library of many gigabytes, the share sheet and the Files app (the tests hand the file over directly).
+
+## 1 Jan 2027: Fotos updates itself (`App/Update`)
+
+- **Owner's wish**: people add their signing certificate to Fotos once, and it updates itself in the app, also automatically. Not in the App Store build (guideline 2.5.2): every file is `#if !APPSTORE`,
+  and `check-store-build.sh` looks for the address in the finished app.
+- **How**: `UpdateCheck` finds the release, `AppUpdate` fetches `Fotos.ipa` (background session) and compares it with GitHub's SHA-256 (`digest` of the asset; without one there is no update in the app),
+  `AppRepack` signs it, `InstallServer` gives it to iOS on 127.0.0.1, and `itms-services://` makes iOS ask. iOS reads a short list first and takes it only from an address with a certificate: the
+  website makes it (`/download/manifest.plist` in `fotos-website`, from ID, version, port and a random name; it can name nothing but 127.0.0.1).
+- **The installed app decides** (`InstalledApp`): bundle IDs, rights, app group, name and profile come out of its own files, so an update can't land beside it or lose its data. The release only brings the code.
+  The owner adds the .p12; the profile is in the app already, and a newer one is needed only when that has run out. Another developer account is refused. Extensions a signer app left out stay out.
+- **One file for both app IDs**: `FOTOS_ID` stands only in the Info.plists, and `AppRepack.info` turns them. Put it anywhere else in the app and that breaks.
+- **The signature** (`CodeSign`, `ZipFile`) is our own code after Apple's published format, no library. Files stay compressed as they are; only Info.plists, programs, CodeResources and the profile are new.
+  `scripts/check-update.sh` compares it with Apple's `codesign`; *Build IPA* does that with the real file, so a release the app can't sign is noticed. A new kind of program in the app (a framework, a dylib)
+  has to be taught to `AppRepack` first.
+- **Secrets**: key, certificates and profile are in the Keychain of the device only (`update.certificate`), the password isn't kept. Settings `update.*` and `Caches/app-update` don't move (`MoveBox`).
+- **iOS always asks before it installs**; "Automatic Updates" does everything up to that tap. Since iOS 26 an app that is open isn't replaced (its icon says "Waiting…"), so Fotos closes itself once iOS has the file.
+- **AltStore and SideStore** (marks `ALT…` in the Info.plist) sign with an Apple Account and renew the app: they get the file's address (`sidestore://install?url=`).
+- **Not tried**: a real iPhone and a real certificate.

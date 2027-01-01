@@ -27,6 +27,9 @@ struct AppVersion: Comparable, Hashable {
         return beta.map { "\(n) beta \($0)" } ?? n
     }
 
+    /// As in a release's name, without the v: "1.0", "1.1.2", "1.2-beta.3"
+    var tag: String { name.replacingOccurrences(of: " beta ", with: "-beta.") }
+
     static func < (a: AppVersion, b: AppVersion) -> Bool {
         if a.parts != b.parts { return a.parts.lexicographicallyPrecedes(b.parts) }
         return (a.beta ?? .max) < (b.beta ?? .max)
@@ -35,7 +38,13 @@ struct AppVersion: Comparable, Hashable {
 
 /// What GitHub says about a release, only what the update notice needs
 struct AppRelease: Decodable {
-    struct File: Decodable { let name: String }
+    struct File: Decodable {
+        let name: String
+        var size: Int? = nil
+        /// "sha256:…", made by GitHub when the file was attached
+        var digest: String? = nil
+        var browser_download_url: String? = nil
+    }
     let tag_name: String
     let prerelease: Bool
     let draft: Bool
@@ -51,13 +60,34 @@ struct AppRelease: Decodable {
     }
 
     /// The newest version there is to install. Without `betas` only finished ones; never one whose app file is still missing.
-    static func newest(_ all: [AppRelease], betas: Bool) -> AppVersion? {
+    static func newest(_ all: [AppRelease], betas: Bool) -> AppVersion? { best(all, betas: betas)?.version }
+
+    private static func best(_ all: [AppRelease], betas: Bool) -> (version: AppVersion, release: AppRelease)? {
         all.filter { r in
             guard !r.draft, let at = r.published_at, at > first, r.assets.contains(where: { $0.name.hasSuffix(".ipa") }) else { return false }
             return betas || !r.prerelease
         }
-        .compactMap { AppVersion($0.tag_name) }
-        .filter { betas || $0.beta == nil }
-        .max()
+        .compactMap { r in AppVersion(r.tag_name).map { (version: $0, release: r) } }
+        .filter { betas || $0.version.beta == nil }
+        .max { $0.version < $1.version }
     }
+
+    /// The app file of the newest version, if the app may fetch it itself: from the project's own releases, and with a checksum to compare it with
+    static func file(_ all: [AppRelease], betas: Bool, from place: String) -> UpdateFile? {
+        guard let (version, r) = best(all, betas: betas), let f = r.assets.first(where: { $0.name == "Fotos.ipa" }), let size = f.size, size > 0,
+              let digest = f.digest?.lowercased(), digest.hasPrefix("sha256:"), let address = f.browser_download_url,
+              address == "\(place)/releases/download/\(r.tag_name)/Fotos.ipa" else { return nil }
+        let sum = String(digest.dropFirst(7))
+        guard sum.count == 64, sum.allSatisfy(\.isHexDigit) else { return nil }
+        return UpdateFile(version: version.tag, address: address, size: size, sha256: sum)
+    }
+}
+
+/// A new version as it lies on GitHub, kept until it is installed
+struct UpdateFile: Codable, Equatable, Sendable {
+    /// "1.4", "1.4-beta.2": what the file says about itself as well
+    let version: String
+    let address: String
+    let size: Int
+    let sha256: String
 }

@@ -48,8 +48,8 @@ enum MoveBox {
 
     /// Settings, all but: sign-ins and what depends on keys in the Keychain (assistants), what iOS keeps for one app only, and notes about this app's own run.
     static func settingGoes(_ k: String) -> Bool {
-        !["agents.", "move.", "log.", "Apple", "NS", "com.apple.", "WebKit"].contains(where: k.hasPrefix)
-            && !["devices.inKeychain", "spotlight.account", "backup.continueWorks", "drime.reconnect.told", "update.newest"].contains(k)
+        !["agents.", "move.", "log.", "update.", "Apple", "NS", "com.apple.", "WebKit"].contains(where: k.hasPrefix)
+            && !["devices.inKeychain", "spotlight.account", "backup.continueWorks", "drime.reconnect.told"].contains(k)
     }
 
     /// Every file below `root` as `<name>/…`. `skip`: paths below `root` that stay behind
