@@ -219,11 +219,15 @@ final class AndroidNotes {
         let (sha, size) = try BackupEngine.sha256(of: file)
         let u = DrimeAPI.Upload(file: file, name: LibraryNotes.name, size: size, mime: "application/json", parentID: root.id, sha256: sha,
                                 lastModified: Int64(Date().timeIntervalSince1970 * 1000), workspace: root.workspaceId ?? 0)
-        var r = try api.directUploadRequest(u, body: body)
-        r.httpBody = try Data(contentsOf: body)
-        let (d, resp) = try await api.send(r, retries: 1)
+        let entry: DrimeEntry
+        if size >= DrimeAPI.multipartCutoff {
+            entry = try await api.multipartUpload(u) { _ in }
+        } else {
+            let r = try api.directUploadRequest(u, body: body)
+            let (d, resp) = try await api.upload(r, body: body, on: api.session)
+            entry = try DrimeAPI.uploadResult(d, resp)
+        }
         guard at == epoch, api.accountSession == session else { return }
-        let entry = try DrimeAPI.uploadResult(d, resp)
         guard try await api.verify(entry.id, sha256: sha) else { throw DrimeError.integrity }
         guard at == epoch, api.accountSession == session else { return }
         // under another name older versions for Android don't find it: then they need the copies there were

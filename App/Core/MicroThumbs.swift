@@ -62,6 +62,7 @@ final class MicroThumbs: @unchecked Sendable {
     /// Account removed: nothing of the library stays behind.
     func clear() {
         stopFilling()
+        lock.withLock { nothing.removeAll() }
         work.async { [self] in file.clear(); memory.removeAllObjects() }
     }
 
@@ -117,6 +118,7 @@ final class MicroThumbs: @unchecked Sendable {
                 }
                 guard let img = box.image, let d = Self.pixels(img) else { lock.withLock { _ = nothing.insert(id) }; return }
                 file.write(id, version: version(id), d)
+                memory.removeObject(forKey: id as NSString)
             }
         }
     }

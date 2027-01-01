@@ -99,10 +99,13 @@ final class FileMarks {
         return found > 0
     }
 
+    private var saving: Task<Void, Never>?
+
     private func save() {
         unsaved = 0
-        let m = all
-        Task.detached(priority: .utility) {
+        let m = all, before = saving
+        saving = Task.detached(priority: .utility) {
+            await before?.value
             guard let d = try? JSONEncoder().encode(m) else { return }
             try? FileManager.default.createDirectory(at: Self.file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? d.write(to: Self.file, options: .atomic)
@@ -192,7 +195,7 @@ extension DrimeAPI {
                 guard let index = await piece(start, min(length, 1 << 20)) else { return nil }
                 var m = FileMarkRules.movie(index: index, whole: length <= 1 << 20)
                 // a long movie: what it says about the camera stands at the end of its index
-                if m.camera == .unknown, let end = await piece(start + length - 65_536, 65_536) { m.camera = FileMarkRules.movie(index: end, whole: true).camera }
+                if length > 1 << 20, m.camera == .unknown, let end = await piece(start + length - 65_536, 65_536) { m.camera = FileMarkRules.movie(index: end, whole: true).camera }
                 return FileMarkRules.marks(m.camera, codecs: m.codecs)
             }
         }

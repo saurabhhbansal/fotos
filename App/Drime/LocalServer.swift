@@ -163,7 +163,7 @@ final class LocalServer {
         case "search/metadata", "search/smart":
             let filter = f["filter"] as? [String: Any] ?? [:]
             let text = (f["query"] as? String ?? "").trimmingCharacters(in: .whitespaces)
-            let size = max(1, min(100_000, f["size"] as? Int ?? 250))
+            let size = max(1, min(200_000, f["size"] as? Int ?? 250))
             let offset = max(0, Int(f["cursor"] as? String ?? "") ?? 0)
             let asc = ((f["orderBy"] as? [String: Any])?["direction"] as? String) == "asc"
             let smart = p == ["search", "smart"] && !text.isEmpty
@@ -262,7 +262,8 @@ final class LocalServer {
             }
             if f["featureFaceAssetId"] != nil { PersonThumbs.forget(p[1]) }
             VisionSync.exportSoon()
-            return try json(personJSON(FaceStore.shared.person(p[1])!))
+            guard let updated = FaceStore.shared.person(p[1]) else { throw Failure.notFound }
+            return try json(personJSON(updated))
         }
         if p.count == 2, p[0] == "faces", let face = f["id"] as? String {
             FaceStore.shared.assign(face, to: p[1])
@@ -428,10 +429,11 @@ final class LocalServer {
     private static func cameraInfo(_ a: PHAsset) async -> [String: Any] {
         let o = PHContentEditingInputRequestOptions()
         o.isNetworkAccessAllowed = false
-        let url: URL? = await withCheckedContinuation { c in
-            a.requestContentEditingInput(with: o) { input, _ in c.resume(returning: input?.fullSizeImageURL) }
+        let input = await PhotosAnswer<PHContentEditingInput>.to(quiet: 10) { w in
+            let id = a.requestContentEditingInput(with: o) { input, _ in w.give(input) }
+            return { a.cancelContentEditingInputRequest(id) }
         }
-        guard let url, let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+        guard let url = input?.fullSizeImageURL, let src = CGImageSourceCreateWithURL(url as CFURL, nil),
               let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] else { return [:] }
         var out: [String: Any] = [:]
         let tiff = props[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
@@ -442,8 +444,10 @@ final class LocalServer {
         if let v = ex[kCGImagePropertyExifFNumber] as? Double { out["fNumber"] = v }
         if let v = ex[kCGImagePropertyExifFocalLength] as? Double { out["focalLength"] = v }
         if let v = (ex[kCGImagePropertyExifISOSpeedRatings] as? [Double])?.first { out["iso"] = v }
-        if let v = ex[kCGImagePropertyExifExposureTime] as? Double, v > 0 {
-            out["exposureTime"] = v >= 1 ? String(format: "%g", v) : "1/\(Int((1 / v).rounded()))"
+        if let v = ex[kCGImagePropertyExifExposureTime] as? Double, v > 0, v.isFinite {
+            let inv = (1 / v).rounded()
+            if v >= 1 { out["exposureTime"] = String(format: "%g", v) }
+            else if inv.isFinite, inv > 0, inv < Double(Int.max) { out["exposureTime"] = "1/\(Int(inv))" }
         }
         if let date = ex[kCGImagePropertyExifDateTimeOriginal] as? String {
             let parts = date.split(separator: " ")

@@ -467,7 +467,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         let asset = Asset(id: id, isImage: !video, isFavorite: a.isFavorite,
                           date: taken.addingTimeInterval(TimeInterval(offset)),
                           ratio: w > 0 && h > 0 ? Double(w) / Double(h) : 1,
-                          durationMs: video ? Int(a.duration * 1000) : nil,
+                          durationMs: video && a.duration.isFinite && a.duration >= 0 && a.duration < Double(Int.max / 1000) ? Int(a.duration * 1000) : nil,
                           livePhotoVideoId: live ? "live-\(id)" : nil, city: place?.city, country: place?.country,
                           addedAt: nil, ownerId: nil, isHidden: a.isHidden)
         return CatalogItem(asset: asset, source: .local(lid),
@@ -549,7 +549,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         PHAssetCollection.fetchAssetCollectionsContaining(a, with: .album, options: nil).enumerateObjects { c, _, _ in albums.append(c.localIdentifier) }
         let loc = a.location?.coordinate
         return ItemSnapshot(date: taken, offset: TimeZone.current.secondsFromGMT(for: taken), isVideo: video,
-                            width: a.pixelWidth, height: a.pixelHeight, durationMs: video ? Int(a.duration * 1000) : nil,
+                            width: a.pixelWidth, height: a.pixelHeight, durationMs: video && a.duration.isFinite && a.duration >= 0 && a.duration < Double(Int.max / 1000) ? Int(a.duration * 1000) : nil,
                             favorite: a.isFavorite, latitude: loc?.latitude, longitude: loc?.longitude, filename: filename,
                             live: live, screenshot: false, albums: albums)
     }
