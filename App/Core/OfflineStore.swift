@@ -358,7 +358,8 @@ final class OfflineSync {
 
     @ObservationIgnored private var lastTidy = Date.distantPast
     /// One clean-up at a time: while many previews arrive over the limit, each of them asks for one.
-    @ObservationIgnored private var tidying = false, tidyAgain = false
+    @ObservationIgnored private var tidying = false
+    @ObservationIgnored private var tidyAgain = false
     /// Clears out large previews that are done with (`OfflineStore.tidy`): a few times a day and after a change of
     /// the setting. Never while items are leaving Photos.
     func tidy(now: Bool = false) {
