@@ -39,7 +39,7 @@ No passwords here: the repository is public. They are entered only in App Store 
 > AI ASSISTANTS let an assistant the person already uses read their library, on their own network or through a server in their own Cloudflare account. Off until they set it up; it can't be
 > tried without such an account. Deleting always waits for the person in the app.
 >
-> SUPPORT: tips as in-app purchases, profile picture, About Fotos. They unlock nothing.
+> PAYMENTS: the app is paid once in the App Store. No in-app purchases, no subscriptions, no donations.
 
 Add what is new in this version, one line for each feature.
 

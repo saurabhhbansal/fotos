@@ -1,9 +1,7 @@
 #if APPSTORE
-import StoreKitTest
 import XCTest
 
-/// The App Store build only (.github/workflows/store.yml): the tips, bought from a store that Xcode plays (Tips.storekit), and that nothing
-/// leads to the donation page or to a newer version elsewhere.
+/// The App Store build only (.github/workflows/store.yml): nothing leads to the donation page or to a newer version elsewhere.
 final class StoreTests: XCTestCase {
     private func shot(_ name: String) {
         try? FileManager.default.createDirectory(atPath: "/tmp/hr-shots", withIntermediateDirectories: true)
@@ -11,10 +9,8 @@ final class StoreTests: XCTestCase {
     }
 
     @MainActor
-    func testTips() throws {
+    func testAbout() {
         continueAfterFailure = false
-        let store = try SKTestSession(configurationFileNamed: "Tips")
-        store.resetToDefaultState(); store.clearTransactions(); store.disableDialogs = true
         let app = XCUIApplication(), any = app.descendants(matching: .any)
         app.launchArguments = ["-backup.consented", "YES", "-people.allowed", "<false/>", "-analysis.enabled", "<false/>"]
         app.launchEnvironment = ["HR_ACCOUNT_SAMPLE": "you@example.com"]
@@ -42,26 +38,7 @@ final class StoreTests: XCTestCase {
         XCTAssertFalse(any["about.star"].exists, "no way to GitHub")
         XCTAssertTrue(any["about.privacy"].firstMatch.exists, "the policy")
         XCTAssertFalse(any["about.author"].firstMatch.exists && app.links["about.author"].exists, "the name leads nowhere")
-        let support = any["settings.support"].firstMatch
-        XCTAssertTrue(support.waitForExistence(timeout: 20), "the store has the tips"); sleep(1); shot("store-2-about")
-        support.tap()
-
-        let said = any["tip.message"].firstMatch
-        for id in ["small", "medium", "large", "huge"] {
-            let b = app.buttons["dev.saurabhbansal.fotos.tip.\(id)"]
-            XCTAssertTrue(b.waitForExistence(timeout: 10), id); b.tap()
-            XCTAssertTrue(app.staticTexts["Thank you for your support!"].waitForExistence(timeout: 20), id)
-            XCTAssertTrue(b.isEnabled, "can be bought again")
-        }
-        XCTAssertEqual(store.allTransactions().count, 4); shot("store-3-tips")
-
-        // a child asks, the parent allows it later
-        store.askToBuyEnabled = true
-        app.buttons["dev.saurabhbansal.fotos.tip.small"].tap()
-        XCTAssertTrue(app.staticTexts["Your tip waits to be allowed. Nothing else is needed from you here."].waitForExistence(timeout: 20)); shot("store-4-waiting")
-        let waiting = try XCTUnwrap(store.allTransactions().first { $0.pendingAskToBuyConfirmation })
-        try store.approveAskToBuyTransaction(identifier: waiting.identifier)
-        XCTAssertTrue(app.staticTexts["Thank you for your support!"].waitForExistence(timeout: 20)); XCTAssertTrue(said.exists)
+        XCTAssertFalse(any["settings.support"].exists, "no donations"); sleep(1); shot("store-2-about")
     }
 }
 #endif
