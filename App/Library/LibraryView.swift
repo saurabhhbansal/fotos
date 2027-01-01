@@ -657,7 +657,7 @@ final class LibraryQuery {
     @ObservationIgnored private(set) var index: [String: Int] = [:]
 
     func key(_ app: AppModel, _ t: TimelineStore) -> String {
-        "\(app.sortByAdded)|\(app.filter.rawValue)|\(app.device?.id ?? "")|\(app.showScreenshots)|\(app.showShared)|\(t.totalCount)|\(t.allLoaded.count)|\(t.leftOut.ids.hashValue)"
+        "\(app.sortByAdded)|\(app.filter.rawValue)|\(app.device?.id ?? "")|\(app.showScreenshots)|\(app.showShared)|\(t.version)|\(t.totalCount)|\(t.allLoaded.count)|\(t.leftOut.ids.hashValue)"
     }
 
     func refresh(app: AppModel, timeline: TimelineStore) async {
@@ -676,10 +676,15 @@ final class LibraryQuery {
         case .portrait: let s = await ids(.portrait); all = all.filter { s.contains($0.id) }
         case .screenshots: let s = await ids(.screenshots); all = all.filter { s.contains($0.id) }
         case .edited: let s = await ids(.recentlyEdited); all = all.filter { s.contains($0.id) }
-        case .shared: all = all.filter { $0.ownerId != nil && $0.ownerId != app.userID }
+        case .shared:
+            guard !app.userID.isEmpty else { all = []; break }
+            all = all.filter { $0.ownerId != nil && $0.ownerId != app.userID }
         case .capturedByMe: let s = await ids(.capturedByMe); all = all.filter { s.contains($0.id) }
         case .notInAlbum:
-            let inAlbum = Set(((try? await ImmichClient.shared.search(filter: ["hasAlbums": ["eq": true]], size: 100_000)) ?? []).map(\.id))
+            guard let found = try? await ImmichClient.shared.search(filter: ["hasAlbums": ["eq": true]], size: 200_000) else {
+                all = []; break
+            }
+            let inAlbum = Set(found.map(\.id))
             all.removeAll { inAlbum.contains($0.id) }
         }
         if let d = app.device { let its = Devices.shared.filter(d); all = all.filter { its($0.id) } }

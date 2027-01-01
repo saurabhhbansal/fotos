@@ -30,14 +30,25 @@ struct LaunchSnapshot: Codable {
     /// Hidden or deleted just now: out of the first frame at once – iOS may end the app before a new one is written.
     @MainActor static func forget(_ ids: Set<String>) {
         guard !ids.isEmpty else { return }
-        let time = UIApplication.shared.beginBackgroundTask(withName: "launch snapshot")
+        final class Token: @unchecked Sendable {
+            private let lock = NSLock()
+            var id: UIBackgroundTaskIdentifier = .invalid
+            func finish() {
+                let current = lock.withLock { () -> UIBackgroundTaskIdentifier in
+                    let cur = id; id = .invalid; return cur
+                }
+                if current != .invalid { UIApplication.shared.endBackgroundTask(current) }
+            }
+        }
+        let token = Token()
+        token.id = UIApplication.shared.beginBackgroundTask(withName: "launch snapshot") { token.finish() }
         writer.async {
             if let d = try? Data(contentsOf: file), var s = try? PropertyListDecoder().decode(LaunchSnapshot.self, from: d) {
                 let before = s.tiles.count
                 s.tiles.removeAll { ids.contains($0.asset.id) }
                 if s.tiles.count != before { s.write() }
             }
-            Task { @MainActor in UIApplication.shared.endBackgroundTask(time) }
+            Task { @MainActor in token.finish() }
         }
     }
 

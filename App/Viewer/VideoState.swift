@@ -123,7 +123,7 @@ final class VideoState {
         observeEnd(p)
         watch(p)
         let want = asset.id, first = p.currentItem
-        Task { [weak self] in
+        Task { [weak self, weak p] in
             // Normalfall sofort abspielen; erst wenn iOS die Datei nicht dekodieren kann, Ausweichweg suchen
             let playable = try? await av.load(.isPlayable)
             self?.note("playable: \(playable.map { String($0) } ?? "unknown")")
@@ -131,19 +131,19 @@ final class VideoState {
             if playable != false {
                 // A stream can report playable and still never deliver a frame. Give it a moment to get ready.
                 // One that loads in pieces goes on by itself after a bad connection; only a real failure counts there.
-                guard let item = self?.player?.currentItem else { return }
+                guard let item = self?.player?.currentItem, self?.player === p else { return }
                 let patient = av.url.scheme == RemoteFile.scheme
                 var n = 0
                 while item.status == .unknown, patient || n < 40 {
                     try? await Task.sleep(for: .milliseconds(250))
-                    guard self?.player?.currentItem === item else { return }
+                    guard self?.player === p, self?.player?.currentItem === item else { return }
                     n += 1
                 }
-                guard let self, self.id == want, self.player?.currentItem === item, item.status != .readyToPlay else { return }
+                guard let self, self.id == want, self.player === p, self.player?.currentItem === item, item.status != .readyToPlay else { return }
                 self.note("stream not ready (status \(item.status.rawValue)), using the downloaded original")
             }
             let alt = await ImmichClient.shared.playableFallback(for: want)
-            guard let self, self.id == want, let p = self.player else { return }
+            guard let self, self.id == want, let p, self.player === p else { return }
             self.note("fallback: \(alt?.url.path() ?? "none found")")
             if let alt { self.source = alt.url.path() }
             guard let alt else { self.unplayable = true; self.pause(); return }
@@ -304,6 +304,7 @@ final class VideoState {
     }
 
     func stop() {
+        waiting?.cancel(); waiting = nil
         volumeObserver = nil
         player?.pause(); PlaybackAudioSession.release()
         if let o = timeObserver { player?.removeTimeObserver(o) }

@@ -46,6 +46,15 @@ struct PhotoZoom<Picture: View>: UIViewRepresentable {
         area.show(ratio: max(0.05, ratio), pixels: pixels)
         if active { ViewerZoom.current = area } else { area.reset() }
     }
+
+    static func dismantleUIView(_ area: ZoomArea, coordinator: UIHostingController<Picture>) {
+        if ViewerZoom.current === area {
+            ViewerZoom.holding = false
+            ViewerZoom.pinch = 1
+            ViewerZoom.zoomed = false
+            ViewerZoom.current = nil
+        }
+    }
 }
 
 final class ZoomArea: UIScrollView, UIScrollViewDelegate {
@@ -172,7 +181,7 @@ final class ZoomArea: UIScrollView, UIScrollViewDelegate {
     @objc private func pinched(_ g: UIPinchGestureRecognizer) {
         // the scroll view may have started its bounce back by the time the pinch ends: keep the last size
         if g.state == .changed { ViewerZoom.pinch = min(1, zoomScale) }
-        guard g.state == .ended || g.state == .cancelled else { return }
+        guard g.state == .ended || g.state == .cancelled || g.state == .failed else { return }
         if g.state == .ended, ViewerZoom.pinch < 0.82 { actions.close?() }
         ViewerZoom.pinch = 1
     }

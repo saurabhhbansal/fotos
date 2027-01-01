@@ -143,7 +143,7 @@ final class VideoCaptions {
         guard let video else { throw Trouble.noSound }
         let comp = AVMutableComposition()
         // newer iPhones add a second, switched off track with spatial sound
-        for t in try await video.loadTracks(withMediaType: .audio) where (try? await t.load(.isPlayable)) != false {
+        for t in try await video.loadTracks(withMediaType: .audio) where (try? await t.load(.isPlayable)) != false && (try? await t.load(.isEnabled)) != false {
             let range = try await t.load(.timeRange)
             try comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)?.insertTimeRange(range, of: t, at: range.start)
             break

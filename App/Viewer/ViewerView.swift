@@ -881,7 +881,7 @@ private struct ZoomableImage: View {
         }
         spatial.working = true
         let made = await SpatialScenes.shared.scene(asset.id)
-        guard !Task.isCancelled, wantsScene else { return }   // swiped on: the next page takes over
+        guard !Task.isCancelled, wantsScene else { spatial.working = false; return }
         spatial.working = false
         if let made { Haptics.light(); scene = made } else {
             withAnimation { spatial.on = false }
@@ -989,7 +989,7 @@ private struct VideoPage: View {
             }
         }
         .onChange(of: Connectivity.shared.serverOffline) { _, off in
-            if !off, video.id.isEmpty || video.id == asset.id { video.attach(asset); if app.autoplay { video.play() } }
+            if isCurrent, !off, video.id.isEmpty || video.id == asset.id { video.attach(asset); if app.autoplay { video.play() } }
         }
     }
 }
@@ -1080,22 +1080,27 @@ private struct VitalityVideo: UIViewRepresentable {
         c.end = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { _ in
             MainActor.assumeIsolated { done() }
         }
-        Task { @MainActor in
+        c.task = Task { @MainActor in
             let d = (try? await item.asset.load(.duration).seconds) ?? 0
+            guard !Task.isCancelled else { return }
             let mid = d > 0.5 ? d / 2 : max(d, 0.1)
             item.forwardPlaybackEndTime = CMTime(seconds: mid, preferredTimescale: 600)
             await p.seek(to: CMTime(seconds: max(0, mid - 1.3), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+            guard !Task.isCancelled else { return }
             p.play()
         }
         return v
     }
     func updateUIView(_ uiView: LoopingVideo.PlayerView, context: Context) {}
     static func dismantleUIView(_ uiView: LoopingVideo.PlayerView, coordinator: Coord) {
+        coordinator.task?.cancel()
+        coordinator.task = nil
         coordinator.player?.pause()
+        coordinator.player?.replaceCurrentItem(with: nil)
         if let e = coordinator.end { NotificationCenter.default.removeObserver(e) }
     }
     func makeCoordinator() -> Coord { Coord() }
-    final class Coord { var player: AVPlayer?; var end: NSObjectProtocol? }
+    final class Coord { var player: AVPlayer?; var end: NSObjectProtocol?; var task: Task<Void, Never>? }
 }
 
 /// Info wie in Fotos, inline unter dem Foto: Nachschlagen, Untertitel, eine Karte mit Datum, Dateiname, Kamera
