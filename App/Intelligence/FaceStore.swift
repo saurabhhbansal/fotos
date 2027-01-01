@@ -101,6 +101,10 @@ final class FaceStore: @unchecked Sendable {
         }
     }
 
+    deinit {
+        if let db { sqlite3_close(db) }
+    }
+
     // MARK: Apple's groups
 
     /// A photo Apple's analyzer has looked at: which version of it, and how big the picture was
@@ -166,12 +170,41 @@ final class FaceStore: @unchecked Sendable {
             guard let p = who[f.id] else { return nil }
             var f = f; f.person = p; return f
         }, original: all)
-        for (old, named) in rename {
-            update(allFaces().filter { $0.person == old && !$0.rejected.contains(named) }.map { f in var f = f; f.person = named; return f })
-            if self === Self.shared { Self.onMerge?([old], named) }
-            if assets(of: old).isEmpty { removePeople([old]) }
+        var mergedPairs: [(String, String)] = []
+        writing.withLock {
+            var moved: [FaceRecord] = []
+            var removed: [String] = []
+            lock.withLock {
+                for (old, named) in rename {
+                    guard let op = people[old], op.name.isEmpty, people[named] != nil else { continue }
+                    let matching = faces.values.filter { $0.person == old }
+                    guard !matching.contains(where: \.manual) else { continue }
+                    var changedOld = false
+                    for var f in matching where !f.rejected.contains(named) {
+                        f.person = named
+                        faces[f.id] = f
+                        moved.append(f)
+                        changedOld = true
+                    }
+                    if changedOld {
+                        mergedPairs.append((old, named))
+                        if !faces.values.contains(where: { $0.person == old }) {
+                            people[old] = nil
+                            removed.append(old)
+                        }
+                    }
+                }
+                if !moved.isEmpty || !removed.isEmpty { byPerson = nil; revision += 1 }
+            }
+            if !moved.isEmpty || !removed.isEmpty {
+                transaction {
+                    for f in moved { write(face: f) }
+                    for id in removed { delete("DELETE FROM person WHERE id = ?", id) }
+                }
+            }
         }
-        removeEmptyUnnamedPeople(olderThan: 0)
+        if self === Self.shared { for (old, named) in mergedPairs { Self.onMerge?([old], named) } }
+        removeEmptyUnnamedPeople()
         return (new.count, who.count)
     }
 
@@ -195,12 +228,19 @@ final class FaceStore: @unchecked Sendable {
 
     /// Apple's boxes are counted from the top from here on.
     func settleBoxes(upsideDown: Bool) {
-        update(allFaces().filter { $0.face.fromTop != true }.map { f in
-            var f = f
-            if upsideDown { f.face.y = 1 - f.face.y - f.face.h }
-            f.face.fromTop = true
-            return f
-        })
+        writing.withLock {
+            var changed: [FaceRecord] = []
+            lock.withLock {
+                for (id, var f) in faces where f.face.fromTop != true {
+                    if upsideDown { f.face.y = 1 - f.face.y - f.face.h }
+                    f.face.fromTop = true
+                    faces[id] = f
+                    changed.append(f)
+                }
+                if !changed.isEmpty { revision += 1 }
+            }
+            if !changed.isEmpty { transaction { for r in changed { write(face: r) } } }
+        }
     }
 
     /// Photos in which this app has yet to look at somebody's face: a few faces of everybody, the biggest ones first.
@@ -223,19 +263,31 @@ final class FaceStore: @unchecked Sendable {
     /// What this app's own look at a photo says about Apple's faces: how good each one is, and a vector to compare it by.
     /// Whose they are does not change. Returns the people whose picture may be another one now.
     func saw(_ asset: String, _ found: [DetectedFace], model: FaceModel = .current) -> Set<String> {
-        var left = found
-        let changed = faces(of: asset).sorted { $0.face.w > $1.face.w }.map { f -> FaceRecord in
-            var f = f
-            f.face.tried = true; f.face.triedWith = model.id
-            let near = left.indices.map { ($0, FaceBoxes.overlap(left[$0].box, f.face.box)) }.max { $0.1 < $1.1 }
-            guard let near, near.1 >= 0.25 else { f.face.captureQuality = nil; return f }
-            let s = left.remove(at: near.0)
-            f.face.quality = s.quality; f.face.captureQuality = s.captureQuality ?? 0.5
-            f.face.embedding = s.embedding; f.face.model = s.model; f.face.strength = s.strength; f.face.pixels = s.pixels
-            return f
+        var affected = Set<String>()
+        writing.withLock {
+            var left = found
+            var changed: [FaceRecord] = []
+            lock.withLock {
+                let current = (byAsset[asset] ?? []).compactMap { faces[$0] }.sorted { $0.face.w > $1.face.w }
+                for var f in current {
+                    f.face.tried = true; f.face.triedWith = model.id
+                    let near = left.indices.map { ($0, FaceBoxes.overlap(left[$0].box, f.face.box)) }.max { $0.1 < $1.1 }
+                    if let near, near.1 >= 0.25 {
+                        let s = left.remove(at: near.0)
+                        f.face.quality = s.quality; f.face.captureQuality = s.captureQuality ?? 0.5
+                        f.face.embedding = s.embedding; f.face.model = s.model; f.face.strength = s.strength; f.face.pixels = s.pixels
+                    } else {
+                        f.face.captureQuality = nil
+                    }
+                    faces[f.id] = f
+                    changed.append(f)
+                    if let p = f.person { affected.insert(p) }
+                }
+                if !changed.isEmpty { revision += 1 }
+            }
+            if !changed.isEmpty { transaction { for r in changed { write(face: r) } } }
         }
-        update(changed)
-        return Set(changed.compactMap(\.person))
+        return affected
     }
 
     // MARK: Faces
@@ -545,19 +597,86 @@ final class FaceStore: @unchecked Sendable {
 
     /// `others` become `target` (their faces too). A name is kept if the target has none.
     func merge(into target: String, _ others: [String]) {
+        let others = others.filter { $0 != target }
+        guard !others.isEmpty else { return }
         if self === Self.shared { Self.onMerge?(others, target) }
-        let moved = allFaces().filter { f in f.person.map { others.contains($0) } ?? false }.map { f -> FaceRecord in
-            var f = f; f.person = target; f.manual = true; return f
-        }
-        update(moved)
-        if let t = person(target), t.name.isEmpty, let named = others.compactMap({ person($0) }).first(where: { !$0.name.isEmpty }) {
-            updatePerson(target) {
-                $0.name = named.name; $0.birthDate = $0.birthDate ?? named.birthDate
-                if let c = named.autoContact { $0.autoContact = c }
+        var renamed = false
+        writing.withLock {
+            var moved: [FaceRecord] = []
+            var updatedTarget: PersonRecord?
+            lock.withLock {
+                for (id, var f) in faces where f.person.map(others.contains) ?? false {
+                    f.person = target; f.manual = true
+                    faces[id] = f
+                    moved.append(f)
+                }
+                if var t = people[target], t.name.isEmpty,
+                   let named = others.compactMap({ people[$0] }).first(where: { !$0.name.isEmpty }) {
+                    t.name = named.name; t.birthDate = t.birthDate ?? named.birthDate
+                    if let c = named.autoContact { t.autoContact = c }
+                    people[target] = t
+                    updatedTarget = t
+                    renamed = true
+                }
+                for id in others { people[id] = nil }
+                byPerson = nil; revision += 1
+            }
+            transaction {
+                for f in moved { write(face: f) }
+                if let updatedTarget { write(person: updatedTarget) }
+                for id in others { delete("DELETE FROM person WHERE id = ?", id) }
             }
         }
-        note(Self.mergedKey, others.filter { $0 != target }, true)
-        removePeople(others.filter { $0 != target })
+        if renamed { note(Self.unnamedKey, [target], false) }
+        note(Self.mergedKey, others, true)
+    }
+
+    /// Like a merge by hand, but faces stay movable and candidate people are checked atomically under writing.withLock.
+    func mergeKeepingAutomatic(into target: String, _ others: [String]) -> Set<String> {
+        let candidates = others.filter { $0 != target }
+        guard !candidates.isEmpty else { return [] }
+        var removed = Set<String>()
+        writing.withLock {
+            var moved: [FaceRecord] = []
+            lock.withLock {
+                guard people[target] != nil else { return }
+                var eligible = Set(candidates.filter { id in
+                    guard let p = people[id] else { return false }
+                    return p.name.isEmpty && !p.favorite && !p.hidden && p.coverAsset == nil && p.birthDate == nil
+                })
+                guard !eligible.isEmpty else { return }
+                var assetsByPerson: [String: Set<String>] = [:]
+                for f in faces.values {
+                    eligible.subtract(f.rejected)
+                    if let p = f.person {
+                        assetsByPerson[p, default: []].insert(f.asset)
+                        if f.manual || f.rejected.contains(target) { eligible.remove(p) }
+                    }
+                }
+                var used = assetsByPerson[target] ?? []
+                for id in candidates where eligible.contains(id) {
+                    let assets = assetsByPerson[id] ?? []
+                    if assets.isDisjoint(with: used) { used.formUnion(assets) }
+                    else { eligible.remove(id) }
+                }
+                guard !eligible.isEmpty else { return }
+                for (id, var f) in faces where f.person.map(eligible.contains) ?? false {
+                    f.person = target
+                    faces[id] = f
+                    moved.append(f)
+                }
+                for id in eligible { people[id] = nil }
+                removed = eligible
+                byPerson = nil; revision += 1
+            }
+            if !removed.isEmpty {
+                transaction {
+                    for f in moved { write(face: f) }
+                    for id in removed { delete("DELETE FROM person WHERE id = ?", id) }
+                }
+            }
+        }
+        return removed
     }
 
     /// The face is someone else: it leaves the person and never goes back there by itself.

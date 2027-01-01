@@ -253,27 +253,7 @@ enum PeopleClusterer {
 
     /// Like a merge by hand, but the faces stay movable (they were grouped automatically).
     private static func mergeKeepingAutomatic(_ store: FaceStore, into target: String, _ others: [String]) -> Set<String> {
-        // Removing a person affects every face, including hidden photos and faces without vectors.
-        // Keep the entire group if a move would undo a correction or invalidate a rejection.
-        let all = store.allFaces()
-        var eligible = Set(others)
-        for f in all {
-            eligible.subtract(f.rejected)
-            if let p = f.person, f.manual || f.rejected.contains(target) { eligible.remove(p) }
-        }
-        // Include hidden photos and previously accepted siblings in the exclusion.
-        var used = store.assets(of: target)
-        for id in others where eligible.contains(id) {
-            let assets = store.assets(of: id)
-            if assets.isDisjoint(with: used) { used.formUnion(assets) }
-            else { eligible.remove(id) }
-        }
-        guard !eligible.isEmpty else { return [] }
-        let moved = all.filter { $0.person.map(eligible.contains) ?? false }
-            .map { f -> FaceRecord in var f = f; f.person = target; return f }
-        store.update(moved)
-        store.removePeople(Array(eligible))
-        return eligible
+        store.mergeKeepingAutomatic(into: target, others)
     }
 
     // MARK: Math
