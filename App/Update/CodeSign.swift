@@ -277,14 +277,24 @@ enum DER {
         if n.tag == 0x17 { s = ((Int(s.prefix(2)) ?? 0) < 50 ? "20" : "19") + s }
         return format("yyyyMMddHHmmss'Z'").date(from: s)
     }
-    /// What stands one after the other in `d`. nil: not DER
-    static func read(_ d: Data) -> [Node]? {
-        var out: [Node] = [], at = 0
+    /// What stands one after the other in `d`. nil: not DER. Apple's `codesign` writes some lengths as "until the end mark" (BER): those are read as well.
+    static func read(_ d: Data) -> [Node]? { read(d, from: 0, open: false, depth: 0)?.nodes }
+
+    private static func read(_ d: Data, from: Int, open: Bool, depth: Int) -> (nodes: [Node], end: Int)? {
+        guard depth < 24 else { return nil }
+        var out: [Node] = [], at = from
         while at < d.count {
             guard at + 2 <= d.count else { return nil }
             let tag = d[d.startIndex + at], first = Int(d[d.startIndex + at + 1])
+            if open, tag == 0, first == 0 { return (out, at + 2) }
+            if first == 0x80 {
+                guard let inside = read(d, from: at + 2, open: true, depth: depth + 1) else { return nil }
+                out.append(Node(tag: tag, body: Data(d.part(at + 2, inside.end - at - 4)), whole: Data(d.part(at, inside.end - at))))
+                at = inside.end
+                continue
+            }
             var size = first, head = 2
-            if first >= 128 {
+            if first > 128 {
                 let n = first & 127
                 guard (1...4).contains(n), at + 2 + n <= d.count else { return nil }
                 size = d.part(at + 2, n).reduce(0) { $0 << 8 | Int($1) }; head = 2 + n
@@ -293,7 +303,7 @@ enum DER {
             out.append(Node(tag: tag, body: Data(d.part(at + head, size)), whole: Data(d.part(at, head + size))))
             at += head + size
         }
-        return out
+        return open ? nil : (out, at)
     }
 }
 #endif

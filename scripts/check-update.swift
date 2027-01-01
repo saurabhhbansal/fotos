@@ -50,6 +50,9 @@ func check(_ ok: Bool, _ what: String) { if !ok { failed += 1; print("FAILED:", 
         check(DER.int(128) == Data([2, 2, 0, 128]) && DER.int(1) == Data([2, 1, 1]) && DER.int(-1) == Data([2, 1, 255]), "numbers")
         check(DER.oid("1.2.840.113635.100.6.2.1") == Data([6, 10, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x63, 0x64, 6, 2, 1]), "object IDs")
         check(DER.read(Data([0x30, 5, 1])) == nil && DER.read(Data([0x30, 0x85, 1, 1, 1, 1, 1])) == nil, "cut off")
+        let open = DER.read(Data([0x30, 0x80, 2, 1, 7, 0x30, 0x80, 4, 1, 9, 0, 0, 0, 0, 2, 1, 1]))
+        check(open?.count == 2 && open?[0].body == Data([2, 1, 7, 0x30, 0x80, 4, 1, 9, 0, 0]) && open?[1].whole == Data([2, 1, 1]), "lengths left open")
+        check(DER.read(Data([0x30, 0x80, 2, 1, 7])) == nil, "never closed")
         // what codesign made of the rights of Fotos 1.2
         let apple = "704a020101b04530430c25636f6d2e6170706c652e73656375726974792e6170706c69636174696f6e2d67726f757073301a0c1867726f75702e6f72672e686f6d65726f6c6c2e6472696d65"
         check(CodeSign.der(["com.apple.security.application-groups": ["group.org.homeroll.drime"]]).map { String(format: "%02x", $0) }.joined() == apple, "rights as DER")
