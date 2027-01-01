@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: record-${{ github.ref }}
+  group: record-${{ github.sha }}
   cancel-in-progress: true
 jobs:
   record:
@@ -47,7 +47,7 @@ jobs:
           xcrun simctl privacy "$UDID" grant photos org.homeroll.drime || true
           run=$(ls "$PWD"/build-sim/Build/Products/*.xctestrun)
           mkdir -p /tmp/rec; touch /tmp/rec/marks.txt
-          for t in testA_Library testB_Mosaic testC_Memory testD_Activity testE_Comment testF_People; do
+          for t in testA_Library testB_Mosaic testD_Activity testE_Comment; do
             echo "$(date +%s) $t record" >> /tmp/rec/marks.txt
             xcrun simctl io "$UDID" recordVideo --codec=h264 --force /tmp/rec/$t.mp4 > /tmp/rec/$t.rec 2>&1 & rec=$!
             for i in $(seq 40); do grep -q "Recording started" /tmp/rec/$t.rec && break; sleep 0.25; done
@@ -64,5 +64,8 @@ jobs:
             sips -s format jpeg -s formatOptions 92 "$f" --out "${f%.png}.jpg" >/dev/null
             echo "=====BEGIN $(basename "${f%.png}").jpg"; base64 -i "${f%.png}.jpg" | fold -w 8000; echo; echo "=====END"; done
           for f in /tmp/rec/*.mp4; do [ -f "$f" ] || continue
-            if [ $(stat -f %z "$f") -gt 25000000 ]; then avconvert --source "$f" --preset PresetHEVCHighestQuality --output "${f%.mp4}.mov" --replace >/dev/null && f="${f%.mp4}.mov"; fi
+            t=$(basename "$f" .mp4)
+            a=$(awk -v t=$t '$2==t&&$3=="started"{s=$1} index($0,t"]")&&$NF=="go"{g=$1} index($0,t"]")&&$NF=="end"{e=$1} END{x=g-s-4; if(x<0)x=0; printf "%.1f %.1f", x, e-s-x+3}' /tmp/rec/marks.txt)
+            echo "$t from ${a% *} for ${a#* }"
+            avconvert --source "$f" --preset PresetHEVC1920x1080 --start ${a% *} --duration ${a#* } --output "/tmp/rec/$t.mov" --replace >/tmp/av.log 2>&1 && f=/tmp/rec/$t.mov || tail -3 /tmp/av.log
             echo "=====BEGIN $(basename "$f")"; base64 -i "$f" | fold -w 8000; echo; echo "=====END"; done

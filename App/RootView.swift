@@ -228,7 +228,10 @@ struct RootView: View {
             if ProcessInfo.processInfo.environment["HR_TEST_EXCLUDED"] == "1" { await ExcludedSample.add() }
             if let page = ProcessInfo.processInfo.environment["HR_ALBUM_SHARE"] {
                 await index.settled()
-                if page.hasPrefix("talk") { Self.samplePictures(); SharedAlbums.shared.sampleTalk(); await index.settled() }
+                if page.hasPrefix("talk") {
+                    SharedAlbums.shared.sampleTalk(); await index.settled()
+                    Self.samplePictures(); index.rebuild(); await index.settled()
+                }
                 else if !page.hasPrefix("sync") { SharedAlbums.shared.sample(linked: page == "linked") }
                 if page.hasPrefix("sync") {
                     AlbumSync.shared.sample(fresh: page == "sync")
@@ -785,6 +788,7 @@ extension RootView {
                     if let d = img?.jpegData(compressionQuality: 0.92) { OfflineStore.shared.store(kind, id, d) }
                 }
             }
+            NotificationCenter.default.post(name: .thumbChanged, object: id)
         }
     }
 }

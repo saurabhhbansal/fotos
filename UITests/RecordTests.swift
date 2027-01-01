@@ -13,7 +13,7 @@ final class RecordTests: XCTestCase {
     private func wait(_ s: Double) { usleep(UInt32(s * 1_000_000)) }
     @MainActor private func start(_ env: [String: String] = [:], _ args: [String] = ["-analysis.enabled", "<false/>", "-people.allowed", "<false/>"]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-backup.consented", "YES", "-whatsnew.seen", "99.0", "-collections.mosaic", "<false/>"] + args
+        app.launchArguments = ["-backup.consented", "YES", "-whatsnew.seen", "99.0"] + args
         app.launchEnvironment = env.merging(["HR_ACCOUNT_SAMPLE": "you@example.com"]) { a, _ in a }
         app.launch()
         return app
