@@ -25,7 +25,7 @@ enum TempFiles {
         clean(fm.temporaryDirectory, olderThan: day) {
             $0.hasPrefix("frame-") || $0.hasPrefix("new-") || $0.hasPrefix("analysis-") || $0.hasPrefix("hidden-")
                 || $0.hasPrefix("notes-") || $0.hasPrefix("devices-") || $0.hasPrefix("shared-hidden-")
-                || $0 == "move-out" || $0 == "kuerzen" || $0 == "rueckblick"
+                || $0 == "move-out" || $0 == "kuerzen" || $0.hasPrefix("rueckblick")
         }
         clean(BackgroundUploader.bodies, olderThan: hour) { !uploads.contains($0) }
         // compressed copies made for Photos (Free Up Space): moved into Photos at once, left only by a killed run

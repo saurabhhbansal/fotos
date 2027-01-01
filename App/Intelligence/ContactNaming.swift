@@ -67,7 +67,7 @@ final class ContactNaming {
             let refused = Dictionary(uniqueKeysWithValues: unnamed.map { ($0.id, Set($0.notContacts ?? [])) })
             return ContactMatcher.match(cards, looks, refused: refused, tuning: model.tuning)
         }.value
-        guard enabled else { return }
+        guard enabled, VisionIndexer.recognisesFaces else { return }
         var ask: [Question] = [], named = 0
         for m in matches {
             // named or answered while this ran

@@ -45,7 +45,10 @@ final class FaceConsent {
     func answer(_ yes: Bool, inDrime copy: Bool) {
         allowed = yes; UserDefaults.standard.set(yes, forKey: Self.key)
         Log.note("people: \(yes ? "allowed" : "not allowed")\(yes && copy ? ", with a copy in Drime" : "")")
-        guard yes else { VisionIndexer.shared.restart(); return }
+        guard yes else {
+            inDrime = copy; UserDefaults.standard.set(copy, forKey: Self.copyKey)
+            VisionIndexer.shared.restart(); return
+        }
         keepCopy(copy)
         VisionIndexer.shared.restart()
     }

@@ -110,16 +110,18 @@ final class CLIPEncoder: @unchecked Sendable {
 
     /// 8-bit form kept per photo (and in Drime): 4 bytes scale, then one byte per dimension.
     static func pack(_ v: [Float]) -> Data {
-        let peak = v.map(abs).max() ?? 0
+        let safe = v.map { $0.isFinite ? $0 : 0 }
+        let peak = safe.map(abs).max() ?? 0
         var scale = Float32(peak > 0 ? peak / 127 : 1)
         var d = Data(bytes: &scale, count: 4)
-        d.append(contentsOf: v.map { UInt8(bitPattern: Int8(max(-127, min(127, ($0 / scale).rounded())))) })
+        d.append(contentsOf: safe.map { UInt8(bitPattern: Int8(max(-127, min(127, ($0 / scale).rounded())))) })
         return d
     }
 
     static func unpack(_ d: Data) -> [Float]? {
         guard d.count > 4 else { return nil }
         let scale = d.prefix(4).withUnsafeBytes { $0.loadUnaligned(as: Float32.self) }
+        guard scale.isFinite, scale >= 0 else { return nil }
         return d.dropFirst(4).map { Float(Int8(bitPattern: $0)) * scale }
     }
 }
