@@ -987,7 +987,8 @@ Everything that can be done without a developer account. What only the owner can
 - **Moving from the old app**: replaced on the same day, see the section about the new app ID.
 - **Screenshots** (`.github/workflows/screenshots.yml`): by hand. Name (Fotos), icon and look stay as they are (owner, 31 December 2026).
 - **Checks**: `StoreTests`. Not tried: a real upload, TestFlight, a real iPhone.
-- **Licence** (owner, 31 December 2026): all rights reserved, for this app only (`LICENSE`, README, About Fotos, `worker/`). Versions up to 1.2 stay under the GPL-3.0. Don't take in code under
+- **Licence** (owner, 31 December 2026): all rights reserved, for this app only (`LICENSE`, README, About Fotos, `worker/`, the notice in `Resources/agent-server.js`). Versions up to 1.2 stay under the GPL-3.0, as do copies of the server
+  that carried that notice (until 2 January 2027). Don't copy a newer `agent-server.js` into Fotos for Android until the owner has said how (`docs/app-store/price.md`). Don't take in code under
   the GPL or AGPL, also not from Fotos for Android, and take in code by others only with their written OK. The MIT notice of HomeRoll stays in `LICENSE` and in the acknowledgements.
 
 ## 31 Dec 2026: an edit that is no longer used leaves Drime (#247)

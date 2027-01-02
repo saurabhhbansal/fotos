@@ -885,7 +885,7 @@ func sourceSum() -> String {
 func checkCloudflareRequests(_ code: AgentServerCode) throws {
     let file = String(data: code.file, encoding: .utf8) ?? ""
     check(code.about.sources == sourceSum(), "Resources/agent-server.js was built from worker/ as it is now (npm run app-bundle)")
-    check(file.contains("GNU General Public License") && file.contains("Connection,") && file.contains("homeroll-agents"), "the server's code carries its licence and its class")
+    check(file.contains("All rights reserved") && !file.contains("General Public License") && file.contains("Connection,") && file.contains("homeroll-agents"), "the server's code carries its licence and its class")
     check(AgentServerCode(Data("export default {}".utf8)) == nil, "other code is not taken for the server")
 
     let page = Cloudflare.tokenPage.absoluteString
