@@ -288,6 +288,12 @@ final class AppModel {
     var selected: Set<String> = []
     func toggle(_ id: String) { if selected.contains(id) { selected.remove(id) } else { selected.insert(id) } }
     func endSelection() { selecting = false; selected = [] }
+    /// What has left the library meanwhile is no longer selected.
+    func trimSelection() {
+        guard !selected.isEmpty, PhotoIndex.shared.ready else { return }
+        let gone = selected.filter { PhotoIndex.shared.anyItem($0) == nil }
+        if !gone.isEmpty { selected.subtract(gone) }
+    }
 
     /// Kurze Statusanzeige (z. B. „Wird vorbereitet …“ beim Teilen).
     var busy: String?

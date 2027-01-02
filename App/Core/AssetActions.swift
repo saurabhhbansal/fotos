@@ -48,18 +48,31 @@ enum ActionSheet: Identifiable {
 enum AssetActions {
     /// „Kopieren“ – Bild in die Zwischenablage (zum Einsetzen in Nachrichten, Notizen …).
     static func copy(_ assets: [Asset], app: AppModel) async {
-        let api = ImmichClient.shared
-        var items: [[String: Any]] = []
-        app.busy = String(localized: "Wird kopiert …")
-        for a in assets {
-            guard let url = a.isImage ? api.thumbnailURL(a.id, .fullsize) : api.originalURL(a.id),
-                  let d = try? await api.data(url) else { continue }
-            if a.isImage, let img = UIImage(data: d) { items.append([UTType.jpeg.identifier: img.jpegData(compressionQuality: 0.95) ?? d]) }
-            else { items.append([UTType.mpeg4Movie.identifier: d]) }
+        var items: [[String: Any]] = [], stopped = false
+        await app.stoppable {
+            app.busy = String(localized: "Wird kopiert …")
+            for a in assets where !Task.isCancelled { if let i = await copied(a) { items.append(i) } }
+            stopped = Task.isCancelled
         }
+        // what was copied before stays if there is nothing new
+        guard !stopped else { return }
+        guard !items.isEmpty else { app.toast("Couldn’t copy. Check your connection."); return }
         UIPasteboard.general.setItems(items)
-        app.busy = nil
-        app.toast(assets.count == 1 ? String(localized: "Kopiert") : String(localized: "\(assets.count) Objekte kopiert"))
+        app.toast(items.count < assets.count ? "\(items.count) of \(assets.count) items copied"
+                  : assets.count == 1 ? String(localized: "Kopiert") : String(localized: "\(assets.count) Objekte kopiert"))
+    }
+    /// A picture as JPEG, a video as its file: that is only mapped, never read into memory as a whole.
+    private static func copied(_ a: Asset) async -> [String: Any]? {
+        let api = ImmichClient.shared
+        if a.isImage {
+            guard let url = api.thumbnailURL(a.id, .fullsize), let d = try? await api.data(url) else { return nil }
+            if d.starts(with: [0xFF, 0xD8]) { return [UTType.jpeg.identifier: d] }
+            return UIImage(data: d)?.jpegData(compressionQuality: 0.95).map { [UTType.jpeg.identifier: $0] }
+        }
+        guard let f = try? await MediaSource.shared.namedOriginal(a.id, edited: true) else { return nil }
+        defer { if f.temporary { try? FileManager.default.removeItem(at: f.url) } }
+        guard let d = try? Data(contentsOf: f.url, options: .alwaysMapped) else { return nil }
+        return [(UTType(filenameExtension: (f.name as NSString).pathExtension) ?? .mpeg4Movie).identifier: d]
     }
 
     /// „Drucken“ (REA: PXPhotoKitPrintAssetActionPerformer) – Fotos in voller Größe an AirPrint, Videos nicht.
@@ -202,9 +215,11 @@ enum AssetActions {
     }
 
     static func delete(_ ids: [String], app: AppModel, timeline: TimelineStore, done: @escaping () -> Void = {}) {
+        // deleted in Apple's Photos meanwhile: nothing is left to do for those, and they must not keep the others from going
+        let there = ids.filter { PhotoIndex.shared.anyItem($0) != nil }
         Task {
             do {
-                try await ImmichClient.shared.trash(ids)
+                if !there.isEmpty { try await ImmichClient.shared.trash(there) }
                 timeline.remove(ids)
                 done()
             } catch let e as Actions.DeleteFailure {
@@ -285,8 +300,7 @@ struct AddToAlbumSheet: View {
     }
 
     private func add(_ album: String) {
-        Task { await AlbumActions.add(album, ids) }
-        app.toast(String(localized: "Zum Album hinzugefügt"))
+        Task { await AlbumActions.add(album, ids, app: app, done: String(localized: "Zum Album hinzugefügt")) }
         dismiss()
     }
 }

@@ -90,6 +90,9 @@ struct ViewerView: View {
         }
         .onDisappear { spatial.on = false; SpatialScenes.shared.clear(); video.stop(); Orientation.turns = false; ViewerZoom.zoomed = false; ViewerZoom.holding = false }
         .onAppear { ViewerZoom.zoomed = false }
+        // deleted in Apple's Photos or on another device (an open editor still holds its photo)
+        .onChange(of: PhotoIndex.shared.version) { if editing == nil { dropGone() } }
+        .onChange(of: editing == nil) { _, closed in if closed { dropGone() } }
         .onChange(of: alone) { _, alone in
             Orientation.turns = alone
             spatial.covered = !alone
@@ -647,11 +650,21 @@ struct ViewerView: View {
     }
 
     /// Nach Löschen/Ausblenden zum nächsten Objekt springen.
-    private func removeLocal(_ a: Asset) {
-        guard let i = assets.firstIndex(where: { $0.id == a.id }) else { return }
-        assets.remove(at: i)
-        if assets.isEmpty { stage.fadeOut(); return }
-        selection = assets[min(i, assets.count - 1)].id
+    private func removeLocal(_ a: Asset) { remove { $0.id == a.id } }
+    private func dropGone() {
+        let index = PhotoIndex.shared
+        guard index.ready else { return }
+        remove { $0.trashedAt == nil && index.anyItem($0.id) == nil }
+    }
+    private func remove(_ gone: (Asset) -> Bool) {
+        let left = assets.filter { !gone($0) }
+        guard left.count < assets.count else { return }
+        // the next one that is still there, else the one before
+        let at = assets.firstIndex { $0.id == selection } ?? 0
+        let next = (assets[at...].first { !gone($0) } ?? left.last)?.id
+        assets = left
+        guard let next else { stage.fadeOut(); return }
+        if selection != next { selection = next }
     }
 }
 

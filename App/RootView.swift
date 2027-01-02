@@ -298,6 +298,7 @@ struct RootView: View {
         }
         // Photos or Drime changed (new photo, edit, backup, freed items) → the timeline picks up what differs
         .onChange(of: index.version) {
+            app.trimSelection()
             AlbumSync.shared.kick()
             AgentCenter.libraryChanged()
             VisionIndexer.shared.kick()   // also without a Drime account
