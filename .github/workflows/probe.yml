@@ -1,0 +1,28 @@
+name: What Photos says about a hidden photo
+on: push
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Probe
+        run: |
+          xcrun simctl list runtimes | grep iOS
+          mkdir -p Probe.app; cp Info.plist Probe.app/
+          xcrun -sdk iphonesimulator swiftc -swift-version 5 -target arm64-apple-ios17.0-simulator main.swift -o Probe.app/Probe 2>&1 | grep error: || true
+          [ -f Probe.app/Probe ] || xcrun -sdk iphonesimulator swiftc -swift-version 5 -target arm64-apple-ios17.0-simulator main.swift -o Probe.app/Probe
+          codesign -s - -f Probe.app
+          UDID=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | startswith("iPhone 1"))] | last | .udid')
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b >/dev/null
+          xcrun simctl install "$UDID" Probe.app; xcrun simctl privacy "$UDID" grant photos org.example.probe
+          go() { echo "--- $1"; (xcrun simctl launch --console-pty "$UDID" org.example.probe & p=$!; sleep 45; kill $p 2>/dev/null) 2>&1 | grep PROBE | head -${2:-200}; }
+          go "no lock"
+          xcrun simctl spawn "$UDID" notifyutil -s com.apple.BiometricKit.enrollmentChanged 1; xcrun simctl spawn "$UDID" notifyutil -p com.apple.BiometricKit.enrollmentChanged; sleep 3
+          go "Face ID set up" 6
+          xcrun simctl spawn "$UDID" defaults domains | tr ',' '\n' | grep -i "photo\|slide" || true
+          for d in com.apple.mobileslideshow com.apple.photos com.apple.Photos com.apple.mobileslideshow.photos; do echo "== $d"; xcrun simctl spawn "$UDID" defaults read $d 2>/dev/null | head -40; done
