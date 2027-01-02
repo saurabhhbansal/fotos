@@ -351,7 +351,10 @@ in `App/Cloud/`, tested by `scripts/check-clouds.swift`.
 ### On every cloud
 
 - The paths are those of Drime: `Camera uploads/<device>/…` for photos, the shared files in `Camera uploads`. On a cloud other than Drime they start in
-  Fotos' own folder there, and nothing outside it is read or touched.
+  Fotos' own folder there, and nothing outside it is read or touched. In an S3 bucket that folder is the key prefix `Fotos/`, on a drive it is `Fotos` in
+  the folder the owner picked.
+- **Names on a drive** (exFAT, FAT): in each part of a path, `" * : < > ? \ | %` and control characters are written as `%XX` (two capital hex digits of
+  the character), and so is a `.` or a space at the end. Reading takes every `%XX` back. Paths in the shared files stay as they are in Drime.
 - **A photo's file is never replaced.** It is created under a free name (`IMG_0001 (1).JPG`), also where the cloud would overwrite by itself, as Drime does
   with a name that is taken. A copy counts once the cloud has proven that it holds these bytes, by a checksum of its own or by reading the file back.
 - A device changes only its own files. To know the whole, read every reachable cloud, combine, and write your own files to all of them. The lists of the

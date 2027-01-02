@@ -118,6 +118,7 @@ typealias Photo = CloudPlan.Photo
         deletions()
         try await files()
         try await planning()
+        try await twins()
         try await syncing()
         rules()
         matching()
@@ -235,6 +236,35 @@ typealias Photo = CloudPlan.Photo
             try await CloudFiles.restore(t, in: c)
             let all = await c.paths
             expect(all.count == 2, "restored beside what took its name: \(all)")
+        }
+    }
+
+    /// Two photos with the same content, one of them deleted: the other one's file stays its own.
+    static func twins() async throws {
+        let a = Photo(id: "A", sha256: "s", path: "Camera uploads/iPhone/IMG_1.HEIC"), b = Photo(id: "B", sha256: "s", path: "Camera uploads/iPhone/IMG_2.HEIC")
+        let now = 10_000_000.0
+        for action in [DeletionLog.Action.delete, .purge] {
+            var log = DeletionLog(); log.add(action, photo: "A", at: 200)
+            var cloud = FakeCloud(trash: false)
+            await cloud.set(now: now)
+            let gone = await cloud.add(a.path, "s")
+            try await CloudFiles.trash(gone, in: cloud, now: now)
+            let mine = await cloud.add(b.path, "s")
+            var r = try await plan([a, b], cloud, log: log, now: now)
+            expect(!r.actions.contains(.trash(photo: "A", mine)) && !r.actions.contains(.purge(photo: "A", mine)), "\(action): the twin's file is not the deleted photo's")
+            expect(r.found == ["B": b.path] && !r.actions.contains(.disappeared(photo: "B")), "\(action): the twin has its file: \(r.actions)")
+            // only one file, at the deleted photo's path: the photo that stays takes it, nothing is removed or sent again
+            cloud = FakeCloud(trash: false)
+            let only = await cloud.add(a.path, "s")
+            r = try await plan([a, b], cloud, log: log, now: now)
+            expect(r.actions.isEmpty && r.found == ["B": only.path], "\(action): one file for the photo that stays: \(r.actions)")
+            // the photo that stays lies where the deleted one was seen before
+            r = try await plan([a, b], cloud, log: log, held: ["A": CloudPlan.Held(path: a.path, at: 100)], now: now)
+            expect(r.actions.isEmpty, "\(action): an old note of the deleted photo takes nothing: \(r.actions)")
+            // both are there: the deleted one's goes
+            let second = await cloud.add(b.path, "s")
+            r = try await plan([a, b], cloud, log: log, now: now)
+            expect(r.found == ["A": only.path, "B": second.path] && r.actions == [action == .delete ? .trash(photo: "A", only) : .purge(photo: "A", only)], "\(action): each its own: \(r.actions)")
         }
     }
 

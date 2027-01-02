@@ -3,15 +3,17 @@ import Foundation
 import FoundationNetworking
 #endif
 
-// The cloud connections against stand-ins of their servers, written from their documentation and clients. What a real
+// The cloud and drive connections against stand-ins, written from their documentation and clients. What a real
 // account does differently only a real account shows (docs/cloud-checks.md).
-// swiftc -parse-as-library App/Cloud/{CloudStore,CloudHTTP,CloudAuth,CloudHashes,KoofrStore,PCloudStore,DropboxStore,OneDriveStore,GoogleDriveStore}.swift scripts/check-cloud-stores.swift -o /tmp/check-cloud-stores && /tmp/check-cloud-stores
+// swiftc -parse-as-library App/Cloud/{CloudStore,CloudHTTP,CloudAuth,CloudHashes,KoofrStore,PCloudStore,DropboxStore,OneDriveStore,GoogleDriveStore,S3Signer,S3Store,USBStore}.swift scripts/check-cloud-stores.swift -o /tmp/check-cloud-stores && /tmp/check-cloud-stores
 
 nonisolated(unsafe) var failed = 0
 func expect(_ ok: Bool, _ what: String) { if !ok { failed += 1; print("FAILED: \(what)") } }
 
-/// Stand-in checksums: what matters is that both sides compute the same
-func sum(_ kind: String, _ d: Data) -> String { "\(kind)-\(d.base64EncodedString())" }
+/// Stand-in checksums: what matters is that both sides compute the same. An MD5 looks like one: S3 tells it in a tag.
+func sum(_ kind: String, _ d: Data) -> String {
+    kind == "md5" ? testSHA256(d).prefix(16).map { String(format: "%02x", $0) }.joined() : "\(kind)-\(d.base64EncodedString())"
+}
 let hasher: FileHasher = { url in
     let d = try Data(contentsOf: url)
     return FileDigest(size: Int64(d.count), sha256: sum("sha256", d), sha1: sum("sha1", d), md5: sum("md5", d), dropbox: sum("dropbox", d),
@@ -473,6 +475,162 @@ func slowXor(_ d: [UInt8]) -> [UInt8] {
     return out
 }
 
+/// SHA-256 as the standard writes it: the app's comes from Apple, which Linux does not have
+func testSHA256(_ data: Data) -> Data {
+    let k: [UInt32] = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+        0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152,
+        0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb,
+        0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c,
+        0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2]
+    var h: [UInt32] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]
+    var m = [UInt8](data); m.append(0x80)
+    while m.count % 64 != 56 { m.append(0) }
+    m += (0..<8).map { UInt8(truncatingIfNeeded: (UInt64(data.count) * 8) >> (56 - 8 * $0)) }
+    func r(_ x: UInt32, _ n: UInt32) -> UInt32 { x >> n | x << (32 - n) }
+    for at in stride(from: 0, to: m.count, by: 64) {
+        var w = (0..<16).map { i in (0..<4).reduce(UInt32(0)) { $0 << 8 | UInt32(m[at + i * 4 + $1]) } }
+        for i in 16..<64 {
+            let s0 = r(w[i-15], 7) ^ r(w[i-15], 18) ^ w[i-15] >> 3, s1 = r(w[i-2], 17) ^ r(w[i-2], 19) ^ w[i-2] >> 10
+            w.append(w[i-16] &+ s0 &+ w[i-7] &+ s1)
+        }
+        var v = h
+        for i in 0..<64 {
+            let t1 = v[7] &+ (r(v[4], 6) ^ r(v[4], 11) ^ r(v[4], 25)) &+ ((v[4] & v[5]) ^ (~v[4] & v[6])) &+ k[i] &+ w[i]
+            let t2 = (r(v[0], 2) ^ r(v[0], 13) ^ r(v[0], 22)) &+ ((v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]))
+            v = [t1 &+ t2, v[0], v[1], v[2], v[3] &+ t1, v[4], v[5], v[6]]
+        }
+        for i in 0..<8 { h[i] = h[i] &+ v[i] }
+    }
+    return Data(h.flatMap { x in (0..<4).map { UInt8(truncatingIfNeeded: x >> (24 - 8 * $0)) } })
+}
+
+/// One bucket. Keys are kept as paths ("/Fotos/…"), each with its versions.
+final class FakeS3: Disk, CloudHTTP, @unchecked Sendable {
+    /// Backblaze refuses `If-None-Match`; R2 lists no versions
+    var knowsCondition = true, knowsVersions = true
+    var versions: [String: [String]] = [:]
+    var uploads: [String: (key: String, parts: [Int: Data])] = [:]
+    /// Another device's object, arriving between our look and our upload
+    var rival: Data?
+
+    private func xml(_ s: String, _ status: Int = 200) -> (Data, Int) { (Data("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\(s)".utf8), status) }
+    private func no(_ code: String, _ status: Int) -> (Data, Int) { xml("<Error><Code>\(code)</Code></Error>", status) }
+    private func escaped(_ s: String) -> String { s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;") }
+    private func tag(_ d: Data) -> String { sum("md5", d) }
+    private func put(_ key: String, _ data: Data) {
+        _ = store(key, data)
+        versions[key, default: []].append("v\(versions.values.joined().count)-\(key.count)")
+    }
+
+    private func answer(_ r: URLRequest, body: Data?) -> (Data, Int) {
+        let method = r.httpMethod ?? "GET", q = query(r)
+        let path = URLComponents(url: r.url!, resolvingAgainstBaseURL: false)!.percentEncodedPath
+        log.append("\(method) \(q.keys.sorted().joined(separator: ","))")
+        if let status { return (Data(), status) }
+        expect(r.value(forHTTPHeaderField: "Authorization")?.hasPrefix("AWS4-HMAC-SHA256 Credential=key/") == true, "S3: signed")
+        expect(path.unicodeScalars.allSatisfy { "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/%".unicodeScalars.contains($0) }, "S3: the path encoded as signed: \(path)")
+        let key = String(path.removingPercentEncoding!.dropFirst("/bucket".count))
+
+        if method == "GET" && key.isEmpty {
+            if q["versions"] != nil {
+                if !knowsVersions { return no("NotImplemented", 501) }
+                let all = versions.keys.sorted().filter { $0.dropFirst().hasPrefix(q["prefix"]!) }.flatMap { k in versions[k]!.map { (k, $0) } }
+                // one at a time, to be paged through
+                let from = q["version-id-marker"].flatMap { m in all.firstIndex { $0.1 > m } } ?? (q["version-id-marker"] == nil ? 0 : all.count)
+                let page = all.dropFirst(from).prefix(1)
+                let more = from + 1 < all.count
+                return xml("<ListVersionsResult><IsTruncated>\(more)</IsTruncated>" + page.map { "<Version><Key>\(escaped(String($0.0.dropFirst())))</Key><VersionId>\($0.1)</VersionId></Version>" }.joined()
+                    + (more ? "<NextKeyMarker>\(escaped(String(page.last!.0.dropFirst())))</NextKeyMarker><NextVersionIdMarker>\(page.last!.1)</NextVersionIdMarker>" : "") + "</ListVersionsResult>")
+            }
+            let all = files.keys.filter { $0.dropFirst().hasPrefix(q["prefix"]!) }.sorted { Array($0.utf8).lexicographicallyPrecedes(Array($1.utf8)) }
+            let from = Int(q["continuation-token"] ?? "0")!, most = min(Int(q["max-keys"]!)!, 2), next = min(from + most, all.count)
+            return xml("<ListBucketResult>" + all[from..<next].map { k in
+                "<Contents><Key>\(escaped(String(k.dropFirst())))</Key><Size>\(files[k]!.data.count)</Size><ETag>&quot;\(tag(files[k]!.data))\(files[k]!.data.count > 0 && multipart.contains(k) ? "-2" : "")&quot;</ETag></Contents>"
+            }.joined() + "<IsTruncated>\(next < all.count)</IsTruncated>" + (next < all.count ? "<NextContinuationToken>\(next)</NextContinuationToken>" : "") + "</ListBucketResult>")
+        }
+        switch method {
+        case "GET":
+            if let u = q["uploadId"] {
+                let parts = uploads[u]!.parts.sorted { $0.key < $1.key }.filter { $0.key > Int(q["part-number-marker"]!)! }
+                return xml("<ListPartsResult>" + parts.prefix(2).map { "<Part><PartNumber>\($0.key)</PartNumber><ETag>&quot;\(tag($0.value))&quot;</ETag></Part>" }.joined()
+                    + "<IsTruncated>\(parts.count > 2)</IsTruncated>" + (parts.count > 2 ? "<NextPartNumberMarker>\(parts[1].key)</NextPartNumberMarker>" : "") + "</ListPartsResult>")
+            }
+            return files[key].map { ($0.data, 200) } ?? no("NoSuchKey", 404)
+        case "PUT":
+            var data = body ?? Data()
+            if let from = r.value(forHTTPHeaderField: "x-amz-copy-source") {
+                guard let source = files[String(from.removingPercentEncoding!.dropFirst("/bucket".count))] else { return no("NoSuchKey", 404) }
+                data = source.data
+                if let range = r.value(forHTTPHeaderField: "x-amz-copy-source-range") {
+                    let p = range.dropFirst(6).split(separator: "-").map { Int($0)! }
+                    data = data.subdata(in: p[0]..<(p[1] + 1))
+                }
+            }
+            if let u = q["uploadId"] { uploads[u]!.parts[Int(q["partNumber"]!)!] = data; return (Data(), 200) }
+            if r.value(forHTTPHeaderField: "If-None-Match") != nil && !knowsCondition { return no("NotImplemented", 501) }
+            if let rival { put(key, rival); self.rival = nil }
+            if r.value(forHTTPHeaderField: "If-None-Match") != nil && files[key] != nil { return no("PreconditionFailed", 412) }
+            put(key, data)
+            return r.value(forHTTPHeaderField: "x-amz-copy-source") != nil ? xml("<CopyObjectResult><ETag>x</ETag></CopyObjectResult>") : (Data(), 200)
+        case "POST":
+            if q["uploads"] != nil {
+                let u = "u\(uploads.count)"; uploads[u] = (key, [:])
+                return xml("<InitiateMultipartUploadResult><UploadId>\(u)</UploadId></InitiateMultipartUploadResult>")
+            }
+            let u = uploads[q["uploadId"]!]!
+            if r.value(forHTTPHeaderField: "If-None-Match") != nil && !knowsCondition { return no("NotImplemented", 501) }
+            if r.value(forHTTPHeaderField: "If-None-Match") != nil && files[key] != nil { return no("PreconditionFailed", 412) }
+            expect(String(decoding: r.httpBody!, as: UTF8.self).components(separatedBy: "<PartNumber>").count - 1 == u.parts.count, "S3: every part named")
+            put(key, u.parts.sorted { $0.key < $1.key }.reduce(Data()) { $0 + $1.value })
+            multipart.insert(key); uploads[q["uploadId"]!] = nil
+            return xml("<CompleteMultipartUploadResult><ETag>x-2</ETag></CompleteMultipartUploadResult>")
+        case "DELETE":
+            if let u = q["uploadId"] { uploads[u] = nil; return (Data(), 204) }
+            if let v = q["versionId"] {
+                versions[key]?.removeAll { $0 == v }
+                if versions[key]?.isEmpty != false { versions[key] = nil; files[key] = nil }
+            } else { files[key] = nil; if !knowsVersions { versions[key] = nil } }
+            return (Data(), 204)
+        default: return (Data(), 400)
+        }
+    }
+    var multipart: Set<String> = []
+
+    func data(_ request: URLRequest) async throws -> (Data, Int) { answer(request, body: request.httpBody) }
+    func upload(_ request: URLRequest, body: URL) async throws -> (Data, Int) { answer(request, body: try Data(contentsOf: body)) }
+    func download(_ request: URLRequest, to url: URL) async throws -> Int {
+        let (d, s) = answer(request, body: nil)
+        if s == 200 { try d.write(to: url) }
+        return s
+    }
+    func start(_ request: URLRequest) async throws -> (Int, URL?) { (400, nil) }
+}
+
+/// A "drive" in a folder of this machine: what lies on it is what the test sees
+final class Drive: Disk, @unchecked Sendable {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("drive-\(UUID().uuidString)")
+    override init() {
+        super.init()
+        try! FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    }
+    override var files: [String: (id: Int64, data: Data)] {
+        get {
+            var out: [String: (id: Int64, data: Data)] = [:]
+            for p in (try? FileManager.default.subpathsOfDirectory(atPath: root.path)) ?? [] {
+                if let d = FileManager.default.contents(atPath: root.appendingPathComponent(p).path) { out["/\(p)"] = (0, d) }
+            }
+            return out
+        }
+        set { }
+    }
+    override func store(_ path: String, _ data: Data) -> Int64 {
+        let u = root.appendingPathComponent(String(path.dropFirst()))
+        try! FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try! data.write(to: u)
+        return 0
+    }
+}
+
 @main struct Check {
     static let folder = FileManager.default.temporaryDirectory.appendingPathComponent("check-stores-\(UUID().uuidString)")
     static func source(_ content: String) throws -> (URL, FileDigest) {
@@ -494,7 +652,29 @@ func slowXor(_ d: [UInt8]) -> [UInt8] {
     }
 
     /// What every cloud has to do
-    static func behaves(_ store: any CloudStore, _ disk: Disk, _ who: String, top: String = "/Fotos") async throws {
+    static func usb(_ store: any CloudStore, _ drive: Drive) async throws {
+        try await behaves(store, drive, "USB", answers: false)
+        // names a Windows drive would not take, and one that looks like an encoded one
+        for path in ["Camera uploads/iPhone/Trip: why? 100% %41./a*b|c.jpg ", "Camera uploads/iPhone/plain.jpg"] {
+            let made = try await put("x \(path)", path, store)
+            let listed = try await store.files()
+            expect(made.path == path && listed.contains(made), "USB: the name comes back as it was: \(made) \(listed.map(\.path))")
+        }
+        expect(drive.files.keys.allSatisfy { k in !k.contains { "\"*:<>?|".contains($0) } }, "USB: written as the drive takes it: \(drive.files.keys.sorted())")
+        // what a copy that was cut off left, and a Mac's notes
+        _ = drive.store("/Fotos/Camera uploads/.fotos-1.part", Data("half".utf8))
+        _ = drive.store("/Fotos/Camera uploads/._x.jpg", Data("note".utf8))
+        let listed = try await store.files()
+        expect(!listed.contains { $0.path.contains(".part") || $0.path.contains("._") } && drive.files["/Fotos/Camera uploads/.fotos-1.part"] == nil, "USB: leftovers: \(listed.map(\.path))")
+        // pulled out: nothing is taken for gone, and nothing is written on this machine instead
+        try FileManager.default.removeItem(at: drive.root)
+        var got = await error { _ = try await store.files() }
+        expect(got == .offline, "USB: not there: \(String(describing: got))")
+        got = await error { _ = try await put("y", "y.jpg", store) }
+        expect(got == .offline && !FileManager.default.fileExists(atPath: drive.root.path), "USB: nothing made where the drive was: \(String(describing: got))")
+    }
+
+    static func behaves(_ store: any CloudStore, _ disk: Disk, _ who: String, top: String = "/Fotos", answers: Bool = true) async throws {
         let empty = try await store.files()
         expect(empty.isEmpty, "\(who): nothing there at first")
         // names that a query or a form could garble
@@ -545,7 +725,7 @@ func slowXor(_ d: [UInt8]) -> [UInt8] {
             expect(disk.files["\(top)/\(path)"] == nil, "\(who): gone for good, also when asked twice")
         } else { expect(false, "\(who): found") }
 
-        for (status, want) in [(503, CloudError.offline), (429, .offline)] {
+        for (status, want) in [(503, CloudError.offline), (429, .offline)] where answers {
             disk.status = status
             let got = await error { _ = try await store.files() }
             expect(got == want, "\(who): \(status) is \(want): \(String(describing: got))")
@@ -625,6 +805,53 @@ func slowXor(_ d: [UInt8]) -> [UInt8] {
             var at = 0
             for step in [7, 160, 1, 333, 1000] where at < n { pieces.update(bytes[at..<min(n, at + step)]); at += step }
             expect(whole.final() == slowXor(Array(bytes[0..<n])) && pieces.final() == whole.final(), "QuickXorHash of \(n) bytes")
+        }
+        // AWS's own examples of a signed request (the API's "Signature Calculations" page)
+        expect(testSHA256(Data("abc".utf8)).prefix(4) == Data([0xba, 0x78, 0x16, 0xbf]), "the test's SHA-256")
+        let signer = S3Signer(keyID: "AKIAIOSFODNN7EXAMPLE", secret: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", region: "us-east-1", sha256: { testSHA256($0) })
+        let when = Date(timeIntervalSince1970: 1_369_353_600), nothing = signer.hex(testSHA256(Data()))     // 24 May 2013
+        for (address, range, signature) in [("https://examplebucket.s3.amazonaws.com/test.txt", "bytes=0-9", "f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"),
+                                            ("https://examplebucket.s3.amazonaws.com/?max-keys=2&prefix=J", "", "34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7"),
+                                            ("https://examplebucket.s3.amazonaws.com/?lifecycle", "", "fea454ca298b7da1c68078a5d1bdbfbbe0d65c699e0f91ac7a200a0136783543")] {
+            var r = URLRequest(url: URL(string: address)!)
+            if !range.isEmpty { r.setValue(range, forHTTPHeaderField: "Range") }
+            signer.sign(&r, payload: nothing, at: when)
+            let told = r.value(forHTTPHeaderField: "Authorization") ?? ""
+            expect(told.hasSuffix("Signature=\(signature)"), "S3 signature for \(address): \(told)")
+        }
+
+        // as AWS answers, as Backblaze does (no condition), as R2 does (no versions); in one piece and in parts
+        for (condition, versions, part) in [(true, true, 1 << 20), (false, true, 2), (true, false, 2)] {
+            let s = FakeS3()
+            s.knowsCondition = condition; s.knowsVersions = versions
+            let store = S3Store(endpoint: URL(string: "https://s3.test")!, bucket: "bucket", signer: S3Signer(keyID: "key", secret: "secret", region: "r", sha256: { testSHA256($0) }), http: s, part: part)
+            try await behaves(store, s, "S3 \(condition) \(versions) \(part)")
+            expect(s.uploads.isEmpty, "S3: no upload left half done: \(s.uploads.keys)")
+        }
+        // a name taken between the look and the upload: refused where the service knows the condition, in both kinds of upload
+        for part in [2, 1 << 20] {
+            let s = FakeS3()
+            let store = S3Store(endpoint: URL(string: "https://s3.test")!, bucket: "bucket", signer: S3Signer(keyID: "key", secret: "secret", region: "r", sha256: { testSHA256($0) }), http: s, part: part)
+            if part > 2 {
+                s.rival = Data("theirs".utf8)
+                let (u, _) = try source("mine")
+                got = await error { _ = try await store.create(u, at: "a.jpg") }
+                expect(got == .nameTaken && s.files["/Fotos/a.jpg"]?.data == Data("theirs".utf8), "S3: the condition holds: \(String(describing: got))")
+            }
+            // every version of an object goes
+            let made = try await put("new", "b.jpg", store)
+            s.versions["/Fotos/b.jpg"]!.insert("v-old", at: 0)
+            s.versions["/Fotos/b.jpg2"] = ["v-other"]
+            try await store.purge(made)
+            expect(s.versions["/Fotos/b.jpg"] == nil && s.files["/Fotos/b.jpg"] == nil && s.versions["/Fotos/b.jpg2"] != nil, "S3: every version, and no other key's: \(s.versions)")
+        }
+
+        do {
+            let d = Drive()
+            let drive = USBStore(root: d.root, hash: hasher) { from, to in
+                if d.spoil { try Data("spoilt".utf8).write(to: to) } else { try FileManager.default.copyItem(at: from, to: to) }
+            }
+            try await usb(drive, d)
         }
         print(failed == 0 ? "cloud connections: all good" : "cloud connections: \(failed) failed")
         exit(failed == 0 ? 0 : 1)
