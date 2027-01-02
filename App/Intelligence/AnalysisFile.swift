@@ -46,7 +46,7 @@ enum AnalysisFile {
         var items: [String: ContentAnalysis]
         var faces: [String: [SyncFace]]?
         var people: [PersonRecord]?
-        /// MobileCLIP picture vectors (CLIPEncoder.pack), base64
+        /// Picture vectors (CLIPEncoder.pack), base64
         var clip: [String: String]?
         /// Face alignment the vectors were made with; files without it (version 1 alignment) carry unusable face
         /// vectors and are not adopted for faces (labels, text and picture vectors still are).
@@ -60,11 +60,17 @@ enum AnalysisFile {
         /// The model of the picture vectors; nil: MobileCLIP
         var clipModel: String?
 
+        /// Without the picture vectors if another model made them. Also before parts are put together: the whole carries one name.
+        var withOwnVectors: File {
+            var f = self
+            if (clipModel ?? CLIPEncoder.unnamedModel) != AnalysisFile.clipModel { f.clip = nil }
+            return f
+        }
+
         /// A photo without labels would count as looked at, and vectors of another model can't be compared.
         var usable: File {
-            var f = self
+            var f = withOwnVectors
             if let finds, !finds.contains("labels") { f.items = [:] }
-            if let clipModel, clipModel != AnalysisFile.clipModel { f.clip = nil }
             return f
         }
         var hasPeople: Bool { people?.isEmpty == false || faces?.isEmpty == false }
@@ -98,7 +104,7 @@ enum AnalysisFile {
         }
     }
 
-    static let clipModel = "mobileclip"
+    static let clipModel = CLIPEncoder.model
 
     static func pack(_ v: [Float]) -> String { DetectedFace.pack(v) }
     static func unpack(_ s: String) -> [Float]? { DetectedFace.unpack(s) }

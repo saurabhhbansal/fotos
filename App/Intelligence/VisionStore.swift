@@ -6,7 +6,8 @@ import Accelerate
 /// Keyed by the library's asset ID; the file's SHA-256 is kept too, so the index can be shared with other
 /// devices through Drime (the same bytes have the same hash everywhere).
 final class VisionStore: @unchecked Sendable {
-    static let shared = VisionStore()
+    static let shared = VisionStore(directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Drime", isDirectory: true))
 
     /// Held by whoever changes something, from the memory to the disk (as in `FaceStore`). Taken before `lock`, never while holding it.
     private let writing = NSLock()
@@ -19,9 +20,8 @@ final class VisionStore: @unchecked Sendable {
     private var byCategory: [String: Set<String>]?
     private(set) var revision = 0
 
-    private init() {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Drime", isDirectory: true)
+    /// `directory`: where `analysis.sqlite` lies. Everything uses `shared`; only VisionCheck opens others.
+    init(directory dir: URL) {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let path = dir.appendingPathComponent("analysis.sqlite").path
         guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
@@ -37,6 +37,8 @@ final class VisionStore: @unchecked Sendable {
             CREATE TABLE IF NOT EXISTS analysis (asset_id TEXT PRIMARY KEY, sha TEXT, value BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS clip (asset_id TEXT PRIMARY KEY, vec BLOB NOT NULL);
             """, nil, nil, nil)
+        // The model of each vector; empty in rows from before: `CLIPEncoder.unnamedModel`. (Fails when the column is there.)
+        sqlite3_exec(db, "ALTER TABLE clip ADD COLUMN model TEXT", nil, nil, nil)
         loadCLIP()
         var st: OpaquePointer?
         guard sqlite3_prepare_v2(db, "SELECT asset_id, sha, value FROM analysis", -1, &st, nil) == SQLITE_OK else { return }
@@ -60,10 +62,15 @@ final class VisionStore: @unchecked Sendable {
     private var clipScale: [Float] = []
     private var clipDim = 0
 
+    /// Only the vectors of this app's model: those of another one can't be compared with a sentence. Their photos count as
+    /// having none, and the new vector takes the old one's row.
     private func loadCLIP() {
         var st: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "SELECT asset_id, vec FROM clip", -1, &st, nil) == SQLITE_OK else { return }
+        guard sqlite3_prepare_v2(db, "SELECT asset_id, vec FROM clip WHERE IFNULL(model, ?) = ?", -1, &st, nil) == SQLITE_OK else { return }
         defer { sqlite3_finalize(st) }
+        let t = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        sqlite3_bind_text(st, 1, CLIPEncoder.unnamedModel, -1, t)
+        sqlite3_bind_text(st, 2, CLIPEncoder.model, -1, t)
         while sqlite3_step(st) == SQLITE_ROW {
             let id = sqlite3_column_text(st, 0).map { String(cString: $0) } ?? ""
             guard let p = sqlite3_column_blob(st, 1) else { continue }
@@ -105,11 +112,12 @@ final class VisionStore: @unchecked Sendable {
         lock.withLock { addRow(id, packed); revision += 1 }
         guard let db else { return }
         var st: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO clip VALUES (?, ?)", -1, &st, nil) == SQLITE_OK else { return }
+        guard sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO clip (asset_id, vec, model) VALUES (?, ?, ?)", -1, &st, nil) == SQLITE_OK else { return }
         defer { sqlite3_finalize(st) }
         let t = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         sqlite3_bind_text(st, 1, id, -1, t)
         _ = packed.withUnsafeBytes { sqlite3_bind_blob(st, 2, $0.baseAddress, Int32(packed.count), t) }
+        sqlite3_bind_text(st, 3, CLIPEncoder.model, -1, t)
         sqlite3_step(st)
     }
 

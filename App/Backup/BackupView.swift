@@ -280,7 +280,7 @@ struct SearchAnalysisPage: View {
         .task(id: indexer.running || indexer.regrouping) {
             while !Task.isCancelled {
                 indexer.refreshCounts()
-                rate.add(indexer.analyzed + (indexer.faceProgress?.done ?? 0))
+                rate.add(indexer.analyzed + (indexer.faceProgress?.done ?? 0) + (indexer.vectorProgress?.done ?? 0))
                 try? await Task.sleep(for: .seconds(indexer.running || indexer.regrouping ? 3 : 30))
             }
         }
@@ -329,16 +329,18 @@ struct SearchAnalysisPage: View {
 
     private var progress: (Int, Int)? {
         if let p = indexer.faceProgress, p.total > 0 { return (p.done, p.total) }
+        if let p = indexer.vectorProgress, p.total > 0 { return (p.done, p.total) }
         return indexer.analyzed < indexer.total ? (indexer.analyzed, indexer.total) : nil
     }
 
     private var state: ActivityState {
         if indexer.faceProgress != nil { return .working(String(localized: "Finding people")) }
+        if indexer.vectorProgress != nil { return .working(String(localized: "Preparing search")) }
         let left = max(0, indexer.total - indexer.analyzed)
         if indexer.running { return .working(rate.describe(remaining: left) ?? String(localized: "\(left.formatted()) left")) }
         if indexer.regrouping { return .working("Regrouping unnamed people…") }
         if indexer.retryCount > 0 { return .problem("Some items couldn’t be analysed.") }
-        if left == 0, indexer.facesDue == 0 { return .done(String(localized: "All photos analysed")) }
+        if left == 0, indexer.facesDue == 0, indexer.vectorsDue == 0 { return .done(String(localized: "All photos analysed")) }
         if let why = indexer.waitReason { return .waiting(why) }
         return .waiting(String(localized: "Continues when the app is open or at night on the charger"))
     }

@@ -41,8 +41,14 @@ enum VisionAnalyzer {
     struct Output: Sendable {
         var analysis: ContentAnalysis
         var faces: [DetectedFace]
-        /// MobileCLIP picture vector (natural-language search), when the model is there
+        /// Picture vector (natural-language search), when the model is there
         var clip: [Float]?
+    }
+
+    /// Only the picture vector, of the same picture as `analyze` looks at: for a photo looked at before the search model was
+    /// there, or with another one.
+    static func vector(_ source: CGImage, orientation: CGImagePropertyOrientation = .up, clip: CLIPEncoder? = CLIPEncoder.shared) -> [Float]? {
+        clip?.embed(image: scaled(upright(source, orientation), edge))
     }
 
     /// `known`: faces somebody or the grouping gave to a person before; they are looked at even if not found again.

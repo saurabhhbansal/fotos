@@ -64,6 +64,7 @@ enum WorkStatus {
         if OptimizeStorage.shared.preparing { return Line(kind: .checking, title: String(localized: "Verifying in Drime …"), symbol: "checkmark.icloud") }
         if vision.running {
             if let p = vision.faceProgress, p.total > p.done { return Line(kind: .analysis, title: String(localized: "Finding People in \(p.total - p.done) Photos …"), symbol: "person.crop.circle") }
+            if let p = vision.vectorProgress, p.total > p.done { return Line(kind: .analysis, title: String(localized: "Preparing Search in \(p.total - p.done) Photos …"), symbol: "sparkle.magnifyingglass") }
             if vision.total > vision.analyzed { return Line(kind: .analysis, title: String(localized: "Analyzing \(vision.total - vision.analyzed) Photos …"), symbol: "sparkle.magnifyingglass") }
         }
         return nil
