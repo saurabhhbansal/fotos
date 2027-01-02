@@ -163,6 +163,8 @@ The values:
 - Vectors, before base64: one signed byte per number, scaled so that the largest one is 127. A face's (`e`, `v`) is only that, and gets the length 1 again when read
   (`DetectedFace.pack`). A picture's (`clip`) has the scale in front, a 32-bit float, little-endian: number = byte × scale (`CLIPEncoder.pack`).
 - `clipModel` names the model of the picture vectors. Missing: `mobileclip`. Android writes `clip-vit-b32-laion2b`. Vectors of another model than one's own are left out, they can't be compared.
+  That also holds for one's **own** older parts after a change of model: when they are put together, their vectors are dropped, as the whole part carries one name.
+  A change of model always comes with a new name.
 - A face names its model in `k` (missing: the one iPhone used first). `faceAlignment` says how faces are cut out for the model. 3 is the iPhone's way. A device that cuts them
   out differently must not write 3, unless it was tested that the vectors match.
 

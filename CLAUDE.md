@@ -46,6 +46,8 @@ The owner uses the app daily; an update must never lose backup progress, preview
   of non-optional fields, and a row that fails to decode is silently skipped). Never rename or retype fields.
 - SQLite: only `CREATE TABLE IF NOT EXISTS` / additive `ALTER TABLE … ADD COLUMN`; never drop tables or columns.
 - Bump `VisionAnalyzer.version` only when re-analysis is really needed (it re-runs the whole library at night).
+  Another search model doesn't need it: give it a new `CLIPEncoder.model`. Vectors are stored with that name (`analysis.sqlite`,
+  `clip.model`), those of another model are left out, and only the vectors are made again.
 - Drime is the second safety net: reconcile matches by name+size, by SHA-256 (hash/check) and by stem+capture time,
   so a reinstall re-adopts everything without uploading again.
 

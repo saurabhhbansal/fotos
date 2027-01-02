@@ -24,6 +24,9 @@ final class VisionIndexer {
     private(set) var facesDue = 0
     /// The faces-only pass while it runs: photos done / photos in this pass.
     private(set) var faceProgress: (done: Int, total: Int)?
+    /// Photos that still need their picture vector for search, and the pass that makes only those while it runs.
+    private(set) var vectorsDue = 0
+    private(set) var vectorProgress: (done: Int, total: Int)?
     /// People shown in Collections (enough photos, or named).
     private(set) var peopleShown = 0
 
@@ -169,6 +172,9 @@ final class VisionIndexer {
     static let facesOnlyBudget = 300
     /// Counted per day: opening the app ten times must not analyse ten times as much on battery.
     private static let budgetKey = "analysis.batteryFaces"
+    /// The same for photos that only need their picture vector (a model run each).
+    static let vectorBudget = 500
+    private static let vectorKey = "analysis.batteryVectors"
     private var facesLeftToday: Int { leftToday(Self.budgetKey, of: Self.facesOnlyBudget) }
     private func spentOnBattery(_ n: Int) { spend(Self.budgetKey, n) }
     private func spentToday(_ key: String) -> Int {
@@ -185,7 +191,7 @@ final class VisionIndexer {
     private func run(background: Bool) async {
         guard enabled, !running, !regrouping, conditionsOK else { return }
         running = true
-        defer { running = false; faceProgress = nil; refreshCounts() }
+        defer { running = false; faceProgress = nil; vectorProgress = nil; refreshCounts() }
         let everything = background || charging
         // iOS 27: people first, Apple's way. The rest (labels, text, picture vectors) is as before.
         if FaceStore.usesApple, FaceConsent.given, !waitsForCharger || background || peopleNow { await findPeople(background: background, everything: everything) }
@@ -194,8 +200,9 @@ final class VisionIndexer {
         // Photos analysed before that only need their face vectors again (new alignment, face model added later):
         // a quick faces-only pass, first and also on battery, so People fills again without waiting for a night.
         var quick = due.filter { Self.facesOnly($0) }
-        let quickIDs = Set(quick.map(\.asset.id))
-        var todo = due.filter { !quickIDs.contains($0.asset.id) }
+        // … or only their picture vector (another search model): after the new photos
+        var vectors = due.filter { Self.vectorMissing($0) }
+        var todo = due.filter { !VisionStore.shared.isDone($0.asset.id) }
         // the people somebody named first (new faces are compared with theirs), then every photo with a face, then
         // the ones where none was found in the smaller picture; newest first within each
         if quick.count > 1 {
@@ -206,13 +213,14 @@ final class VisionIndexer {
             }
             quick = turns[0] + turns[1] + turns[2]
         }
-        Log.note("analysis: \(due.count) due, \(quick.count) faces only, \(everything ? "all" : "recent only")")
+        Log.note("analysis: \(due.count) due, \(quick.count) faces only, \(vectors.count) for search only, \(everything ? "all" : "recent only")")
         if !everything {
             // On battery with the app open: only what was taken lately (it is what people search for first).
             let recent = Date().addingTimeInterval(-30 * 86_400)
             todo = Array(todo.filter { $0.taken >= recent }.prefix(200))
             // looking again where no face was found waits for the charger
             quick = Array(quick.filter { FaceStore.shared.needsEmbedding($0.asset.id) }.prefix(facesLeftToday))
+            vectors = Array(vectors.prefix(leftToday(Self.vectorKey, of: Self.vectorBudget)))
         }
         var done = 0, newFaces = 0
 
@@ -289,12 +297,30 @@ final class VisionIndexer {
             if fullDone % 25 == 0, Date().timeIntervalSince(counted) > 4 { refreshCounts(); revision += 1; counted = Date(); Log.note("analysis: \(fullDone) of \(todo.count)") }
             if fullDone % 500 == 0 { await cluster(); await writeCopy(wait: background) }
         }
+        // 3. only the picture vector
+        if !vectors.isEmpty { vectorProgress = (0, vectors.count) }
+        var vectorsDone = 0
+        for it in vectors {
+            guard goesOn(background: background, everything: everything), CLIPEncoder.shared?.imageWorks ?? false else { break }
+            let id = it.asset.id
+            guard let picture = await Self.picture(it) else { failed.insert(id); continue }
+            let (image, orientation) = picture
+            let vector = await VisionWork.run(everything ? .utility : .background) { VisionAnalyzer.vector(image, orientation: orientation) }
+            guard let vector else { failed.insert(id); continue }
+            VisionStore.shared.putCLIP(id, CLIPEncoder.pack(vector))
+            done += 1; vectorsDone += 1; sinceExport += 1
+            vectorProgress = (vectorsDone, vectors.count)
+            if vectorsDone % 100 == 0 { revision += 1 }
+        }
+        if !everything { spend(Self.vectorKey, vectorsDone) }
+        if vectorsDone > 0 { Log.note("analysis: search only for \(vectorsDone) of \(vectors.count) photos") }
+        vectorProgress = nil
         // after an expired night run the rest waits for the next start (iOS wants the task to end quickly)
         if !(background && Task.isCancelled), newFaces > 0 || (done > 0 && !clusteredOnce) { await cluster() }
         if done > 0 { revision += 1 }
         // Not a file for every new photo, but one a day when everything is done
         let last = UserDefaults.standard.object(forKey: "analysis.exported") as? Date ?? .distantPast
-        if sinceExport >= 100 || (sinceExport > 0 && todo.count + quick.count == done && Date().timeIntervalSince(last) > 86_400) {
+        if sinceExport >= 100 || (sinceExport > 0 && todo.count + quick.count + vectors.count == done && Date().timeIntervalSince(last) > 86_400) {
             await writeCopy(wait: background)
         }
         Log.note("analysis: \(done) new, \(VisionStore.shared.count) total")
@@ -648,12 +674,17 @@ final class VisionIndexer {
         Set(PhotoIndex.shared.items.keys).subtracting(PhotoIndex.shared.hiddenIDs)
     }
 
-    /// Analysed already (labels, text, picture vector): only the faces need their identity vectors again, which the
-    /// faces-only pass does in a fraction of the time.
+    /// Analysed already (labels, text): only the faces need their identity vectors again, which the faces-only pass does in
+    /// a fraction of the time.
     static func facesOnly(_ it: CatalogItem) -> Bool {
+        VisionStore.shared.isDone(it.asset.id) && facesWaiting(it)
+    }
+
+    /// Analysed, but without a picture vector of this app's model: it was looked at before the model was there, with another
+    /// model, or the analysis came from a device with another one. Only the vector is made.
+    static func vectorMissing(_ it: CatalogItem) -> Bool {
         let id = it.asset.id
-        guard VisionStore.shared.isDone(id), facesWaiting(it) else { return false }
-        return VisionStore.shared.hasCLIP(id) || !(CLIPEncoder.shared?.imageWorks ?? false)
+        return VisionStore.shared.isDone(id) && (CLIPEncoder.shared?.imageWorks ?? false) && !VisionStore.shared.hasCLIP(id)
     }
 
     /// Long edge noted with the faces. A preview counts as big enough whatever its size: there is nothing bigger to
@@ -679,9 +710,7 @@ final class VisionIndexer {
     /// Not analyzed with the current analyzer, or analyzed before the face model (or the picture model) was there.
     /// Only the model files are checked here: the models load on the first picture, off the main thread.
     static func due(_ it: CatalogItem) -> Bool {
-        let id = it.asset.id
-        return !VisionStore.shared.isDone(id) || facesWaiting(it)
-            || ((CLIPEncoder.shared?.imageWorks ?? false) && !VisionStore.shared.hasCLIP(id))
+        !VisionStore.shared.isDone(it.asset.id) || facesWaiting(it) || vectorMissing(it)
     }
 
     func refreshCounts() {
@@ -692,6 +721,7 @@ final class VisionIndexer {
         let local = ids.filter { PhotoIndex.shared.items[$0]?.isLocal == true }
         localTotal = local.count
         localAnalyzed = local.filter { VisionStore.shared.isDone($0) }.count
+        vectorsDue = ids.filter { id in !failed.contains(id) && (PhotoIndex.shared.items[id].map(Self.vectorMissing) ?? false) }.count
         if !FaceConsent.given {
             facesDue = 0
         } else if FaceStore.usesApple {

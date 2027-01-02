@@ -672,7 +672,7 @@ enum ClipSearch {
     static func matches(_ text: String) async -> [String: Float] {
         guard let encoder = CLIPEncoder.shared, wanted(text) else { return [:] }
         return await Task.detached(priority: .userInitiated) { () -> [String: Float] in
-            guard let q = encoder.embed(text: "a photo of " + text) else { return [:] }
+            guard let q = encoder.embed(text: CLIPEncoder.prompt + text) else { return [:] }
             let scores = VisionStore.shared.clipScores(q)
             guard let best = scores.map(\.score).max(), best >= CLIPEncoder.minimum else { return [:] }
             let cut = max(CLIPEncoder.minimum, best - CLIPEncoder.window)

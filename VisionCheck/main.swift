@@ -122,6 +122,7 @@ try clipChecks(merges: arg("--merges") ?? "Resources/clip-merges.txt", image: ar
 
 // 9. Pipeline (no models): search scores, faces across a new analysis, people from the library
 pipelineChecks()
+vectorModelChecks()
 storeChecks()
 
 print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")

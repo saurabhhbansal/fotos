@@ -1,6 +1,31 @@
 // Pipeline checks without models: search scoring over the stored picture vectors, faces kept across a new analysis,
 // people counted from the photos still in the library, short words in Live Text.
 import Foundation
+import SQLite3
+
+/// The picture vectors over an update and over a change of the search model: none is lost, and two models' are never compared.
+func vectorModelChecks() {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    func sql(_ statement: String) -> Bool {
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        guard sqlite3_open(dir.appendingPathComponent("analysis.sqlite").path, &db) == SQLITE_OK else { return false }
+        return sqlite3_exec(db, statement, nil, nil, nil) == SQLITE_OK
+    }
+    let packed = CLIPEncoder.pack(PeopleClusterer.normalized((0..<8).map { Float($0 + 1) }))
+    let hex = packed.map { String(format: "%02x", $0) }.joined()
+    // as every version before wrote it: no column for the model
+    let seeded = sql("CREATE TABLE clip (asset_id TEXT PRIMARY KEY, vec BLOB NOT NULL); INSERT INTO clip VALUES ('before', x'\(hex)');")
+    check("vector from before the update is kept", seeded && VisionStore(directory: dir).clipData("before") == packed)
+    let other = sql("INSERT INTO clip VALUES ('other', x'\(hex)', 'another-model');")
+    var store = VisionStore(directory: dir)
+    check("vector of another model is left out", other && store.hasCLIP("before") && !store.hasCLIP("other"))
+    store.putCLIP("other", packed)      // made again with this model
+    store = VisionStore(directory: dir)
+    check("vector made again is kept", store.clipData("other") == packed)
+}
 
 func pipelineChecks() {
     // 1. Sentence search: Accelerate scores = the plain dot product of the stored 8-bit vectors

@@ -502,6 +502,28 @@
         }
       }
     },
+    "Preparing Search in %lld Photos …": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Preparing Search in %lld Photo …"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Preparing Search in %lld Photos …"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld items": {
       "localizations": {
         "en": {

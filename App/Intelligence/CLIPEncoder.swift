@@ -101,6 +101,17 @@ final class CLIPEncoder: @unchecked Sendable {
         return nil
     }
 
+    // MARK: What goes with the model
+
+    /// Stored with every picture vector, on the iPhone and in Drime. Vectors of different models can't be compared: a new model
+    /// gets a new name here, and `VisionIndexer` then makes the pictures' vectors again, and nothing else. `prompt`, `minimum`,
+    /// `window` and `AgentDuplicates.alike` were measured with this model.
+    static let model = "mobileclip"
+    /// What a vector without a name was made with: everything from before names were stored
+    static let unnamedModel = "mobileclip"
+    /// What goes in front of the searched words
+    static let prompt = "a photo of "
+
     // MARK: Matching
 
     /// Below this a picture is not about the sentence (MobileCLIP-S0 cosine; in CI matches scored 0.17–0.27, others ≤ 0.14).
