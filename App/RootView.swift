@@ -104,6 +104,12 @@ struct RootView: View {
         if FaceConsent.shared.due, app.viewer == nil, app.memory == nil, app.sheet == nil, !app.showSettings { askPeople = true }
     }
 
+    /// No other page is open or about to be
+    private var nothingOpen: Bool {
+        phase == .active && app.viewer == nil && app.memory == nil && app.sheet == nil && !app.showSettings && news == nil && !backupConsent
+            && !askPeople && !moveArrived && !optimize.reviewing && albumSync.reviewing == nil
+    }
+
     private func selectBrowserTab(_ tab: Tab) {
         guard app.showSearch else { app.tab = tab; return }
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.26)) {
@@ -182,6 +188,7 @@ struct RootView: View {
         }
         .sheet(isPresented: $optimize.reviewing) { OptimizeReview() }
         .sheet(item: $albumSync.reviewing) { AlbumSyncPage(id: $0.id) }
+        .modifier(ReportPage.AfterCrash(free: nothingOpen))
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .actionSheets($app.sheet)
         .sheet(isPresented: $app.showSettings) { SettingsView() }

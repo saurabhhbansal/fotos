@@ -76,7 +76,7 @@ Everything about it: [AI assistants](docs/mcp.md) · [Format for developers](doc
 
 ## Privacy
 
-Fotos collects nothing, and there is no server of the developer in between. Your photos go straight from your device to your own Drime account. [Privacy Policy](https://fotos.saurabhbansal.dev/privacy/)
+Fotos collects nothing on its own, and there is no server of the developer in between: your photos go straight from your device to your own Drime account. A problem report reaches the developer only when you tap Send. [Privacy Policy](https://fotos.saurabhbansal.dev/privacy/)
 
 ## Build it yourself
 
@@ -98,7 +98,7 @@ To work on it, run `xcodegen generate` and open the project with the scheme `Fot
 | `UITests/`, `scripts/` | Tests and checks that run on every push |
 | `docs/` | [How it works](docs/how-it-works.md), [testing](docs/simulator-checks.md) and studies |
 
-Found a problem? In the app, open **About Fotos** and share the log, then [open an issue](https://github.com/saurabhhbansal/fotos/issues) or write to [hello@saurabhbansal.dev](mailto:hello@saurabhbansal.dev). The log holds no photos, names or keys.
+Found a problem? In the app, open **About Fotos → Report a Problem** and tap Send; after a crash the app offers that by itself. You can also [open an issue](https://github.com/saurabhhbansal/fotos/issues). Reports and the log hold no photos, names or keys.
 
 ## Credits and license
 

@@ -15,7 +15,8 @@ No passwords here: the repository is public. They are entered only in App Store 
 ## Notes for the review
 
 > Fotos is a photo library for the iPhone and iPad. It shows the photos in Apple Photos and, if the person connects their own account at the storage service Drime (drime.cloud),
-> backs them up there. It is a client for that account: the developer runs no server and receives no photos or data.
+> backs them up there. It is a client for that account: the developer receives no photos or account data. Only a problem report the person sends themselves (About Fotos,
+> Report a Problem, or the question after a crash) reaches the developer, as a mail passed on by the developer's website.
 >
 > WITHOUT AN ACCOUNT: tap "Not now" on the backup question. Library, albums, search, people, memories, editor, widgets and the share extension's page work with the photos on the device.
 >
