@@ -1,0 +1,4 @@
+{"models": [
+{"key": "mobileclip-s0", "name": "MobileCLIP-S0", "by": "Apple", "loader": "onnx", "repo": "Xenova/mobileclip_s0", "params": [11400000, 42400000], "note": "today's model in the iPhone app"},
+{"key": "siglip2-b16", "name": "SigLIP 2 B/16", "by": "Google", "loader": "openclip", "arch": "ViT-B-16-SigLIP2", "tag": "webli"}
+]}

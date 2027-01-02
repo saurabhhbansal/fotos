@@ -1,0 +1,79 @@
+# Compares picture search models on public test photos (docs/search-model-test/README.md). Only on its own branch; builds nothing of the app.
+name: Search model test
+on:
+  push:
+    branches: [claude/search-model-test]
+    paths: [docs/search-model-test/jobs.json]     # say there what to run, then push
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      discover: ${{ steps.p.outputs.discover }}
+      test: ${{ steps.p.outputs.test }}
+      speed: ${{ steps.p.outputs.speed }}
+      limit: ${{ steps.p.outputs.limit }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - id: p
+        run: for k in discover test speed limit; do echo "$k=$(jq -c ".$k" docs/search-model-test/jobs.json)" >> "$GITHUB_OUTPUT"; done
+
+  discover:
+    needs: plan
+    if: needs.plan.outputs.discover == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - run: pip install -q huggingface_hub && python docs/search-model-test/discover.py
+
+  test:
+    needs: plan
+    if: needs.plan.outputs.test != '[]'
+    permissions:
+      contents: write                             # the scores go back to this branch after every model
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.test) }}
+    name: ${{ matrix.job.model }} ${{ matrix.job.sets }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - run: |
+          df -h / | tail -1; nproc; grep -m1 'model name' /proc/cpuinfo
+          pip install -q --index-url https://download.pytorch.org/whl/cpu torch==2.16.0 torchvision
+          pip install -q open_clip_torch==4.3.0 transformers==5.27.1 sentence-transformers sentencepiece onnxruntime
+          python docs/search-model-test/data.py "$RUNNER_TEMP/photos" ${{ matrix.job.sets }}
+      - run: cd docs/search-model-test && python run.py ${{ matrix.job.model }} "$RUNNER_TEMP/photos" ${{ matrix.job.sets }}
+        env:
+          LIMIT: ${{ needs.plan.outputs.limit }}
+          HF_HUB_DISABLE_PROGRESS_BARS: 1
+      - if: ${{ !cancelled() && needs.plan.outputs.limit == '0' }}
+        run: docs/search-model-test/push.sh "${{ matrix.job.model }}"
+        env:
+          TOKEN: ${{ github.token }}
+
+  speed:
+    needs: plan
+    if: needs.plan.outputs.speed != '[]'
+    permissions:
+      contents: write
+    runs-on: macos-26
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/v" && . "$RUNNER_TEMP/v/bin/activate"
+          pip install -q torch torchvision open_clip_torch==4.3.0 transformers==5.27.1 coremltools sentencepiece
+          cd docs/search-model-test && python speed.py $(echo '${{ needs.plan.outputs.speed }}' | jq -r '.[]')
+      - if: ${{ !cancelled() }}
+        run: docs/search-model-test/push.sh speed
+        env:
+          TOKEN: ${{ github.token }}
