@@ -36,7 +36,7 @@ def embed_photos(m, files, size):
             out.append(m.image([Image.open(f).convert("RGB") for f in files[i:i + 32]]).float().numpy())
             if i % 640 == 0: print(" ", i, "photos", round(time.time() - t), "s", flush=True)
     else:
-        for n, x in enumerate(torch.utils.data.DataLoader(Photos(files, m.pre), batch_size=size, num_workers=2)):
+        for n, x in enumerate(torch.utils.data.DataLoader(Photos(files, m.pre), batch_size=size, num_workers=2, multiprocessing_context="fork")):
             out.append(m.image(x).float().numpy())
             if n % 40 == 0: print(" ", n * size, "photos", round(time.time() - t), "s", flush=True)
     return unit(np.concatenate(out))
