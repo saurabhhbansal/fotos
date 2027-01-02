@@ -29,8 +29,10 @@ final class GalleryDeletions {
     @ObservationIgnored private var compared = (revision: -1, at: Date.distantPast)
     /// What the last list of this device in Drime says
     @ObservationIgnored private var written: RelianceList?
-    /// Freed by an installation before this one, as the list in Drime said when it was first read
-    @ObservationIgnored private var earlier: Set<Int64> = []
+    /// The list in Drime when it was first read: of an installation or a run before this one
+    @ObservationIgnored private var earlier: RelianceList?
+    /// Otherwise a photo that isn't in the library may still be on the device. (Changed in the self-test)
+    @ObservationIgnored static var seesAll: () -> Bool = { PhotoAccess.full && PhotoIndex.shared.ready }
     /// With the backup off the owner is asked. (The self-test has it off and sends what it needs itself.)
     @ObservationIgnored static var byItself: () -> Bool = { BackupEngine.shared.enabled }
     private enum Key { static let history = "gallery.history", own = "gallery.own", told = "gallery.told" }
@@ -311,16 +313,18 @@ final class GalleryDeletions {
     /// As it is now. `leaving`: about to be removed from Photos
     private func list(leaving: [BackupRecord]) -> RelianceList? {
         guard let id = Devices.shared.id else { return nil }
-        let ledger = Ledger.shared, index = PhotoIndex.shared, folders = Devices.shared.folders
+        let ledger = Ledger.shared, index = PhotoIndex.shared, folders = Devices.shared.folders, seesAll = Self.seesAll()
         var l = written ?? RelianceList(device: id)
         let known = Set(ledger.records.values.flatMap(\.entries) + ledger.vanished.values.flatMap { $0.record?.entries ?? [] })
-        l.freed = GalleryRules.carried(earlier, known: known).union(leaving.flatMap(\.entries)); l.uses = []
+        l.freed = GalleryRules.carried(earlier?.freed ?? [], known: known).union(leaving.flatMap(\.entries))
+        var uses = Set<Int64>()
         for r in ledger.records.values where ledger.vanished[r.localID] == nil {
             if r.freed || r.leaving != nil { l.freed.formUnion(r.entries) }
-            else if index.id(forLocal: r.localID) != nil {
-                l.uses.formUnion(r.entries.filter { e in ledger.cloud[e].map { folders.place($0.folder)?.mine != true } ?? true })
+            else if !seesAll || index.id(forLocal: r.localID) != nil {
+                uses.formUnion(r.entries.filter { e in ledger.cloud[e].map { folders.place($0.folder)?.mine != true } ?? true })
             }
         }
+        l.uses = GalleryRules.uses(uses, before: written?.uses ?? earlier?.uses ?? [], seesAll: seesAll)
         l.freed.remove(0); l.uses.remove(0)
         return l
     }
@@ -349,7 +353,7 @@ final class GalleryDeletions {
         let old = try await api.children(of: root).filter { !$0.isFolder && RelianceList.matches($0.name) && $0.name.lowercased().hasPrefix((name as NSString).deletingPathExtension) }
         var l = new
         if written == nil, new.unused.isEmpty, let f = old.max(by: { $0.id < $1.id }), let was = RelianceList.read(try await api.data(f.hash)), was.device == new.device {
-            earlier = was.freed
+            earlier = was
             guard let now = list(leaving: leaving) else { return }
             l = was; l.freed = now.freed; l.uses = now.uses      // what the owner said about other devices, and fields of newer versions
         }
@@ -371,7 +375,7 @@ final class GalleryDeletions {
 
     /// Disconnected, or another library
     func forget() {
-        written = nil; earlier = []; asking = []; missing = []; silent = []; many = false; asked = false; gathered = .distantPast; compared = (-1, .distantPast)
+        written = nil; earlier = nil; asking = []; missing = []; silent = []; many = false; asked = false; gathered = .distantPast; compared = (-1, .distantPast)
         for k in [Key.history, Key.own, Key.told] { UserDefaults.standard.removeObject(forKey: k) }
     }
 }

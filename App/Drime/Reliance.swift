@@ -87,6 +87,9 @@ enum GalleryRules {
     /// What an installation before this one said it freed, and this one knows nothing about yet: it stays said (docs/devices-format.md, 9).
     static func carried(_ earlier: Set<Int64>, known: Set<Int64>) -> Set<Int64> { earlier.subtracting(known) }
 
+    /// A device that can't see all its photos takes nothing out of `uses`: one it can't see may still be there (docs/devices-format.md, 9).
+    static func uses(_ now: Set<Int64>, before: Set<Int64>, seesAll: Bool) -> Set<Int64> { seesAll ? now : now.union(before) }
+
     /// So many at once are rather an accident, or iCloud Photos was switched off: the app asks first.
     static func asks(_ going: Int, of backedUp: Int) -> Bool { going > 100 || (going >= 10 && going * 4 > backedUp) }
 

@@ -320,7 +320,7 @@ An iPhone and an iPad with iCloud Photos share one library: Free Up Space on one
 | Field | |
 |---|---|
 | `freed` | File entries whose only original is in Drime, because this device removed it: freed and hidden photos with all their files. **Written before the originals are removed**, taken out only once they are back on the device or deleted by the owner. After a reinstall, what was said before stays as long as the device knows nothing else about it. |
-| `uses` | File entries outside this device's own folder that its photos rely on |
+| `uses` | File entries outside this device's own folder that its photos rely on. As long as a device can't see all its photos (access to some only, a memory card that is out, not all read yet), it **takes nothing out**, also when it writes its list for another reason. |
 | `unused` | Devices the owner says they no longer use, and when they said so. It ends when that device's `lastSeen` is later. |
 | `at` | When this was written. At least once a week while the app is used. |
 

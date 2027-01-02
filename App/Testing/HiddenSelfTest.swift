@@ -1632,11 +1632,25 @@ enum HiddenSelfTest {
 
         // what this device freed before it was installed again stays said
         for x in lists() where x.name != RelianceList.name(other) { drime.purge(x.id) }
-        var was = RelianceList(device: Devices.shared.id ?? ""); was.freed = [987_654]; was.at = 1
+        var was = RelianceList(device: Devices.shared.id ?? ""); was.freed = [987_654]; was.uses = [987_655]; was.at = 1
+        drime.add(RelianceList.name(was.device), (try? was.data()) ?? Data(), mime: "application/json", in: camera())
+        // with access to some photos only, a photo is hidden: what can't be seen stays in use
+        let seesAll = GalleryDeletions.seesAll
+        defer { GalleryDeletions.seesAll = seesAll }
+        GalleryDeletions.seesAll = { false }
+        for first in [true, false] {
+            if first { gallery.forget() }
+            try await gallery.announce([])
+            expect(own()?.uses.contains(987_655) == true && (own()?.at ?? 0) > 1, "some photos only, \(first ? "the first list" : "a later one"): nothing is taken out")
+        }
+        GalleryDeletions.seesAll = seesAll
+        // (again as it was before)
+        for x in lists() where x.name != RelianceList.name(other) { drime.purge(x.id) }
         drime.add(RelianceList.name(was.device), (try? was.data()) ?? Data(), mime: "application/json", in: camera())
         gallery.forget(); await gallery.read()
         await until { (own()?.at ?? 0) > 1 }
         expect(own()?.freed.contains(987_654) == true && (own()?.at ?? 0) > 1, "what an earlier installation freed stays in the list")
+        expect(own()?.uses.contains(987_655) == false, "with every photo in sight, what is no longer used goes out of it")
 
         // the owner says that the other device is not used any more
         for x in lists() where x.name == RelianceList.name(other) { drime.purge(x.id) }
