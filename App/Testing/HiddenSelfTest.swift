@@ -152,6 +152,9 @@ enum HiddenSelfTest {
 
     static func run() async {
         guard passed.isEmpty, failed.isEmpty else { return }
+        // a second try finds the photos of the first one still in the simulator: these get other names, days and pictures
+        count = UserDefaults.standard.integer(forKey: "test.photos")
+        UserDefaults.standard.set(count + 500, forKey: "test.photos")
         _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
         BackupEngine.browses = false
         BackupEngine.shared.consent(false)   // nothing is sent but what the test asks for
