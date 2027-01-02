@@ -39,6 +39,19 @@ To be looked at by hand:
 - [ ] The result codes for a full account (expected 2008) and a revoked token (expected 2000 or 2094).
 - [ ] Listing a folder with many thousand files (`listfolder`, recursive) and a video of several GB.
 
+## OneDrive, Dropbox, Google Drive
+
+No live check yet: these need a sign-in first. Each needs its app registered (a client ID; none of them needs a secret).
+
+- [ ] Dropbox ("App folder" access): a taken name is refused (`strict_conflict`), a file above 48 MB goes up in parts, the checksum is `content_hash`.
+- [ ] Dropbox: a folder's letter case in a listing (`path_display`) can differ from the one the file was made with. If it does, that file is taken for missing.
+- [ ] OneDrive (`Files.ReadWrite.AppFolder`): an upload by path makes the missing folders; `quickXorHash` is told and equals the app's; a taken name
+  is refused in both kinds of upload.
+- [ ] OneDrive: a move with `conflictBehavior=fail` refuses a taken name.
+- [ ] Google Drive (`drive.file`): a second device with the same sign-in sees the first one's files; `sha256Checksum` is told; the answer 308 between the
+  parts of an upload arrives as it is.
+- [ ] All three: the answer when the account is full, and when the app's access was taken back.
+
 ## Both
 
 - [ ] Speed and rate limits of a first copy of a large library.

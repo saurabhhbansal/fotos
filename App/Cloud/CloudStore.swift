@@ -26,29 +26,44 @@ struct FileDigest: Equatable, Sendable, Codable {
     var sha256: String? = nil
     var sha1: String? = nil
     var md5: String? = nil
+    /// Dropbox's own: the SHA-256 of the SHA-256 of each 4 MiB
+    var dropbox: String? = nil
+    /// OneDrive's own (`QuickXorHash`), in hex
+    var quickXor: String? = nil
 
     /// nil: there is no kind of checksum both have
     func same(as other: FileDigest) -> Bool? {
         if size != other.size { return false }
-        for kind in [\FileDigest.sha256, \.sha1, \.md5] {
+        for kind in [\FileDigest.sha256, \.sha1, \.md5, \.dropbox, \.quickXor] {
             if let a = self[keyPath: kind], let b = other[keyPath: kind] { return a.lowercased() == b.lowercased() }
         }
         return nil
     }
 
     #if canImport(CryptoKit)
-    /// All three of a file, read once
+    /// Every kind of a file, read once
     static func of(_ url: URL) throws -> FileDigest {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
-        var size: Int64 = 0, a = SHA256(), b = Insecure.SHA1(), c = Insecure.MD5()
+        var size: Int64 = 0, a = SHA256(), b = Insecure.SHA1(), c = Insecure.MD5(), x = QuickXorHash()
+        let block = 4 << 20
+        var blocks = SHA256(), current = SHA256(), filled = 0
         while try autoreleasepool(invoking: {
-            guard let chunk = try file.read(upToCount: 4 << 20), !chunk.isEmpty else { return false }
+            guard let chunk = try file.read(upToCount: block), !chunk.isEmpty else { return false }
             size += Int64(chunk.count); a.update(data: chunk); b.update(data: chunk); c.update(data: chunk)
+            chunk.withUnsafeBytes { x.update($0) }
+            var rest = chunk[...]
+            while !rest.isEmpty {
+                let piece = rest.prefix(block - filled)
+                current.update(data: piece); filled += piece.count; rest = rest.dropFirst(piece.count)
+                if filled == block { blocks.update(data: Data(current.finalize())); current = SHA256(); filled = 0 }
+            }
             return true
         }) {}
+        if filled > 0 { blocks.update(data: Data(current.finalize())) }
         func hex(_ d: some Sequence<UInt8>) -> String { d.map { String(format: "%02x", $0) }.joined() }
-        return FileDigest(size: size, sha256: hex(a.finalize()), sha1: hex(b.finalize()), md5: hex(c.finalize()))
+        return FileDigest(size: size, sha256: hex(a.finalize()), sha1: hex(b.finalize()), md5: hex(c.finalize()),
+                          dropbox: hex(blocks.finalize()), quickXor: hex(x.final()))
     }
     #endif
 }

@@ -1123,5 +1123,7 @@ Decided by Saurabh: nobody should have to clean up twice. The rule for both apps
 - **Step 2, first part**: `KoofrStore`, `PCloudStore` and the copy engine `CloudSync` (what a phone knows of a cloud: `CloudState`). Not used by the app yet, and
   never tried against the real services: the owner's test accounts come later. What to check then is `docs/cloud-checks.md`; the "Cloud live check" workflow
   (`CloudCheck/`) does most of it. Both use Fotos' own `.fotos-trash`, not the clouds' trash.
+- **Step 3: `DropboxStore`, `OneDriveStore`, `GoogleDriveStore`**, their token renewal (`CloudAuth`) and OneDrive's checksum (`QuickXorHash`), tested against
+  stand-ins only. Not used by the app: sign-in needs a client ID registered at each provider first.
 - **Not there yet**: the app writes neither `fotos-library.json` nor the deletion log nor the photo index, has no sign-in for these clouds, and everything still
   runs through Drime.
