@@ -56,6 +56,13 @@ do {
                 let (dir, path) = queue.removeFirst()
                 let kids = try await api.children(of: dir)
                 if path.isEmpty { devices = kids.filter(\.isFolder).count }
+                if path.isEmpty {
+                    // the list of clouds (`CloudGate`): today's libraries have none, so nothing changes for them
+                    var library = SharedLibrary()
+                    let lists = kids.filter { !$0.isFolder && SharedLibrary.matches($0.name) }
+                    for f in lists { if let l = SharedLibrary.read(try await api.data(f.hash)) { library.add(l) } }
+                    check("no list of clouds keeps originals on the iPhone", !library.holdsOriginals(device: nil) { $0.kind == "drime" }, "lists: \(lists.count)")
+                }
                 for e in kids {
                     let sub = path.isEmpty ? e.name : "\(path)/\(e.name)"
                     if e.isFolder { queue.append((e, sub)) } else { files.append((e, path)) }
@@ -385,6 +392,24 @@ do {
             try await api.eraseReplaced([new], in: album)
             print("INFO in the trash a file answers with \(try await status(new))")
             created.removeAll { $0 == old.id || $0 == new.id }
+        }
+
+        // ---- the list of clouds, as two devices would leave it: Drime numbers the second name, and both copies count ----
+        do {
+            var one = SharedLibrary(id: "a", now: 1), two = SharedLibrary(id: "b", now: 2)
+            one.add(SharedLibrary.Cloud(id: "d", kind: "drime", now: 1)); two.add(SharedLibrary.Cloud(id: "p", kind: "pCloud", now: 2))
+            for (i, l) in [one, two].enumerated() {
+                let f = tmp.appendingPathComponent("library-\(i)"), b = tmp.appendingPathComponent("library-body-\(i)"), d = try l.data()
+                try d.write(to: f)
+                let u = DrimeAPI.Upload(file: f, name: SharedLibrary.name, size: Int64(d.count), mime: "application/json", parentID: folder.id, sha256: sha(d), lastModified: taken)
+                let (a, r) = try await URLSession.shared.upload(for: try api.directUploadRequest(u, body: b), fromFile: b)
+                created.append(try DrimeAPI.uploadResult(a, r).id)
+            }
+            var both = SharedLibrary()
+            let lists = try await api.children(of: folder).filter { SharedLibrary.matches($0.name) }
+            for f in lists { if let l = SharedLibrary.read(try await api.data(f.hash)) { both.add(l) } }
+            check("both copies of a list of clouds are found and read", lists.count == 2 && both.id == "a" && both.clouds.count == 2, "lists: \(lists.count)")
+            check("a cloud in it keeps originals on the iPhone", both.holdsOriginals(device: nil) { $0.kind == "drime" })
         }
 
         try await api.trash(created)
