@@ -2,7 +2,7 @@ import Foundation
 
 /// Why a hidden photo is still in iPhone Photos
 enum HideTrouble: String {
-    case record, photos, drime, preview, save, missing, upload, files, burst, held, wifi, compare, icloud, clouds
+    case record, photos, drime, preview, save, missing, upload, files, burst, held, wifi, compare, icloud, clouds, cloudCopy
 
     var text: String {
         switch self {
@@ -20,6 +20,7 @@ enum HideTrouble: String {
         case .held: String(localized: "Not tried yet")
         case .icloud: String(localized: "The original is in iCloud and hasn’t arrived on this iPhone yet")
         case .clouds: String(localized: "Your library uses a cloud this version of Fotos doesn’t know. Update Fotos.")
+        case .cloudCopy: String(localized: "Not copied to all your clouds yet")
         }
     }
 
@@ -32,7 +33,7 @@ enum HideTrouble: String {
         case .drime: String(localized: "Drime is checking its copy")
         case .compare, .wifi: String(localized: "Comparing with the copy in Drime")
         case .files, .burst: String(localized: "Saving its extra files")
-        case .preview, .save, .held, .clouds: String(localized: "Keeping a preview")
+        case .preview, .save, .held, .clouds, .cloudCopy: String(localized: "Keeping a preview")
         }
     }
     /// How much of the way for one photo lies behind it, `part` of this step being done

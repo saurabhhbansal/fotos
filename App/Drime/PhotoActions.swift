@@ -394,6 +394,8 @@ enum Actions {
             Ledger.shared.remove(local: record.localID)
         }
         Ledger.shared.removeCloud(entries)
+        // the other clouds of the library move their copies to the trash, too
+        Clouds.shared.deleted(records.map(\.assetID) + items.map(\.asset.id))
         PhotoIndex.shared.rebuildSoon(after: 0.2)
     }
 

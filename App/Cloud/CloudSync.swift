@@ -79,9 +79,9 @@ enum CloudSync {
                     state.proven[made.path] = digest
                     state.held[id] = CloudPlan.Held(path: made.path, at: now)
                     report.copied += 1
-                case .trash(let id, let file):
+                case .trash(_, let file):
+                    // (where it lay stays remembered, so that it is found again in the trash: to restore it, or to end it after 30 days)
                     try await CloudFiles.trash(file, in: store, now: now)
-                    state.held[id] = nil
                     report.trashed += 1
                 case .restore(let id, let t):
                     try await CloudFiles.restore(t, in: store)

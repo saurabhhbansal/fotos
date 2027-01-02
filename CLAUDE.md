@@ -30,6 +30,9 @@ The owner uses the app daily; an update must never lose backup progress, preview
 - Several devices (`docs/devices-format.md`, agreed with Fotos for Android: change it there first): `Camera uploads/fotos-devices.json` lists the devices and whose folder is
   whose. A device changes only its own entry, never renames a folder and never takes over one without the owner's word. This device's ID is in the Keychain (`device-id`) and in
   `devices.*` (UserDefaults): never make a new one on an update. One library is one Drime workspace; installs from before with folders in several keep showing all.
+- `clouds/` (same folder, `Clouds`) holds the other clouds this phone copies to (`connections.json`), what each was proven to hold (`state-<id>.json`),
+  this device's deletions (`deletions.json`) and the list of clouds last seen (`library.json`). Their keys are in the Keychain (`cloud-<id>`). Never lose the
+  deletions: a deleted photo would stay on the other clouds. A lost state only makes the clouds be looked through again; originals stay until then.
 - `analysis-sent.json` and `analysis-read.json` (same folder) hold which parts of the analysis were sent to Drime and read from it; they can be made again.
   In Drime, only a device's own parts (`analysis-v2-<device>-…`) may be put together and replaced; `analysis-v1.lzfse` is only read (people are erased from all of them when asked).
 - `shared-hidden.json` (same folder; in Drime one file per device, `Fotos/Shared/shared-hidden-<device>.json`) holds whom the owner blocked, what they hid in shared albums and which

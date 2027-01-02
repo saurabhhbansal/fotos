@@ -98,7 +98,7 @@ jobs:
           swiftc -parse-as-library App/Drime/BackupLocation.swift App/Drime/DeviceList.swift scripts/check-devices.swift -o /tmp/check-devices && /tmp/check-devices
           swiftc -parse-as-library App/Drime/BackupLocation.swift App/Drime/DeviceList.swift App/Drime/LibraryNotes.swift scripts/check-notes.swift -o /tmp/check-notes && /tmp/check-notes
           swiftc -parse-as-library App/Intelligence/AnalysisParts.swift scripts/check-analysis-parts.swift -o /tmp/check-analysis-parts && /tmp/check-analysis-parts
-          swiftc -parse-as-library App/Drime/BackupLocation.swift App/Drime/DeviceList.swift App/Cloud/{SharedLibrary,DeletionLog,CloudStore,CloudPlan,CloudSync,CopyRules,LibraryMatch}.swift scripts/check-clouds.swift -o /tmp/check-clouds && /tmp/check-clouds
+          swiftc -parse-as-library App/Drime/BackupLocation.swift App/Drime/DeviceList.swift App/Cloud/{SharedLibrary,DeletionLog,CloudStore,CloudPlan,CloudSync,CloudPhotos,CopyRules,LibraryMatch}.swift scripts/check-clouds.swift -o /tmp/check-clouds && /tmp/check-clouds
           swiftc -parse-as-library App/Cloud/{CloudStore,CloudHTTP,KoofrStore,PCloudStore}.swift scripts/check-cloud-stores.swift -o /tmp/check-cloud-stores && /tmp/check-cloud-stores
           swiftc -parse-as-library App/Backup/MoveBox.swift scripts/check-move.swift -o /tmp/check-move && /tmp/check-move
           swiftc App/Collections/SectionOrder.swift App/Collections/FeaturedRules.swift App/Library/LeftOutRules.swift scripts/check-collections.swift -o /tmp/check-collections && /tmp/check-collections

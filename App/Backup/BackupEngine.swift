@@ -520,6 +520,8 @@ final class BackupEngine {
         PhotoIndex.shared.ledgerChanged()
         WorkStatus.publish()
         toldIfDone()
+        // the other clouds of the library get what is new (nothing to do where there is only Drime)
+        if !Task.isCancelled { await Clouds.shared.sync(listedAt: lastListing?.timeIntervalSince1970 ?? 0) }
         // a few more items ready for Free Up Space (the night run does the bulk)
         if UIApplication.shared.applicationState == .active, !Task.isCancelled { Task { await OptimizeStorage.shared.prepare(limit: 100) } }
     }

@@ -39,6 +39,13 @@ To be looked at by hand:
 - [ ] The result codes for a full account (expected 2008) and a revoked token (expected 2000 or 2094).
 - [ ] Listing a folder with many thousand files (`listfolder`, recursive) and a video of several GB.
 
+## The app (once there is a screen to connect a cloud)
+
+- [ ] Connect, back up, and find every file in `Fotos/Camera uploads` on the cloud; the list of clouds lies in Drime and on the cloud.
+- [ ] Free Up Space keeps an original until each cloud has it, and frees it afterwards.
+- [ ] Delete in the app: the copy goes to `.fotos-trash`; restore in Drime: it comes back.
+- [ ] On mobile data with "Wi-Fi only" set, nothing is copied.
+
 ## Both
 
 - [ ] Speed and rate limits of a first copy of a large library.

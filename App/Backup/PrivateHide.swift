@@ -521,6 +521,11 @@ enum PrivateHide {
             return (report, count.late)
         case true?: break
         }
+        // Originals stay until every cloud of the library has them. (A copy's original is gone from the iPhone already.)
+        let uncopied = await Clouds.shared.holding(originals.compactMap { ledger.record(local: $0.localIdentifier) })
+        for k in uncopied { watch.note(k, .cloudCopy); watch.copy(k, to: (owners[k] ?? []).map(key)) }
+        originals.removeAll { uncopied.contains($0.localIdentifier) }
+        report.waiting += uncopied.count
         func held(_ r: BackupRecord?) -> Bool {
             r.map { BackupRules.stillInDrime([$0.entryID, $0.liveEntryID, $0.editedEntryID] + ($0.files ?? []).map(\.entry), trashed: now) } ?? false
         }

@@ -79,7 +79,8 @@ enum CloudPlan {
                 }
             }
         }
-        if lost >= brokenFiles, lost * brokenShare >= held.count { return Result(broken: true) }
+        let kept = held.keys.count { log[$0]?.action != .delete && log[$0]?.action != .purge }
+        if lost >= brokenFiles, lost * brokenShare >= kept { return Result(broken: true) }
         return out
     }
 }
