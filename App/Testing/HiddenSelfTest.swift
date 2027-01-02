@@ -1495,7 +1495,9 @@ enum HiddenSelfTest {
         await reinstall()
         try await list()
         await gallery.read()
-        defer { GalleryDeletions.pause = GalleryRules.pause }
+        let byItself = GalleryDeletions.byItself
+        defer { GalleryDeletions.pause = GalleryRules.pause; GalleryDeletions.byItself = byItself }
+        GalleryDeletions.byItself = { true }
 
         // another device of this library says nothing yet
         let a = await photo(), i = id(a)
@@ -1574,6 +1576,39 @@ enum HiddenSelfTest {
         expect(ledger.vanished[g]?.smallCopy == true, "its small copy counts like the photo")
         await until { trashed(eg) }
         expect(trashed(eg) && ledger.record(local: g) == nil, "and its original goes")
+
+        // with the backup off nothing goes by itself
+        says()
+        GalleryDeletions.byItself = { false }
+        let o = await photo()
+        await backUp([o])
+        let eo = entry(o)
+        try await deleteInPhotos([o])
+        await until { !gallery.asking.isEmpty }
+        expect(gallery.asking == [o] && !gallery.many && !trashed(eo), "backup off: asked")
+        GalleryDeletions.byItself = { true }
+        await until { trashed(eo) }
+        expect(trashed(eo), "on again: it goes")
+
+        // deleted in the app, and brought back from Drime's trash: never taken for a deletion in Photos
+        let p = await photo()
+        await backUp([p])
+        let ep = entry(p)
+        await active(); try await Actions.delete([id(p)])
+        await index.linkCopies()
+        expect(trashed(ep), "deleted in the app")
+        drime.change(ep ?? 0) { $0.trashed = false }
+        try await look()
+        await until { false }
+        expect(!trashed(ep) && ledger.vanished[p] == nil && !gallery.open.contains(p), "brought back: stays")
+
+        // what this device freed before it was installed again stays said
+        for x in lists() where x.name != RelianceList.name(other) { drime.purge(x.id) }
+        var was = RelianceList(device: Devices.shared.id ?? ""); was.freed = [987_654]; was.at = 1
+        drime.add(RelianceList.name(was.device), (try? was.data()) ?? Data(), mime: "application/json", in: camera())
+        gallery.forget(); await gallery.read()
+        await until { (own()?.at ?? 0) > 1 }
+        expect(own()?.freed.contains(987_654) == true && (own()?.at ?? 0) > 1, "what an earlier installation freed stays in the list")
 
         // the owner says that the other device is not used any more
         for x in lists() where x.name == RelianceList.name(other) { drime.purge(x.id) }

@@ -63,6 +63,14 @@ enum GalleryRules {
             d.id != me && !replaced.contains(d.id) && !lists.contains { ($0.unused[d.id] ?? -1) >= d.lastSeen }
         }
     }
+    /// Whose lists count: also that of a device which has dropped out of the list of devices, for its photos may still depend on it.
+    static func heard(_ l: DeviceList, lists: [RelianceList], me: String) -> [RelianceList] {
+        let replaced = Set(l.devices.flatMap(\.replaces))
+        return lists.filter { x in
+            let seen = l.devices.first { $0.id == x.device }?.lastSeen ?? x.at
+            return x.device != me && !replaced.contains(x.device) && !lists.contains { ($0.unused[x.device] ?? -1) >= seen }
+        }
+    }
     /// Nothing happens by itself while one of them has not said what it needs.
     static func allKnown(_ others: [DeviceEntry], lists: [RelianceList]) -> Bool {
         others.allSatisfy { d in lists.contains { $0.device == d.id } }
@@ -70,12 +78,14 @@ enum GalleryRules {
 
     /// `smallCopy`: it was freed here before, and the small copy in Photos was deleted. `twin`: a photo of its name and time is on the iPhone,
     /// and the backup doesn't know it yet.
-    static func verdict(_ files: Set<Int64>, smallCopy: Bool, twin: Bool, others: [DeviceEntry], lists: [RelianceList], now: Double) -> Verdict {
+    static func verdict(_ files: Set<Int64>, smallCopy: Bool, twin: Bool, heard said: [RelianceList], now: Double) -> Verdict {
         if twin { return .wait }
-        let said = lists.filter { l in others.contains { $0.id == l.device } }
         if said.contains(where: { !$0.freed.isDisjoint(with: files) }) { return smallCopy ? .wait : .freedElsewhere }
         return said.contains { now - $0.at < 30 * 86_400 && !$0.uses.isDisjoint(with: files) } ? .wait : .trash
     }
+
+    /// What an installation before this one said it freed, and this one knows nothing about yet: it stays said (docs/devices-format.md, 9).
+    static func carried(_ earlier: Set<Int64>, known: Set<Int64>) -> Set<Int64> { earlier.subtracting(known) }
 
     /// So many at once are rather an accident, or iCloud Photos was switched off: the app asks first.
     static func asks(_ going: Int, of backedUp: Int) -> Bool { going > 100 || (going >= 10 && going * 4 > backedUp) }

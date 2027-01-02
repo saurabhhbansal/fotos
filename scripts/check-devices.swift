@@ -36,15 +36,20 @@ func expect(_ ok: Bool, _ what: String) { if !ok { failed += 1; print("FAILED: \
         expect(names(GalleryRules.others(list(device("a"), device("b"), b2), lists: [], me: "a")) == ["d"], "another one took its place")
         let others = GalleryRules.others(all, lists: [l], me: "a")
         expect(GalleryRules.allKnown(others, lists: [l]) && !GalleryRules.allKnown(others, lists: []) && GalleryRules.allKnown([], lists: []), "has everybody said it")
+        let heard = GalleryRules.heard(all, lists: [l], me: "a")
         func verdict(_ f: Set<Int64>, small: Bool = false, twin: Bool = false, now: Double = 300) -> GalleryRules.Verdict {
-            GalleryRules.verdict(f, smallCopy: small, twin: twin, others: others, lists: [l], now: now)
+            GalleryRules.verdict(f, smallCopy: small, twin: twin, heard: heard, now: now)
         }
         expect(verdict([5]) == .trash && verdict([5], small: true) == .trash, "nobody needs it")
         expect(verdict([5, 3]) == .freedElsewhere && verdict([3], small: true) == .wait, "freed on the other one")
         expect(verdict([7]) == .wait && verdict([5], twin: true) == .wait, "needed there, or perhaps the same photo here")
         let month: Double = 31 * 86_400
         expect(verdict([7], now: 200 + month) == .trash && verdict([3], now: 200 + month) == .freedElsewhere, "an old list: only what was freed counts")
-        expect(GalleryRules.verdict([3], smallCopy: false, twin: false, others: [], lists: [l], now: 300) == .trash, "the list of a device nobody uses")
+        var gone = l; gone.unused = ["b": 500]
+        expect(GalleryRules.heard(all, lists: [gone], me: "a").isEmpty && GalleryRules.heard(list(device("a"), b2), lists: [l], me: "a").isEmpty
+               && GalleryRules.heard(all, lists: [l], me: "b").isEmpty, "the list of a device nobody uses, of one that was replaced, and one's own")
+        expect(GalleryRules.heard(list(device("a")), lists: [l], me: "a") == [l], "a device that is missing in the list of devices still counts")
+        expect(GalleryRules.carried([1, 2, 3], known: [2]) == [1, 3], "what an earlier installation freed stays said")
         expect(!GalleryRules.asks(9, of: 9) && GalleryRules.asks(10, of: 39) && !GalleryRules.asks(10, of: 40) && !GalleryRules.asks(100, of: 9999) && GalleryRules.asks(101, of: 99999), "how many are many")
     }
     static func list(_ l: DeviceEntry...) -> DeviceList { var d = DeviceList(); l.forEach { d.add($0) }; return d }
