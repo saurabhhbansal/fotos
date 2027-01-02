@@ -11,7 +11,8 @@ struct CloudLogo: View {
                 // on white, as the companies ask, in either look
                 Image(uiImage: logo).resizable().scaledToFit().padding(side * 0.18).frame(width: side, height: side).background(.white)
             } else {
-                Image(systemName: provider.symbol).font(.system(size: side * 0.44)).foregroundStyle(.tint)
+                Image(systemName: provider.symbol).font(.system(size: side * 0.44))
+                    .foregroundStyle(provider.isAvailable ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                     .frame(width: side, height: side).background(Color.raised)
             }
         }
@@ -28,9 +29,12 @@ struct CloudList: View {
     var body: some View {
         Section {
             ForEach(CloudProvider.listed) { provider in
-                Button { open(provider) } label: { CloudRow(provider: provider) }
-                    .disabled(!provider.isAvailable)
-                    .accessibilityIdentifier("cloud.\(provider.rawValue)")
+                // what can't be connected is no button: a disabled one would fade its logo, which the companies don't allow
+                if provider.isAvailable {
+                    Button { open(provider) } label: { CloudRow(provider: provider) }.accessibilityIdentifier("cloud.\(provider.rawValue)")
+                } else {
+                    CloudRow(provider: provider).accessibilityElement(children: .combine).accessibilityIdentifier("cloud.\(provider.rawValue)")
+                }
             }
         }
     }
@@ -51,8 +55,9 @@ private struct CloudRow: View {
         HStack(spacing: 14) {
             CloudLogo(provider: provider)
             VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: provider.name).foregroundStyle(Color.primary)
-                Text(verbatim: state).font(.footnote).foregroundStyle(Color.secondary).lineLimit(1).truncationMode(.middle)
+                Text(verbatim: provider.name).foregroundStyle(provider.isAvailable ? Color.primary : Color.secondary)
+                Text(verbatim: state).font(.footnote).foregroundStyle(provider.isAvailable ? Color.secondary : Color(.tertiaryLabel))
+                    .lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 8)
             if connected {
@@ -61,7 +66,6 @@ private struct CloudRow: View {
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
             }
         }
-        .opacity(provider.isAvailable ? 1 : 0.4)
         .contentShape(.rect)
     }
 }

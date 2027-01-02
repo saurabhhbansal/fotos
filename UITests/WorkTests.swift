@@ -136,7 +136,8 @@ final class WorkTests: XCTestCase {
         sleep(1); shot("36-clouds")
         let next = app.buttons["clouds.next"]
         XCTAssertFalse(next.isEnabled, "nothing is connected yet")
-        XCTAssertFalse(app.buttons["cloud.pCloud"].isEnabled, "the others are greyed out")
+        XCTAssertTrue(app.descendants(matching: .any)["cloud.pCloud"].firstMatch.exists, "the others are listed")
+        XCTAssertFalse(app.buttons["cloud.pCloud"].exists, "but can't be tapped")
         app.buttons["cloud.drime"].tap()
         XCTAssertTrue(app.staticTexts["connect.title"].waitForExistence(timeout: 10)); sleep(1); shot("36-connect-drime")
         app.navigationBars.buttons.element(boundBy: 0).tap()

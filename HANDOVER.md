@@ -296,7 +296,8 @@ setting gets its place in one of these pages and, if its name is not enough, an 
 - **First start** (`OnboardingView`): Welcome → Choose Your Cloud (`CloudList`; connect one on its own page, come back, Next) → the question
   about the backup (`BackupConsentView`). "Not Now" stays: Apple wants the app usable without an account.
 - **Clouds** (`CloudProvider`, order as in fotos#233): only Drime can be connected, the others are greyed out. The App Store build lists only
-  what works (guideline 2.1). Logos come from `CloudLogo-<name>` in the asset catalog; no Microsoft logo without a licence.
+  what works (guideline 2.1). Logos come from `CloudLogo-<name>` in the asset catalog, each from the company's own
+  brand files, unchanged and never faded (their rules). None for OneDrive (Microsoft wants a licence) and pCloud (written consent).
 
 ## Backup & Offline (items 13, 15, 16, 26, 29)
 
