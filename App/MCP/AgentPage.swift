@@ -5,7 +5,7 @@ struct AgentRow: View {
     var body: some View {
         let n = AgentCenter.inUse ? AgentCenter.shared.requests.count : 0
         // (`.badge` stands behind the arrow here)
-        NavigationLink { AgentPage() } label: { LabeledContent("AI") { if n > 0 { Text(n.formatted()) } } }
+        NavigationLink { AgentPage() } label: { MenuLabel("AI", "sparkles", n > 0 ? n.formatted() : "") }
             .accessibilityIdentifier("account.agents")
     }
 }
@@ -117,13 +117,15 @@ struct AgentCopyRow: View {
     let title: LocalizedStringKey
     let value: String
     var secret = false
+    /// May the clipboard carry it to the owner's other devices?
+    var otherDevices = false
     @State private var copied = false
 
     var body: some View {
         Button {
-            // a key: not to other devices, and gone from the clipboard after a while
+            // a key: gone from the clipboard after a while, and only to other devices where it is meant for one
             UIPasteboard.general.setItems([["public.utf8-plain-text": value]],
-                                          options: secret ? [.localOnly: true, .expirationDate: Date().addingTimeInterval(600)] : [:])
+                                          options: secret ? [.localOnly: !otherDevices, .expirationDate: Date().addingTimeInterval(600)] : [:])
             Haptics.light()
             copied = true
             Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }

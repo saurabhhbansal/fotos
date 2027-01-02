@@ -8760,6 +8760,328 @@
           }
         }
       }
+    },
+    "This iPhone forgot the server. Nothing was removed in Cloudflare or in Drime.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This iPad forgot the server. Nothing was removed in Cloudflare or in Drime."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This iPhone forgot the server. Nothing was removed in Cloudflare or in Drime."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "This iPhone is no longer connected to the server.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This iPad is no longer connected to the server."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This iPhone is no longer connected to the server."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "This iPhone’s list is still in Drime. On the other phone, choose Use This iPhone’s Library to replace it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This iPad’s list is still in Drime. On the other phone, choose Use This iPad’s Library to replace it."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This iPhone’s list is still in Drime. On the other phone, choose Use This iPhone’s Library to replace it."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Use This iPhone’s Library": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Use This iPad’s Library"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Use This iPhone’s Library"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Assistants see this iPhone’s library, and your choices under What They May Do count.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Assistants see this iPad’s library, and your choices under What They May Do count."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Assistants see this iPhone’s library, and your choices under What They May Do count."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "“%@” in your Cloudflare account is a server made for Fotos. The app can bring it up to date and connect it to this iPhone. What was connected to it before loses access. If another phone of yours uses it, tap Cancel and choose Use the Server of Another Phone, so that both keep working.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "“%@” in your Cloudflare account is a server made for Fotos. The app can bring it up to date and connect it to this iPad. What was connected to it before loses access. If another phone of yours uses it, tap Cancel and choose Use the Server of Another Phone, so that both keep working."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "“%@” in your Cloudflare account is a server made for Fotos. The app can bring it up to date and connect it to this iPhone. What was connected to it before loses access. If another phone of yours uses it, tap Cancel and choose Use the Server of Another Phone, so that both keep working."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Remove from This iPhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Remove from This iPad"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Remove from This iPhone"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "This iPhone Is No Longer Connected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This iPad Is No Longer Connected"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This iPhone Is No Longer Connected"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "The server does not take this iPhone’s key any more: another phone set it up again, made a new key, or disconnected it. Nothing is written for assistants from here. To join again, enter the code from the other phone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The server does not take this iPad’s key any more: another phone set it up again, made a new key, or disconnected it. Nothing is written for assistants from here. To join again, enter the code from the other phone."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The server does not take this iPhone’s key any more: another phone set it up again, made a new key, or disconnected it. Nothing is written for assistants from here. To join again, enter the code from the other phone."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Remove %@ from this iPhone?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Remove %@ from this iPad?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Remove %@ from this iPhone?"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Use this iPhone’s library?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Use this iPad’s library?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Use this iPhone’s library?"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "The server stays, and so does the access of your other phones and assistants. If assistants saw this iPhone’s library, its list is removed from Drime.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The server stays, and so does the access of your other phones and assistants. If assistants saw this iPad’s library, its list is removed from Drime."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The server stays, and so does the access of your other phones and assistants. If assistants saw this iPhone’s library, its list is removed from Drime."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Assistants then see the photos on this iPhone instead, and what they may do follows this iPhone’s choices.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Assistants then see the photos on this iPad instead, and what they may do follows this iPad’s choices."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Assistants then see the photos on this iPhone instead, and what they may do follows this iPhone’s choices."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "This iPhone is no longer connected to this server, and another phone may use it. Join again with that phone’s code, or remove the server from this iPhone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This iPad is no longer connected to this server, and another phone may use it. Join again with that phone’s code, or remove the server from this iPad."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This iPhone is no longer connected to this server, and another phone may use it. Join again with that phone’s code, or remove the server from this iPhone."
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "version": "1.1"

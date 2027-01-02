@@ -99,8 +99,56 @@ struct AgentDrive: Sendable {
     func removeAll() async throws {
         let l = try await api.children(of: folder)
         let files = AgentExport.stale(l.filter { !$0.isFolder }.map { ($0.id, $0.name) }, used: [])
+            + l.filter { !$0.isFolder && $0.name.hasPrefix(AgentWriter.prefix) }.map(\.id)
         let folders = l.filter { $0.isFolder && [AgentFormat.changesFolder, AgentFormat.picturesFolder].contains($0.name) }.map(\.id)
         try await trash(files + folders)
+    }
+
+    // MARK: The phone that writes (section 8b)
+
+    private func writers() async throws -> [DrimeEntry] {
+        try await api.children(of: folder).filter { !$0.isFolder && $0.name.hasPrefix(AgentWriter.prefix) }
+    }
+
+    /// The current file is the newest. `entry`: to see later whether it is still the same.
+    func writer() async throws -> (entry: Int64?, content: AgentWriter.Content) {
+        guard let e = try await writers().max(by: { $0.id < $1.id }) else { return (nil, .missing) }
+        if let size = e.fileSize, size > 10_000 { return (e.id, .unreadable) }
+        return (e.id, AgentWriter.content(try await api.data(e.hash)))
+    }
+
+    func writerEntry() async throws -> Int64? { try await writers().map(\.id).max() }
+
+    @discardableResult
+    func write(writer: AgentWriter) async throws -> Int64 {
+        let old = try await writers()
+        let new = try await upload(try AgentCoding.encode(writer), AgentWriter.prefix + ".json", to: folder)
+        try await trash(old.map(\.id).filter { $0 != new.id })
+        return new.id
+    }
+
+    /// A folder of this account, directly in the app's folder: never one somebody else shared with it.
+    static func isOwn(_ f: DrimeEntry) async throws -> Bool {
+        let api = DrimeAPI.shared
+        guard f.isFolder, let parent = f.parentId else { return false }
+        let others = Set(try await api.foldersSharedWithMe().map(\.entry.id))
+        guard !others.contains(f.id), !others.contains(parent) else { return false }
+        for name in [AppFolder.name, AppFolder.before] {
+            // the second name is found by the first as well ("Fotos App")
+            let found = try await api.children(of: nil, type: "folder", query: name)
+            if found.contains(where: { $0.id == parent && $0.isFolder && [AppFolder.name, AppFolder.before, AppFolder.spare].contains($0.name) }) { return true }
+        }
+        return false
+    }
+
+    /// The lists and pictures of this phone, but neither the folders the server writes into nor the changes that wait.
+    func removeList() async throws {
+        let l = try await api.children(of: folder)
+        var gone = AgentExport.stale(l.filter { !$0.isFolder }.map { ($0.id, $0.name) }, used: [])
+        if let pictures = l.first(where: { $0.isFolder && $0.name == AgentFormat.picturesFolder }) {
+            gone += try await api.children(of: pictures).filter { !$0.isFolder && $0.name.hasSuffix(".bin") }.map(\.id)
+        }
+        try await trash(gone)
     }
 
     // MARK: Writing
@@ -129,9 +177,12 @@ struct AgentDrive: Sendable {
 
     struct Done: Sendable { var wrote: Bool; var fingerprint: String }
 
+    /// Is it still this phone's turn? Asked before anything of the folder is replaced or cleared away.
+    typealias Holds = @Sendable () async throws -> Bool
+
     /// Writes the catalogue: files whose content is new, then the index, then clears away what it no longer names.
     /// `fingerprint` (of the last index) unchanged: nothing is written.
-    func export(_ s: AgentSnapshot, app: String, last: String?, newPictures: Bool) async throws -> Done {
+    func export(_ s: AgentSnapshot, app: String, last: String?, newPictures: Bool, holds: Holds) async throws -> Done {
         let there = try await api.children(of: folder)
         var known = Dictionary(there.filter { !$0.isFolder }.map { ($0.name, $0) }, uniquingKeysWith: { a, b in a.id > b.id ? a : b })
         let first = !there.contains { $0.name.hasPrefix(AgentFormat.indexPrefix) }
@@ -140,15 +191,17 @@ struct AgentDrive: Sendable {
         var done = Done(wrote: false, fingerprint: last ?? "")
         // the first pictures take a while: the list is there before them
         if newPictures, !pictures.missing.isEmpty, first {
-            done = try await write(s, app: app, last: nil, pictures: pictures.hashes, known: &known)
+            done = try await write(s, app: app, last: nil, pictures: pictures.hashes, known: &known, holds: holds)
         }
         if newPictures, !pictures.missing.isEmpty { try await add(&pictures, to: pictureFolder) }
-        let final = try await write(s, app: app, last: first && !done.wrote ? nil : (done.wrote ? done.fingerprint : last), pictures: pictures.hashes, known: &known)
+        let final = try await write(s, app: app, last: first && !done.wrote ? nil : (done.wrote ? done.fingerprint : last), pictures: pictures.hashes,
+                                    known: &known, holds: holds)
         if !pictures.stale.isEmpty { try await trash(pictures.stale) }
         return Done(wrote: done.wrote || final.wrote, fingerprint: final.fingerprint)
     }
 
-    private func write(_ s: AgentSnapshot, app: String, last: String?, pictures: [String: String], known: inout [String: DrimeEntry]) async throws -> Done {
+    private func write(_ s: AgentSnapshot, app: String, last: String?, pictures: [String: String], known: inout [String: DrimeEntry],
+                       holds: Holds) async throws -> Done {
         let slices = AgentExport.slices(s.items)
         var index = AgentExport.index(s, slices: slices, app: app)
         var used = Set<Int64>()
@@ -182,18 +235,23 @@ struct AgentDrive: Sendable {
         let print = try AgentExport.fingerprint(index)
         let current = known.values.filter { $0.name.hasPrefix(AgentFormat.indexPrefix) }.max { $0.id < $1.id }
         var wrote = false
-        if print != last || current == nil {
+        // the entry is part of the mark: an index another phone wrote meanwhile is not taken for ours
+        var mark = current.map { "\(print) \($0.id)" }
+        guard try await holds() else { throw CancellationError() }
+        if mark == nil || mark != last {
             let e = try await upload(try Self.pack(try AgentCoding.encode(index)), AgentFormat.indexPrefix + ".json.deflate", to: folder)
             known[e.name] = e
             used.insert(e.id); wrote = true
+            mark = "\(print) \(e.id)"
         } else if let current { used.insert(current.id) }
         if let r = known.values.filter({ $0.name.hasPrefix(AgentFormat.resultsPrefix) }).max(by: { $0.id < $1.id }) { used.insert(r.id) }
         // a fresh listing of this folder: nothing else can be among them
         let now = try await api.children(of: folder).filter { !$0.isFolder }
         let stale = AgentExport.stale(now.map { ($0.id, $0.name) }, used: used)
+        guard try await holds() else { throw CancellationError() }
         try await discard(now.filter { stale.contains($0.id) })
         for (n, e) in known where stale.contains(e.id) { known[n] = nil }
-        return Done(wrote: wrote, fingerprint: print)
+        return Done(wrote: wrote, fingerprint: mark ?? "")
     }
 
     // MARK: Pictures

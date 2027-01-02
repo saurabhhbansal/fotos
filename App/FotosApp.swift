@@ -27,9 +27,6 @@ struct FotosApp: App {
         BackgroundUploader.shared.reconnect()   // Ergebnisse von Übertragungen aus früheren Sitzungen abholen
         DrimeAPI.shared.allowsCellular = !(UserDefaults.standard.object(forKey: "backup.wifiOnly") as? Bool ?? true)
         PerfLog.start()
-        #if APPSTORE
-        TipJar.shared.listen()
-        #endif
         // iOS' reports about freezes and crashes. Loading MetricKit took up to a second of the first start: not on the main thread
         DispatchQueue.global(qos: .utility).async { Diagnostics.shared.start() }
         #if DEBUG
@@ -49,7 +46,7 @@ struct FotosApp: App {
     @ViewBuilder private var start: some View {
         if app.movedAway { MovedPage { MoveArchive.stay(); app.movedAway = false } }
         else if let u = app.incoming { MoveIncoming(file: u) { app.incoming = nil }.id(u) }
-        else if app.loggedIn { RootView().id(app.signOuts) } else { LoginView() }
+        else { RootView().id(app.signOuts) }
     }
 
     var body: some Scene {
@@ -150,7 +147,6 @@ struct ViewerRequest: Identifiable {
 
 @MainActor @Observable
 final class AppModel {
-    var loggedIn = ImmichClient.shared.isLoggedIn
     /// Everything was handed to the app with the new ID
     var movedAway = MoveArchive.away
     /// The export another Fotos app has just sent (`MoveArchive`)

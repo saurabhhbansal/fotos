@@ -90,6 +90,13 @@ func expect(_ ok: Bool, _ what: String) { if !ok { failed += 1; print("FAILED: \
         expect(DeviceList.keeps("Anna", kind: "iPad", enabled: false, sent: true) && !DeviceList.keeps("", kind: "iPad", enabled: true, sent: true), "any other name")
         expect(DeviceList.keeps("iPad next to the iPhone", kind: "iPad", enabled: true, sent: false), "both words")
 
+        // what a device is called: like its folder, until the owner names it
+        func name(_ given: String?, _ path: String) -> String { DeviceList.name(given: given, path: path, fallback: "iPhone") }
+        expect(name(nil, "Camera uploads/iPhone 17 Pro") == "iPhone 17 Pro", "called like its folder")
+        expect(name("Anna", "Camera uploads/iPhone 17 Pro") == "Anna", "the owner's word counts")
+        expect(name(nil, "Camera uploads/") == "iPhone" && name(nil, "Family Photos/2025") == "iPhone", "no folder of its own")
+        expect(name(nil, "Camera uploads/iPhone/Trips") == "iPhone", "a folder deeper down is not the device's name")
+
         // which device a file is of
         let f = DeviceFolders([.init(device: "a", folder: "iPhone", mine: true), .init(device: "b", folder: "iPhone/iPad", mine: false), .init(device: "c", folder: "iPad", mine: false), .init(device: "d", folder: "", mine: false)])
         expect(f.foreign("iPhone/2026/01") == nil && f.foreign("iPhone/iPad/x") == "b" && f.foreign("iPad") == "c", "folders")

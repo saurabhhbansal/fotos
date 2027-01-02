@@ -2,16 +2,13 @@ import SwiftUI
 import PhotosUI
 
 /// The account picture, like Apple's: a chosen photo, else a monogram – the first letter of the Drime e-mail on the
-/// system's grey monogram gradient (as Contacts draws people without a photo).
+/// system's grey monogram gradient (as Contacts draws people without a photo) – or a person without an account.
 struct AccountAvatar: View {
-    let name: String
     var size: CGFloat = 44
     @AppStorage(AccountPhoto.key) private var photo: Data = Data()
 
-    private var initial: String {
-        let source = DrimeConnection.shared.account?.email ?? name
-        return String(source.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased()
-    }
+    /// The first letter of the account's address; empty without an account
+    private var initial: String { String((DrimeConnection.shared.email ?? "").prefix(1)).uppercased() }
 
     var body: some View {
         Group {
@@ -20,7 +17,10 @@ struct AccountAvatar: View {
             } else {
                 LinearGradient(colors: [Color(white: 0.64), Color(white: 0.44)], startPoint: .top, endPoint: .bottom)
                     .overlay {
-                        Text(initial).font(.system(size: size * 0.42, weight: .medium, design: .rounded)).foregroundStyle(.white)
+                        Group {
+                            if initial.isEmpty { Image(systemName: "person.fill") } else { Text(verbatim: initial) }
+                        }
+                        .font(.system(size: size * 0.42, weight: .medium, design: .rounded)).foregroundStyle(.white)
                     }
             }
         }
@@ -62,11 +62,10 @@ enum PhotoStorage {
 }
 
 /// Like the account sheet in Photos (tap on the avatar): large detent only, no title, a floating glass ✕, a header with
-/// the avatar, the name and "N Photos, M Videos". The Drime account stands under the name. Below it one row per subject, each with
-/// how it stands; every setting has exactly one place, and an ⓘ where its name doesn't say enough. What is about the app itself
-/// is on a page of its own, whose row comes last, below Disconnect.
+/// the avatar, the name and "N Photos, M Videos". The Drime account stands under the name. Below it three cards: what the app
+/// does with the library, how it is set up, and the app itself. Every setting has exactly one place, and an ⓘ where its name
+/// doesn't say enough.
 struct AccountSheet: View {
-    let name: String
     /// Reloads Collections and the timeline
     let refresh: () async -> Void
     @Environment(AppModel.self) private var app
@@ -81,15 +80,7 @@ struct AccountSheet: View {
     @State private var photoItem: PhotosPickerItem?
     @State private var refreshing = false
 
-    /// The signed-in Drime account
-    private var email: String? {
-        #if DEBUG && targetEnvironment(simulator)
-        if let e = ProcessInfo.processInfo.environment["HR_ACCOUNT_SAMPLE"] { return e }
-        #endif
-        return drime.connected || drime.needsReconnect ? drime.account?.email : nil
-    }
-
-    private var displayName: String { name.isEmpty ? app.userName : name }
+    private var displayName: String { AccountName.current }
 
     var body: some View {
         NavigationStack {
@@ -101,47 +92,61 @@ struct AccountSheet: View {
                 #if !APPSTORE
                 UpdateBanner()
                 #endif
-                Section {
-                    NavigationLink { BackupPage() } label: { LabeledContent("Backup", value: engine.shortState) }
-                        .accessibilityIdentifier("account.backup")
-                    NavigationLink { StoragePage() } label: { LabeledContent("Storage", value: storage) }
-                        .accessibilityIdentifier("account.storage")
-                    NavigationLink { SearchAnalysisPage() } label: { LabeledContent("Search & People", value: indexer.shortState) }
-                        .accessibilityIdentifier("account.search")
-                    AgentRow()
-                }
-                ViewOptionsSection()
+                library
+                setUp
                 if inbox.waiting > 0 { Section { LabeledContent("Shared Items Waiting", value: inbox.waiting.formatted()) } }
-                if drime.connected || RestoreOriginals.shared.active || RestoreOriginals.isSample {
-                    Section {
-                        NavigationLink { RestorePage() } label: { LabeledContent("Restore Originals", value: RestoreOriginals.shared.active ? "In Progress" : "") }
-                            .accessibilityIdentifier("account.restore")
-                    }
-                }
-                DrimeSignInSection()
-                if drime.connected || drime.needsReconnect || email != nil {
-                    DisconnectSection { dismiss() }
-                    Section {
-                        NavigationLink("Delete Drime Account…") { DeleteAccountPage() }.accessibilityIdentifier("drime.delete")
-                    }
-                }
-                if MoveArchive.mayImport {
-                    Section { NavigationLink("Import from the Other Fotos App") { MoveImportPage() }.accessibilityIdentifier("account.import") }
-                }
-                if MovePage.offered {
-                    Section { NavigationLink("Move to the New App") { MovePage() }.accessibilityIdentifier("account.move") }
-                }
                 Section {
-                    NavigationLink("About Fotos") { AboutPage() }.accessibilityIdentifier("account.about")
+                    NavigationLink { AboutPage() } label: { MenuLabel("About Fotos", "info.circle") }.accessibilityIdentifier("account.about")
                 }
             }
             .listStyle(.insetGrouped)
+            .listSectionSpacing(20)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } }
             }
         }
         .presentationDetents([.large])
         .task { inbox.count(); await engine.refreshPending(); indexer.refreshCounts() }
+    }
+
+    private var library: some View {
+        Section {
+            NavigationLink { BackupPage() } label: { MenuLabel("Backup", "arrow.triangle.2.circlepath", engine.shortState) }
+                .accessibilityIdentifier("account.backup")
+            NavigationLink { StoragePage() } label: { MenuLabel("Storage", "internaldrive", storage) }
+                .accessibilityIdentifier("account.storage")
+            NavigationLink { SearchAnalysisPage() } label: { MenuLabel("Search & People", "magnifyingglass", indexer.shortState) }
+                .accessibilityIdentifier("account.search")
+            AgentRow()
+        }
+    }
+
+    private var setUp: some View {
+        Section {
+            NavigationLink { CloudsPage { dismiss() } } label: { MenuLabel("Cloud", "cloud", cloud) }
+                .accessibilityIdentifier("account.cloud")
+            NavigationLink { ViewOptionsPage() } label: { MenuLabel("View Options", "eye") }
+                .accessibilityIdentifier("account.view")
+            if drime.connected || RestoreOriginals.shared.active || RestoreOriginals.isSample {
+                NavigationLink { RestorePage() } label: {
+                    MenuLabel("Restore Originals", "arrow.down.circle", RestoreOriginals.shared.active ? "In Progress" : "")
+                }
+                .accessibilityIdentifier("account.restore")
+            }
+            if MoveArchive.mayImport {
+                NavigationLink { MoveImportPage() } label: { MenuLabel("Import from the Other Fotos App", "square.and.arrow.down") }
+                    .accessibilityIdentifier("account.import")
+            }
+            if MovePage.offered {
+                NavigationLink { MovePage() } label: { MenuLabel("Move to the New App", "arrow.right.circle") }
+                    .accessibilityIdentifier("account.move")
+            }
+        }
+    }
+
+    private var cloud: String {
+        if drime.needsReconnect { return "Sign In Again" }
+        return drime.shownAsConnected ? CloudProvider.drime.name : "Not Connected"
     }
 
     private var storage: String {
@@ -152,7 +157,7 @@ struct AccountSheet: View {
     private var header: some View {
         VStack(spacing: 0) {
             // tap the picture to choose one from Photos, like the Apple ID picture
-            PhotosPicker(selection: $photoItem, matching: .images) { AccountAvatar(name: displayName, size: 90) }
+            PhotosPicker(selection: $photoItem, matching: .images) { AccountAvatar(size: 90) }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Choose Photo"))
                 .onChange(of: photoItem) { _, item in
@@ -172,7 +177,7 @@ struct AccountSheet: View {
             }
             Text(displayName).font(.system(size: 28, weight: .bold)).lineLimit(1).minimumScaleFactor(0.6)
                 .padding(.top, 14)
-            if let email { account(email) }
+            if let email = drime.email { account(email) }
             Group {
                 if index.ready {
                     let photos = index.counts.photos, videos = index.counts.videos
@@ -214,36 +219,30 @@ struct AccountSheet: View {
     }
 }
 
-/// Below it only the way to delete the account at Drime, and About Fotos
-private struct DisconnectSection: View {
-    let done: () -> Void
-    @Environment(AppModel.self) private var app
-    @Environment(TimelineStore.self) private var timeline
-    @State private var confirm = false
-    /// Originals that are not in Photos
-    @State private var missing = 0
+/// What the account is called where a name stands: Drime's name for it
+@MainActor
+enum AccountName {
+    static var current: String {
+        let name = DrimeConnection.shared.account?.displayName?.trimmingCharacters(in: .whitespaces) ?? ""
+        return DrimeConnection.shared.email != nil && !name.isEmpty ? name : "Your Library"
+    }
+}
 
-    private var text: String {
-        var text = "Your files stay in Drime. Photos that are only in Drime disappear from this app until you connect again."
-        if missing > 0 { text = "The originals of \(missing.formatted()) photos and videos are only in Drime. Use Restore Originals first if you want them back on this device.\n\n" + text }
-        return text + " Your other devices stay connected."
+/// A row of the menu: a symbol, the subject, and how it stands
+struct MenuLabel: View {
+    let title: LocalizedStringKey
+    let symbol: String
+    var value = ""
+
+    init(_ title: LocalizedStringKey, _ symbol: String, _ value: String = "") {
+        self.title = title; self.symbol = symbol; self.value = value
     }
 
     var body: some View {
-        Section {
-            Button("Disconnect Drime…", role: .destructive) { missing = RestoreOriginals.shared.missing; confirm = true }
-                .frame(maxWidth: .infinity)
-                .accessibilityIdentifier("drime.disconnect")
-                .confirmationDialog("Disconnect Drime?", isPresented: $confirm, titleVisibility: .visible) {
-                    Button("Disconnect", role: .destructive) {
-                        BackupEngine.shared.cancel()
-                        ImmichClient.shared.logout()
-                        done()
-                        DrimeConnection.shared.refresh()
-                    }
-                    Button("Disconnect and Erase Previews", role: .destructive) { BackupEngine.shared.cancel(); app.signOut(timeline) }
-                    Button("Cancel", role: .cancel) {}
-                } message: { Text(verbatim: text) }
+        LabeledContent {
+            if !value.isEmpty { Text(verbatim: value) }
+        } label: {
+            Label { Text(title) } icon: { Image(systemName: symbol).foregroundStyle(.tint) }
         }
     }
 }

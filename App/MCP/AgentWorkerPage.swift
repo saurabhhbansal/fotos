@@ -13,7 +13,7 @@ struct AgentWorkerPage: View {
     @State private var question: Question?
     @State private var lastUsed: Date?
 
-    private enum Question { case disconnect, rotate }
+    private enum Question { case disconnect, leave, rotate, takeOver }
 
     var body: some View {
         List {
@@ -32,6 +32,7 @@ struct AgentWorkerPage: View {
                 maker.resume()   // a setup that was interrupted goes on
                 return await maker.look()
             }
+            await agents.lookAtPhones()
             lastUsed = await agents.lastUsed()
             (updateFound, canAllow) = await maker.about(l)
         }
@@ -48,12 +49,16 @@ struct AgentWorkerPage: View {
     // MARK: Connected
 
     @ViewBuilder private var connection: some View {
-        if let l = agents.link, let k = agents.keys {
+        if let l = agents.link, agents.refused {
+            refused(l)
+        } else if let l = agents.link, let k = agents.keys {
             if let s = maker.said { Section { Text(verbatim: s) } }
             if agents.serverSignedOut { signedOut }
             Section {
                 LabeledContent("Server", value: l.host)
-                LabeledContent("Last Updated", value: agents.lastExport?.formatted(date: .abbreviated, time: .shortened) ?? String(localized: "Not yet"))
+                if writes {
+                    LabeledContent("Last Updated", value: agents.lastExport?.formatted(date: .abbreviated, time: .shortened) ?? String(localized: "Not yet"))
+                }
                 if let d = lastUsed { LabeledContent("Last Used", value: d.formatted(date: .abbreviated, time: .shortened)) }
                 if let e = agents.syncError { Text(verbatim: e).foregroundStyle(.red) }
             }
@@ -65,12 +70,31 @@ struct AgentWorkerPage: View {
             } header: { Text("For Your Assistant") } footer: {
                 Text("On claude.ai, add a custom connector with this address and the key as API key. Treat the key like a password.")
             }
-            pictures
+            AgentPhonesSection { question = .takeOver }
+            if writes { pictures }
             if canAllow, ServerSignIn.available, l.signIn != true, !agents.serverSignedOut { change }
             if l.account != nil { ownServer }
             Section {
-                Button("Disconnect", role: .destructive) { question = .disconnect }
+                if agents.shared {
+                    Button("Remove from This iPhone", role: .destructive) { question = .leave }
+                    Button("Disconnect All Phones", role: .destructive) { question = .disconnect }
+                } else {
+                    Button("Disconnect", role: .destructive) { question = .disconnect }
+                }
             }
+        }
+    }
+
+    private var writes: Bool { agents.turn == .mine || agents.turn == .claim }
+
+    /// The server's keys are another phone's now: nothing here but the way back
+    @ViewBuilder private func refused(_ l: AgentLink) -> some View {
+        Section {
+            LabeledContent("Server", value: l.host)
+            NavigationLink("Enter a Code") { AgentJoinPage() }
+            Button("Remove from This iPhone", role: .destructive) { question = .leave }
+        } header: { Text("This iPhone Is No Longer Connected") } footer: {
+            Text("The server does not take this iPhone’s key any more: another phone set it up again, made a new key, or disconnected it. Nothing is written for assistants from here. To join again, enter the code from the other phone.")
         }
     }
 
@@ -116,7 +140,9 @@ struct AgentWorkerPage: View {
     private var questionTitle: Text {
         switch question {
         case .disconnect: Text("Disconnect \(host)?")
+        case .leave: Text("Remove \(host) from this iPhone?")
         case .rotate: Text("Make a new key?")
+        case .takeOver: Text("Use this iPhone’s library?")
         case nil: Text(verbatim: "")
         }
     }
@@ -124,16 +150,22 @@ struct AgentWorkerPage: View {
     private func questionText(_ q: Question) -> Text {
         switch q {
         case .disconnect:
-            if agents.link?.signIn == true { Text("Assistants lose access, the server ends its access to your Drime, and the list and pictures in Drime are moved to its trash.") }
-            else { Text("Assistants lose access, the server deletes your Drime token, and the list and pictures in Drime are moved to its trash. Then delete the token in Drime under Settings, Developers.") }
-        case .rotate: Text("Assistants with the old key can no longer connect.")
+            if agents.link?.signIn == true { Text("Assistants lose access, on all your phones. The server ends its access to your Drime, and the list and pictures in Drime are moved to its trash.") }
+            else { Text("Assistants lose access, on all your phones. The server deletes your Drime token, and the list and pictures in Drime are moved to its trash. Then delete the token in Drime under Settings, Developers.") }
+        case .leave: Text("The server stays, and so does the access of your other phones and assistants. If assistants saw this iPhone’s library, its list is removed from Drime.")
+        case .rotate:
+            if agents.shared { Text("Assistants with the old key can no longer connect. Your other phones are disconnected until you give them a new code.") }
+            else { Text("Assistants with the old key can no longer connect.") }
+        case .takeOver: Text("Assistants then see the photos on this iPhone instead, and what they may do follows this iPhone’s choices.")
         }
     }
 
     @ViewBuilder private func answers(_ q: Question) -> some View {
         switch q {
         case .disconnect: Button("Disconnect", role: .destructive) { disconnect() }
+        case .leave: Button("Remove", role: .destructive) { leave() }
         case .rotate: Button("New Key", role: .destructive) { work { try await agents.rotate(); Haptics.success() } }
+        case .takeOver: Button("Use This Library") { work { try await agents.takeOver(); Haptics.success() } }
         }
         Button("Cancel", role: .cancel) {}
     }
@@ -152,6 +184,13 @@ struct AgentWorkerPage: View {
         work {
             try await agents.allowServer()
             if token { message = String(localized: "The server now has its own access. You can delete the token you made for it in Drime under Settings, Developers.") }
+            Haptics.success()
+        }
+    }
+
+    private func leave() {
+        work {
+            message = await agents.leave()
             Haptics.success()
         }
     }
