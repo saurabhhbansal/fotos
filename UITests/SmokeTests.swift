@@ -1231,7 +1231,6 @@ final class SmokeTests: XCTestCase {
     }
 
     /// The pages that are seen once: what the app does, the clouds, the question about the backup and the one about faces
-    @MainActor
     private func firstStartPages(_ app: XCUIApplication) {
         app.terminate()
         app.launchArguments = ["-backup.consented", "NO", "-whatsnew.seen", "0"]
