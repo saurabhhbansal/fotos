@@ -235,6 +235,7 @@ final class AgentCloudflare {
         let keys = AgentKeys(access: k.access_key, manage: k.manage_key, url: k.mcp_url)
         Keychain.set(String(data: try JSONEncoder().encode(keys), encoding: .utf8), for: Self.keysKey)
         canAllow = (try? await server.info())?.drime_sign_in == true
+        if k.had_signin == true { say(AgentAccess.forgotten) }
         setup?.step = .drime
         Keychain.set(nil, for: Self.secretKey)
         Haptics.success()

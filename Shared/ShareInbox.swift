@@ -56,6 +56,18 @@ enum ShareInbox {
             .sorted { ($0.created, $0.id) < ($1.created, $1.id) }
     }
 
+    /// A copy that was cut off before its note was written: nothing can ever send it, so it only takes up space.
+    static func sweep(in dir: URL, now: Date = Date()) {
+        let fm = FileManager.default, key = URLResourceKey.attributeModificationDateKey
+        for f in (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [key])) ?? []
+        where f.pathExtension == "data" && !fm.fileExists(atPath: f.deletingPathExtension().appendingPathExtension("json").path) {
+            // (the file's own dates are those of the photo; this one says when it came here)
+            guard let came = try? f.resourceValues(forKeys: [key]).attributeModificationDate,
+                  now.timeIntervalSince(came) > 7 * 86_400 else { continue }
+            try? fm.removeItem(at: f)
+        }
+    }
+
     /// Only once Drime has it.
     static func remove(_ i: Item, in dir: URL) {
         try? FileManager.default.removeItem(at: dir.appendingPathComponent(i.id + ".json"))

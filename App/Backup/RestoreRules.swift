@@ -18,6 +18,9 @@ struct RestoreState: Codable, Equatable, Sendable {
     /// Small copies (localIdentifiers) whose original is back, waiting to be removed with the button
     var copies: [String] = []
     var copyBytes: Int64?
+    /// Small copies whose original went into Photos but has not been compared with Drime's bytes yet, by the item's ID.
+    /// Until then they may not go; a run that was stopped in between, or found other bytes, compares again later.
+    var unchecked: [String: [String]]?
     /// Files in Drime whose photo went into Apple's Hidden album. Apps can't see in there: without this they would come
     /// again with every restore, and Hide would take out again what is visible to it.
     var hidden: [Int64] = []

@@ -18,8 +18,11 @@ final class SpatialState {
     var on = false
     /// The photo at rest, if a scene can be made of it: shows the button
     private(set) var offeredID: String?
-    /// Its scene is being made
-    var working = false
+    /// The photo whose scene is being made. The pages share this state: one that is done must not speak for another.
+    private(set) var making: String?
+    var working: Bool { making != nil }
+    func began(_ id: String) { making = id }
+    func ended(_ id: String) { if making == id { making = nil } }
     /// The editor, the info or a sheet is over it: it stands still (no light, no motion sensor)
     var covered = false
 

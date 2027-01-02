@@ -43,7 +43,9 @@ final class ShareModel {
             defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
             switch await send(file, name, access) {
             case .created: done += 1
-            case .duplicate: duplicates += 1
+            // Drime may mean a file in its trash or in a shared album, and neither is a backup. Only the app can tell:
+            // it gets the file, looks, and sends it if need be.
+            case .duplicate: duplicates += 1; _ = leave(file, name, access)
             case .refused: if leave(file, name, access) { left += 1 } else { failed += 1 }
             case .failed: failed += 1
             }

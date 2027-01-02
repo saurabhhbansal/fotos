@@ -184,6 +184,7 @@ final class AgentOriginals {
         for i in 0..<CGImageSourceGetCount(s) {
             let p = CGImageSourceCopyPropertiesAtIndex(s, i, nil) as? [CFString: Any]
             if let g = p?[kCGImagePropertyGPSDictionary] as? [CFString: Any], g[kCGImagePropertyGPSLatitude] != nil || g[kCGImagePropertyGPSLongitude] != nil { return true }
+            if let words = p?[kCGImagePropertyIPTCDictionary] as? [CFString: Any], ShareService.placeNames.contains(where: { words[$0] != nil }) { return true }
             if let m = CGImageSourceCopyMetadataAtIndex(s, i, nil),
                CGImageMetadataCopyTagWithPath(m, nil, "exif:GPSLatitude" as CFString) != nil ||
                CGImageMetadataCopyTagWithPath(m, nil, "exif:GPSLongitude" as CFString) != nil { return true }

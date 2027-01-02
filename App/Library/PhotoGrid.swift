@@ -925,8 +925,8 @@ struct PhotoGrid: UIViewRepresentable {
             animator.preferredCommitStyle = .dismiss
             animator.addCompletion { [weak self] in
                 guard let self,
-                      let cur = self.parent.items.firstIndex(where: { if case .asset(let a, _) = $0 { return a.id == id }; return false }),
-                      let frame = cv.layoutAttributesForItem(at: IndexPath(item: cur, section: 0))?.frame ?? Optional(attr.frame) else { return }
+                      let cur = self.parent.items.firstIndex(where: { if case .asset(let a, _) = $0 { return a.id == id }; return false }) else { return }
+                let frame = cv.layoutAttributesForItem(at: IndexPath(item: cur, section: 0))?.frame ?? attr.frame
                 self.parent.onOpen(cur, cv.convert(frame, to: nil))
             }
         }

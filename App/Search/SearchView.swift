@@ -67,6 +67,8 @@ struct SearchView: View {
     @State private var confirmDelete = false
     @FocusState private var focused: Bool
     @State private var searchPresented = false
+    /// The field has opened since Search was chosen: closing it again was meant
+    @State private var fieldOpened = false
     @AppStorage("recentQueries") private var recentRaw = ""
     /// Cover of each recent search (its top result), "query<TAB>assetID" per line
     @AppStorage("recentQueryThumbs") private var thumbsRaw = ""
@@ -112,11 +114,13 @@ struct SearchView: View {
         .onChange(of: app.showSearch) { _, showing in
             if !showing { focused = false; searchPresented = false; stopSelecting(); return }
             // The tab selection normally expands the field; if the system missed it (bar still settling), open it once.
+            fieldOpened = searchPresented
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(600))
-                if app.showSearch && !searchPresented { searchPresented = true }
+                if app.showSearch && !searchPresented && !fieldOpened { searchPresented = true }
             }
         }
+        .onChange(of: searchPresented) { _, open in if open { fieldOpened = true } }
         .onSubmit(of: .search) { remember() }
         .actionSheets($sheet)
         .task { if !LibraryFolders.shared.loaded { await LibraryFolders.shared.load() } }
@@ -604,6 +608,7 @@ struct SearchView: View {
         var r = await plan.execute(smart: trimmed.count >= 3 || plan.freeText.count >= 3)
         // Kartenort: nur Fotos im Umkreis (Immich-Suche kennt keinen Umkreis → über die Kartenpunkte)
         for case .area(_, let lat, let lon, let km) in tokens {
+            if markers.isEmpty { markers = (try? await ImmichClient.shared.mapMarkers()) ?? [] }   // still on their way
             let near = Set(markers.filter { PlaceCompleter.distanceKm(lat, lon, $0.lat, $0.lon) <= km }.map(\.id))
             if plan.filter.isEmpty && plan.freeText.isEmpty && tokens.count == 1 {
                 await timeline.loadAll()
