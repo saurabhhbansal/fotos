@@ -521,6 +521,8 @@ needs an update.
 - A connection made before this rule has no file. Its phone names itself (no `since`), but only after the server took its key.
 - Another phone takes over **only when the owner asks for it there**. It names itself with `since` now, keeps `shared`, and writes its list and results
   right away. A change with a `base` before `since` was made looking at another phone's list: it is rejected ("The list now comes from another phone. Ask again.").
+- A phone that stops writing (another one is named, or its key is refused) withdraws the proposals from the queue that still wait for the owner, without
+  applying anything (`cancelled`): the assistant could never be told what became of them. Proposals made through the phone's own server (way A) stay.
 - What the assistant may see and do is then what the switches of the writing phone say.
 - Hidden or deleted on a phone that does not write: the writing phone takes it out of its list when it next runs and knows of it.
 
