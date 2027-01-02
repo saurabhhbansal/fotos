@@ -102,8 +102,10 @@ enum PhotoParts {
                 guard next < ask.count else { return }
                 let f = ask[next]; next += 1
                 g.addTask {
-                    do { return (f.entry, try await DrimeAPI.shared.verify(f.entry, sha256: f.sha) && now.stillHolds(f.entry)) }
-                    catch DrimeError.http(404, _) { return (f.entry, false) } catch { return (f.entry, nil) }
+                    do {
+                        guard try await DrimeAPI.shared.verify(f.entry, sha256: f.sha) else { return (f.entry, false) }
+                        return (f.entry, try await now.stillHolds(f.entry))
+                    } catch DrimeError.http(404, _) { return (f.entry, false) } catch { return (f.entry, nil) }
                 }
             }
             for _ in 0..<4 { start() }
