@@ -3,7 +3,12 @@ import SwiftUI
 /// A provider's logo on a tile, as app icons stand in a list
 struct CloudLogo: View {
     let provider: CloudProvider
-    @ScaledMetric(relativeTo: .body) private var side = 40.0
+    @ScaledMetric private var side: CGFloat
+
+    init(provider: CloudProvider, size: CGFloat = 40) {
+        self.provider = provider
+        _side = ScaledMetric(wrappedValue: size, relativeTo: .body)
+    }
 
     var body: some View {
         Group {
@@ -76,7 +81,7 @@ struct ConnectDrimePage: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        SetupPage(art: .symbol(CloudProvider.drime.symbol), title: "Connect Drime", message: "Your photos are backed up to your own Drime.",
+        SetupPage(art: .cloud(.drime), title: "Connect Drime", message: "Your photos are backed up to your own Drime.",
                   titleID: "connect.title") {
             Section { DrimeConnectForm { connected(); dismiss() } }
                 .listRowBackground(Color.clear)

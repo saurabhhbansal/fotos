@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The picture on top of a `SetupPage`: a symbol, or one of the app's images
-enum SetupArt { case symbol(String), image(String) }
+/// The picture on top of a `SetupPage`: a symbol, one of the app's images, or a cloud's mark
+enum SetupArt { case symbol(String), image(String), cloud(CloudProvider) }
 
 /// A page that is seen once or rarely (the first start, a question, something that happened): what it is about in the middle on
 /// top, below it rows in the cards of the settings, and the answers at the bottom, where they stay while the rows scroll.
@@ -24,6 +24,8 @@ struct SetupPage<Rows: View, Answers: View>: View {
         }
         .listStyle(.insetGrouped)
         .scrollBounceBehavior(.basedOnSize)
+        // rows that scroll under the answers would show through their glass
+        .scrollEdgeEffectStyle(.hard, for: .bottom)
         .safeAreaBar(edge: .bottom) {
             VStack(spacing: 10) { answers }
                 .buttonBorderShape(.capsule)
@@ -57,6 +59,7 @@ private struct SetupHeader: View {
         switch art {
         case .symbol(let name): Image(systemName: name).font(.system(size: 56)).foregroundStyle(.tint).frame(height: 72)
         case .image(let name): Image(name).resizable().scaledToFit().frame(width: 90, height: 90)
+        case .cloud(let provider): CloudLogo(provider: provider, size: 80)
         }
     }
 }
