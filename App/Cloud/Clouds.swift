@@ -1,11 +1,21 @@
 import Foundation
 
 /// The clouds this phone copies the library to, besides Drime, and what several devices need to know about them
-/// (docs/devices-format.md, section 8). No screen connects one yet: without one, and without another device that did,
-/// nothing is copied, written or held back. App side of `CloudSync`, which does the work.
-@MainActor
+/// (docs/devices-format.md, section 8). Without a connected cloud, and without another device that has one, nothing is
+/// copied, written or held back. App side of `CloudSync`, which does the work.
+@MainActor @Observable
 final class Clouds {
     static let shared = Clouds()
+
+    /// May one be connected? Not before the connections have been tried against the real services (docs/cloud-checks.md):
+    /// so far only a test build that is told so.
+    static var offered: Bool {
+        #if DEBUG
+        UserDefaults.standard.bool(forKey: "clouds.screen")
+        #else
+        false
+        #endif
+    }
 
     /// New fields must be Optional (it is read from disk).
     struct Connection: Codable, Equatable, Sendable, Identifiable {
@@ -16,12 +26,19 @@ final class Clouds {
         var account: String
         /// Full, signed out or out of reach since then
         var failingSince: Double?
+        /// The last time it was brought in step, and what stood then
+        var lastRun: Double?
+        var files: Int?
+        var held: Int?
+        var missing: Int?
+        /// What ended that run early
+        var trouble: String?
     }
 
     private(set) var connections: [Connection] = []
     private(set) var running = false
     /// A test puts a stand-in in a cloud's place.
-    var standIn: ((Connection) -> any CloudStore)?
+    @ObservationIgnored var standIn: ((Connection) -> any CloudStore)?
 
     private let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Drime/clouds", isDirectory: true)
@@ -39,6 +56,7 @@ final class Clouds {
     /// The library is on more than Drime, as far as this phone has seen. Then deletions are written down for the others.
     private var shared: Bool { !connections.isEmpty || list.clouds.contains { $0.kind != "drime" && !$0.removed } }
     func has(_ cloud: String) -> Bool { connections.contains { $0.id == cloud } }
+    func connection(_ kind: String) -> Connection? { connections.first { $0.kind == kind } }
 
     // MARK: Connecting
 
@@ -93,6 +111,12 @@ final class Clouds {
 
     // MARK: Keeping them in step
 
+    /// Asked for on the cloud's page, outside a backup
+    func copyNow() async {
+        DrimeAPI.shared.allowsCellular = !BackupEngine.shared.wifiOnly
+        await sync(listedAt: (UserDefaults.standard.object(forKey: "backup.lastListing") as? Date)?.timeIntervalSince1970 ?? 0)
+    }
+
     /// After a backup. `listedAt`: when Drime was listed last.
     func sync(listedAt: Double) async {
         guard !running, DrimeAPI.shared.isConnected else { return }
@@ -143,6 +167,11 @@ final class Clouds {
             hash: { try FileDigest.of($0) }, now: Date().timeIntervalSince1970,
             save: { s in try? JSONEncoder().encode(s).write(to: file, options: .atomic) })
         guard let i = connections.firstIndex(where: { $0.id == c.id }) else { return }
+        connections[i].lastRun = Date().timeIntervalSince1970
+        connections[i].files = files.photos.count
+        connections[i].held = files.photos.count { state.held[$0.id] != nil }
+        connections[i].missing = state.disappeared.count
+        connections[i].trouble = report.broken ? "broken" : report.stopped.map { "\($0)" }
         switch report.stopped {
         case nil: connections[i].failingSince = report.broken ? connections[i].failingSince ?? Date().timeIntervalSince1970 : nil
         case .offline?, .signedOut?, .full?: connections[i].failingSince = connections[i].failingSince ?? Date().timeIntervalSince1970

@@ -28,6 +28,8 @@ struct CloudLogo: View {
 
 /// The providers as rows of a list, each with its logo, its name and how it stands
 struct CloudList: View {
+    /// Connectable here besides Drime: the clouds the library is copied to (`Clouds`)
+    var also: Set<CloudProvider> = []
     /// A provider that can be connected was tapped
     let open: (CloudProvider) -> Void
 
@@ -35,10 +37,10 @@ struct CloudList: View {
         Section {
             ForEach(CloudProvider.listed) { provider in
                 // what can't be connected is no button: a disabled one would fade its logo, which the companies don't allow
-                if provider.isAvailable {
-                    Button { open(provider) } label: { CloudRow(provider: provider) }.accessibilityIdentifier("cloud.\(provider.rawValue)")
+                if provider.isAvailable || also.contains(provider) {
+                    Button { open(provider) } label: { CloudRow(provider: provider, available: true) }.accessibilityIdentifier("cloud.\(provider.rawValue)")
                 } else {
-                    CloudRow(provider: provider).accessibilityElement(children: .combine).accessibilityIdentifier("cloud.\(provider.rawValue)")
+                    CloudRow(provider: provider, available: false).accessibilityElement(children: .combine).accessibilityIdentifier("cloud.\(provider.rawValue)")
                 }
             }
         }
@@ -47,27 +49,30 @@ struct CloudList: View {
 
 private struct CloudRow: View {
     let provider: CloudProvider
+    let available: Bool
     @State private var drime = DrimeConnection.shared
+    @State private var clouds = Clouds.shared
 
-    private var connected: Bool { provider == .drime && drime.shownAsConnected }
+    private var other: Clouds.Connection? { clouds.connection(provider.rawValue) }
+    private var connected: Bool { provider == .drime ? drime.shownAsConnected : other != nil && other?.trouble != "signedOut" }
     private var state: String {
-        guard provider.isAvailable else { return "Not available yet" }
-        if connected { return drime.email ?? "Connected" }
-        return drime.needsReconnect ? "Sign in again" : "Tap to connect"
+        guard available else { return "Not available yet" }
+        if connected { return (provider == .drime ? drime.email : other?.account) ?? "Connected" }
+        return (provider == .drime ? drime.needsReconnect : other != nil) ? "Sign in again" : "Tap to connect"
     }
 
     var body: some View {
         HStack(spacing: 14) {
             CloudLogo(provider: provider)
             VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: provider.name).foregroundStyle(provider.isAvailable ? Color.primary : Color.secondary)
-                Text(verbatim: state).font(.footnote).foregroundStyle(provider.isAvailable ? Color.secondary : Color(.tertiaryLabel))
+                Text(verbatim: provider.name).foregroundStyle(available ? Color.primary : Color.secondary)
+                Text(verbatim: state).font(.footnote).foregroundStyle(available ? Color.secondary : Color(.tertiaryLabel))
                     .lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 8)
             if connected {
                 Image(systemName: "checkmark.circle.fill").font(.title3).foregroundStyle(.green).accessibilityLabel("Connected")
-            } else if provider.isAvailable {
+            } else if available {
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
             }
         }
