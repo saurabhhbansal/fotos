@@ -1,5 +1,5 @@
 // Checks the backup and preview decisions without a simulator:
-//   swiftc App/Backup/BackupRules.swift App/Backup/BackupScope.swift App/Core/PreviewPolicy.swift scripts/check-backup.swift -o /tmp/check-backup && /tmp/check-backup
+//   swiftc Shared/FileNames.swift App/Backup/FolderTrail.swift App/Backup/BackupRules.swift App/Backup/BackupScope.swift App/Core/PreviewPolicy.swift scripts/check-backup.swift -o /tmp/check-backup && /tmp/check-backup
 import Foundation
 
 @main struct Check {
@@ -114,6 +114,84 @@ import Foundation
         expect(on(shared, 1) == true && on(shared, 2) == false, "a file stays hidden while one of its photos is")
     }
 
+    /// What is known by its content only (docs/devices-format.md, section 8)
+    static func hiddenContents() {
+        typealias S = HiddenState
+        func read(_ j: String, _ t: Double) -> (manifest: HiddenManifest, written: Double) { (HiddenManifest.read(Data(j.utf8))!, t) }
+        func again(_ s: S, _ t: Double) -> S { S([(HiddenManifest.read(try! JSONEncoder().encode(s.manifest))!, t)]) }
+
+        let plain = S([read(#"{"version":2,"entries":[1],"hashes":["h1"],"marks":[{"e":1,"s":"h1","h":true,"t":10}]}"#, 20)])
+        expect(plain.manifest.contents == nil && !String(decoding: try! JSONEncoder().encode(plain.manifest), as: UTF8.self).contains("contents"), "nothing to say: the list stays as it was")
+
+        let s = S([read(#"{"version":2,"entries":[],"hashes":["a"],"marks":[],"contents":[{"s":"a","h":true,"t":5},{"s":"b","h":false,"t":6}]}"#, 50)])
+        expect(s.flag([9], sha: ["a"])?.at == 5 && s.flag([9], sha: ["b"]) == nil, "read with its own time; shown again says nothing")
+        expect(s.manifest.contents?.map(\.s) == ["a", "b"] && again(s, 90) == s, "an unknown photo is written back as it was")
+        expect(s.combined(with: again(s, 90)).changes.isEmpty, "no news, so nothing is written")
+        let shown = S([read(#"{"version":2,"entries":[],"hashes":[],"marks":[],"contents":[{"s":"a","h":false,"t":7}]}"#, 60)])
+        expect(s.combined(with: shown).merged.hashes["a"]?.hidden == false && shown.combined(with: s).merged.hashes["a"]?.hidden == false, "the later change counts, on both")
+        let same = S([read(#"{"version":2,"entries":[],"hashes":[],"marks":[],"contents":[{"s":"a","h":false,"t":5}]}"#, 60)])
+        expect(s.combined(with: same).merged.hashes["a"]?.hidden == true, "same time: hidden")
+
+        // only in `hashes`: a list of version 1 that was taken over without a time
+        let bare = S([read(#"{"version":2,"entries":[2],"hashes":["h2","x"],"marks":[{"e":2,"s":"h2","h":true,"t":10}]}"#, 30)])
+        expect(bare.flag([9], sha: ["x"])?.hidden == true && bare.hashes["x"]?.at == 30, "hidden, dated by the file")
+        expect(bare.hashes["h2"]?.at == 10, "not what a mark speaks of")
+        let dated = S().combined(with: bare).merged
+        expect(dated.manifest.contents == [HiddenContent(s: "x", h: true, t: 30)] && again(dated, 99).hashes["x"]?.at == 30, "from then on with a time, which no longer moves")
+        // content and file don't agree: both are kept
+        let apart = S([read(#"{"version":2,"entries":[],"hashes":["h1"],"marks":[{"e":1,"s":"h1","h":false,"t":10}],"contents":[{"s":"h1","h":true,"t":40}]}"#, 50)])
+        expect(apart.entries[1]?.hidden == false && again(apart, 60) == apart, "a mark and a later word about the content")
+    }
+
+    /// Is a file in Drime really out of the trash?
+    static func trail() {
+        func answer(_ t: FolderTrail, _ tree: [Int64: FolderTrail.Folder], from p: Int64?) -> (there: Bool, asked: [Int64]) {
+            var t = t, asked: [Int64] = []
+            while true {
+                switch t.next(from: p) {
+                case .there: return (true, asked)
+                case .gone: return (false, asked)
+                case .ask(let id): asked.append(id); t.learn(id, tree[id] ?? .gone)
+                }
+            }
+        }
+        let tree: [Int64: FolderTrail.Folder] = [1: .inside(nil), 2: .inside(1), 3: .inside(2)]
+        expect(answer(FolderTrail(), tree, from: nil) == (true, []), "at the top")
+        expect(answer(FolderTrail(), tree, from: 3) == (true, [3, 2, 1]), "every folder is there, each asked once")
+        expect(answer(FolderTrail(trashed: [2]), tree, from: 3) == (false, [3]), "a folder above is in the trash")
+        expect(answer(FolderTrail(trashed: [1]), tree, from: 3) == (false, [3, 2]), "the one at the top is")
+        expect(!answer(FolderTrail(), [3: .inside(2)], from: 3).there, "a folder can't be found")
+        expect(!answer(FolderTrail(), [3: .gone], from: 3).there, "marked as deleted")
+        expect(!answer(FolderTrail(), [3: .inside(4), 4: .inside(3)], from: 3).there, "a ring ends")
+        var t = FolderTrail(trashed: [5])
+        t.learn(5, .inside(nil))
+        expect(t.next(from: 5) == .gone, "the trash has the last word")
+    }
+
+    /// Drime replaces a file when another one of its name comes
+    static func fileNames() {
+        typealias N = FileNames
+        let sha = "0123ABCD" + String(repeating: "e", count: 56)
+        expect(N.own("IMG_1.HEIC", sha: sha) == "IMG_1-0123abcd.HEIC", "marked by its content")
+        expect(N.own(N.own("IMG_1.HEIC", sha: sha), sha: sha) == "IMG_1-0123abcd.HEIC", "once only")
+        expect(N.own("photo", sha: sha) == "photo-0123abcd" && N.own("", sha: sha) == "IMG-0123abcd", "no extension, no name")
+        expect(N.own("image.jpg", sha: sha) != N.own("image.jpg", sha: String(repeating: "f", count: 64)), "two pictures of one name")
+        let long = N.own(String(repeating: "ä", count: 150) + ".jpeg", sha: sha)
+        expect(long.hasSuffix("-0123abcd.jpeg") && long.utf8.count <= 200, "a long name keeps the mark")
+
+        let files = [N.There(id: 1, name: "IMG_1.HEIC", sha: sha), N.There(id: 2, name: "img_1.MOV", sha: nil, video: true), N.There(id: 3, name: "IMG_2.JPG", sha: nil)]
+        func moves(_ w: Set<String>, _ f: [N.There]) -> [String] { N.makingRoom(for: w, among: f).map { "\($0.id) \($0.name)" } }
+        expect(moves(["IMG_3.HEIC"], files).isEmpty, "nobody is in the way")
+        expect(moves(["img_1.heic"], files) == ["1 IMG_1-0123abcd.HEIC", "2 img_1-0123abcd.MOV"], "picture and motion step aside together")
+        expect(moves(["IMG_1.MOV"], files) == ["1 IMG_1-0123abcd.HEIC", "2 img_1-0123abcd.MOV"], "also when only the motion is in the way")
+        expect(moves(["IMG_2.JPG"], files) == ["3 IMG_2-3.JPG"], "its content is not known: its ID")
+        expect(moves(["IMG_1.HEIC"], files + [N.There(id: 4, name: "IMG_1-0123ABCD.heic", sha: sha)]) == ["1 IMG_1-1.HEIC", "2 img_1-1.MOV"], "the new name is taken as well")
+        expect(moves(["IMG_1.HEIC", "IMG_1-0123abcd.HEIC"], [files[0]]) == ["1 IMG_1-1.HEIC"], "never a name that is about to be taken")
+        expect(N.rounds(["a", "b", "A", "a"]) { [$0] } == [["a", "b"], ["A"], ["a"]], "each name once in a request")
+        expect(N.rounds([["a", "a.mov"], ["b", "A.MOV"]]) { $0 }.count == 2, "the motion counts as well")
+        expect(N.numbered("a.jpg") { !["a.jpg", "a (1).jpg"].contains($0) } == "a (2).jpg", "numbered")
+    }
+
     /// Files that only Hide uploads
     static func parts() {
         typealias F = PhotoFile
@@ -167,9 +245,10 @@ import Foundation
         expect(R.mayLeavePhotos(burst: false, hasAlternatePhoto: false), "plain photo may leave")
         expect(!R.mayLeavePhotos(burst: true, hasAlternatePhoto: false), "Free Up Space leaves a burst: its other frames are nowhere else")
         expect(!R.mayLeavePhotos(burst: false, hasAlternatePhoto: true), "and a RAW+JPEG: the RAW is nowhere else")
-        expect(R.stillInDrime([1, nil, 3], trashed: [2]), "all files there")
-        expect(!R.stillInDrime([1, 2, nil], trashed: [2]), "Live Photo motion in the trash")
-        expect(!R.stillInDrime([1, nil, 3], trashed: [3]), "edited version in the trash")
+        trail()
+        fileNames()
+        expect(R.unlisted([1, 2, 3], listed: [1], found: [2: 100_000], now: 100_500) == [3], "listed, or found elsewhere a while ago: not asked about")
+        expect(R.unlisted([1, 2, 3], listed: [1], found: [2: 100_000], now: 190_000) == [2, 3], "asked again after a day")
 
         let proofs = [FileProof(entry: 1, sha: "a"), FileProof(entry: 2, sha: "b")]
         expect(R.proven([1, 2, nil], by: proofs), "original and motion proven")
@@ -177,6 +256,7 @@ import Foundation
         expect(!R.proven([1, nil, nil], by: nil) && !R.proven([1, nil, nil], by: []), "never proven")
 
         hidden()
+        hiddenContents()
         parts()
 
         // retries
@@ -206,6 +286,12 @@ import Foundation
         expect(names.reserve("IMG_1.HEIC", in: 1, for: "a/main", taken: []) == "IMG_1.HEIC", "the same upload once more")
         names.release("a/main")
         expect(names.reserve("IMG_1.HEIC", in: 1, for: "d/main", taken: []) == "IMG_1.HEIC", "free again")
+        names = UploadNames()
+        names.hold("IMG_7.HEIC", in: 1, for: "a/main")
+        expect(names.reserve("img_7.heic", in: 1, for: "b/main", taken: []) == "img_7 (1).heic", "iOS went on sending it while the app was closed")
+        expect(names.reserve("IMG_7.HEIC", in: 1, for: "a/main", taken: []) == "IMG_7.HEIC", "the same photo gets it again")
+        names.hold("img_7.heic", in: 1, for: "c/main")
+        expect(names.reserve("IMG_7.HEIC", in: 1, for: "a/main", taken: []) == "IMG_7.HEIC", "a name in use is not taken away")
         names = UploadNames()
         expect(names.reserve("scan", in: 1, for: "a/main", taken: ["scan"]) == "scan (1)", "no extension")
         expect(R.uploadName("IMG_1.HEIC", ext: "jpg", fallback: "F") == "IMG_1.HEIC", "name kept")

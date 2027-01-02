@@ -40,7 +40,7 @@ final class FreeUp {
                 // hidden in this app: Hide removes it without a compressed copy (a copy would show it in Photos)
                 if a.isHidden || hidden.contains(r.localID) { return }
                 // Drime holds another form of it only (edited/converted by Drime's app): the original can't be proven
-                if r.alternateOnly == true { return }
+                if r.alternateOnly == true || r.lost != nil { return }
                 if resting.contains(r.localID) { return }   // saved to the device or edited there only just now
                 if (a.modificationDate?.timeIntervalSince1970 ?? 0) > r.modified + 1 { return }   // current version not in Drime
                 let res = PHAssetResource.assetResources(for: a)
@@ -64,10 +64,10 @@ final class FreeUp {
     /// Before the deletion: Drime proves it holds the same bytes and – where nothing else will show the item
     /// afterwards (Hide) – its previews are stored. Free Up Space stores them itself, right before it removes.
     /// false: not provable now (offline, missing in Drime) → stays on the iPhone.
-    /// `trashed` (Hide): Drime is asked again even when this was proven before. An earlier proof says nothing about a
+    /// `now` (Hide): Drime is asked again even when this was proven before. An earlier proof says nothing about a
     /// file that was deleted in Drime since (on the web, by another device), and Hide keeps no copy in Photos.
-    func prepare(_ a: PHAsset, storePreviews: Bool = true, trashed: Set<Int64>? = nil) async -> Bool {
-        await prove(a, storePreviews: storePreviews, trashed: trashed) == .proven
+    func prepare(_ a: PHAsset, storePreviews: Bool = true, now: DrimeNow? = nil) async -> Bool {
+        await prove(a, storePreviews: storePreviews, now: now) == .proven
     }
 
     /// Those of them Drime proves it holds, in their order; four at a time (each mostly waits for Drime).
@@ -95,7 +95,7 @@ final class FreeUp {
 
     /// `listed`: what Drime has listed a moment ago (entry → SHA-256). Saves one request per photo proven before.
     /// Notes in `HideWatch` what it is doing and, if it fails, why.
-    func prove(_ a: PHAsset, storePreviews: Bool = true, trashed: Set<Int64>? = nil, listed: [Int64: String] = [:]) async -> Proof {
+    func prove(_ a: PHAsset, storePreviews: Bool = true, now: DrimeNow? = nil, listed: [Int64: String] = [:]) async -> Proof {
         guard let r = Ledger.shared.record(local: a.localIdentifier), !r.freed, !Ledger.shared.isStandIn(a.localIdentifier) else {
             HideWatch.shared.failed(a.localIdentifier, .record); return .unknown
         }
@@ -108,25 +108,26 @@ final class FreeUp {
             return .unknown
         }
         do {
-            let files = [r.entryID, r.liveEntryID, r.editedEntryID]
+            let files = r.backedUp
             // Hide, and every file was proven before (the current version of the photo is backed up): Drime is asked once
             // more, but nothing is read again – or many photos would start over each time
-            if let trashed, r.verified, BackupRules.proven(files, by: r.proven) {
+            if let now, r.verified, BackupRules.proven(files, by: r.proven) {
                 watch.now(lid, .drime)
-                if try await Self.holds(r, trashed: trashed, listed: listed) { return await shown() }
+                if try await Self.holds(r, now: now, listed: listed) { return await shown() }
             }
-            if trashed != nil || !r.verified || !BackupRules.proven(files, by: r.proven) {
-                guard BackupRules.stillInDrime(files, trashed: trashed ?? []), let proofs = try await Self.verify(a, r, hiding: trashed != nil) else {
+            if now != nil || !r.verified || !BackupRules.proven(files, by: r.proven) {
+                // (the proof first: that Drime has the file says nothing about the folder it lies in)
+                guard let proofs = try await Self.verify(a, r, hiding: now != nil), try await now?.stillHolds(files) ?? true else {
                     Self.unproven(r)
                     watch.failed(lid, .missing)
                     return .missing
                 }
                 // The check takes a while: only the proof is noted, on the record as it is now
-                guard var now = Ledger.shared.record(local: lid), !now.freed, [now.entryID, now.liveEntryID, now.editedEntryID] == files else {
+                guard var noted = Ledger.shared.record(local: lid), !noted.freed, noted.backedUp == files else {
                     watch.failed(lid, .record); return .unknown
                 }
-                now.verified = true; now.proven = proofs
-                Ledger.shared.save(now)
+                noted.verified = true; noted.proven = proofs
+                Ledger.shared.save(noted)
             }
             return await shown()
         } catch {
@@ -144,21 +145,20 @@ final class FreeUp {
     private func stillInDrime(_ assets: [PHAsset]) async -> [PHAsset]? {
         progress = String(localized: "Verifying in Drime …")
         defer { progress = "" }
-        guard let trash = try? await DrimeAPI.shared.trashedMedia() else { return nil }
-        let trashed = Set(trash.map(\.id))
+        guard let now = try? await DrimeNow.look() else { return nil }
         var records: [BackupRecord] = [], held = Set<String>()
         for a in assets {
             guard let r = Ledger.shared.record(local: a.localIdentifier) else { continue }
-            if BackupRules.proven([r.entryID, r.liveEntryID, r.editedEntryID], by: r.proven) { records.append(r) }
+            if BackupRules.proven(r.backedUp, by: r.proven) { records.append(r) }
             // checked by an earlier version, which kept no proof of each file: all of it now
-            else if await prepare(a, storePreviews: false, trashed: trashed) { held.insert(a.localIdentifier) }
+            else if await prepare(a, storePreviews: false, now: now) { held.insert(a.localIdentifier) }
         }
         await withTaskGroup(of: String?.self) { g in
             var next = 0
             func start() {
                 guard next < records.count, !Task.isCancelled else { return }
                 let r = records[next]; next += 1
-                g.addTask { await Self.stillProven(r, trashed: trashed) ? r.localID : nil }
+                g.addTask { await Self.stillProven(r, now) ? r.localID : nil }
             }
             for _ in 0..<4 { start() }
             while let lid = await g.next() {
@@ -241,11 +241,18 @@ final class FreeUp {
                   BackupEngine.shared.currentVersionBackedUp(a) else { return }
             going.append(a)
         }
+        // making the copies can take minutes: deleted in Drime meanwhile, or a folder of theirs?
+        var kept = Set<String>(), offline = false
+        do {
+            let now = try await DrimeNow.look()
+            for a in going { if let r = Ledger.shared.record(local: a.localIdentifier), try await now.stillHolds(r.backedUp) { kept.insert(r.localID) } }
+        } catch { kept = []; offline = true }
+        going.removeAll { !kept.contains($0.localIdentifier) }
         let leaving = Set(going.map(\.localIdentifier))
         for p in copies where !leaving.contains(p.localID) { try? FileManager.default.removeItem(at: p.file) }
         copies.removeAll { !leaving.contains($0.localID) }
         dropLeftovers(chosen.prefix(seen).filter { there.contains($0.localIdentifier) && !leaving.contains($0.localIdentifier) })
-        guard !going.isEmpty else { return (0, 0, seen, .done) }
+        guard !going.isEmpty else { return (0, 0, offline ? 0 : seen, offline ? .offline : .done) }
         // what they take on this iPhone (motion and edit, too): can't be asked once they are gone
         let sizes = await Self.sizes(of: going)
         do {
@@ -390,14 +397,14 @@ final class FreeUp {
 
     /// Asks Drime once more for files proven before, without reading them on the iPhone again: they may have been
     /// deleted in Drime since. Only the answer "no" takes the proof away, not a lost connection (throws then).
-    private static func holds(_ r: BackupRecord, trashed: Set<Int64>, listed: [Int64: String] = [:]) async throws -> Bool {
-        let files = [r.entryID, r.liveEntryID, r.editedEntryID]
+    private static func holds(_ r: BackupRecord, now: DrimeNow, listed: [Int64: String] = [:]) async throws -> Bool {
+        let files = r.backedUp
         guard BackupRules.proven(files, by: r.proven), let proofs = r.proven else { return false }
-        guard BackupRules.stillInDrime(files, trashed: trashed) else { unproven(r); return false }
         do {
-            for p in proofs where files.contains(p.entry) && listed[p.entry]?.lowercased() != p.sha.lowercased() {
+            for p in proofs where files.contains(p.entry) {
+                if listed[p.entry]?.lowercased() == p.sha.lowercased(), try await now.stillHolds(p.entry) { continue }
                 // Drime compared the content once: that the file is still there, the same one, is all there is to ask
-                let there = try await DrimeAPI.shared.entry(p.entry)
+                guard let there = try await now.file(p.entry) else { unproven(r); return false }
                 if let sha = there.fileHash {
                     guard sha == p.sha.lowercased() else { unproven(r); return false }
                 } else {
@@ -409,16 +416,16 @@ final class FreeUp {
             unproven(r); return false
         }
     }
-    private static func stillProven(_ r: BackupRecord, trashed: Set<Int64>) async -> Bool {
-        (try? await holds(r, trashed: trashed)) ?? false
+    private static func stillProven(_ r: BackupRecord, _ now: DrimeNow) async -> Bool {
+        (try? await holds(r, now: now)) ?? false
     }
 
     /// Is the original of a freed item still in Drime, so that its compressed copy may leave Photos? nil: yes, else why not.
     /// (Records of earlier versions know the hash of the original only.)
-    static func originalMissing(_ r: BackupRecord, trashed: Set<Int64>) async -> HideTrouble? {
-        guard BackupRules.stillInDrime([r.entryID, r.liveEntryID, r.editedEntryID], trashed: trashed) else { return .missing }
+    static func originalMissing(_ r: BackupRecord, now: DrimeNow) async -> HideTrouble? {
         do {
-            let there = try await DrimeAPI.shared.entry(r.entryID), same = there.hash == r.entryHash
+            guard let there = try await now.file(r.entryID), try await now.stillHolds([r.liveEntryID, r.editedEntryID]) else { return .missing }
+            let same = there.hash == r.entryHash
             let proof = r.proven?.first { $0.entry == r.entryID }?.sha
             guard let sha = proof ?? r.sha256 else { return same ? nil : .missing }
             // compared once, before the original left: that it is still the same file is all there is to ask (see `holds`)

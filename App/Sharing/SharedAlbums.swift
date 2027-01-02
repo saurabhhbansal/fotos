@@ -645,6 +645,7 @@ final class SharedAlbums {
             let folder = a.folder
             let before = try await api.children(of: folder)
             let mine = plain ? nil : try await ownNotes(before, me: me)
+            let room = Room(folder, before, own: a.mine)
             var new: [SharedManifest.Item] = []
             var at = 0
             while at < ids.count {
@@ -656,7 +657,7 @@ final class SharedAlbums {
                         try Task.checkCancellation()
                         if let s = await source(assetID) { sources.append(s) } else { result.notBackedUp += 1 }
                     }
-                    let r = try await place(sources, in: folder, own: a.mine, plain: plain)
+                    let r = try await place(sources, in: room, plain: plain)
                     new += r.notes
                     result.done += r.done.count; result.failed += sources.count - r.done.count
                     if let e = r.error { result.reason = SharingError.text(e) }
@@ -685,26 +686,70 @@ final class SharedAlbums {
         return result
     }
 
-    /// Several items with as few requests as possible; one by one where Drime does not take them together.
-    private func place(_ list: [Source], in folder: DrimeEntry, own: Bool, plain: Bool) async throws -> (done: [String], notes: [SharedManifest.Item], error: Error?) {
-        if own, list.count > 1, Set(list.map(\.main)).count == list.count {
-            do {
-                let main = try await copies(list.map(\.main), into: folder)
-                var live: [Int64: Int64] = [:]
-                let motions = plain ? [] : Array(Set(list.compactMap(\.live)))
-                if !motions.isEmpty, let m = try? await copies(motions, into: folder) { live = m }
-                return (list.map(\.item.asset.id), list.compactMap { s in main[s.main].map { note(s, $0, s.live.flatMap { live[$0] }) } }, nil)
-            } catch let e where Self.refused(e) {}    // nothing was copied
+    /// What lies in the album's folder. A copy made by Drime keeps its name, and a file that has it already might be lost by that.
+    @MainActor private final class Room {
+        let folder: DrimeEntry, own: Bool
+        private var files: [FileNames.There]
+        init(_ folder: DrimeEntry, _ files: [DrimeEntry], own: Bool) {
+            self.folder = folder; self.own = own
+            self.files = files.filter { !$0.isFolder }.map(Self.there)
         }
+        private static func there(_ e: DrimeEntry) -> FileNames.There {
+            .init(id: e.id, name: e.name, sha: e.fileHash, video: TrashPages.isMedia(e) && (e.type == "video" || e.mime?.hasPrefix("video/") == true))
+        }
+        func added(_ e: [DrimeEntry]) { files += e.map(Self.there) }
+        func file(_ name: String, sha: String) -> Int64? { files.first { $0.name.lowercased() == name.lowercased() && $0.sha == sha }?.id }
+
+        /// Files with these names step aside. Not in other people's albums, and not if Drime refuses: then the copy gets a name of its own.
+        func make(for names: [String]) async throws {
+            let moves = FileNames.makingRoom(for: Set(names), among: files)
+            guard !moves.isEmpty else { return }
+            guard own else { throw NameTaken() }
+            for m in moves {
+                do { try await DrimeAPI.shared.rename(m.id, to: m.name) } catch DrimeError.http(let c, _) where (400..<500).contains(c) && c != 401 && c != 429 { throw NameTaken() }
+                if let i = files.firstIndex(where: { $0.id == m.id }) { files[i].name = m.name }
+            }
+        }
+    }
+    private struct NameTaken: Error {}
+
+    private func name(of entry: Int64) async throws -> String {
+        if let n = Ledger.shared.cloud[entry]?.name { return n }
+        return try await api.entry(entry).name
+    }
+
+    /// Several items with as few requests as possible; one by one where Drime does not take them together.
+    private func place(_ list: [Source], in room: Room, plain: Bool) async throws -> (done: [String], notes: [SharedManifest.Item], error: Error?) {
         var done: [String] = [], notes: [SharedManifest.Item] = [], problem: Error?
+        var named: [(source: Source, names: [String])] = []
         for s in list {
-            do {
-                try Task.checkCancellation()
-                notes.append(try await place(plain ? Source(item: s.item, main: s.main, live: nil) : s, in: folder, own: own))
-                done.append(s.item.asset.id)
-            } catch {
-                problem = error
-                if error is CancellationError || BackupEngine.stops(error) { break }
+            let s = plain ? Source(item: s.item, main: s.main, live: nil) : s
+            var names = [try await name(of: s.main)]
+            if let l = s.live { names.append(try await name(of: l)) }
+            named.append((s, names))
+        }
+        for part in FileNames.rounds(named, names: \.names) {
+            if room.own, part.count > 1 {
+                do {
+                    try await room.make(for: part.flatMap(\.names))
+                    let main = try await copies(part.map(\.source.main), into: room)
+                    var live: [Int64: Int64] = [:]
+                    let motions = Array(Set(part.compactMap(\.source.live)))
+                    if !motions.isEmpty, let m = try? await copies(motions, into: room) { live = m }
+                    done += part.map(\.source.item.asset.id)
+                    notes += part.map(\.source).compactMap { s in main[s.main].map { note(s, $0, s.live.flatMap { live[$0] }) } }
+                    continue
+                } catch let e where Self.refused(e) {}    // nothing was copied
+            }
+            for (s, names) in part {
+                do {
+                    try Task.checkCancellation()
+                    notes.append(try await place(s, names, in: room))
+                    done.append(s.item.asset.id)
+                } catch {
+                    problem = error
+                    if error is CancellationError || BackupEngine.stops(error) { return (done, notes, problem) }
+                }
             }
         }
         return (done, notes, problem)
@@ -712,10 +757,11 @@ final class SharedAlbums {
 
     /// Copies several files at once: original → copy, as far as that is certain. Drime answers in the order it was asked;
     /// a size that does not fit shows that it did not this time, and then the copies are there without a note.
-    private func copies(_ entries: [Int64], into folder: DrimeEntry) async throws -> [Int64: Int64] {
-        let made = try await api.duplicate(entries, into: folder.id)
-        switch SharedSafety.check(sources: Set(entries), copies: made.map { (id: $0.id, parent: $0.parentId) }, folder: folder.id) {
+    private func copies(_ entries: [Int64], into room: Room) async throws -> [Int64: Int64] {
+        let made = try await api.duplicate(entries, into: room.folder.id)
+        switch SharedSafety.check(sources: Set(entries), copies: made.map { (id: $0.id, parent: $0.parentId) }, folder: room.folder.id) {
         case .ok(let ids):
+            room.added(made)
             let known = Ledger.shared.cloud
             let fits = zip(entries, made).allSatisfy { e, m in
                 guard let a = known[e]?.size, let b = m.fileSize else { return true }
@@ -751,19 +797,21 @@ final class SharedAlbums {
         return Source(item: it, main: r.entryID, live: r.liveEntryID)
     }
 
-    private func place(_ s: Source, in folder: DrimeEntry, own: Bool) async throws -> SharedManifest.Item {
+    private func place(_ s: Source, _ names: [String], in room: Room) async throws -> SharedManifest.Item {
         do {
-            let main = try await copy(s.main, into: folder)
+            try await room.make(for: names)
+            let main = try await copy(s.main, into: room)
             var live: Int64?
-            if let l = s.live { live = try? await copy(l, into: folder) }
+            if let l = s.live { live = try? await copy(l, into: room) }
             return note(s, main, live)
-        } catch let e where !own && Self.refused(e) {
+        } catch let e where e is NameTaken || !room.own && Self.refused(e) {
             // somebody else's folder: Drime may not copy across accounts – send the file itself
-            return note(s, try await upload(s, into: folder), nil)
+            return note(s, try await upload(s, into: room), nil)
         }
     }
 
     private static func refused(_ e: Error) -> Bool {
+        if e is NameTaken { return true }
         if case SharingError.wrongFolder = e { return true }
         if case DrimeError.http(let c, _) = e { return [403, 404, 422].contains(c) }
         return false
@@ -776,15 +824,16 @@ final class SharedAlbums {
     }
 
     /// One file at a time, so it is certain which copy belongs to which original.
-    private func copy(_ entry: Int64, into folder: DrimeEntry) async throws -> Int64 {
+    private func copy(_ entry: Int64, into room: Room) async throws -> Int64 {
         var found: [(id: Int64, parent: Int64?)] = []
-        for c in try await api.duplicate([entry], into: folder.id) {
+        let made = try await api.duplicate([entry], into: room.folder.id)
+        for c in made {
             var parent = c.parentId
             if parent == nil { parent = try await api.entry(c.id).parentId }
             found.append((id: c.id, parent: parent))
         }
-        switch SharedSafety.check(sources: [entry], copies: found, folder: folder.id) {
-        case .ok(let ids): return ids[0]
+        switch SharedSafety.check(sources: [entry], copies: found, folder: room.folder.id) {
+        case .ok(let ids): room.added(made); return ids[0]
         case .elsewhere(let ids):
             // the copy landed somewhere else, maybe next to the original in the library: take it away again
             let stray = ids.filter { !Self.backupEntries.contains($0) }
@@ -794,11 +843,17 @@ final class SharedAlbums {
         }
     }
 
-    private func upload(_ s: Source, into folder: DrimeEntry) async throws -> Int64 {
+    /// Several people put files there, so this one gets a name that only its content has.
+    private func upload(_ s: Source, into room: Room) async throws -> Int64 {
         let o = try await MediaSource.shared.namedOriginal(s.item.asset.id, edited: true)
         defer { if o.temporary { try? FileManager.default.removeItem(at: o.url) } }
         let mime = UTType(filenameExtension: (o.name as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-        return try await send(o.url, name: o.name, mime: mime, modified: s.item.taken, into: folder).id
+        let known = try await Task.detached(priority: .userInitiated) { try BackupEngine.sha256(of: o.url) }.value
+        let name = FileNames.own(safeFilename(o.name), sha: known.0)
+        if let there = room.file(name, sha: known.0) { return there }
+        let e = try await send(o.url, name: name, mime: mime, modified: s.item.taken, into: room.folder, known: known)
+        room.added([e])
+        return e.id
     }
 
     /// `known`: its SHA-256 and size, if they were read already

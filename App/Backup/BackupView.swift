@@ -227,7 +227,8 @@ extension BackupEngine {
         if case .failed = phase { return "Stopped" }
         if scope.isEmpty { return "Nothing Chosen" }
         guard let n = pending else { return "" }
-        return n == 0 ? "Up to Date" : "\(n.formatted()) Left"
+        let gone = GoneFromDrime.shared.here.count
+        return n > 0 ? "\(n.formatted()) Left" : gone > 0 ? "\(gone.formatted()) Deleted in Drime" : "Up to Date"
     }
 }
 extension VisionIndexer {
@@ -471,6 +472,7 @@ private struct BackupHeader: View {
     let connected: Bool
     @State private var engine = BackupEngine.shared
     @State private var issues = BackupIssues.shared
+    @State private var gone = GoneFromDrime.shared
     @State private var connectivity = Connectivity.shared
     @State private var rate = RateMeter()
     /// Battery and Low Power Mode are not observable: read again when they change, and now and then.
@@ -509,6 +511,10 @@ private struct BackupHeader: View {
             if connected, let n = engine.pending, n > 0, !engine.running {
                 NavigationLink { NotBackedUpPage() } label: { LabeledContent("Not Backed Up", value: n.formatted()) }
                     .accessibilityIdentifier("backup.pending")
+            }
+            if connected, !gone.here.isEmpty || !gone.freed.isEmpty {
+                NavigationLink { DeletedInDrimePage() } label: { LabeledContent("Deleted in Drime", value: (gone.here.count + gone.freed.count).formatted()) }
+                    .accessibilityIdentifier("backup.gone")
             }
         }
     }
@@ -552,6 +558,11 @@ private struct BackupHeader: View {
             return Status(state: .problem(""), title: "Backup Is Waiting", detail: "Allow access to all photos in Settings. Without it the albums you leave out can’t be recognized.")
         }
         guard let pending = engine.pending else { return Status(state: .waiting(""), title: "Not Backed Up Yet", detail: obstacle ?? "") }
+        if pending == 0, !gone.here.isEmpty {
+            let n = gone.here.count
+            return Status(state: .problem(""), title: n == 1 ? "1 Item Deleted in Drime" : "\(n.formatted()) Items Deleted in Drime",
+                          detail: n == 1 ? "It is only on this iPhone now." : "They are only on this iPhone now.")
+        }
         guard pending > 0 else { return Status(state: .done(""), title: engine.scope.limits ? "Chosen Photos Backed Up" : "Library Backed Up", detail: summary) }
         let title = pending == 1 ? "1 Item Not Backed Up" : "\(pending.formatted()) Items Not Backed Up"
         if let obstacle { return Status(state: .waiting(""), title: title, detail: obstacle) }

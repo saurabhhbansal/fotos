@@ -67,11 +67,64 @@ struct NotBackedUpPage: View {
     }
 }
 
+/// Photos whose backup was deleted in Drime (`GoneFromDrime`). Sent again only when the owner says so. Pushed from Backup.
+struct DeletedInDrimePage: View {
+    @State private var gone = GoneFromDrime.shared
+    @State private var engine = BackupEngine.shared
+    private static let shown = 100
+
+    var body: some View {
+        let here = gone.here, freed = gone.freed, waits = engine.blocked || !engine.connected
+        List {
+            if here.isEmpty, freed.isEmpty {
+                ContentUnavailableView("Nothing Missing", systemImage: "checkmark.icloud", description: Text("Everything that was backed up is still in Drime."))
+                    .listRowBackground(Color.clear)
+            }
+            if !here.isEmpty {
+                Section {
+                    ForEach(here.prefix(Self.shown), id: \.self) { lid in
+                        PendingRow(localID: lid, name: "", reason: gone.sending.contains(lid) ? "Waiting to be uploaded" : "Only on this iPhone", detail: nil, action: "Back Up Again",
+                                   retry: gone.sending.contains(lid) || waits ? nil : { Task { await gone.backUpAgain([lid]) } })
+                    }
+                    if here.count > Self.shown { more(here.count - Self.shown) }
+                } footer: {
+                    Text("These were backed up and then deleted in Drime. They are only on this iPhone now and are not sent again by themselves.")
+                }
+            }
+            if !freed.isEmpty {
+                Section {
+                    ForEach(freed.prefix(Self.shown), id: \.self) { lid in
+                        PendingRow(localID: lid, name: "", reason: "Original deleted in Drime", detail: nil, retry: nil)
+                    }
+                    if freed.count > Self.shown { more(freed.count - Self.shown) }
+                } header: { Text("Removed from This iPhone") } footer: {
+                    Text("The originals of these left this iPhone to free up space and were deleted in Drime since. As long as they are in Drime’s trash, you can restore them in Recently Deleted.")
+                }
+            }
+        }
+        .navigationTitle("Deleted in Drime")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Back Up All Again") { Task { await gone.backUpAgain(here) } }
+                    .disabled(here.isEmpty || waits || !gone.sending.isEmpty)
+                    .accessibilityIdentifier("gone.all")
+            }
+        }
+        .onAppear { gone.recount() }
+    }
+
+    private func more(_ n: Int) -> some View {
+        Text("and \(n.formatted()) more").font(.footnote).foregroundStyle(.secondary)
+    }
+}
+
 private struct PendingRow: View {
     let localID: String
     let name: String
     let reason: String
     let detail: String?
+    var action = "Retry"
     let retry: (() -> Void)?
 
     /// (hidden in this app: the ledger knows at once, the index only after its next build)
@@ -86,7 +139,7 @@ private struct PendingRow: View {
             Group {
                 // this page is not behind Face ID: hidden photos are listed without their picture and name
                 if hidden { Color(.tertiarySystemFill).overlay { Image(systemName: "eye.slash").foregroundStyle(.secondary) } }
-                else if let id = PhotoIndex.shared.id(forLocal: localID) { AssetThumb(id: id) } else { Color(.tertiarySystemFill) }
+                else if let id = PhotoIndex.shared.id(forLocal: localID) ?? Ledger.shared.record(local: localID)?.assetID { AssetThumb(id: id) } else { Color(.tertiarySystemFill) }
             }
             .frame(width: 52, height: 52)
             .clipShape(.rect(cornerRadius: 8))
@@ -98,7 +151,7 @@ private struct PendingRow: View {
             }
             Spacer(minLength: 0)
             if let retry {
-                Button("Retry", action: retry).buttonStyle(.bordered).controlSize(.small)
+                Button(action, action: retry).buttonStyle(.bordered).controlSize(.small)
             }
         }
     }

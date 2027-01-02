@@ -1040,3 +1040,17 @@ Everything that can be done without a developer account. What only the owner can
 - **Owner, once, in Cloudflare**: Email Sending for `saurabhbansal.dev`, a verified destination address, the worker secret `REPORT_TO` (fotos-website's README). Until then the app says reports
   can't be taken. The website's privacy policy has to be online with the release that has the button.
 - Not tried on a real iPhone, and no report has gone through the real website yet.
+
+## 2 Jan 2027: what Drime really holds (#292, #294, #293)
+
+- **Names**: Drime replaces a file when another one of its name comes, for good. `FileNames` (`Shared/`, used by the app and the share extension) makes all free names: numbered in the
+  device's own folder (`DrimeLayout.reserve`, which asks Drime for the folder's names and keeps those of uploads iOS still holds, `UploadNames.hold`), marked by the content where
+  several people or programs write (share sheet, shared albums). Before Drime copies into an own album, a file of that name there steps aside (`SharedAlbums.Room`); before a file is restored
+  from the trash as well (`restoreWithFreeNames`).
+- **Folders**: `DrimeNow` is what Drime holds at one moment, the trash with its folders and the way from a file up to the top (`FolderTrail`). Free Up Space, Hide and the search by content
+  all ask it; nothing trusts the last listing for that any more.
+- **Deleted in Drime**: `GoneFromDrime` looks at every record a complete listing has no file for. `BackupRecord.lost` marks those without one; they are on the Backup page and only sent again
+  by hand. The same content elsewhere takes the lost file's place.
+- **Hidden list**: `contents` keeps what is known by its content only (`docs/devices-format.md`, 8).
+- **Checks**: `scripts/check-backup.swift`, `HiddenSelfTest.sameNames`, `.folderInTrash`, `.deletedInDrime`. The live check asks Drime what it does with a taken name for large uploads, uploads to
+  the storage, copies and restoring, and what it says about files in a trashed folder. The app depends on none of the answers.

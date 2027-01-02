@@ -23,6 +23,12 @@ struct ItemSnapshot: Codable, Sendable, Hashable {
     var tags: [String]? = nil
 }
 
+/// A file in Drime: its ID, its download key, its name and its SHA-256
+struct FileAt: Sendable {
+    var entry: Int64, hash: String, name: String, sha: String
+    init(_ entry: Int64, _ hash: String, _ name: String, _ sha: String) { self.entry = entry; self.hash = hash; self.name = name; self.sha = sha }
+}
+
 /// One iPhone asset and where its files are in Drime.
 struct BackupRecord: Codable, Sendable, Hashable {
     var localID: String
@@ -78,6 +84,8 @@ struct BackupRecord: Codable, Sendable, Hashable {
     var editedHere: Bool? = nil
     /// Edited versions that a newer one or the original has replaced, on their way to Drime's trash
     var replacedEdits: [Int64]? = nil
+    /// One of its files is no longer in Drime: when Drime last said so (seconds since 1970, `GoneFromDrime`)
+    var lost: Double? = nil
 
     /// Another edited version is in Drime now, or none any more (nil): what becomes of the one before (`BackupRules.oldEdit`).
     mutating func setEdit(_ new: (entry: Int64, hash: String, here: Bool)?, modified mod: Double, several: Bool) {
@@ -99,7 +107,25 @@ struct BackupRecord: Codable, Sendable, Hashable {
         if alternates?.isEmpty == true { alternates = nil }
     }
 
-    private var backedUp: [Int64] { [entryID] + [liveEntryID, editedEntryID].compactMap { $0 } }
+    /// What the backup sends of a photo: the original, a Live Photo's motion and the edited version
+    var backedUp: [Int64] { [entryID] + [liveEntryID, editedEntryID].compactMap { $0 } }
+    /// What is known of the content of one of them
+    func sha(of entry: Int64) -> String? {
+        let s = (proven ?? []).first { $0.entry == entry }?.sha ?? (sent ?? []).first { $0.entry == entry }?.sha
+        return (s ?? (entry == entryID && alternateOnly != true ? sha256 : nil))?.lowercased()
+    }
+    /// The same content lies in Drime under another ID
+    mutating func replace(_ old: Int64, by new: FileAt) {
+        if entryID == old { entryID = new.entry; entryHash = new.hash; name = new.name; sha256 = new.sha }
+        if liveEntryID == old { liveEntryID = new.entry; liveEntryHash = new.hash }
+        if editedEntryID == old { editedEntryID = new.entry; editedEntryHash = new.hash; editedHere = nil }
+        func moved(_ p: [FileProof]?) -> [FileProof]? { p?.map { $0.entry == old ? FileProof(entry: new.entry, sha: new.sha) : $0 } }
+        sent = moved(sent)
+        // (nobody has compared this one yet; of a freed photo this is all that is known of its original)
+        proven = freed ? moved(proven) : nil
+        verified = freed && verified
+        alternates = alternates?.filter { $0 != new.entry }
+    }
     /// Every file in Drime that is this photo
     var entries: [Int64] {
         let main = backedUp + (alternates ?? []) + (replacedEdits ?? [])

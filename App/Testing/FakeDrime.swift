@@ -53,7 +53,7 @@ final class FakeDrime: @unchecked Sendable {
     /// The search by hash also finds what lies in the trash
     var findsTrashed: Bool { get { lock.withLock { _findsTrashed } } set { lock.withLock { _findsTrashed = newValue } } }
 
-    /// As Drime does with an upload whose name is taken in the folder: "name (1).ext"
+    /// An upload whose name is taken in the folder becomes "name (1).ext". Off, as Drime does it: the file that was there is gone for good.
     var numbersTakenNames: Bool { get { lock.withLock { _numbersTakenNames } } set { lock.withLock { _numbersTakenNames = newValue } } }
     private var _numbersTakenNames = false
 
@@ -163,7 +163,7 @@ final class FakeDrime: @unchecked Sendable {
             if q["sharedOnly"] == "true" { return ok(["data": [Any](), "last_page": 1]) }     // nobody shares anything: else the app's own folder would count as somebody else's
             let list = files.filter { f in
                 if String(f.workspace) != q["workspaceId"] ?? "0" { return false }
-                if q["deletedOnly"] == "true" { return f.trashed && !f.folder }
+                if q["deletedOnly"] == "true" { return f.trashed }
                 if f.trashed { return false }
                 if let k = q["folderId"] { guard let p = f.parent, "f\(p)" == k else { return false } } else if f.parent != nil { return false }
                 if q["type"] == "folder", !f.folder { return false }
@@ -229,6 +229,7 @@ final class FakeDrime: @unchecked Sendable {
             n += 1
             name = "\((file.name as NSString).deletingPathExtension) (\(n)).\((file.name as NSString).pathExtension)"
         }
+        if !numbersTakenNames, let old = files.first(where: { $0.name == name && $0.parent == parent && $0.workspace == workspace && !$0.trashed && !$0.folder }) { purge(old.id) }
         return add(name, file.data, mime: file.mime, in: parent, modified: fields["lastModified"].flatMap { Int64($0) }, workspace: workspace)
     }
 }

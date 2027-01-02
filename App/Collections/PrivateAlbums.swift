@@ -365,7 +365,7 @@ struct RecentlyDeletedAlbum: View {
                         selected == Set(items.map(\.id))
                 }
             } else {
-                try await api.restoreFromTrash(items)
+                try await api.restoreWithFreeNames(items)
             }
             BackupEngine.shared.invalidateListing()
         }

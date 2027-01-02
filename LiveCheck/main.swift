@@ -387,6 +387,62 @@ do {
             created.removeAll { $0 == old.id || $0 == new.id }
         }
 
+        // ---- what the app can't know without asking: names that are taken, and files in a trashed folder (#292, #294) ----
+        do {
+            let room = try await api.createFolder("Names", in: folder)
+            func file(_ n: Int) throws -> (URL, Data) {
+                let d = Data((0..<n).map { _ in UInt8.random(in: 0...255) }), f = tmp.appendingPathComponent("name-\(UUID().uuidString)")
+                try d.write(to: f); return (f, d)
+            }
+            func upload(_ name: String, _ f: URL, _ d: Data, in parent: DrimeEntry) -> DrimeAPI.Upload {
+                DrimeAPI.Upload(file: f, name: name, size: Int64(d.count), mime: "image/jpeg", parentID: parent.id, sha256: sha(d), lastModified: taken)
+            }
+            func direct(_ name: String, in parent: DrimeEntry) async throws -> DrimeEntry {
+                let (f, d) = try file(2000), b = tmp.appendingPathComponent("name-body")
+                let (a, r) = try await URLSession.shared.upload(for: try api.directUploadRequest(upload(name, f, d, in: parent), body: b), fromFile: b)
+                return try DrimeAPI.uploadResult(a, r)
+            }
+            func tell(_ what: String, _ old: DrimeEntry, _ new: DrimeEntry, in parent: DrimeEntry) async throws {
+                let there = try await api.children(of: parent), trash = try await api.trashedMedia(all: true)
+                var known = true
+                do { _ = try await api.entry(old.id) } catch DrimeError.http(404, _) { known = false }
+                print("INFO \(what), name taken: new name the same \(new.name == old.name), old one listed \(there.contains { $0.id == old.id }), known \(known), "
+                    + "in the trash \(trash.contains { $0.id == old.id })")
+            }
+            let big1 = try await direct("big.jpg", in: room), (bigFile, bigData) = try file(6_000_000)
+            try await tell("large upload", big1, try await api.multipartUpload(upload("big.jpg", bigFile, bigData, in: room)) { _ in }, in: room)
+            let stored1 = try await direct("stored.jpg", in: room), (sf, sd) = try file(3000)
+            let (put, ref) = try await api.presignedUpload(upload("stored.jpg", sf, sd, in: room))
+            _ = try await URLSession.shared.upload(for: put, fromFile: sf)
+            try await tell("upload to the storage", stored1, try await api.register(ref, size: Int64(sd.count), sha256: sha(sd)), in: room)
+
+            let source = try await api.createFolder("Source", in: folder), original = try await direct("copy.jpg", in: source), copy1 = try await direct("copy.jpg", in: room)
+            if let made = try await api.duplicate([original.id], into: room.id).first { try await tell("copy into a folder", copy1, made, in: room) }
+            else { print("INFO copy into a folder, name taken: no copy was made") }
+
+            let back = try await direct("back.jpg", in: room)
+            try await api.trash([back.id])
+            let other = try await direct("back.jpg", in: room)
+            var renamed = true
+            do { try await api.rename(back.id, to: "back-renamed.jpg"); try await api.rename(back.id, to: "back.jpg") } catch { renamed = false }
+            print("INFO a file in the trash can be renamed: \(renamed)")
+            try await api.restoreFromTrash(back)
+            let after = try await api.children(of: room)
+            print("INFO restored with its name taken: both there \(after.contains { $0.id == back.id } && after.contains { $0.id == other.id }), "
+                + "restored one \(after.contains { $0.id == back.id }), names differ \(Set(after.filter { [back.id, other.id].contains($0.id) }.map(\.name)).count == 2)")
+
+            let inside = try await direct("inside.jpg", in: source)
+            try await api.trash([source.id])
+            let trash = try await api.inTrash()
+            let fileNow = try? await api.entry(inside.id), folderNow = try? await api.entry(source.id), data = try? await api.data(inside.hash)
+            print("INFO file in a trashed folder: listed in the trash \(trash.contains { $0.id == inside.id }), known \(fileNow != nil), marked as deleted \(fileNow?.deletedAt != nil), "
+                + "still says its folder \(fileNow?.parentId == source.id), can be loaded \(data != nil)")
+            print("INFO the trashed folder: listed in the trash \(trash.contains { $0.id == source.id && $0.isFolder }), known \(folderNow != nil), marked as deleted \(folderNow?.deletedAt != nil)")
+            check("a trashed folder can be recognised", trash.contains { $0.id == source.id } || folderNow == nil || folderNow?.deletedAt != nil)
+            let found = try await api.existing(sha256: inside.fileHash ?? "none")
+            print("INFO found by its content all the same: \(found?.id == inside.id)")
+        }
+
         try await api.trash(created)
         created = []
         check("cleanup to trash", true)

@@ -82,9 +82,10 @@ enum BackupRules {
     /// all files of an item first, `PhotoFile`.)
     static func mayLeavePhotos(burst: Bool, hasAlternatePhoto: Bool) -> Bool { !burst && !hasAlternatePhoto }
 
-    /// None of an item's files in Drime (nil: it has no such file) lies in Drime's trash.
-    static func stillInDrime(_ entries: [Int64?], trashed: Set<Int64>) -> Bool {
-        entries.compactMap { $0 }.allSatisfy { !trashed.contains($0) }
+    /// Photos whose file may be gone from Drime: a complete listing doesn't have it. Not listed is not gone (the file can lie outside the
+    /// backup folders), so Drime is asked about each. `found`: when it last said that a file is there; it is asked again after a day.
+    static func unlisted(_ entries: [Int64], listed: Set<Int64>, found: [Int64: Double], now: Double) -> [Int64] {
+        entries.filter { !listed.contains($0) && now - (found[$0] ?? 0) > 86_400 }
     }
 
     /// Every file of the item (nil: it has no such file) was proven, not only the original.
@@ -149,13 +150,18 @@ struct UploadNames {
 
     /// `taken`: the names in the folder, in small letters
     mutating func reserve(_ name: String, in folder: Int64, for owner: String, taken: Set<String>) -> String {
-        let stem = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
-        func numbered(_ i: String) -> String { stem + i + (ext.isEmpty ? "" : ".\(ext)") }
         let under = owners[folder] ?? [:]
-        func free(_ n: String) -> Bool { !taken.contains(n.lowercased()) && under[n.lowercased()].map { $0 == owner } ?? true }
-        let n = free(name) ? name : (1...999).lazy.map { numbered(" (\($0))") }.first(where: free) ?? numbered("-\(UUID().uuidString.prefix(6))")
+        let n = FileNames.numbered(name) { n in
+            let n = n.lowercased()
+            return !taken.contains(n) && under[n].map { $0 == owner } ?? true
+        }
         owners[folder, default: [:]][n.lowercased()] = owner
         return n
+    }
+
+    /// An upload iOS went on with while the app was closed has this name. Nobody else gets it until it has arrived.
+    mutating func hold(_ name: String, in folder: Int64, for owner: String) {
+        if owners[folder]?[name.lowercased()] == nil { owners[folder, default: [:]][name.lowercased()] = owner }
     }
 
     mutating func release(_ owner: String) {
@@ -220,6 +226,15 @@ enum HiddenRules {
     static func shows(file: String, _ ids: Set<String>) -> Bool { ids.contains { file.hasPrefix($0 + "-") } }
 }
 
+/// Content that was hidden or shown again, where no file in Drime is known for it.
+struct HiddenContent: Codable, Equatable, Sendable {
+    /// SHA-256
+    var s: String
+    var h: Bool
+    /// Seconds since 1970
+    var t: Double
+}
+
 /// One file in Drime was hidden or shown again, and when.
 struct HiddenMark: Codable, Equatable, Sendable {
     /// Drime entry
@@ -232,12 +247,14 @@ struct HiddenMark: Codable, Equatable, Sendable {
 }
 
 /// The hidden list as it is kept in Drime. `entries` and `hashes`: what is hidden now (all that version 1 had).
-/// `marks` (version 2) also says when, and what was shown again: so two iPhones can combine their lists.
+/// `marks` (version 2) also says when, and what was shown again: so two devices can combine their lists. `contents` does the same for what is
+/// known by its content only (docs/devices-format.md, section 8).
 struct HiddenManifest: Codable, Equatable, Sendable {
     var version = 2
     var entries: [Int64] = []
     var hashes: [String] = []
     var marks: [HiddenMark]? = nil
+    var contents: [HiddenContent]? = nil
 
     static func read(_ d: Data) -> HiddenManifest? { try? JSONDecoder().decode(HiddenManifest.self, from: d) }
 }
@@ -277,6 +294,10 @@ struct HiddenState: Equatable, Sendable {
         for f in files { if let m = f.manifest.marks {
             newest = max(newest, f.written)
             for x in m { add(x.e, sha: x.s, Flag(hidden: x.h, at: x.t)) }
+            for x in f.manifest.contents ?? [] { hashes[x.s] = Self.later(hashes[x.s], Flag(hidden: x.h, at: x.t)) }
+            // taken over from a list of version 1 by a version that didn't know `contents`
+            let dated = Set(m.compactMap(\.s)).union((f.manifest.contents ?? []).map(\.s))
+            for s in f.manifest.hashes where !dated.contains(s) { hashes[s] = Self.later(hashes[s], Flag(hidden: true, at: f.written, undated: true)) }
         } }
         if let f = files.filter({ $0.manifest.marks == nil }).max(by: { $0.written < $1.written }), f.written > newest {
             let flag = Flag(hidden: true, at: f.written, undated: true)
@@ -332,6 +353,14 @@ struct HiddenState: Equatable, Sendable {
         m.entries = entries.filter(\.value.hidden).keys.sorted()
         m.hashes = hashes.filter(\.value.hidden).keys.sorted()
         m.marks = entries.keys.sorted().map { HiddenMark(e: $0, s: sha[$0], h: entries[$0]!.hidden, t: entries[$0]!.at) }
+        // what the marks don't say
+        var told: [String: Flag] = [:]
+        for x in m.marks ?? [] { if let s = x.s { told[s] = Self.later(told[s], Flag(hidden: x.h, at: x.t)) } }
+        let more = hashes.keys.sorted().compactMap { s -> HiddenContent? in
+            let f = hashes[s]!
+            return told[s].map { $0.hidden == f.hidden && $0.at == f.at } == true ? nil : HiddenContent(s: s, h: f.hidden, t: f.at)
+        }
+        m.contents = more.isEmpty ? nil : more
         return m
     }
 }
@@ -363,7 +392,7 @@ struct PhotoFile: Codable, Sendable, Hashable {
     /// Name in Drime: never that of another file there (Drime would keep it as a new version of that one).
     static func nameInDrime(_ photo: String, _ file: String, sha: String) -> String {
         let stem = (photo as NSString).deletingPathExtension, ext = (file as NSString).pathExtension
-        return "\(stem.isEmpty ? "IMG" : stem)-\(sha.prefix(8))" + (ext.isEmpty ? "" : ".\(ext)")
+        return FileNames.own((stem.isEmpty ? "IMG" : stem) + (ext.isEmpty ? "" : ".\(ext)"), sha: sha)
     }
 
     /// A file with such a name was sent by Hide.

@@ -38,13 +38,16 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
         var storage: DrimeAPI.StorageRef? = nil
         /// How often iOS was given it before
         var tries: Int? = nil
+        /// Its name in Drime and the folder: nobody else may take that name while it is on its way
+        var name: String? = nil
+        var folderID: Int64? = nil
     }
 
     private let lock = NSLock()
     /// By the body's path: a resent upload is another task
     private var waiting: [String: CheckedContinuation<DrimeEntry, Error>] = [:]
-    /// Items whose transfer is over but whose result is still being worked on
-    private var settling: [String: Int] = [:]
+    /// Those whose transfer is over but whose result is still being worked on
+    private var settling: [UUID: Meta] = [:]
     private var eventsDelivered = false
     private var received: [Int: Data] = [:]
     private var finishEvents: (() -> Void)?
@@ -153,7 +156,7 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
         do { return try DrimeAPI.uploadResult(data, resp) } catch {
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
             if (200..<300).contains(status), let e = try? await DrimeAPI.shared.existing(sha256: meta.sha256),
-               (try? await BackupEngine.shared.liesInTrash(e.id, trustCloud: false)) == false { return e }
+               (try? await BackupEngine.shared.inDrime(e)) == true { return e }
             throw error
         }
     }
@@ -174,12 +177,13 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
     private func open() async -> [URLSessionTask] {
         await session.allTasks.filter { $0.state == .running || $0.state == .suspended }
     }
-    private func metas() async -> [Meta] { await open().compactMap(Self.meta) }
+    /// Everything that is on its way to Drime, or has just arrived there
+    func metas() async -> [Meta] { await open().compactMap(Self.meta) + lock.withLock { Array(settling.values) } }
 
     /// With the app open: uploads iOS has not begun yet, and those of items that need none any more (`due`: the ones
     /// that do), are cancelled – the caller sends what is due itself. Returns the items iOS is sending right now.
     func takeBack(due: Set<String>) async -> Set<String> {
-        var sending = lock.withLock { Set(settling.keys) }
+        var sending = lock.withLock { Set(settling.values.map(\.localID)) }
         for t in await open() {
             guard let m = Self.meta(t) else { continue }
             let awaited = lock.withLock { waiting[m.body] != nil }   // someone in the app waits for it (Hide)
@@ -195,7 +199,7 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
             t.cancel()
         }
     }
-    func activeLocalIDs() async -> Set<String> { Set(await metas().map(\.localID)).union(lock.withLock { Set(settling.keys) }) }
+    func activeLocalIDs() async -> Set<String> { Set(await metas().map(\.localID)) }
     func activeBodies() async -> Set<String> { Set(await metas().map { ($0.body as NSString).lastPathComponent }) }
 
     // MARK: URLSessionDataDelegate
@@ -210,9 +214,9 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        let meta = Self.meta(task)
+        let meta = Self.meta(task), key = UUID()
         let data = lock.withLock { () -> Data in
-            if let id = meta?.localID { settling[id, default: 0] += 1 }
+            settling[key] = meta
             return received.removeValue(forKey: task.taskIdentifier) ?? Data()
         }
         guard let meta else { return }
@@ -220,10 +224,7 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
         Task {
             let awake = await BackgroundTime.begin("upload result")
             await settle(data, response, error, meta)
-            lock.withLock {
-                let n = (settling[meta.localID] ?? 1) - 1
-                settling[meta.localID] = n > 0 ? n : nil
-            }
+            lock.withLock { settling[key] = nil }
             finishIfDone()
             await awake.end()
         }
@@ -294,7 +295,7 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
     private func register(_ ref: DrimeAPI.StorageRef, _ meta: Meta) async throws -> DrimeEntry {
         do { return try await DrimeAPI.shared.register(ref, size: meta.size, sha256: meta.sha256) } catch {
             if let e = try? await DrimeAPI.shared.existing(sha256: meta.sha256),
-               (try? await BackupEngine.shared.liesInTrash(e.id, trustCloud: false)) == false { return e }
+               (try? await BackupEngine.shared.inDrime(e)) == true { return e }
             throw error
         }
     }

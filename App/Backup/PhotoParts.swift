@@ -91,9 +91,9 @@ enum PhotoParts {
     }
 
     /// The files of this photo that Drime can't prove to hold (by entry), out of its trash. nil: Drime can't say now.
-    static func unproven(_ r: BackupRecord, trashed: Set<Int64>) async -> Set<Int64>? {
+    static func unproven(_ r: BackupRecord, now: DrimeNow) async -> Set<Int64>? {
         let files = r.files ?? []
-        var bad = Set(files.map(\.entry)).intersection(trashed.union([0]))
+        var bad = Set(files.map(\.entry)).intersection(now.trashed.union([0]))
         let ask = files.filter { !bad.contains($0.entry) }
         var failed = false
         await withTaskGroup(of: (Int64, Bool?).self) { g in
@@ -102,7 +102,7 @@ enum PhotoParts {
                 guard next < ask.count else { return }
                 let f = ask[next]; next += 1
                 g.addTask {
-                    do { return (f.entry, try await DrimeAPI.shared.verify(f.entry, sha256: f.sha)) }
+                    do { return (f.entry, try await DrimeAPI.shared.verify(f.entry, sha256: f.sha) && now.stillHolds(f.entry)) }
                     catch DrimeError.http(404, _) { return (f.entry, false) } catch { return (f.entry, nil) }
                 }
             }

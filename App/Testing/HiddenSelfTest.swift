@@ -69,7 +69,7 @@ enum HiddenSelfTest {
     static func inPhotos(_ lid: String) -> Bool { asset(lid) != nil }
 
     /// A new photo in the simulator's library, known to the app. Returns its localIdentifier.
-    static func photo() async -> String {
+    static func photo(named name: String? = nil) async -> String {
         await active()
         count += 1
         let data = picture(count), n = count
@@ -78,7 +78,7 @@ enum HiddenSelfTest {
             try await PHPhotoLibrary.shared().performChanges {
                 let r = PHAssetCreationRequest.forAsset()
                 let o = PHAssetResourceCreationOptions()
-                o.originalFilename = "HIDE_\(n).JPG"
+                o.originalFilename = name ?? "HIDE_\(n).JPG"
                 r.addResource(with: .photo, data: data, options: o)
                 r.creationDate = Date(timeIntervalSince1970: 1_500_000_000 + Double(n) * 86_400)
                 box.lid = r.placeholderForCreatedAsset?.localIdentifier
@@ -174,6 +174,9 @@ enum HiddenSelfTest {
             await hdrLive()
             await autoThenDone()
             await missingInDrime()
+            try await sameNames()
+            try await folderInTrash()
+            try await deletedInDrime()
             await unreachable()
             await interrupted()
             await unhideWithEdit()
@@ -542,13 +545,10 @@ enum HiddenSelfTest {
         guard let old = ledger.record(local: b) else { expect(false, "backed up"); return }
         drime.change(old.entryID) { $0.trashed = true }
         drime.findsTrashed = true
-        let w = await hide([j])
-        expect(w.removed == 0 && w.waiting == 1 && inPhotos(b), "not removed while Drime only has it in the trash: \(w)")
-        expect(hidden(j), "hidden here")
+        let s = await hide([j])
         drime.findsTrashed = false
-        let s = await finishPending()
         let file = ledger.record(asset: j).flatMap { drime.file($0.entryID) }
-        expect(s.removed == 1 && file?.trashed == false && file?.data == two, "sent again, then removed: \(s)")
+        expect(s.removed == 1 && hidden(j) && file?.trashed == false && file?.data == two, "sent again although Drime finds the one in the trash, then removed: \(s)")
 
         begin("Damaged in Drime since the backup")
         let c = await photo(), k = id(c), three = await bytes(c)
@@ -570,6 +570,70 @@ enum HiddenSelfTest {
         drime.confirmsNothing = false
         let f = await finishPending()
         expect(f.removed == 1 && !inPhotos(e), "removed once Drime confirms it: \(f)")
+    }
+
+    /// Drime puts a file in the place of another one of its name
+    static func sameNames() async throws {
+        begin("Two photos of one name")
+        let a = await photo(named: "SAME.JPG"), b = await photo(named: "SAME.JPG"), one = await bytes(a), two = await bytes(b)
+        await backUp([a])
+        guard let first = ledger.record(local: a)?.entryID else { expect(false, "backed up"); return }
+        // after a start, with a listing from before the first one was sent
+        ledger.removeCloud([first])
+        DrimeLayout.shared.reset()
+        try await DrimeLayout.shared.prepare()
+        await backUp([b])
+        let second = ledger.record(local: b).flatMap { drime.file($0.entryID) }
+        expect(drime.file(first)?.data == one, "the first one is still in Drime")
+        expect(second?.data == two && second?.name == "SAME (1).JPG", "the second one has a name of its own: \(second?.name ?? "-")")
+    }
+
+    /// Drime says nothing about the files in a folder that was moved to the trash
+    static func folderInTrash() async throws {
+        begin("The folder is in Drime's trash")
+        let a = await photo(), b = await photo(), i = id(a)
+        await backUp([a, b])
+        if let x = asset(b) { let ok = await FreeUp.shared.prepare(x, storePreviews: false); expect(ok, "proven in Drime") }
+        guard let folder = ledger.record(local: a).flatMap({ drime.file($0.entryID)?.parent }) else { expect(false, "backed up"); return }
+        drime.change(folder) { $0.trashed = true }
+        if let x = asset(b) { let n = await FreeUp.shared.remove([x]); expect(n == 0 && inPhotos(b), "nothing is freed: \(n)") }
+        let r = await hide([i])
+        expect(r.removed == 0 && r.waiting == 1 && inPhotos(a), "nothing hidden leaves Photos: \(r)")
+        drime.change(folder) { $0.trashed = false }
+        let s = await finishPending()
+        expect(s.removed == 1 && !inPhotos(a), "it does once the folder is back: \(s)")
+    }
+
+    static func deletedInDrime() async throws {
+        begin("Deleted in Drime")
+        let gone = GoneFromDrime.shared
+        func listed() async throws { try await look(); await gone.checking?.value }
+        func entry(_ l: String) -> Int64 { ledger.record(local: l)?.entryID ?? 0 }
+        let a = await photo(), b = await photo(), c = await photo(), d = await photo(), all = [a, b, c, d]
+        await backUp(all)
+        try await listed()
+        expect(all.allSatisfy { !gone.here.contains($0) }, "nothing is missing")
+        let was = all.map(entry)
+        drime.purge(was[0])
+        drime.change(was[1]) { $0.trashed = true }
+        // the third lies there twice, and the one the backup knew is removed
+        let twin = drime.file(was[2]).map { drime.add("TWIN.JPG", $0.data, mime: $0.mime, in: $0.parent) }
+        drime.purge(was[2])
+        // the fourth was moved out of the backup's folders
+        let other = drime.add("Somewhere Else", Data(), mime: "", in: nil, folder: true)
+        drime.change(was[3]) { $0.parent = other.id }
+        let sent = drime.files.count
+        try await listed()
+        expect(gone.here.contains(a) && gone.here.contains(b), "both are listed")
+        expect(!gone.here.contains(c) && entry(c) == twin?.id, "found again by its content")
+        expect(!gone.here.contains(d) && entry(d) == was[3], "elsewhere in Drime is not gone")
+        expect(drime.files.count == sent, "nothing is sent by itself")
+        drime.change(was[1]) { $0.trashed = false }
+        try await listed()
+        expect(!gone.here.contains(b) && ledger.record(local: b)?.lost == nil, "recovered in Drime: no longer listed")
+        await active(); await gone.backUpAgain([a])
+        let again = await bytes(a), file = drime.file(entry(a))
+        expect(!gone.here.contains(a) && file?.data == again && file?.trashed == false, "sent again when asked to")
     }
 
     static func unreachable() async {
