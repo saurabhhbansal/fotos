@@ -9059,6 +9059,121 @@
           }
         }
       }
+    },
+    "It is only on this iPhone now.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "It is only on this iPad now."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "It is only on this iPhone now."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "They are only on this iPhone now.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "They are only on this iPad now."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "They are only on this iPhone now."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Only on this iPhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Only on this iPad"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Only on this iPhone"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "These were backed up and then deleted in Drime. They are only on this iPhone now and are not sent again by themselves.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "These were backed up and then deleted in Drime. They are only on this iPad now and are not sent again by themselves."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "These were backed up and then deleted in Drime. They are only on this iPhone now and are not sent again by themselves."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "The originals of these left this iPhone to free up space and were deleted in Drime since. As long as they are in Drime’s trash, you can restore them in Recently Deleted.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The originals of these left this iPad to free up space and were deleted in Drime since. As long as they are in Drime’s trash, you can restore them in Recently Deleted."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The originals of these left this iPhone to free up space and were deleted in Drime since. As long as they are in Drime’s trash, you can restore them in Recently Deleted."
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "version": "1.1"
