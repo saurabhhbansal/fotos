@@ -27,6 +27,8 @@ final class PhotosWatch: NSObject, PHPhotoLibraryChangeObserver, @unchecked Send
         let seen = changes
         try? await Task.sleep(for: .seconds(2))
         let engine = BackupEngine.shared
+        // a photo that was recovered gets its files back before the backup takes it for a new one
+        if seen == changes { await GalleryDeletions.shared.look() }
         if seen == changes, engine.running || LongWork.inFrontOrGranted { engine.photosChanged() }
     }
 }

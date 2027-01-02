@@ -22,6 +22,8 @@ struct DrimeEntry: Identifiable, Codable, Sendable, Hashable {
     let thumbnailURL: String?
     /// nil or 0: the personal one
     var workspaceId: Int64?
+    /// Set while it lies in the trash
+    var deletedAt: String?
 
     var isFolder: Bool { type == "folder" }
 
@@ -29,7 +31,7 @@ struct DrimeEntry: Identifiable, Codable, Sendable, Hashable {
         case id, name, type, hash, mime
         case parentId = "parent_id", fileSize = "file_size", fileHash = "file_hash"
         case capturedAt = "captured_at", clientLastModified = "client_last_modified"
-        case createdAt = "created_at", thumbnailURL = "thumbnail_url", workspaceId = "workspace_id"
+        case createdAt = "created_at", thumbnailURL = "thumbnail_url", workspaceId = "workspace_id", deletedAt = "deleted_at"
     }
 
     init(id: Int64, name: String, type: String, hash: String, parentId: Int64?, fileSize: Int64?, fileHash: String?,
@@ -56,6 +58,7 @@ struct DrimeEntry: Identifiable, Codable, Sendable, Hashable {
         createdAt = try? c.decodeIfPresent(String.self, forKey: .createdAt)
         thumbnailURL = try? c.decodeIfPresent(String.self, forKey: .thumbnailURL)
         workspaceId = c.flexInt(.workspaceId)
+        deletedAt = try? c.decodeIfPresent(String.self, forKey: .deletedAt)
     }
 }
 
@@ -628,7 +631,11 @@ final class DrimeAPI: @unchecked Sendable {
         let response: Response = try await json("file-entries/delete", method: "POST",
                                                 body: ["entryIds": ids, "deleteForever": false])
         guard response.status == "success" else { throw DrimeError.invalidResponse }
+        lock.withLock { _trashings += 1 }
     }
+    /// How often this app put something into the trash: what it held before says nothing any more.
+    var trashings: Int { lock.withLock { _trashings } }
+    private var _trashings = 0
 
     /// The app's own small files after it replaced them: to the trash like everything, then out of it for good. Only plain
     /// files that lie in `folder`, one of the app's own. What Drime does not delete stays in its trash; nothing is tried twice.
@@ -650,16 +657,23 @@ final class DrimeAPI: @unchecked Sendable {
         }
     }
 
-    /// The trash of all `workspaces`. It spans an entire workspace, including files outside Camera uploads.
-    /// `all`: every file, not only photos and videos.
+    /// The photos and videos in the trash of all `workspaces`. It spans an entire workspace, including files outside Camera uploads.
+    /// `all`: every file.
     func trashedMedia(all: Bool = false) async throws -> [DrimeEntry] {
+        try await inTrash().filter { e in
+            !e.isFolder && (all || e.type == "image" || e.type == "video" || e.mime?.hasPrefix("image/") == true || e.mime?.hasPrefix("video/") == true)
+        }
+    }
+
+    /// Everything the trash lists, files and folders
+    func inTrash() async throws -> [DrimeEntry] {
         var out: [DrimeEntry] = []
         for w in workspaces {
-            do { out += try await trashedMedia(all: all, in: w) } catch where w != 0 && Self.closed(error) {}
+            do { out += try await inTrash(of: w) } catch where w != 0 && Self.closed(error) {}
         }
         return out
     }
-    private func trashedMedia(all: Bool, in workspace: Int64) async throws -> [DrimeEntry] {
+    private func inTrash(of workspace: Int64) async throws -> [DrimeEntry] {
         var result: [DrimeEntry] = []
         var seen = Set<Int64>()
         var page = 1
@@ -668,11 +682,7 @@ final class DrimeAPI: @unchecked Sendable {
             let p: Page = try await json("drive/file-entries", query: [
                 "workspaceId": String(workspace), "deletedOnly": "true", "perPage": "250", "page": String(page)
             ])
-            for e in p.data where !e.isFolder && seen.insert(e.id).inserted {
-                if all || e.type == "image" || e.type == "video" || e.mime?.hasPrefix("image/") == true || e.mime?.hasPrefix("video/") == true {
-                    result.append(e)
-                }
-            }
+            result += p.data.filter { seen.insert($0.id).inserted }
             if page >= (p.lastPage ?? 1) || p.data.isEmpty { break }
             page += 1
         }
@@ -1153,6 +1163,53 @@ extension DrimeAPI {
         case "3gp": "video/3gpp"
         default: "video/quicktime"
         }
+    }
+}
+#endif
+
+#if canImport(CryptoKit)
+import CryptoKit
+
+extension DrimeAPI {
+    /// The app's own small files that it or other devices write again and again: lists, notes, parts of the analysis.
+    /// - Drime puts a file in the place of another one of its name, for good. So `old`, the copies the new one was made from, must hold nothing
+    ///   that was not read. If another file has the name (one that can't be read, or that another device has just written), the new one gets a number.
+    /// - What is left of `old` (numbered copies) goes to the trash, with `proven` only once Drime proves that it holds the new file.
+    /// - `valid`: still the same account and folder? Asked after each step; if not, nothing else is touched and the result is nil.
+    /// - `exactly`: one of `old` that has this name stays if the new file got another one, for those who look for this name only.
+    @discardableResult
+    func replace(_ old: [Int64], with data: Data, as name: String, mime: String = "application/json", in folder: DrimeEntry, proven: Bool = true,
+                 exactly: Bool = false, valid: @Sendable () async -> Bool = { true }) async throws -> DrimeEntry? {
+        let dir = FileManager.default.temporaryDirectory, id = UUID().uuidString
+        let file = dir.appendingPathComponent("notes-\(id)"), body = dir.appendingPathComponent("notes-body-\(id)")
+        defer { try? FileManager.default.removeItem(at: file); try? FileManager.default.removeItem(at: body) }
+        try data.write(to: file, options: .atomic)
+        let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let there = try await children(of: folder), others = Set(there.filter { !old.contains($0.id) }.map { $0.name.lowercased() })
+        let free = FileNames.numbered(name) { !others.contains($0.lowercased()) }
+        let up = Upload(file: file, name: free, size: Int64(data.count), mime: mime, parentID: folder.id, sha256: sha,
+                        lastModified: Int64(Date().timeIntervalSince1970 * 1000), workspace: folder.workspaceId ?? 0)
+        guard await valid() else { return nil }
+        let entry: DrimeEntry
+        if up.size >= Self.multipartCutoff {
+            entry = try await multipartUpload(up) { _ in }
+        } else {
+            let (d, resp) = try await upload(try directUploadRequest(up, body: body), body: body, on: session)
+            entry = try Self.uploadResult(d, resp)
+        }
+        guard await valid() else { return nil }
+        if proven {
+            guard try await verify(entry.id, sha256: sha) else { throw DrimeError.integrity }
+            guard await valid() else { return nil }
+        }
+        if exactly, entry.name != name, there.contains(where: { old.contains($0.id) && $0.name == name }) { return entry }
+        // the one whose place the new file took is gone already, and Drime may refuse a whole list for it
+        let place = there.filter { old.contains($0.id) && $0.name == entry.name }
+        let stale = old.filter { $0 != entry.id && !(place.count == 1 && place[0].id == $0) }
+        do { try await trash(stale) } catch DrimeError.http {
+            if stale.count > 1 { for x in stale { try? await trash([x]) } }
+        } catch {}
+        return entry
     }
 }
 #endif

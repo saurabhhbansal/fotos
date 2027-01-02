@@ -459,17 +459,14 @@ struct AllGrid: View {
                 await timeline.loadAll()
                 try? await Task.sleep(for: .milliseconds(100))
             }
-            // Objekt liegt in einem Stapel und ist nicht die sichtbare Fassung → zur sichtbaren springen
-            var target = id
-            if cellIndex[id] == nil, let p = (try? await ImmichClient.shared.asset(id))?.stack?.primaryAssetId { target = p }
             guard app.revealID == id else { return }    // another one was asked for meanwhile
-            guard let i = cellIndex[target] else { app.revealID = nil; return }
+            guard let i = cellIndex[id] else { app.revealID = nil; return }
             try? await Task.sleep(for: .milliseconds(120))
             grid.scroll(to: i, anchor: .center)
-            highlight = target
+            highlight = id
             app.revealID = nil
             try? await Task.sleep(for: .seconds(1.2))
-            if highlight == target { withAnimation(.easeOut(duration: 0.5)) { highlight = nil } }
+            if highlight == id { withAnimation(.easeOut(duration: 0.5)) { highlight = nil } }
         }
     }
 

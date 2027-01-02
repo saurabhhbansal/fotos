@@ -402,6 +402,8 @@ struct AgentBatch: Codable, Sendable, Identifiable, Equatable {
     var creating: String?
     /// Album IDs with the same name that already existed before `creating` started
     var creatingBefore: [String]?
+    /// Came through this phone's own server, not through the queue in Drime
+    var local: Bool?
 
     var finished: Bool { results.count >= count }
     var waiting: Bool { results.contains { $0.status == .waiting } }

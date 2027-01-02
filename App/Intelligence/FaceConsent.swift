@@ -116,14 +116,11 @@ struct FaceConsentPage: View {
             dismiss()
         } extra: {
             if !FaceStore.usesApple {
-                VStack(alignment: .leading, spacing: 6) {
-                    Toggle("Keep People in Drime", isOn: $copy).accessibilityIdentifier("people.ask.copy")
+                Section { Toggle("Keep People in Drime", isOn: $copy).accessibilityIdentifier("people.ask.copy") } footer: {
                     Text("Saves the faces’ places and numbers, the groups, and the names and birthdays you give in a file in your own Drime. Your other devices and a new installation then know everyone at once. Drime could technically read it.")
-                        .font(.footnote).foregroundStyle(.secondary)
                 }
-                .padding(16).background(Color.card, in: .rect(cornerRadius: 20))
             }
-            Text("You can change this and delete everything about people at any time under Search & People.").font(.footnote).foregroundStyle(.secondary)
+            Section {} footer: { Text("You can change this and delete everything about people at any time under Search & People.") }
         }
     }
 

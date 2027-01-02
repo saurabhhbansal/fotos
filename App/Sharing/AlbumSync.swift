@@ -207,7 +207,7 @@ final class AlbumSync {
         account = DrimeAccountStore.account?.id ?? account
         let c = icloud(id)
         let before = albums.first { $0.id == id } ?? SyncedAlbum(version: SyncedAlbum.currentVersion, id: id, localID: c?.localID ?? "", title: title, everything: false)
-        let next = Rules.choose(before, present: c.map(photos) ?? [], selected: selected)
+        let next = Rules.choose(before, present: c.map(photos) ?? [], selected: selected, now: Date().timeIntervalSince1970)
         for x in next.leaving { if let e = x.entry { OfflineStore.shared.remove(Self.itemID(e)) } }
         replace(id, next)
         save()
@@ -349,6 +349,7 @@ final class AlbumSync {
             guard !Task.isCancelled, waitsFor == nil else { return }
             do { try await sync(id) } catch {
                 if Task.isCancelled { return }
+                if error as? SharingError == .newerNotes { problems[id] = String(localized: "Update Fotos to sync this album"); continue }
                 rest(error, id)
                 return
             }
@@ -467,7 +468,8 @@ final class AlbumSync {
                 guard let note = files.filter({ Self.isNotes($0) && ($0.fileSize ?? .max) <= SyncedAlbum.maxBytes }).max(by: { $0.id < $1.id }),
                       let d = try? await api.data(note.hash),
                       let a = Rules.read(d) else { continue }
-                let x = Rules.restored(a, folder: f.id, hash: f.hash, holds: Set(files.map(\.id)))
+                var x = Rules.restored(a, folder: f.id, hash: f.hash, holds: Set(files.map(\.id)))
+                x.read = [note.id]
                 guard !known(), !x.kept.isEmpty, !albums.contains(where: { $0.id == x.id }) else { continue }
                 albums.append(x)
                 found = true
@@ -557,6 +559,8 @@ final class AlbumSync {
         }
 
         let files = try await api.children(of: entry), byID = Dictionary(files.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        // the choices made on other devices come first: a photo left out there is missing in the folder, too
+        try await readNotes(id, files)
         change(id) { a in
             for i in a.items.indices {
                 guard let e = a.items[i].entry else { continue }
@@ -683,17 +687,44 @@ final class AlbumSync {
         return Put(entry: e, sha: sha, size: size, contentID: cid)
     }
 
+    /// What other devices noted in the album's folder since this one last looked
+    private func readNotes(_ id: String, _ files: [DrimeEntry]) async throws {
+        guard let a = album(id) else { return }
+        let known = Set(a.read ?? [])
+        var found: [(id: Int64, album: SyncedAlbum)] = []
+        for f in files.filter(Self.isNotes).sorted(by: { $0.id < $1.id }) where !known.contains(f.id) {
+            guard (f.fileSize ?? .max) <= SyncedAlbum.maxBytes else { throw SharingError.newerNotes }     // none of this version
+            let d = try await api.data(f.hash)
+            guard !Rules.newer(d) else { throw SharingError.newerNotes }
+            if let n = Rules.read(d) { found.append((f.id, n)) }
+        }
+        guard !found.isEmpty else { return }
+        // names are what photos have in common on two devices
+        let here = icloud(id).map(photos) ?? []
+        await readNames(here.map(\.lid))
+        guard let now = album(id) else { return }
+        let had = now.items.filter(\.chosen).count
+        change(id) { a in
+            for i in a.items.indices where a.items[i].name == nil { a.items[i].name = names[a.items[i].lid] }
+            a = Rules.merged(a, with: found.map(\.album), holds: Set(files.map(\.id)))
+            if let c = icloud(id) { a = Rules.relinked(a, present: photos(c)) }
+            a.read = Array(Set((a.read ?? []) + found.map(\.id)).intersection(files.map(\.id))).sorted()
+        }
+        save()
+        if album(id)?.items.filter(\.chosen).count != had { publish() }
+    }
+
     /// The choices, next to the photos: a reinstall and other devices read them.
     private func writeNotes(_ id: String, _ folder: Folder) async throws {
+        guard album(id)?.changed == true else { return }
+        // Sending can take an hour, and Drime puts the new file in the place of the one that is there: read first what came meanwhile
+        let there = try await api.children(of: folder.entry)
+        try await readNotes(id, there)
         guard var a = album(id), a.changed == true else { return }
         let was = a
-        a.changed = nil; a.told = nil; a.version = SyncedAlbum.currentVersion
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("original-\(UUID().uuidString).json")
-        defer { try? FileManager.default.removeItem(at: file) }
-        try JSONEncoder().encode(a).write(to: file, options: .atomic)
-        let e = try await SharedAlbums.shared.send(file, name: SyncedAlbum.notes, mime: "application/json", modified: Date(), into: folder.entry)
-        change(id) { if $0 == was { $0.changed = nil } }
-        let old = folder.files.filter { Self.isNotes($0) && $0.id != e.id }
-        if !old.isEmpty { try? await api.eraseReplaced(old, in: folder.entry) }
+        a.changed = nil; a.told = nil; a.read = nil; a.version = SyncedAlbum.currentVersion
+        let old = there.filter { Self.isNotes($0) && was.read?.contains($0.id) == true }
+        guard let e = try await api.replace(old.map(\.id), with: try JSONEncoder().encode(a), as: SyncedAlbum.notes, in: folder.entry) else { return }
+        change(id) { if $0 == was { $0.changed = nil }; $0.read = [e.id] }
     }
 }

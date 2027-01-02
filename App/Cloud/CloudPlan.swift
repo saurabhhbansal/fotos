@@ -1,6 +1,6 @@
 import Foundation
 
-// What one cloud needs to be in step with the library (docs/devices-format.md, section 8).
+// What one cloud needs to be in step with the library (docs/devices-format.md, section 10).
 // Foundation only – tested by scripts/check-clouds.swift against a stand-in.
 
 enum CloudPlan {

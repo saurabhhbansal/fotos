@@ -76,7 +76,7 @@ final class MoveTests: XCTestCase {
         XCTAssertEqual(fotos.count, 1, "one Fotos to choose, the new app")
         XCTAssertTrue(tap([fotos.firstMatch], timeout: 10))
 
-        XCTAssertTrue(new.wait(for: .runningForeground, timeout: 60), "the new app opens")
+        XCTAssertTrue(new.wait(for: .runningForeground, timeout: 180), "the new app opens")     // iOS copies the file first; 16 s on a busy Mac
         XCTAssertTrue(tap(allow, timeout: 60), "iOS asks for the photos")
         let again = new.descendants(matching: .any)["consent.again"].firstMatch
         XCTAssertTrue(again.waitForExistence(timeout: 90), "everything is read"); shot("3-ready")

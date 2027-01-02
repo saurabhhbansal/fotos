@@ -13,6 +13,8 @@ struct SyncedItem: Codable, Equatable, Sendable {
     var video: Bool
     /// Selected in the review. false is remembered: this photo is not to be synced.
     var chosen: Bool
+    /// When that was decided (seconds since 1970). nil: by itself, or by an earlier version
+    var at: Double?
     /// Its name in the shared album; nil until it was read
     var name: String?
     var offset: Int?
@@ -33,6 +35,10 @@ struct SyncedItem: Codable, Equatable, Sendable {
     /// Wanted and in Drime
     var synced: Bool { chosen && entry != nil }
     var entries: [Int64] { [entry, liveEntry].compactMap { $0 } }
+    mutating func takeCopy(of x: SyncedItem) {
+        entry = x.entry; hash = x.hash; file = x.file; size = x.size; mime = x.mime; sha = x.sha; thumbnail = x.thumbnail
+        liveEntry = x.liveEntry; liveHash = x.liveHash
+    }
     mutating func forgetCopy() {
         entry = nil; hash = nil; file = nil; size = nil; mime = nil; sha = nil; thumbnail = nil; liveEntry = nil; liveHash = nil
     }
@@ -48,6 +54,8 @@ struct SyncedAlbum: Codable, Equatable, Sendable {
     var title: String
     /// All photos were selected: new ones are synced without asking
     var everything: Bool
+    /// When that was decided
+    var everythingAt: Double?
     var items: [SyncedItem] = []
     /// Its folder in Drime
     var folder: Int64?
@@ -56,6 +64,8 @@ struct SyncedAlbum: Codable, Equatable, Sendable {
     var told: [String]?
     /// The notes in Drime are older than this
     var changed: Bool?
+    /// The notes in Drime that are in here already (file IDs). Only on this iPhone.
+    var read: [Int64]?
 
     /// Exactly the file in the album's folder that holds these notes
     static let notes = "fotos-album-sync.json"
@@ -95,13 +105,57 @@ enum AlbumSyncRules {
     }
 
     /// The owner confirmed the review: `selected` are to be in Drime, everything else shown is not.
-    static func choose(_ a: SyncedAlbum, present: [Photo], selected: Set<String>) -> SyncedAlbum {
+    /// Only what they changed counts as decided now: the rest may be decided otherwise on another device since.
+    static func choose(_ a: SyncedAlbum, present: [Photo], selected: Set<String>, now: Double) -> SyncedAlbum {
         var out = a
-        for i in out.items.indices { out.items[i].chosen = selected.contains(out.items[i].lid) }
-        for p in unknown(a, present: present) { out.items.append(item(p, chosen: selected.contains(p.lid))) }
+        for i in out.items.indices {
+            let on = selected.contains(out.items[i].lid)
+            if out.items[i].chosen != on { out.items[i].chosen = on; out.items[i].at = now }
+        }
+        for p in unknown(a, present: present) { out.items.append(item(p, chosen: selected.contains(p.lid), at: now)) }
         // (a photo that is only in Drime any more says nothing about new ones)
         out.everything = !present.isEmpty ? present.allSatisfy { selected.contains($0.lid) } : a.everything
+        if out.everything != a.everything || a.items.isEmpty { out.everythingAt = now }
         out.told = nil; out.changed = true
+        return out
+    }
+
+    /// What the notes of this album in Drime say, put together with what this iPhone knows, photo by photo: the later choice counts, and of two
+    /// without a time the one that leaves the photo out (the other can be one nobody made). `holds`: the files in the album's folder.
+    /// `changed` is set where the notes lack something.
+    static func merged(_ mine: SyncedAlbum, with notes: [SyncedAlbum], holds: Set<Int64>) -> SyncedAlbum {
+        var out = mine
+        for theirs in notes {
+            var free = Set(theirs.items.indices)
+            /// Another device knows a photo by another identifier: by its copy in Drime then, or by name and time
+            func find(_ x: SyncedItem, _ same: (SyncedItem) -> Bool) -> Int? { free.filter { same(theirs.items[$0]) }.min() }
+            var pairs: [Int: Int] = [:]
+            func pair(_ same: (SyncedItem, SyncedItem) -> Bool) {
+                for i in out.items.indices where pairs[i] == nil {
+                    if let n = find(out.items[i], { same(out.items[i], $0) }) { pairs[i] = n; free.remove(n) }
+                }
+            }
+            pair { $0.lid == $1.lid }
+            pair { $0.entry != nil && $0.entry == $1.entry }
+            pair { a, b in
+                guard let x = a.name?.lowercased(), !x.isEmpty, x == b.name?.lowercased() else { return false }
+                return a.video == b.video && abs(a.taken - b.taken) < 1.5
+            }
+            for i in out.items.indices {
+                guard let n = pairs[i] else { out.changed = true; continue }
+                let x = theirs.items[n], was = out.items[i]
+                let a = was.at ?? 0, b = x.at ?? 0
+                if b > a || (a == b && !x.chosen) { out.items[i].chosen = x.chosen; out.items[i].at = x.at }
+                if was.name == nil { out.items[i].name = x.name }
+                func there(_ e: Int64?) -> Bool { e.map(holds.contains) ?? false }
+                if !there(was.entry), there(x.entry) { out.items[i].takeCopy(of: x) }
+                if out.items[i].chosen != x.chosen || out.items[i].entry != x.entry { out.changed = true }
+            }
+            out.items += free.sorted().map { theirs.items[$0] }
+            let a = out.everythingAt ?? 0, b = theirs.everythingAt ?? 0
+            if b > a || (a == b && !theirs.everything) { out.everything = theirs.everything; out.everythingAt = theirs.everythingAt }
+            if out.everything != theirs.everything { out.changed = true }
+        }
         return out
     }
 
@@ -121,8 +175,8 @@ enum AlbumSyncRules {
         return (out, tell.count)
     }
 
-    static func item(_ p: Photo, chosen: Bool) -> SyncedItem {
-        SyncedItem(lid: p.lid, taken: p.taken, video: p.video, chosen: chosen, name: p.name, offset: p.offset, ratio: p.ratio, durationMs: p.durationMs)
+    static func item(_ p: Photo, chosen: Bool, at: Double? = nil) -> SyncedItem {
+        SyncedItem(lid: p.lid, taken: p.taken, video: p.video, chosen: chosen, at: at, name: p.name, offset: p.offset, ratio: p.ratio, durationMs: p.durationMs)
     }
 
     /// iOS gives photos new identifiers when Shared Albums were off for a while, or on another iPhone: the same photo is
@@ -163,6 +217,12 @@ enum AlbumSyncRules {
             if !taken.contains(s.lowercased()) { return s }
             n += 1
         }
+    }
+
+    /// Notes of a newer version: they may mean something this one doesn't know, and are never written over.
+    static func newer(_ d: Data) -> Bool {
+        struct V: Decodable { let version: Int? }
+        return ((try? JSONDecoder().decode(V.self, from: d))?.version ?? 1) > SyncedAlbum.currentVersion
     }
 
     /// Notes from Drime. nil: not readable, or from a newer version that may mean something else by them.

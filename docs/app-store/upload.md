@@ -6,7 +6,8 @@ Without a developer account it can only do the first two, which it does whenever
 ## 1. Account
 
 Join the [Apple Developer Program](https://developer.apple.com/programs/enroll/). The legal name is shown as the seller. Accept the agreements in
-[App Store Connect](https://appstoreconnect.apple.com) under Business; the Paid Apps Agreement is needed only for tips.
+[App Store Connect](https://appstoreconnect.apple.com) under Business. The Paid Apps Agreement is not needed for TestFlight, only before the app is sold
+([price.md](price.md)).
 
 ## 2. Register the IDs, on the first day
 
@@ -69,6 +70,6 @@ What to keep up while the app is on TestFlight, however long that is ([Apple's p
 - **Every build stops after 90 days.** Send a new one every two months, also when nothing changed. If one runs out, the app no longer opens; its data stays on the device and in Drime,
   and the next build goes on with it. Nobody should delete the app meanwhile.
 - **The membership** in the Developer Program is paid each year. When it ends, so do the builds.
-- **Tips bring no money here**: Apple doesn't charge testers. As long as the products aren't made in App Store Connect the app shows no Support button, and the Paid Apps Agreement isn't needed.
-- **Not needed for TestFlight alone**: the store's pictures, description, keywords, age rating, countries and trader status ([listing.md](listing.md)), and the tips.
+- **Nothing is paid for TestFlight**, and nothing may be asked for it. The Paid Apps Agreement isn't needed yet.
+- **Not needed for TestFlight alone**: the store's pictures, description, keywords, age rating, countries and trader status ([listing.md](listing.md)), and the price ([price.md](price.md)).
 - **Needed for external testers**: the demo accounts, Drime's approval, the texts in [review.md](review.md) and the privacy policy.

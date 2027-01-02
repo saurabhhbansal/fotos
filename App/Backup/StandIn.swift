@@ -185,6 +185,7 @@ enum StandIn {
     /// after batch; never items hidden in this app: a copy in Photos would show them there.
     @MainActor private static func waiting(_ only: Set<String>?) -> [BackupRecord] {
         Ledger.shared.records.values.filter { $0.freed && $0.standIn == nil && $0.snapshot != nil && !failed.contains($0.localID)
+            && Ledger.shared.vanished[$0.localID] == nil    // its copy was deleted in Photos: no new one
             && !Ledger.shared.isHidden($0) && (only?.contains($0.localID) ?? true) }
     }
 

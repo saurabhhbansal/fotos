@@ -1,7 +1,6 @@
 import SwiftUI
 import AVKit
 import CoreImage
-import CryptoKit
 
 /// Video bearbeiten: the same editor as for photos, opened on its “Video” tab (trim, sound, slo-mo).
 struct VideoTrimView: View {
@@ -260,7 +259,7 @@ final class EditVideo {
     }
 
     /// The finished .mov. Only cut or muted: copied without encoding again (full quality, HDR stays).
-    func export(_ source: AVAsset, _ s: EditState, _ r: EditRenderer) async throws -> URL {
+    func export(_ source: AVAsset, _ s: EditState, _ r: EditRenderer, progress: @escaping @MainActor (Double) -> Void) async throws -> URL {
         pause()
         let slow = slow(s.video), range = range(s.video), look = s.hasColor || s.hasGeometry
         // without slo-mo the same composition with nothing stretched: one video and the playable sound track
@@ -279,17 +278,14 @@ final class EditVideo {
         if slow != nil { ex.audioTimePitchAlgorithm = .varispeed }
         ex.metadata = (try? await source.load(.metadata)) ?? []             // Ort, Kamera, Aufnahmedatum
         let out = FileManager.default.temporaryDirectory.appendingPathComponent("original-edit-\(UUID().uuidString).mov")
+        let watch = Task { @MainActor in
+            for await state in ex.states(updateInterval: 0.25) { if case .exporting(let p) = state { progress(p.fractionCompleted) } }
+        }
+        defer { watch.cancel() }
         do { try await ex.export(to: out, as: .mov) } catch { try? FileManager.default.removeItem(at: out); throw error }
         return out
     }
 
-    nonisolated static func sha1(_ url: URL) throws -> String {
-        var h = Insecure.SHA1()
-        let f = try FileHandle(forReadingFrom: url)
-        try f.forEachChunk { h.update(data: $0) }
-        try f.close()
-        return h.finalize().map { String(format: "%02x", $0) }.joined()
-    }
 }
 
 extension Fmt {

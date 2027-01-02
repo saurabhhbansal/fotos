@@ -149,21 +149,21 @@ struct MovedPage: View {
     @State private var asked = false
 
     var body: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "arrow.right.circle").font(.system(size: 52)).foregroundStyle(.tint)
-            Text("Fotos Has Moved").font(.title2.bold()).accessibilityIdentifier("moved.title")
-            Text("Go on in the new Fotos app. This app no longer backs up. Delete it once everything is in the new one.")
-                .foregroundStyle(.secondary).multilineTextAlignment(.center)
+        SetupPage(art: .symbol("arrow.right.circle"), title: "Fotos Has Moved",
+                  message: "Go on in the new Fotos app. This app no longer backs up. Delete it once everything is in the new one.",
+                  titleID: "moved.title") {
+            EmptyView()
+        } answers: {
             if MoveArchive.otherInstalled, let u = URL(string: "\(MoveArchive.newID)://") {
-                Button { openURL(u) } label: { Text("Open the New App").font(.headline).frame(maxWidth: .infinity, minHeight: 50) }.buttonStyle(.glassProminent)
+                AnswerButton(title: "Open the New App") { openURL(u) }
             }
-            Button("Use This App Again") { asked = true }.accessibilityIdentifier("moved.stay")
+            AnswerButton(title: "Use This App Again", prominent: false) { asked = true }
+                .accessibilityIdentifier("moved.stay")
                 .confirmationDialog("Use This App Again?", isPresented: $asked, titleVisibility: .visible) {
                     Button("Use This App Again") { stay() }
                     Button("Cancel", role: .cancel) {}
                 } message: { Text("Only if you don’t use the new one. Both would back up the same photos.") }
         }
-        .padding(28).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -218,14 +218,13 @@ struct MoveImport: View {
 /// It counts with the next start only
 struct MoveReady: View {
     var body: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "checkmark.circle").font(.system(size: 52)).foregroundStyle(.tint)
-            Text("Everything Is Ready").font(.title2.bold())
-            Text("Close Fotos in the App Switcher and open it again. It then goes on where the other app was.")
-                .foregroundStyle(.secondary).multilineTextAlignment(.center)
+        SetupPage(art: .symbol("checkmark.circle"), title: "Everything Is Ready",
+                  message: "Close Fotos in the App Switcher and open it again. It then goes on where the other app was.",
+                  titleID: "consent.again") {
+            EmptyView()
+        } answers: {
+            EmptyView()
         }
-        .padding(28).frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .combine).accessibilityIdentifier("consent.again")
         .interactiveDismissDisabled()
     }
 }
@@ -238,14 +237,14 @@ struct MoveIncoming: View {
     var body: some View {
         if ready { MoveReady() }
         else {
-            VStack(spacing: 18) {
-                Image(systemName: "arrow.down.circle").font(.system(size: 52)).foregroundStyle(.tint)
-                Text("Moving Everything Here").font(.title2.bold()).accessibilityIdentifier("incoming.title")
-                Text("Keep Fotos open until this is done.").foregroundStyle(.secondary)
-                MoveImport(ready: { ready = true }, sent: file)
-                Button("Not Now") { MoveArchive.discardIncoming(file); cancel() }
+            SetupPage(art: .symbol("arrow.down.circle"), title: "Moving Everything Here", message: "Keep Fotos open until this is done.",
+                      titleID: "incoming.title") {
+                Section { MoveImport(ready: { ready = true }, sent: file) }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+            } answers: {
+                AnswerButton(title: "Not Now", prominent: false) { MoveArchive.discardIncoming(file); cancel() }
             }
-            .multilineTextAlignment(.center).padding(28).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }
@@ -267,25 +266,26 @@ struct MoveArrivedPage: View {
     @State private var problem: String?
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 18) {
-                Image(systemName: "checkmark.circle").font(.system(size: 52)).foregroundStyle(.tint).padding(.top, 40)
-                Text("Everything Is Here").font(.title2.bold()).accessibilityIdentifier("arrived.title")
-                Text("Your previews, search, people, albums, and settings came along, and what is backed up is known. Sign in to Drime to go on.")
-                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
-                if connected { Label("Connected to Drime", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
-                else { DrimeConnectForm { connected = true } }
-                if file {
+        SetupPage(art: .symbol("checkmark.circle"), title: "Everything Is Here",
+                  message: "Your previews, search, people, albums, and settings came along, and what is backed up is known. Sign in to Drime to go on.",
+                  titleID: "arrived.title") {
+            if connected {
+                Section { Label("Connected to Drime", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+            } else {
+                Section { DrimeConnectForm { connected = true } }
+                    .listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
+            }
+            if file {
+                Section {
                     Button("Delete the Export", role: .destructive) {
                         do { try MoveArchive.deleteFile(); file = false } catch { problem = "It could not be deleted here. Delete it in the Files app." }
                     }
-                    Text("It holds small pictures of your library and is no longer needed.").font(.footnote).foregroundStyle(.secondary)
-                }
-                if let problem { Text(verbatim: problem).font(.footnote).foregroundStyle(.secondary) }
-                Text("When everything looks right, delete the old Fotos app.").font(.footnote).foregroundStyle(.secondary)
-                Button(connected ? "Done" : "Not Now") { dismiss() }.accessibilityIdentifier("arrived.done")
+                } footer: { Text("It holds small pictures of your library and is no longer needed.") }
             }
-            .multilineTextAlignment(.center).padding(28)
+            if let problem { Section { Text(verbatim: problem).foregroundStyle(.secondary) } }
+            Section {} footer: { Text("When everything looks right, delete the old Fotos app.") }
+        } answers: {
+            AnswerButton(title: connected ? "Done" : "Not Now", prominent: connected) { dismiss() }.accessibilityIdentifier("arrived.done")
         }
         .interactiveDismissDisabled()
         .presentationDetents([.large])

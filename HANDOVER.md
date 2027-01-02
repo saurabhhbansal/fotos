@@ -274,17 +274,31 @@ Albums shared between people who use this app, with Drime's own accounts and per
   CI invites anybody. **Not yet tried with two real accounts**: invitation mail, a member adding (copy or upload),
   the `users`/`permissions` fields of a listed folder (undocumented; the app says so when they are missing).
 
-## The menu under the profile picture (1.0)
+## The menu under the profile picture
 
-Under the name the Drime address with a small button that refreshes the library. If there is a newer version, a notice (`UpdateBanner`). Then
-one row per subject, every setting in exactly one place: **Backup** (`BackupPage`: switch, when, background, notifications,
-what holds it back, Recent Activity) · **Storage** (`StoragePage`: Drime bar, clips, Optimize, Free Up, previews) ·
-**Search & People** (`SearchAnalysisPage`) · **AI** (`AgentPage`: assistants, what they may do, photo editing) · view options ·
-**About Fotos** (`AboutPage`: icon and version, Support and GitHub as glass buttons, What's New, Share Log, developer) · **Disconnect Drime…**, always last
-("Disconnect and Erase Previews" is the former Sign Out). Shared albums are managed in Albums only. The status line of the Library opens
-`BackupView`, the same `BackupPage` in a sheet. What needs explaining has an ⓘ: texts in `InfoTopic.points` (short points, never
-paragraphs), rows with `InfoToggle` / `InfoLabel`. A new setting gets its place in one of these pages and, if its name is not enough, an ⓘ.
-Sections below that say "Backup & Offline" mean these pages.
+Under the picture the name and the Drime address with a small button that refreshes the library. If there is a newer version, a notice
+(`UpdateBanner`). Then three cards, every setting in exactly one place:
+- what the app does with the library: **Backup** (`BackupPage`: switch, when, background, notifications, what holds it back, Recent
+  Activity) · **Storage** (`StoragePage`: Drime bar, clips, Optimize, Free Up, previews) · **Search & People** (`SearchAnalysisPage`) ·
+  **AI** (`AgentPage`: assistants, what they may do, photo editing);
+- how it is set up: **Cloud** (`CloudsPage` → `DrimeAccountPage`: sign in again, Disconnect Drime, Delete Drime Account; "Disconnect
+  and Erase Previews" is the former Sign Out) · **View Options** · **Restore Originals** · Import / Move to the New App;
+- **About Fotos** (`AboutPage`: icon and version, Support and GitHub as glass buttons, What's New, Share Log, developer), always last.
+
+Shared albums are managed in Albums only. The status line of the Library opens `BackupView`, the same `BackupPage` in a sheet. What
+needs explaining has an ⓘ: texts in `InfoTopic.points` (short points, never paragraphs), rows with `InfoToggle` / `InfoLabel`. A new
+setting gets its place in one of these pages and, if its name is not enough, an ⓘ. Sections below that say "Backup & Offline" mean these pages.
+
+## Pages seen once, and the first start
+
+- **`SetupPage`** (`App/Core/SetupPage.swift`) is the look of every page that is seen once or rarely: picture, title and a sentence, rows
+  in the settings' cards, answers at the bottom (`AnswerButton`). Questions use `ConsentPage`, which is built on it.
+- **First start** (`OnboardingView`): Welcome → Choose Your Cloud (`CloudList`; connect one on its own page, come back, Next) → the question
+  about the backup (`BackupConsentView`). "Not Now" stays: Apple wants the app usable without an account.
+- **Clouds** (`CloudProvider`, order as in fotos#233): only Drime can be connected, the others are greyed out. The App Store build lists only
+  what works (guideline 2.1). Logos come from `CloudLogo-<name>` in the asset catalog, each from the company's own
+  brand files, unchanged and never faded (their rules). pCloud and OneDrive want consent, so their marks are our own drawings in
+  their colours, as the owner asked (`docs/app-store/README.md` has the open point).
 
 ## Backup & Offline (items 13, 15, 16, 26, 29)
 
@@ -497,6 +511,9 @@ Numbers, licences and limits: `docs/people-quality.md`. Photos' own People canno
   `MCPCore`, `Cloudflare`, `AgentConsent` – Foundation only, checked on Linux by `scripts/check-mcp.swift` (its file list is in `smoke.yml`; add new files there).
 - **App side**: `AgentCenter` (switches `agents.*`, sync, proposals, links), `AgentAdapter` (library), `AgentDrive` (folder `AI Assistants/`),
   `AgentOriginals` (files behind download links), `AgentWorker`, pages `AgentPage`, `AgentWorkerPage`, `AgentActivity`. State in `Application Support/Drime/agent/`.
+- **Several phones, one server** (docs/mcp-format.md, 8b; agreed with Fotos for Android: change it there first): `AgentPhones` (join code,
+  writer file), `AgentPhonesPage`. Only the phone named in `agent-writer-v1.json` writes the list or takes changes. Never send `DELETE /api/connection`
+  or clear the folder on a phone whose key is refused or that shares the server and only leaves.
 - **Never weaken**: no tool deletes; hidden, deleted and shared-album items do not exist for agents, also behind an old link; `AgentLibraryAdapter.exists`
   is the one check for that. Without "Share Locations" the app hands out no file with a place in it; when in doubt it refuses.
 - Every way to narrow what is shared calls `endLinks()` and an urgent export. A new switch has to do the same.
@@ -978,7 +995,8 @@ Everything that can be done without a developer account. What only the owner can
   `scripts/check-store-build.sh` looks into both finished apps. `scripts/compile.sh store` compiles it in every full test.
 - **Upload** (`.github/workflows/store.yml`, `scripts/store-build.sh`): an archive without a signature, signed by Apple when it is exported, checked, then sent. Needs four secrets and the
   word "upload".
-- **Tips** (`TipPage`, StoreKit 2): consumables that unlock nothing, only in the App Store build. `UITests/StoreTests` buys them from Xcode's own store.
+- **One price in the App Store (4.99 US$, may start free), no tips and no donations** (owner, 2 January 2027): `docs/app-store/price.md`. A finished tip page with StoreKit was taken out again; it is in the history
+  (`git log -- App/Collections/TipPage.swift`). The build for signer apps stays free and keeps its Support button.
 - **Encryption**: `ITSAppUsesNonExemptEncryption` is `false`, for the reasons in `docs/app-store/encryption.md`.
 - **Delete Drime Account** (`DeleteAccountPage`) says what is lost and opens Drime's page. Drime has no call for it that an app may use.
 - **Privacy**: `docs/app-store/privacy.md`, the manifest and the policy say the same. The iPhone's free space is no longer in the list for assistants.
@@ -986,7 +1004,8 @@ Everything that can be done without a developer account. What only the owner can
 - **Moving from the old app**: replaced on the same day, see the section about the new app ID.
 - **Screenshots** (`.github/workflows/screenshots.yml`): by hand. Name (Fotos), icon and look stay as they are (owner, 31 December 2026).
 - **Checks**: `StoreTests`. Not tried: a real upload, TestFlight, a real iPhone.
-- **Licence** (owner, 31 December 2026): all rights reserved, for this app only (`LICENSE`, README, About Fotos, `worker/`). Versions up to 1.2 stay under the GPL-3.0. Don't take in code under
+- **Licence** (owner, 31 December 2026): all rights reserved, for this app only (`LICENSE`, README, About Fotos, `worker/`, the notice in `Resources/agent-server.js`). Versions up to 1.2 stay under the GPL-3.0, as do copies of the server
+  that carried that notice (until 2 January 2027). Fotos for Android may take `agent-server.js` as of `cd8141e`, nothing newer without the owner's word (`docs/app-store/price.md`). Don't take in code under
   the GPL or AGPL, also not from Fotos for Android, and take in code by others only with their written OK. The MIT notice of HomeRoll stays in `LICENSE` and in the acknowledgements.
 
 ## 31 Dec 2026: an edit that is no longer used leaves Drime (#247)
@@ -1036,10 +1055,65 @@ Everything that can be done without a developer account. What only the owner can
   can't be taken. The website's privacy policy has to be online with the release that has the button.
 - Not tried on a real iPhone, and no report has gone through the real website yet.
 
+## 2 Jan 2027: what Drime really holds (#292, #294, #293)
+
+- **Names**: Drime replaces a file when another one of its name comes, for good. `FileNames` (`Shared/`, used by the app and the share extension) makes all free names: numbered in the
+  device's own folder (`DrimeLayout.reserve`, which asks Drime for the folder's names and keeps those of uploads iOS still holds, `UploadNames.hold`), marked by the content where
+  several people or programs write (share sheet, shared albums). Before Drime copies into an own album, a file of that name there steps aside (`SharedAlbums.Room`); before a file is restored
+  from the trash as well (`restoreWithFreeNames`).
+- **Folders**: `DrimeNow` is what Drime holds at one moment, the trash with its folders and the way from a file up to the top (`FolderTrail`). Free Up Space, Hide and the search by content
+  all ask it; nothing trusts the last listing for that any more.
+- **Deleted in Drime**: `GoneFromDrime` looks at every record a complete listing has no file for. `BackupRecord.lost` marks those without one; they are on the Backup page and only sent again
+  by hand. The same content elsewhere takes the lost file's place.
+- **Hidden list**: `contents` keeps what is known by its content only (`docs/devices-format.md`, 8).
+- **Checks**: `scripts/check-backup.swift`, `HiddenSelfTest.sameNames`, `.folderInTrash`, `.deletedInDrime`. The live check asks Drime what it does with a taken name for large uploads, uploads to
+  the storage, copies and restoring, and what it says about files in a trashed folder. The app depends on none of the answers.
+
+## 2 Jan 2027: interrupted deletions, and choices in synced albums (#295, #296)
+
+- **Delete** asks Drime for a sign of life first. `Departure` (ledger table `departure`) notes what goes before iOS asks; `Departures` finishes it after the next look at the library and when the
+  app comes back. Until then it is shown nowhere (`Ledger.shown`). What is in Photos again keeps its files.
+- **Free Up Space** sets `BackupRecord.leaving` and the snapshot before the removal: absent at the next start means freed (`HiddenRules.leftUnnoted`), still there means as before (`FreeUp.settle`).
+- **Synced Shared Albums**: each choice has a time (`SyncedItem.at`). The notes in the folder are read before anything is compared, and again right before they are written
+  (`AlbumSyncRules.merged`); notes of a newer version are never written over.
+- **The app's own small files** in Drime (lists, notes, analysis) are all replaced by `DrimeAPI.replace`. It never uploads under a name that a file holds which was not read (damaged, or
+  written by another device a moment ago): the new one gets a number, and every reader takes numbered copies (`FileNames.isCopy`).
+- **Checks**: `check-backup.swift` (departures), `check-album-sync.swift` (two devices), `HiddenSelfTest.deletionsCutOff`, `.freeUpCutOff`. Two devices with one shared album were not tried.
+  The self-test's first try is kept as `hidden-first-try.txt`; the second one starts without the first one's settings.
+
+## 2 Jan 2027: a photo deleted in Apple's Photos goes to Drime's trash, too (#295)
+
+Decided by Saurabh: nobody should have to clean up twice. The rule for both apps is in `docs/devices-format.md`, section 9. **The next release's What's New has to say it.**
+
+- `GalleryDeletions` reads Photos' history of changes (`gallery.history`, before each new list of the library is taken over) and notes what was deleted in the ledger table `vanished`.
+  `FreeUp.deleteFromLibrary` is the only place where the app removes photos: it notes its own removals first (`gallery.own`). Settings with `gallery.` don't move to another app ID.
+- An hour later, when every other device has said what it needs (`RelianceList`, `fotos-relied-<device>.json`, `GalleryRules`), the files go through `Departures`, like a deletion in the app.
+  Else, or when many go at once, the Backup page lists them under "No Longer in Photos". `RootView` asks once when there are many.
+- Free Up Space and hiding write this device's list **before** the originals go (`announce`); without Drime nothing is removed then.
+- A row in `vanished` with `trashed` keeps the record for 60 days: recovered in Photos, its files come back from Drime's trash.
+- **Checks**: `check-devices.swift` (lists and rules), `HiddenSelfTest.galleryDeletions`. Not tried: a real recovery in Photos (the test stands in for it), iCloud Photos with two real
+  devices, and Photos forgetting its history.
+
+## 2 Jan 2027: editor, selection, date and place, sharing (#299, #298, #297, #300, #301)
+
+- **Made in the app** (copy, frame, edited video): `MadeItem.add` is the one way in. Names from `CatalogRules.madeName`, favorites, albums, caption and "hidden" come along (`ImmichClient.passOn`).
+  The stacks and the metadata route of the local server are gone.
+- **Long work** goes through `AppModel.stoppable`: one Cancel in the busy badge, `Task.isCancelled` in the loop, and what is half done is left out.
+- **Leaving the editor** from outside (widget, link, search, assistant): `AppModel.leavingEditor` asks first, or waits for a running save. Edits pasted on many photos ask iOS once per 50.
+- **What is gone** in Apple's Photos leaves the selection (`trimSelection`) and the open viewer (`dropGone`). Album actions say what came of them (`AlbumActions` returns a result).
+- **Date and place**: `Actions.adjust` is the one way, for photos in Photos as well as those only in Drime (`ItemExtra.place`). Other devices learn it from `taken` and `place` in the notes
+  (`docs/devices-format.md`, 7).
+- **Sharing without place or caption**: `CleanPicture` changes only the description where the format can do that, else writes all frames, the HDR map and the depth along, and looks at the result
+  again. Assistants' originals use the same check. RAW photos can't be written: they stay behind, and that is said.
+- **Memory video**: pictures are read one after the other, the iPhone stays awake, leaving the app is said as the reason. Print gets files.
+- **The log** (`LogText`) swallows whole file names with spaces. Days of birth are read the same in every calendar (`DateParsing.day`, `.here`).
+- **Checks**: `check-catalog.swift` (names), `check-log.swift`, `HiddenSelfTest.correctedDates`, `.cleanPictures`. Not tried on a device: real HDR, portrait and RAW photos through the share
+  sheet, AirPrint, a memory video with many pictures.
+
 ## 2 Jan 2027: more than one cloud, step 1 (groundwork, fotos#233)
 
 - **Order** (the owner): (1) this groundwork, on Drime only, (2) pCloud and Koofr, (3) OneDrive, Dropbox, Google Drive, (4) S3 and USB. Decisions and safety rules
-  are at the top of the issue; the shared files are `docs/devices-format.md` section 8 (change it first, then both apps).
+  are at the top of the issue; the shared files are `docs/devices-format.md` section 10 (change it first, then both apps).
 - **`App/Cloud/`**: the rules without iOS – the library's list of clouds (`SharedLibrary`), the deletion log, what a cloud needs (`CloudPlan`: copy, trash,
   restore, purge, "disappeared", broken), when an original may go (`CopyRules`), whether a library found on a cloud is this one (`LibraryMatch`), and the
   `CloudStore` protocol with "never replace a file". `scripts/check-clouds.swift` runs them against a stand-in cloud (also with Swift on Linux).

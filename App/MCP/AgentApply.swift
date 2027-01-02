@@ -370,6 +370,14 @@ final class AgentApplier {
         state.requests.append(q)
     }
 
+    /// This phone stops writing the list: whoever asked through the queue could never be told what became of it.
+    func withdrawQueued() {
+        let theirs = Set(state.requests.map(\.change)).filter { state.batch($0)?.local != true }
+        guard !theirs.isEmpty else { return }
+        for change in theirs { _ = withdraw(change) }
+        commit()
+    }
+
     /// The agent takes its requests back: they leave the owner's list.
     private func withdraw(_ change: String) -> Bool {
         guard var b = state.batch(change), b.waiting else { return false }

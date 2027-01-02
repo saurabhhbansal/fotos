@@ -48,18 +48,31 @@ enum ActionSheet: Identifiable {
 enum AssetActions {
     /// „Kopieren“ – Bild in die Zwischenablage (zum Einsetzen in Nachrichten, Notizen …).
     static func copy(_ assets: [Asset], app: AppModel) async {
-        let api = ImmichClient.shared
-        var items: [[String: Any]] = []
-        app.busy = String(localized: "Wird kopiert …")
-        for a in assets {
-            guard let url = a.isImage ? api.thumbnailURL(a.id, .fullsize) : api.originalURL(a.id),
-                  let d = try? await api.data(url) else { continue }
-            if a.isImage, let img = UIImage(data: d) { items.append([UTType.jpeg.identifier: img.jpegData(compressionQuality: 0.95) ?? d]) }
-            else { items.append([UTType.mpeg4Movie.identifier: d]) }
+        var items: [[String: Any]] = [], stopped = false
+        await app.stoppable {
+            app.busy = String(localized: "Wird kopiert …")
+            for a in assets where !Task.isCancelled { if let i = await copied(a) { items.append(i) } }
+            stopped = Task.isCancelled
         }
+        // what was copied before stays if there is nothing new
+        guard !stopped else { return }
+        guard !items.isEmpty else { app.toast("Couldn’t copy. Check your connection."); return }
         UIPasteboard.general.setItems(items)
-        app.busy = nil
-        app.toast(assets.count == 1 ? String(localized: "Kopiert") : String(localized: "\(assets.count) Objekte kopiert"))
+        app.toast(items.count < assets.count ? "\(items.count) of \(assets.count) items copied"
+                  : assets.count == 1 ? String(localized: "Kopiert") : String(localized: "\(assets.count) Objekte kopiert"))
+    }
+    /// A picture as JPEG, a video as its file: that is only mapped, never read into memory as a whole.
+    private static func copied(_ a: Asset) async -> [String: Any]? {
+        let api = ImmichClient.shared
+        if a.isImage {
+            guard let url = api.thumbnailURL(a.id, .fullsize), let d = try? await api.data(url) else { return nil }
+            if d.starts(with: [0xFF, 0xD8]) { return [UTType.jpeg.identifier: d] }
+            return UIImage(data: d)?.jpegData(compressionQuality: 0.95).map { [UTType.jpeg.identifier: $0] }
+        }
+        guard let f = try? await MediaSource.shared.namedOriginal(a.id, edited: true) else { return nil }
+        defer { if f.temporary { try? FileManager.default.removeItem(at: f.url) } }
+        guard let d = try? Data(contentsOf: f.url, options: .alwaysMapped) else { return nil }
+        return [(UTType(filenameExtension: (f.name as NSString).pathExtension) ?? .mpeg4Movie).identifier: d]
     }
 
     /// „Drucken“ (REA: PXPhotoKitPrintAssetActionPerformer) – Fotos in voller Größe an AirPrint, Videos nicht.
@@ -67,47 +80,54 @@ enum AssetActions {
         let api = ImmichClient.shared
         let photos = assets.filter(\.isImage)
         guard !photos.isEmpty else { app.toast(String(localized: "Videos lassen sich nicht drucken")); return }
-        var images: [UIImage] = []
-        for (i, a) in photos.enumerated() {
-            app.busy = photos.count == 1 ? String(localized: "Wird vorbereitet …") : String(localized: "Wird vorbereitet … \(i + 1) von \(photos.count)")
-            guard let url = api.thumbnailURL(a.id, .fullsize), let d = try? await api.data(url),
-                  let img = UIImage(data: d) else { continue }
-            images.append(img)
+        // as files: many large pictures at once would not fit into memory
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("print-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var files: [URL] = [], stopped = false
+        await app.stoppable {
+            for (i, a) in photos.enumerated() where !Task.isCancelled {
+                app.busy = photos.count == 1 ? String(localized: "Wird vorbereitet …") : String(localized: "Wird vorbereitet … \(i + 1) von \(photos.count)")
+                guard let url = api.thumbnailURL(a.id, .fullsize), let d = try? await api.data(url) else { continue }
+                let f = dir.appendingPathComponent("\(i).jpg")
+                let ok = await EditWork.run { ((d.starts(with: [0xFF, 0xD8]) ? d : UIImage(data: d)?.jpegData(compressionQuality: 0.95)).flatMap { try? $0.write(to: f) }) != nil }
+                if ok { files.append(f) }
+            }
+            stopped = Task.isCancelled
         }
-        app.busy = nil
-        guard !images.isEmpty else { app.toast(String(localized: "Foto konnte nicht geladen werden")); return }
+        guard !stopped, !files.isEmpty else {
+            try? FileManager.default.removeItem(at: dir)
+            if !stopped { app.toast(String(localized: "Foto konnte nicht geladen werden")) }
+            return
+        }
+        if files.count < photos.count { app.toast(String(localized: "\(photos.count - files.count) items could not be prepared")) }
         let pc = UIPrintInteractionController.shared
         let info = UIPrintInfo.printInfo()
         info.outputType = .photo
-        info.jobName = images.count == 1 ? "Photo" : "\(images.count) Photos"
+        info.jobName = files.count == 1 ? "Photo" : "\(files.count) Photos"
         pc.printInfo = info
-        pc.printingItems = images
-        pc.present(animated: true)
+        pc.printingItems = files
+        pc.present(animated: true) { _, _, _ in try? FileManager.default.removeItem(at: dir) }
     }
 
     /// „Duplizieren“ – echte zweite Datei. Der Server erkennt gleiche Dateien an der Prüfsumme,
     /// deshalb wird das Foto neu gespeichert (gleiche Metadaten, andere Bytes).
     static func duplicate(_ assets: [Asset], app: AppModel, timeline: TimelineStore) async {
         let api = ImmichClient.shared
+        let photos = assets.filter(\.isImage)
+        guard !photos.isEmpty else { app.toast(String(localized: "Videos können nicht dupliziert werden")); return }
         var n = 0
-        for (i, a) in assets.enumerated() where a.isImage {
-            app.busy = String(localized: "Wird dupliziert … \(i + 1) von \(assets.count)")
-            guard let url = api.originalURL(a.id, edited: true), let data = try? await api.data(url),
-                  let dto = try? await api.asset(a.id), let copy = reencode(data) else { continue }
-            let name = ((dto.originalFileName ?? "IMG") as NSString).deletingPathExtension + "_kopie.jpg"
-            if let id = try? await api.upload(copy, filename: name, created: dto.fileCreatedAt) {
-                try? await api.raw("assets/copy", method: "PUT",
-                                   body: api.json(["sourceId": a.id, "targetId": id, "albums": true, "favorite": true] as [String: Any]))
-                await PrivateHide.inherit(from: a.id, to: id)
-                n += 1
+        await app.stoppable {
+            for (i, a) in photos.enumerated() where !Task.isCancelled {
+                app.busy = String(localized: "Wird dupliziert … \(i + 1) von \(photos.count)")
+                guard let url = api.originalURL(a.id, edited: true), let data = try? await api.data(url), let copy = await EditWork.run({ reencode(data) }), !Task.isCancelled else { continue }
+                if (try? await MadeItem.add(copy, from: a.id, as: .copy)) != nil { n += 1 }
             }
         }
-        app.busy = nil
-        app.toast(n == 0 ? String(localized: "Videos können nicht dupliziert werden") : String(localized: "\(n) dupliziert"))
+        app.toast(n == 0 ? "Couldn’t duplicate" : String(localized: "\(n) dupliziert"))
         await timeline.reload()
     }
 
-    private static func reencode(_ data: Data) -> Data? {
+    nonisolated private static func reencode(_ data: Data) -> Data? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil),
               let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
         var props = (CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]) ?? [:]
@@ -200,23 +220,34 @@ enum AssetActions {
             : " \(n == assets.count ? "They" : "\(n) of them") are uploaded to Drime first, so that they are hidden on all your devices."
     }
 
+    /// Date or place: what didn't work is said.
+    static func adjust(_ app: AppModel, _ timeline: TimelineStore, _ work: @escaping @MainActor () async throws -> Void) async {
+        var failed: String?
+        await app.stoppable {
+            app.busy = "Adjusting …"
+            do { try await work() } catch { if !PhotoEdits.declined(error), !Task.isCancelled { failed = error.localizedDescription } }
+        }
+        await PhotoIndex.shared.linkCopies()
+        await timeline.reload()
+        if let failed { Haptics.error(); app.toast(failed) }
+    }
+
     static func setFavorite(_ assets: [Asset], _ on: Bool, timeline: TimelineStore) {
         for var a in assets { a.isFavorite = on; timeline.update(a) }
         Task { try? await ImmichClient.shared.update(assets.map(\.id), ["isFavorite": on]) }
     }
 
     static func delete(_ ids: [String], app: AppModel, timeline: TimelineStore, done: @escaping () -> Void = {}) {
+        // deleted in Apple's Photos meanwhile: nothing is left to do for those, and they must not keep the others from going
+        let there = ids.filter { PhotoIndex.shared.anyItem($0) != nil }
         Task {
             do {
-                try await ImmichClient.shared.trash(ids)
+                if !there.isEmpty { try await ImmichClient.shared.trash(there) }
                 timeline.remove(ids)
                 done()
-            } catch Actions.DeleteFailure.disconnected {
-                app.toast(String(localized: "Connect Drime before deleting backed-up items."))
-            } catch Actions.DeleteFailure.unconfirmed(let removedLocal) {
-                app.toast(removedLocal
-                    ? String(localized: "iPhone copies moved to Recently Deleted. Check Drime Trash separately.")
-                    : String(localized: "Couldn’t confirm deletion. Check Drime Trash and try again."))
+            } catch let e as Actions.DeleteFailure {
+                if e.done { timeline.remove(ids); done() }
+                app.toast(e.text)
             } catch {
                 app.toast(String(localized: "Deletion cancelled or unavailable."))
             }
@@ -292,8 +323,7 @@ struct AddToAlbumSheet: View {
     }
 
     private func add(_ album: String) {
-        Task { await AlbumActions.add(album, ids) }
-        app.toast(String(localized: "Zum Album hinzugefügt"))
+        Task { await AlbumActions.add(album, ids, app: app, done: String(localized: "Zum Album hinzugefügt")) }
         dismiss()
     }
 }
@@ -302,6 +332,7 @@ struct AddToAlbumSheet: View {
 struct DateTimeSheet: View {
     let assets: [Asset]
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
     @State private var date = Date()
 
@@ -336,17 +367,16 @@ struct DateTimeSheet: View {
         guard let first = assets.first else { return }
         let api = ImmichClient.shared
         let minutes = Int((date.timeIntervalSince(first.date) / 60).rounded())
+        let all = assets
         Task {
-            if assets.count == 1 {
-                // Wanduhrzeit ohne Zone → Server rechnet mit der bisherigen Zeitzone des Fotos
-                let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = DateParsing.utc
-                f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
-                try? await api.raw("assets/\(first.id)", method: "PUT", body: api.json(["dateTimeOriginal": f.string(from: date)]))
-            } else if minutes != 0 {
-                try? await api.update(assets.map(\.id), ["dateTimeRelative": minutes])
+            await AssetActions.adjust(app, timeline) {
+                if all.count > 1 {
+                    if minutes != 0 { try await api.update(all.map(\.id), ["dateTimeRelative": minutes]) }
+                } else {
+                    // the clock where it was taken, without its zone: that one stays
+                    try await api.raw("assets/\(first.id)", method: "PUT", body: api.json(["dateTimeOriginal": LocalServer.utc.string(from: date)]))
+                }
             }
-            try? await Task.sleep(for: .seconds(2))   // Server liest Metadaten neu ein
-            await timeline.reload()
         }
         dismiss()
     }
@@ -356,6 +386,7 @@ struct DateTimeSheet: View {
 struct LocationSheet: View {
     let assets: [Asset]
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
     @State private var query = ""
     @State private var results: [MKMapItem] = []
@@ -410,9 +441,7 @@ struct LocationSheet: View {
         // Immich kennt kein „Ort löschen“ – 0/0 wird beim Einlesen als „kein Ort“ behandelt
         let lat = c?.latitude ?? 0, lon = c?.longitude ?? 0
         Task {
-            try? await ImmichClient.shared.update(assets.map(\.id), ["latitude": lat, "longitude": lon])
-            try? await Task.sleep(for: .seconds(2))
-            await timeline.reload()
+            await AssetActions.adjust(app, timeline) { try await ImmichClient.shared.update(assets.map(\.id), ["latitude": lat, "longitude": lon]) }
         }
         dismiss()
     }

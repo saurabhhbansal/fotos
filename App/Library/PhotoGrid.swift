@@ -282,6 +282,48 @@ final class GridLayout: UICollectionViewLayout {
     }
 
     override func shouldInvalidateLayout(forBoundsChange b: CGRect) -> Bool { b.width != width }
+
+    // MARK: Photos coming and going
+
+    /// While the change is animated: where the grid is to stand once it is done
+    var staying: ((GridLayout) -> CGFloat?)?
+    /// Where the tiles that go are now (the layout only knows the new places once they are gone)
+    var leaving: [IndexPath: UICollectionViewLayoutAttributes] = [:]
+    private var arriving: Set<IndexPath> = []
+
+    override func targetContentOffset(forProposedContentOffset offset: CGPoint) -> CGPoint {
+        guard let v = collectionView, let y = staying?(self) else { return offset }
+        let top = -v.contentInset.top, end = max(top, collectionViewContentSize.height + v.contentInset.bottom - v.bounds.height)
+        return CGPoint(x: offset.x, y: min(end, max(top, y)))
+    }
+
+    override func prepare(forCollectionViewUpdates updates: [UICollectionViewUpdateItem]) {
+        super.prepare(forCollectionViewUpdates: updates)
+        arriving = Set(updates.compactMap { $0.updateAction == .insert ? $0.indexPathAfterUpdate : nil })
+    }
+
+    override func finalizeCollectionViewUpdates() {
+        super.finalizeCollectionViewUpdates()
+        arriving = []; leaving = [:]
+    }
+
+    override func initialLayoutAttributesForAppearingItem(at ip: IndexPath) -> UICollectionViewLayoutAttributes? {
+        guard arriving.contains(ip) else { return super.initialLayoutAttributesForAppearingItem(at: ip) }
+        return faded(attributes(ip.item))
+    }
+
+    override func finalLayoutAttributesForDisappearingItem(at ip: IndexPath) -> UICollectionViewLayoutAttributes? {
+        guard let old = leaving[ip] else { return super.finalLayoutAttributesForDisappearingItem(at: ip) }
+        return faded(old)
+    }
+
+    /// A tile on its way in or out: small and clear, as in Photos
+    private func faded(_ a: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
+        a.alpha = 0
+        a.transform = CGAffineTransform(scaleX: 0.5, y: 0.5)
+        a.zIndex = -1
+        return a
+    }
 }
 
 /// Kachel der Stufen 1/3/5: reines UIKit wie bei Apple (keine SwiftUI-Ansicht, kein Knopf, kein Kontextmenü je Kachel).
@@ -705,7 +747,12 @@ struct PhotoGrid: UIViewRepresentable {
         let changedVisible = sameCount && !untouched ? v.indexPathsForVisibleItems.filter {
             $0.item < items.count && old.items[$0.item].id != items[$0.item].id
         } : []
-        if columns != c.columns {
+        // some photos gone or new: their tiles fade, the others slide to their places
+        let diff = !untouched && columns == c.columns && old.mosaic == mosaic && old.fit == fit && c.mayAnimate(from: old.items.count)
+            ? Self.changes(from: old.items, to: items) : nil
+        if let diff {
+            c.animate(diff, startAtTop: startAtTop)
+        } else if columns != c.columns {
             // von außen geändert (Menü „Vergrößern/Verkleinern“) – ohne Fingerposition: Mitte halten (asked before the layout changes)
             let anchor = c.centerIndex()
             c.layout?.mosaic = mosaic
@@ -743,6 +790,13 @@ struct PhotoGrid: UIViewRepresentable {
             c.didInitialScroll = true
             if v.pending == nil { controller.scroll(to: startAtTop ? 0 : items.count - 1, anchor: startAtTop ? .top : .bottom); v.holdsEnd = !startAtTop }
         }
+    }
+
+    /// Photos that went or came. A month that arrives where grey tiles stood is none of that: it just appears.
+    private static func changes(from old: [GridItemRef], to new: [GridItemRef]) -> GridDiff? {
+        guard let diff = GridDiff.between(old, new, id: \.id),
+              !diff.removed.contains(where: { if case .placeholder = old[$0] { true } else { false } }) else { return nil }
+        return diff
     }
 
     /// The very same array (most updates: a header text or the selection changed)?
@@ -842,6 +896,44 @@ struct PhotoGrid: UIViewRepresentable {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
                 if let self, self.keepRound == round { self.kept = [:] }
             }
+        }
+
+        /// Only a grid that is on screen and shows what it was last given can be changed in place.
+        func mayAnimate(from count: Int) -> Bool {
+            guard let v = view, v.window != nil, v.pending == nil, didInitialScroll, columns < GridZoom.dense, count > 0,
+                  !UIAccessibility.isReduceMotionEnabled else { return false }
+            return v.numberOfItems(inSection: 0) == count
+        }
+
+        /// `parent.items` are the new photos already, the layout still has the old places. At the newest end the grid stays there; at the top too; anywhere else
+        /// the first photo on screen that stays keeps its place.
+        func animate(_ diff: GridDiff, startAtTop: Bool) {
+            guard let v = view, let layout else { return }
+            let top = -v.contentInset.top, end = max(top, v.contentSize.height + v.contentInset.bottom - v.bounds.height)
+            let y = v.contentOffset.y
+            if !startAtTop, v.holdsEnd || y >= end - 1 {
+                layout.staying = { _ in .greatestFiniteMagnitude }
+            } else if y <= top + 1 {
+                layout.staying = { _ in -.greatestFiniteMagnitude }
+            } else if let (index, onScreen) = v.indexPathsForVisibleItems.sorted().lazy.compactMap({ ip -> (Int, CGFloat)? in
+                guard let new = diff.place(of: ip.item), let f = layout.layoutAttributesForItem(at: ip)?.frame else { return nil }
+                return (new, f.minY - y)
+            }).first(where: { $0.1 >= 0 }) {
+                layout.staying = { l in l.layoutAttributesForItem(at: IndexPath(item: index, section: 0)).map { $0.frame.minY - onScreen } }
+            }
+            let gone = diff.removed.map { IndexPath(item: $0, section: 0) }
+            layout.leaving = Dictionary(uniqueKeysWithValues: gone.compactMap { ip in
+                layout.layoutAttributesForItem(at: ip).map { (ip, $0) }
+            })
+            v.changed()
+            UIView.animate(withDuration: 0.32, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
+                v.performBatchUpdates {
+                    v.deleteItems(at: gone)
+                    v.insertItems(at: diff.inserted.map { IndexPath(item: $0, section: 0) })
+                } completion: { _ in layout.staying = nil }
+            }
+            lastTop = -1; lastRange = nil; loadedAt = -.greatestFiniteMagnitude
+            refreshVisible(content: true)
         }
 
         /// Sichtbare Kacheln an den Zustand angleichen (ohne reloadData – das würde die Bilder neu setzen).

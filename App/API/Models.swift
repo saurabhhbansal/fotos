@@ -99,12 +99,10 @@ struct AssetDTO: Decodable {
     let thumbhash: String?           // ändert sich, sobald der Server neue Vorschauen gerechnet hat
     let width: Double?               // nach Bearbeitung (Zuschnitt/Drehung) aktuell, EXIF nicht
     let height: Double?
-    let stack: StackDTO?
     let visibility: String?          // timeline | archive
     let isTrashed: Bool?
     let people: [PersonDTO]?         // erkannte Personen auf dem Foto (GET /assets/{id})
     let updatedAt: String?           // bei Gelöschtem ≈ Zeitpunkt des Löschens (eigenes Feld gibt die API nicht her)
-    struct StackDTO: Decodable { let id: String; let primaryAssetId: String?; let assetCount: Int? }
 
     struct ExifDTO: Decodable {
         let city: String?
@@ -252,6 +250,15 @@ enum DateParsing {
         return f.date(from: String(s.prefix(10)))
     }
 
+    /// "1990-05-02" as midnight of this iPhone and back, for a date picker. In every calendar setting (without a locale of its own the year would be a Buddhist one)
+    private static let localDay: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+    static func here(_ s: String) -> Date? { localDay.date(from: String(s.prefix(10))) }
+    static func dayText(here d: Date) -> String { localDay.string(from: d) }
 }
 
 extension Calendar {

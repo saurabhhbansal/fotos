@@ -135,6 +135,8 @@ final class SyncedHiddenTests: XCTestCase {
         let passed = last["passed"] as? [String] ?? [], failed = last["failed"] as? [String] ?? []
         let text = (["hidden photos after \(Int(Date().timeIntervalSince(start))) s, \(questions) questions: \(passed.count) passed, \(failed.count) failed, last step \(last["step"] ?? "?")"]
                     + failed.map { "FAILED \($0)" } + passed.map { "ok \($0)" }).joined(separator: "\n")
+        // what the first try said is kept when there is a second one
+        try? FileManager.default.moveItem(atPath: "\(dir)/hidden.txt", toPath: "\(dir)/hidden-first-try.txt")
         try? text.write(toFile: "\(dir)/hidden.txt", atomically: true, encoding: .utf8)
         print(text)
         // first, and in these words: test-report.py does not forgive it, even if a second try passes
