@@ -1114,6 +1114,19 @@ Decided by Saurabh: nobody should have to clean up twice. The rule for both apps
 - **Checks**: `check-catalog.swift` (names), `check-log.swift`, `HiddenSelfTest.correctedDates`, `.cleanPictures`. Not tried on a device: real HDR, portrait and RAW photos through the share
   sheet, AirPrint, a memory video with many pictures.
 
+## 2 Jan 2027: bug hunt, round 2 (#304, #308, #310, #311, #312; #306, #307, #309 are above)
+
+- **What a page shows follows the library**: `PhotoIndex.shows`/`current` say what may still be shown, `version` and `.peopleChanged` when to look again (map, search, Large Videos,
+  people). `SpotlightIndex` sends only differences, and takes away what is hidden or deleted.
+- **Names in Drime** (#310): an upload to a taken name erases the file for good. `DrimeLayout.reserve` asks Drime for the name right before the upload, unless the folder was listed less
+  than 10 seconds ago. Pictures of Shared Albums carry a part of their checksum in the name.
+- **Duplicate** copies the file as it is (HDR, transparency, animation, motion). A few bytes at its end make it a file of its own (`MadeItem.ownFile`), else the backup takes it for the first one.
+- **Leaving the editor**: what lies open over it (Markup, a tool's page) says through `EditSession.unfinished` that something would be lost.
+- **First start**: no backup can be started while Drime couldn't say which libraries and devices there are (`BackupConsentView.unknown`).
+- **Memory music** is started again after a call, an alarm or a change of headphones (`MemoryMusic.wake`). Not tried: needs a real phone.
+- **Comments**: an answer that was asked for before the newest one is not shown (`AlbumTalk.settled`).
+- **Checks**: `HiddenSelfTest.duplicated`, `.sameNames`, `.galleryDeletions`; the live check asks Drime for a taken name.
+
 ## 2 Jan 2027: more than one cloud, step 1 (groundwork, fotos#233)
 
 - **Order** (the owner): (1) this groundwork, on Drime only, (2) pCloud and Koofr, (3) OneDrive, Dropbox, Google Drive, (4) S3 and USB. Decisions and safety rules

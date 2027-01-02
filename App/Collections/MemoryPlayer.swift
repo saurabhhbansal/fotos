@@ -324,15 +324,12 @@ struct MemoryPlayer: View {
                 MemoryCenter.shared.remove(a.id, from: memory.id)
                 let rest = memory.assets.filter { $0.id != a.id }
                 guard rest.count >= 3 else { grid = false; app.toast(String(localized: "Rückblick entfernt – zu wenige Fotos")); leave(); return }
-                memory = Memory(id: memory.id, title: memory.title, subtitle: MemoryEngine.range(rest), assets: rest,
-                                key: memory.key.id == a.id ? (MemoryEngine.keyPhoto(rest) ?? rest[0]) : memory.key, date: memory.date,
-                                custom: memory.custom, place: memory.place, personID: memory.personID, personName: memory.personName)
+                memory = memory.with(rest)
                 rebuild()
                 app.toast(String(localized: "Aus Rückblick entfernt"))
             }, makeKey: { a in
                 MemoryCenter.shared.setKey(a.id, for: memory.id)
-                memory = Memory(id: memory.id, title: memory.title, subtitle: memory.subtitle, assets: memory.assets, key: a,
-                                date: memory.date, custom: memory.custom, place: memory.place, personID: memory.personID, personName: memory.personName)
+                memory.key = a
                 app.toast(String(localized: "Titelbild festgelegt"))
             }, arrange: { photos in
                 memory = MemoryCenter.shared.arrange(memory, as: photos)
@@ -777,6 +774,8 @@ private struct MemoryScrubber: View {
     let total: Double
     let clock: StoryClock
     @Binding var scrubbing: Bool
+    /// A finger is on it. Also ends when iOS takes the touch away, which `onEnded` isn't told.
+    @GestureState private var held = false
 
     private func picture(at t: Double) -> String { (scenes.last { $0.start <= t }?.assets.first ?? key).id }
 
@@ -802,11 +801,13 @@ private struct MemoryScrubber: View {
             }
             .contentShape(Rectangle().inset(by: -8))
             .highPriorityGesture(DragGesture(minimumDistance: 0)
+                .updating($held) { _, on, _ in on = true }
                 .onChanged { v in
                     scrubbing = true
                     clock.seek(max(0, min(0.995, v.location.x / max(1, g.size.width))) * total)
-                }
-                .onEnded { _ in Task { scrubbing = false } })
+                })
+            .onChange(of: held) { _, on in if !on { Task { scrubbing = false } } }
+            .onDisappear { scrubbing = false }
         }
         .accessibilityElement()
         .accessibilityLabel("Position")

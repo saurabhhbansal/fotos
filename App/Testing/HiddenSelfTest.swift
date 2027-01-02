@@ -183,6 +183,7 @@ enum HiddenSelfTest {
             await noAnswer()
             hdr()
             await hdrLive()
+            await duplicated()
             await autoThenDone()
             await missingInDrime()
             try await sameNames()
@@ -407,6 +408,84 @@ enum HiddenSelfTest {
         expect(CGImageSourceCreateWithURL(url as CFURL, nil).map(HDRPhoto.hasGainMap) == true, "it is an HDR photo")
         let again = await PhotoEdits.input(now)
         expect(again?.state == s, "opens with its settings")
+    }
+
+    /// "Duplicate" gives a second photo with everything the first one shows, and with a file of its own.
+    static func duplicated() async {
+        begin("Duplicate")
+        func drawn(_ type: UTType, frames: Int, _ n: Int) -> Data? {
+            let out = NSMutableData()
+            guard let d = CGImageDestinationCreateWithData(out, type.identifier as CFString, frames, nil) else { return nil }
+            for i in 0..<frames {
+                let f = UIGraphicsImageRendererFormat(); f.opaque = false; f.scale = 1
+                let img = UIGraphicsImageRenderer(size: CGSize(width: 300, height: 200), format: f).image { c in
+                    UIColor(hue: CGFloat((n + i * 7) % 24) / 24, saturation: 1, brightness: 1, alpha: 1).setFill()
+                    c.fill(CGRect(x: 20 + i * 40, y: 20, width: 120, height: 120))
+                }
+                guard let c = img.cgImage else { return nil }
+                CGImageDestinationAddImage(d, c, type == .gif ? [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.2]] as CFDictionary : nil)
+            }
+            return CGImageDestinationFinalize(d) ? out as Data : nil
+        }
+        func look(_ d: Data) -> String {
+            guard let s = CGImageSourceCreateWithData(d as CFData, nil) else { return "no picture" }
+            let p = CGImageSourceCopyPropertiesAtIndex(s, 0, nil) as? [CFString: Any] ?? [:]
+            return "\(CGImageSourceGetType(s) as String? ?? "?") \(CGImageSourceGetCount(s)) \(p[kCGImagePropertyPixelWidth] ?? 0) alpha \(p[kCGImagePropertyHasAlpha] ?? 0) gain map \(HDRPhoto.hasGainMap(s))"
+        }
+        /// What Photos shows now: the edit, or the photo as it was taken
+        func current(_ lid: String) async -> (data: Data, motion: Bool) {
+            guard let a = asset(lid) else { return (Data(), false) }
+            let res = PHAssetResource.assetResources(for: a)
+            guard let r = res.first(where: { $0.type == .fullSizePhoto }) ?? res.first(where: { $0.type == .photo }) else { return (Data(), false) }
+            let u = FileManager.default.temporaryDirectory.appendingPathComponent("look-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: u) }
+            try? await PHAssetResourceManager.default().writeData(for: r, toFile: u, options: nil)
+            return ((try? Data(contentsOf: u)) ?? Data(), a.mediaSubtypes.contains(.photoLive) && res.contains { $0.type == .pairedVideo })
+        }
+        var made: [(name: String, lid: String)] = []
+        for (name, type, frames) in [("PNG", UTType.png, 1), ("HEIC", .heic, 1), ("animated GIF", .gif, 2)] {
+            let d = day(), n = count
+            guard let data = drawn(type, frames: frames, n) else { Log.note("Duplicate: no \(name) can be made here"); continue }
+            if let l = await make([[(.photo, data, "TWICE_\(n).\(type.preferredFilenameExtension ?? "x")")]], date: d).first { made.append((name, l)) }
+        }
+        if let p3 = CGColorSpace(name: CGColorSpace.displayP3), let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB),
+           let bright = CIColor(red: 4, green: 4, blue: 4, colorSpace: linear) {
+            let d = day(), n = count, all = CGRect(x: 0, y: 0, width: 400, height: 300)
+            if let data = CIContext().jpegRepresentation(of: CIImage(color: .white).cropped(to: all), colorSpace: p3, options: [.hdrImage: CIImage(color: bright).cropped(to: all)]),
+               let l = await make([[(.photo, data, "TWICE_\(n).JPG")]], date: d).first { made.append(("HDR photo", l)) }
+        }
+        for name in ["Live Photo", "edited Live Photo"] {
+            let d = day(), n = count, motion = UUID().uuidString, clip = await movie(motion) ?? Data()
+            guard let l = await make([[(.photo, jpeg(n, maker: ["17": motion]), "TWICE_\(n).JPG"), (.pairedVideo, clip, "TWICE_\(n).MOV")]], date: d).first else { continue }
+            if name != "Live Photo", let a = asset(l) { let ok = await editLive(a); expect(ok, "Live Photo edited") }
+            made.append((name, l))
+        }
+        expect(made.count >= 5, "made: \(made.map(\.name))")
+        await index.linkCopies()
+        for m in made {
+            guard let a = index.item(id(m.lid))?.asset else { expect(false, "\(m.name): known"); continue }
+            do {
+                let new = try await MadeItem.duplicate(a)
+                guard let lid = index.item(new)?.localID else { expect(false, "\(m.name): the copy is there"); continue }
+                let x = await current(m.lid), y = await current(lid)
+                expect(new != a.id && shown(new) && shown(a.id), "\(m.name): two photos")
+                expect(!x.data.isEmpty && y.data.starts(with: x.data) && y.data != x.data, "\(m.name): the same picture, in a file of its own")
+                expect(look(x.data) == look(y.data), "\(m.name): \(look(y.data)), was \(look(x.data))")
+                expect(x.motion == y.motion && x.motion == m.name.hasSuffix("Live Photo"), "\(m.name): motion \(y.motion)")
+                expect(asset(lid)?.creationDate == asset(m.lid)?.creationDate, "\(m.name): at the same time")
+            } catch { expect(false, "\(m.name): \((error as NSError).domain) \((error as NSError).code)") }
+        }
+        // one that is only in Drime any more, with its motion
+        guard let m = made.first(where: { $0.name == "Live Photo" }), let a = index.item(id(m.lid))?.asset else { return }
+        await backUp([m.lid])
+        _ = await FreeUp.shared.remove([m.lid].compactMap(asset))
+        await active(); await index.linkCopies()
+        guard let freed = index.item(a.id)?.asset, let new = try? await MadeItem.duplicate(freed), let lid = index.item(new)?.localID else { expect(false, "freed Live Photo: copied"); return }
+        let y = await current(lid)
+        expect(y.motion && new != a.id && shown(a.id) && shown(new), "freed Live Photo: two photos, with motion \(y.motion)")
+        await backUp([lid])
+        let one = ledger.record(asset: a.id), two = ledger.record(asset: new)
+        expect(one != nil && two != nil && one?.entryID != two?.entryID, "each has a file of its own in Drime")
     }
 
     /// Done touched right after Auto: the photo is saved with the correction, which is still being worked out then.

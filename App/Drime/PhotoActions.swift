@@ -414,14 +414,19 @@ enum Actions {
         return n
     }
 
-    /// New photo/video in the iPhone's library (edits saved as a copy, video frames, the share extension).
-    static func add(file: URL, video: Bool, created: Date?, location: CLLocation?, favorite: Bool = false, name: String? = nil) async throws -> String {
+    /// New photo/video in the iPhone's library, with its `motion` a Live Photo (edits saved as a copy, video frames, the share extension).
+    static func add(file: URL, motion: URL? = nil, video: Bool, created: Date?, location: CLLocation?, favorite: Bool = false, name: String? = nil) async throws -> String {
         var placeholder: String?
         try await PHPhotoLibrary.shared().performChanges {
             let r = PHAssetCreationRequest.forAsset()
             let o = PHAssetResourceCreationOptions()
             o.originalFilename = name       // (nil: the file's own)
             r.addResource(with: video ? .video : .photo, fileURL: file, options: o)
+            if let motion {
+                let m = PHAssetResourceCreationOptions()
+                m.originalFilename = name.map { ($0 as NSString).deletingPathExtension + ".MOV" }
+                r.addResource(with: .pairedVideo, fileURL: motion, options: m)
+            }
             r.creationDate = created
             r.location = location
             r.isFavorite = favorite

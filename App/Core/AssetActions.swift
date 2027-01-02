@@ -109,33 +109,19 @@ enum AssetActions {
         pc.present(animated: true) { _, _, _ in try? FileManager.default.removeItem(at: dir) }
     }
 
-    /// „Duplizieren“ – echte zweite Datei. Der Server erkennt gleiche Dateien an der Prüfsumme,
-    /// deshalb wird das Foto neu gespeichert (gleiche Metadaten, andere Bytes).
+    /// "Duplicate": a second photo with everything the first one shows (`MadeItem.duplicate`).
     static func duplicate(_ assets: [Asset], app: AppModel, timeline: TimelineStore) async {
-        let api = ImmichClient.shared
         let photos = assets.filter(\.isImage)
         guard !photos.isEmpty else { app.toast(String(localized: "Videos können nicht dupliziert werden")); return }
         var n = 0
         await app.stoppable {
             for (i, a) in photos.enumerated() where !Task.isCancelled {
                 app.busy = String(localized: "Wird dupliziert … \(i + 1) von \(photos.count)")
-                guard let url = api.originalURL(a.id, edited: true), let data = try? await api.data(url), let copy = await EditWork.run({ reencode(data) }), !Task.isCancelled else { continue }
-                if (try? await MadeItem.add(copy, from: a.id, as: .copy)) != nil { n += 1 }
+                if (try? await MadeItem.duplicate(a)) != nil { n += 1 }
             }
         }
         app.toast(n == 0 ? "Couldn’t duplicate" : String(localized: "\(n) dupliziert"))
         await timeline.reload()
-    }
-
-    nonisolated private static func reencode(_ data: Data) -> Data? {
-        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
-              let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
-        var props = (CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]) ?? [:]
-        props[kCGImageDestinationLossyCompressionQuality] = 0.95
-        let out = NSMutableData()
-        guard let dst = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(dst, img, props as CFDictionary)
-        return CGImageDestinationFinalize(dst) ? out as Data : nil
     }
 
     /// Hidden belongs to this app: hiding takes the photo out of iPhone Photos once it is proven in Drime
@@ -232,10 +218,16 @@ enum AssetActions {
         if let failed { Haptics.error(); app.toast(failed) }
     }
 
-    static func setFavorite(_ assets: [Asset], _ on: Bool, timeline: TimelineStore) {
+    static func setFavorite(_ assets: [Asset], _ on: Bool, app: AppModel, timeline: TimelineStore) {
         for var a in assets { a.isFavorite = on; timeline.update(a) }
-        Task { try? await ImmichClient.shared.update(assets.map(\.id), ["isFavorite": on]) }
+        Task {
+            do { try await ImmichClient.shared.update(assets.map(\.id), ["isFavorite": on]) } catch {
+                await timeline.reload()
+                app.toast(noFavorite)
+            }
+        }
     }
+    static let noFavorite = "Couldn’t change the favorite. Please try again."
 
     static func delete(_ ids: [String], app: AppModel, timeline: TimelineStore, done: @escaping () -> Void = {}) {
         // deleted in Apple's Photos meanwhile: nothing is left to do for those, and they must not keep the others from going
@@ -708,7 +700,7 @@ struct AssetMenu: View {
 
     private var favButton: some View {
         Button(allFav ? "Unfavourite" : "Favourite", systemImage: allFav ? "heart.slash" : "heart") {
-            AssetActions.setFavorite(assets, !allFav, timeline: timeline)
+            AssetActions.setFavorite(assets, !allFav, app: app, timeline: timeline)
         }
     }
 }
@@ -744,7 +736,7 @@ enum AssetMenuUIKit {
         let share = UIMenu(options: .displayInline, children: [
             UIMenu(title: "Share", image: img("square.and.arrow.up"), children: how),
             UIAction(title: a.isFavorite ? "Unfavourite" : "Favourite", image: img(a.isFavorite ? "heart.slash" : "heart")) { _ in
-                AssetActions.setFavorite([a], !a.isFavorite, timeline: timeline)
+                AssetActions.setFavorite([a], !a.isFavorite, app: app, timeline: timeline)
             },
         ])
         var add: [UIMenuElement] = [UIAction(title: "Album", image: img("rectangle.stack")) { _ in app.sheet = .addToAlbum(ids) }]

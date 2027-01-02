@@ -13,6 +13,8 @@ final class AlbumTalk {
     /// folder → photo → the newest activity read
     @ObservationIgnored private var seen: [Int64: [Int64: Int64]] = [:]
     @ObservationIgnored private var asked: [Int64: Date] = [:]
+    /// Photo → when what is shown of it was asked for, or written. An answer to an earlier question is older.
+    @ObservationIgnored private var settled: [Int64: Date] = [:]
     @ObservationIgnored private var running: [Int64: Task<Void, Never>] = [:]
     @ObservationIgnored private var account: Int64?
     private var api: DrimeAPI { DrimeAPI.shared }
@@ -37,7 +39,7 @@ final class AlbumTalk {
 
     func forget() {
         for t in running.values { t.cancel() }
-        running = [:]; said = [:]; seen = [:]; asked = [:]; busy = []; account = nil
+        running = [:]; said = [:]; seen = [:]; asked = [:]; settled = [:]; busy = []; account = nil
         try? FileManager.default.removeItem(at: Self.store)
     }
 
@@ -72,7 +74,7 @@ final class AlbumTalk {
     }
 
     private func load(_ a: SharedAlbums.Album) async {
-        let folder = a.folderID, api = self.api, rows = a.rows.map(\.file.id)
+        let folder = a.folderID, api = self.api, rows = a.rows.map(\.file.id), begun = Date()
         let acts: [(id: Int64, entry: Int64)]?
         do { acts = try await api.commentActivity(in: folder) } catch {
             if error is URLError || Task.isCancelled { return }   // offline: what is known stays
@@ -91,7 +93,8 @@ final class AlbumTalk {
         // photos that left the album take theirs along
         let there = Set(rows)
         var now = (said[folder] ?? [:]).filter { there.contains($0.key) }, read = (seen[folder] ?? [:]).filter { there.contains($0.key) }
-        for (e, l) in got where !busy.contains(e) { now[e] = l; read[e] = newest[e] }
+        // (a comment that was sent while the others were still read is missing in the older answer)
+        for (e, l) in got where !busy.contains(e) && !isSettled(e, since: begun) { now[e] = l; read[e] = newest[e]; settled[e] = begun }
         if now != said[folder] ?? [:] { said[folder] = now }
         seen[folder] = read; asked[folder] = Date()
         save()
@@ -100,11 +103,13 @@ final class AlbumTalk {
     /// One photo, when its comments are opened
     func reload(_ entry: Int64, in folder: Int64) async throws {
         guard !SharedAlbums.shared.isSample else { return }
-        let l = try await api.comments(of: entry)
+        let begun = Date(), l = try await api.comments(of: entry)
+        guard !isSettled(entry, since: begun) else { return }
         account = account ?? Self.me
-        said[folder, default: [:]][entry] = l
+        said[folder, default: [:]][entry] = l; settled[entry] = begun
         save()
     }
+    private func isSettled(_ entry: Int64, since: Date) -> Bool { settled[entry].map { $0 > since } ?? false }
 
     // MARK: Writing
 
@@ -137,7 +142,7 @@ final class AlbumTalk {
         defer { busy.remove(entry) }
         try await api.addComment(t, to: entry)
         // it is in Drime: if only reading it back fails, it is shown as written
-        do { try await reload(entry, in: folder) } catch { put(t, on: entry, folder, me); save() }
+        do { try await reload(entry, in: folder) } catch { put(t, on: entry, folder, me); settled[entry] = Date(); save() }
     }
 
     func delete(_ c: TalkComment, in folder: Int64) async throws {

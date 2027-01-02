@@ -628,7 +628,14 @@ struct ViewerView: View {
         Haptics.light()
         var b = a; b.isFavorite.toggle()
         assets[i] = b; timeline.update(b)
-        Task { try? await ImmichClient.shared.setFavorite(a.id, b.isFavorite) }
+        Task {
+            do { try await ImmichClient.shared.setFavorite(a.id, b.isFavorite) } catch {
+                // the heart shows what is so
+                guard let now = PhotoIndex.shared.anyItem(a.id)?.asset.isFavorite, let i = assets.firstIndex(where: { $0.id == a.id }) else { return }
+                assets[i].isFavorite = now; timeline.update(assets[i])
+                app.toast(AssetActions.noFavorite)
+            }
+        }
     }
 
     /// Nach dem Bearbeiten: gleiche ID (Server-Zuschnitt) oder neue bearbeitete Fassung.

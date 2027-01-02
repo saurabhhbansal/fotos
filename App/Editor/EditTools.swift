@@ -66,7 +66,9 @@ struct EditToolPage: View {
         .onChange(of: session.cropShown, initial: true) { _, on in
             if on, tool != .clean, draft == nil { draft = session.state; from = session.state }
         }
-        .onDisappear { work?.cancel() }
+        // a new frame, or words typed: asked about before something else closes the editor
+        .onChange(of: moved || !wish.isEmpty) { _, on in session.unfinished = { on } }
+        .onDisappear { session.unfinished = { false }; work?.cancel() }
         .sheet(isPresented: $settings) {
             NavigationStack {
                 AIEditingPage().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { settings = false } } }

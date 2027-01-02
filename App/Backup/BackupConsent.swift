@@ -19,6 +19,8 @@ struct BackupConsentView: View {
     @State private var looking = DrimeAPI.shared.isConnected
     @State private var problem: String?
     @State private var tries = 0
+    /// Drime didn't say which libraries and devices there are: a backup now could go to the wrong place, and the library can't be changed later
+    private var unknown: Bool { connected && problem != nil }
     /// What was typed as the name of this device
     @State private var name: String?
     @State private var folder = Folder.new
@@ -104,9 +106,9 @@ struct BackupConsentView: View {
     @ViewBuilder private var answers: some View {
         if further {
             AnswerButton(title: "Use Without Backup") { answer(false) }.accessibilityIdentifier("consent.later")
-            AnswerButton(title: "Back Up This \(Devices.kind) Too", prominent: false) { answer(true) }.accessibilityIdentifier("consent.backup")
+            AnswerButton(title: "Back Up This \(Devices.kind) Too", prominent: false) { answer(true) }.disabled(unknown).accessibilityIdentifier("consent.backup")
         } else {
-            AnswerButton(title: "Back Up to Drime") { answer(true) }.disabled(!connected).accessibilityIdentifier("consent.backup")
+            AnswerButton(title: "Back Up to Drime") { answer(true) }.disabled(!connected || unknown).accessibilityIdentifier("consent.backup")
             AnswerButton(title: connected ? "Use Without Backup" : "Not Now", prominent: false) { answer(false) }
                 .accessibilityIdentifier("consent.later")
         }
@@ -158,7 +160,10 @@ struct BackupConsentView: View {
         looking = true; problem = nil
         defer { if !Task.isCancelled { looking = false } }
         do {
-            if spaces.isEmpty, DrimeAPI.shared.mayReadWorkspaces { spaces = try await DrimeFolders.workspaces() }
+            if spaces.isEmpty, DrimeAPI.shared.mayReadWorkspaces {
+                // (an account that may not see them has none to choose from)
+                do { spaces = try await DrimeFolders.workspaces() } catch let e where DrimeAPI.closed(e) {}
+            }
             // What is known about a library that is there already never changes here: an install from before libraries were chosen has not
             // decided either, and would lose its folder and what it has in other workspaces
             if fresh, place.undecided || place.home != library {
