@@ -1,6 +1,6 @@
 // Checks the AI assistants' rules without a simulator (docs/mcp-format.md): change files, applying, conflicts, replays,
 // export, HTTP and MCP handling, tools. Linux or macOS, from the repository's root:
-//   swiftc App/MCP/{AgentModels,AgentApply,AgentDuplicates,AgentCatalog,AgentConsent,AgentExport,AgentFiles,AgentTools,Cloudflare,MCPJSON,MCPCore}.swift scripts/check-mcp.swift -o /tmp/check-mcp && /tmp/check-mcp
+//   swiftc App/MCP/{AgentModels,AgentApply,AgentDuplicates,AgentCatalog,AgentConsent,AgentExport,AgentFiles,AgentTools,Cloudflare,AgentPhones,MCPJSON,MCPCore}.swift scripts/check-mcp.swift -o /tmp/check-mcp && /tmp/check-mcp
 import Foundation
 
 nonisolated(unsafe) var failed = 0, checks = 0
@@ -1050,6 +1050,63 @@ func checkConsent() {
     check(AgentAccess.rest(signIn: false, revoked: nil)?.contains("delete the token") == true && AgentAccess.unreachable(signIn: false).contains("Delete the token"), "a pasted token has to be deleted by hand")
 }
 
+/// Several phones, one server
+@MainActor func checkPhones() async {
+    let code = AgentJoinCode(url: "https://fotos-agents.someone.workers.dev/mcp", access: "hrk_" + String(repeating: "a", count: 16) + "_" + String(repeating: "-", count: 43),
+                             manage: "hrm_" + String(repeating: "_", count: 43), folder: 42, account: String(repeating: "0f", count: 16))
+    let text = code.text
+    check(text.hasPrefix(AgentJoinCode.prefix) && !text.dropFirst(AgentJoinCode.prefix.count).contains(where: { "+/= ".contains($0) }), "the code is one word")
+    check(AgentJoinCode.read(text) == code && code.base?.absoluteString == "https://fotos-agents.someone.workers.dev", "a code is read back")
+    check(AgentJoinCode.read("  " + String(text.prefix(30)) + "\n " + String(text.dropFirst(30)) + "\n") == code, "wrapped by a messenger, it is still read")
+    var bare = code; bare.account = nil
+    check(AgentJoinCode.read(bare.text) == bare, "a server made by hand has no account")
+    func packed(_ json: String) -> String { AgentJoinCode.prefix + Data(json.utf8).base64EncodedString().replacingOccurrences(of: "=", with: "") }
+    let fields = #""access":"\#(code.access)","manage":"\#(code.manage)","folder":42"#
+    check(AgentJoinCode.read(packed(#"{"url":"https://x.example/mcp","later":1,\#(fields)}"#)) != nil, "what a newer version adds is ignored")
+    for url in ["http://x.example/mcp", "https://x.example", "https://x.example/other", "https://u:p@x.example/mcp", "https://local/mcp"] {
+        check(AgentJoinCode.read(packed(#"{"url":"\#(url)",\#(fields)}"#)) == nil, "a code for \(url) is refused")
+    }
+    for bad in [code.text.replacingOccurrences(of: "fotos-join-1:", with: ""), String(text.dropLast(20)), "fotos-join-1:", "hello",
+                packed(#"{"url":"https://x.example/mcp","access":"hrk_a\r\nHost: y","manage":"\#(code.manage)","folder":42}"#),
+                packed(#"{"url":"https://x.example/mcp","access":"\#(code.access)","manage":"\#(code.manage)","folder":0}"#)] {
+        check(AgentJoinCode.read(bad) == nil, "not a code is not read")
+    }
+
+    func content(_ json: String) -> AgentWriter.Content { AgentWriter.content(Data(json.utf8)) }
+    let mine = AgentWriter(writer: "me", name: "iPhone", platform: "ios", since: 100, shared: true)
+    check(AgentWriter.content((try? AgentCoding.encode(mine)) ?? Data()) == .file(mine), "the writer file is read back")
+    check(content(#"{"format":"homeroll-agent-writer","version":1,"shared":true}"#) == .file(AgentWriter(shared: true)), "with nobody named")
+    check(content(#"{"format":"homeroll-agent-writer","version":2,"writer":7}"#) == .newer, "a newer version is not guessed at")
+    check(content("{}") == .unreadable && content("nonsense") == .unreadable, "anything else cannot be read")
+    check(AgentWriter.turn(.missing, device: "me") == .claim, "a connection from before: the phone names itself")
+    check(AgentWriter.turn(.file(mine), device: "me") == .mine, "the named phone writes")
+    check(AgentWriter.turn(.file(mine), device: "other") == .another(name: "iPhone"), "no other one does")
+    check(AgentWriter.turn(.file(AgentWriter(shared: true)), device: "me") == .another(name: nil), "nobody named: nobody takes over by itself")
+    check(AgentWriter.turn(.unreadable, device: "me") == .another(name: nil) && AgentWriter.turn(.newer, device: "me") == .outdated, "nor when the file cannot be read")
+
+    var old = change(1, []); old.base = 99
+    var fresh = change(2, []); fresh.base = 100
+    var unknown = change(3, []); unknown.base = 0
+    check(mine.outdates(old) && !mine.outdates(fresh) && !mine.outdates(unknown), "a change made for the other phone's list is refused")
+    check(!AgentWriter(writer: "me").outdates(old), "not by a phone that always wrote")
+
+    // proposals from the queue are withdrawn, those of the phone's own server stay
+    let lib = MockLibrary()
+    let applier = AgentApplier(state: AgentState(), library: lib) { _ in }
+    await applier.apply([change(4, [AgentOp("delete_items", items: ["a"])])])
+    let local = change(5, [AgentOp("delete_items", items: ["b"])])
+    await applier.apply([local])
+    applier.edit { s in
+        guard var b = s.batch(local.id) else { return }
+        b.local = true
+        s.put(b)
+    }
+    applier.withdrawQueued()
+    check(applier.state.requests.map(\.change) == [local.id], "only the proposal made here still waits")
+    check(applier.state.batch(change(4, []).id)?.status == .cancelled, "the queued one is cancelled, nothing was done")
+    check(lib.calls == 0, "and the library was not touched")
+}
+
 @main struct Main {
     static func main() async {
         let a = CommandLine.arguments
@@ -1061,7 +1118,7 @@ func checkConsent() {
             print("Resources/agent-tools.json could not be read (run this from the repository's root)"); exit(1)
         }
         checkFiles(); await checkApply(); checkCatalog(); checkExport(); checkDuplicates(); checkHTTP(); await checkMCP(set); checkFileRules(); await checkOriginals(set)
-        checkConsent()
+        checkConsent(); await checkPhones()
         do { try await checkCloudflare() } catch { check(false, "Cloudflare: \(error)") }
         print(failed == 0 ? "MCP: \(checks) checks passed" : "MCP: \(failed) of \(checks) checks failed")
         exit(failed == 0 ? 0 : 1)

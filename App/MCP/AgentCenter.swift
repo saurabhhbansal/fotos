@@ -83,6 +83,7 @@ final class AgentCenter {
             else { try? FileManager.default.moveItem(at: Self.stateFile, to: Self.folder.appendingPathComponent("state-\(Int(Date().timeIntervalSince1970)).bad")) }
         }
         link = Self.d.data(forKey: "agents.link").flatMap { try? JSONDecoder().decode(AgentLink.self, from: $0) }
+        writer = Self.d.data(forKey: "agents.writer").flatMap { try? JSONDecoder().decode(AgentWriter.self, from: $0) }
         applier = AgentApplier(state: state, library: library) { [weak self] s in self?.keep(s) }
         NotificationCenter.default.addObserver(forName: .albumsChanged, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.albumsEpoch += 1 }
@@ -194,7 +195,7 @@ final class AgentCenter {
     }
     private func endWorkerLinks() async {
         guard let since = linksEnd else { return }
-        guard let link, let k = keys, Date().timeIntervalSince(since) < AgentLinks.life + 60 else { linksEnd = nil; return }
+        guard let link, let k = keys, !refused, Date().timeIntervalSince(since) < AgentLinks.life + 60 else { linksEnd = nil; return }
         if (try? await AgentWorker(base: link.base).endLinks(k)) != nil, linksEnd == since { linksEnd = nil }
     }
 
@@ -205,7 +206,15 @@ final class AgentCenter {
         let id = "chg_" + AgentKey.random("").prefix(24)
         let c = AgentChange(id: id, created: nil, base: state.generation, client: client.map { AgentText.line($0, 60) },
                             note: note.map { AgentText.line($0, 300) }, ops: ops)
-        _ = await exclusive { [self] in await apply([c]) }
+        _ = await exclusive { [self] in
+            let done = await apply([c])
+            applier.edit { s in
+                guard var b = s.batch(id) else { return }
+                b.local = true
+                s.put(b)
+            }
+            return done
+        }
         exportSoon(urgent: false, now: true)
         return state.batch(id)
     }
@@ -410,10 +419,12 @@ final class AgentCenter {
     }
 
     /// Gives a server that has its keys the folder and a way into Drime. Can be repeated: nothing is stored here before it worked.
-    func attach(_ w: AgentWorker, keys: AgentKeys, drime: AgentDrimeAccess, account: String?) async throws {
+    /// `keeping`: the folder of the connection there is; without it the server was set up here, and this phone writes the list.
+    func attach(_ w: AgentWorker, keys: AgentKeys, drime: AgentDrimeAccess, account: String?, keeping: Int64? = nil) async throws {
         guard DrimeAPI.shared.isConnected else { throw AgentWorker.Failure(text: String(localized: "Connect Drime first.")) }
         adoptAccount()
-        let folder = try await AgentDrive.ownFolder()
+        let folder: DrimeEntry
+        if let keeping { folder = try await DrimeAPI.shared.entry(keeping) } else { folder = try await AgentDrive.ownFolder() }
         try await AgentDrive(folder: folder).prepare()
         let done: AgentWorker.Connected, signIn: Bool
         switch drime {
@@ -427,8 +438,14 @@ final class AgentCenter {
             done = try await w.connect(consent: consent, folder: folder.id, keys, allowFallback: allowFallback); signIn = true
         }
         guard done.connected else { throw AgentWorker.Failure(text: String(localized: "The server sent an unexpected reply.")) }
+        if keeping == nil, let me = Devices.shared.id {
+            let mine = ownWriter(me, since: Date(), shared: nil)
+            try await AgentDrive(folder: folder).write(writer: mine)
+            note(.file(mine))
+        }
         keys.save()
         self.keys = keys
+        refused = false
         Self.d.set(true, forKey: "agents.used")
         if link?.base != w.base || link?.folder != folder.id { Self.d.removeObject(forKey: "agents.fingerprint"); Self.d.removeObject(forKey: "agents.lastExport") }
         link = AgentLink(base: w.base, folder: folder.id, account: account, signIn: signIn)
@@ -445,7 +462,7 @@ final class AgentCenter {
         guard try await w.info().drime_sign_in == true else {
             throw AgentWorker.Failure(text: String(localized: "This server is too old for that. Update it first, or connect it with a Drime token."))
         }
-        try await attach(w, keys: k, drime: .allow { try await ServerSignIn.run() }, account: link.account)
+        try await attach(w, keys: k, drime: .allow { try await ServerSignIn.run() }, account: link.account, keeping: link.folder)
     }
 
     /// Drime has ended the server's sign-in: assistants get nothing until the user allows it again.
@@ -479,7 +496,12 @@ final class AgentCenter {
 
     /// When an assistant last asked the Worker. nil: never, or not reachable.
     func lastUsed() async -> Date? {
-        guard let link, let k = keys, let s = try? await AgentWorker(base: link.base).status(k) else { return nil }
+        guard let link, let k = keys, !refused else { return nil }
+        let s: AgentWorker.Status
+        do { s = try await AgentWorker(base: link.base).status(k) } catch {
+            noteRefusal(error, of: k)
+            return nil
+        }
         note(s, link)
         guard let t = s.last_used else { return nil }
         let f = ISO8601DateFormatter()
@@ -499,6 +521,11 @@ final class AgentCenter {
         var problems: [String] = []
         if !serverGone, let k = keys {
             do { ended = try await AgentWorker(base: link.base).disconnect(k).revoked }
+            catch let e as AgentWorker.Failure where e.code == "wrong_key" {
+                // the server and its list are another phone's now: both stay
+                forget()
+                return (nil, Self.forgotten)
+            }
             catch { told = false; problems.append(AgentAccess.unreachable(signIn: signIn)) }
         }
         do {
@@ -512,10 +539,222 @@ final class AgentCenter {
     private func forget() {
         polling?.cancel(); polling = nil
         AgentKeys.remove(); keys = nil; link = nil
+        writer = nil; writerNewer = false; refused = false
         closed()
         for k in ["agents.fingerprint", "agents.lastExport", "agents.due", "agents.urgent", "agents.linksEnd", "agents.renewed"] { Self.d.removeObject(forKey: k) }
         exported = nil; serverSignedOut = false
         try? FileManager.default.removeItem(at: Self.exportedFile)
+    }
+
+    // MARK: Several phones (section 8b)
+
+    /// "agent-writer-v1.json" as last read
+    private(set) var writer: AgentWriter? {
+        didSet { Self.d.set(writer.flatMap { try? JSONEncoder().encode($0) }, forKey: "agents.writer") }
+    }
+    /// A newer version of the app wrote that file
+    private(set) var writerNewer = false
+    /// The server no longer takes this phone's key: the connection is another's
+    private(set) var refused = UserDefaults.standard.bool(forKey: "agents.refused") {
+        didSet { Self.d.set(refused, forKey: "agents.refused") }
+    }
+    private static var forgotten: String { String(localized: "This iPhone forgot the server. Nothing was removed in Cloudflare or in Drime.") }
+
+    /// Who writes the list
+    var turn: AgentWriter.Turn {
+        if writerNewer { return .outdated }
+        guard let writer else { return .claim }
+        return AgentWriter.turn(.file(writer), device: Devices.shared.id ?? "")
+    }
+    /// Another phone uses the server too
+    var shared: Bool {
+        guard let writer else { return false }
+        return writer.shared == true || writer.writer.map { $0 != Devices.shared.id } == true
+    }
+
+    private func ownWriter(_ me: String, since: Date?, shared: Bool?) -> AgentWriter {
+        AgentWriter(writer: me, name: Devices.shared.name, platform: "ios", since: since.map { Int64($0.timeIntervalSince1970) }, shared: shared)
+    }
+
+    private func note(_ content: AgentWriter.Content) {
+        writerNewer = content == .newer
+        switch content {
+        case .missing: writer = nil
+        case .file(let w): writer = w
+        case .unreadable: writer = AgentWriter()
+        case .newer: break
+        }
+    }
+
+    /// true: the server takes this phone's key. false: it refuses it (`refused`), or it could not be asked.
+    private func takesKey(_ k: AgentKeys, of link: AgentLink) async -> Bool {
+        do { note(try await AgentWorker(base: link.base).status(k), link); return true }
+        catch { noteRefusal(error, of: k); return false }
+    }
+
+    private func noteRefusal(_ error: Error, of asked: AgentKeys) {
+        // a key replaced meanwhile says nothing about the one held now
+        guard (error as? AgentWorker.Failure)?.code == "wrong_key", keys?.access == asked.access else { return }
+        refused = true
+        linksEnd = nil
+        standDown()
+    }
+
+    /// This phone does not write the list (any longer): nothing it wrote counts, and what waited for an answer is withdrawn.
+    private func standDown() {
+        applier.withdrawQueued()
+        for k in ["agents.fingerprint", "agents.lastExport", "agents.due", "agents.urgent"] { Self.d.removeObject(forKey: k) }
+        lastExport = nil; exported = nil
+        try? FileManager.default.removeItem(at: Self.exportedFile)
+    }
+
+    /// Is this phone to write the list and take the changes now? nil: no. Else: how to ask again before anything is replaced.
+    private func myTurn(_ drive: AgentDrive, _ link: AgentLink) async throws -> AgentDrive.Holds? {
+        guard let k = keys, let me = Devices.shared.id else { return nil }
+        let taken = await takesKey(k, of: link)
+        guard !refused else { return nil }
+        let found = try await drive.writer()
+        try Task.checkCancellation()
+        var entry = found.entry
+        let content = found.content
+        note(content)
+        switch AgentWriter.turn(content, device: me) {
+        case .mine: break
+        case .claim:
+            // only with a key the server takes: else another phone may have made the server its own
+            guard taken else { return nil }
+            let mine = ownWriter(me, since: nil, shared: nil)
+            entry = try await drive.write(writer: mine)
+            note(.file(mine))
+        case .another:
+            // a file that cannot be read stops the writing, but says nothing about another phone
+            if case .file = content { standDown() }
+            return nil
+        case .outdated: return nil
+        }
+        let seen = entry
+        return { try await drive.writerEntry() == seen }
+    }
+
+    /// Runs `work` where a round of the sync would run, so that none starts on a folder that is half changed.
+    private func betweenRounds<T: Sendable>(_ work: @escaping @MainActor () async throws -> T) async throws -> T {
+        while let round = syncing { await round.value }
+        let job = Task { @MainActor in try await work() }
+        syncing = Task { _ = await job.result }
+        defer { syncing = nil }
+        return try await job.value
+    }
+
+    /// Whether the server is still this phone's to update or remove. One that cannot be asked is taken to be.
+    func stillConnected() async -> Bool {
+        if let link, let k = keys, !refused { _ = await takesKey(k, of: link) }
+        return !refused
+    }
+
+    /// When the page opens: who writes the list now.
+    func lookAtPhones() async {
+        guard let link, !refused, DrimeAPI.shared.isConnected,
+              let folder = try? await DrimeAPI.shared.entry(link.folder),
+              let found = try? await AgentDrive(folder: folder).writer(), self.link == link else { return }
+        note(found.content)
+    }
+
+    /// The code for another phone. The file that names the writer is there before the code is.
+    func joinCode() async throws -> String {
+        guard let link, let k = keys else { throw AgentWorker.Failure(text: String(localized: "Connect the server first.")) }
+        let drive = AgentDrive(folder: try await DrimeAPI.shared.entry(link.folder))
+        _ = try await myTurn(drive, link)
+        guard !refused, writer != nil else {
+            throw AgentWorker.Failure(text: String(localized: "The server cannot be reached. Try again."))
+        }
+        return AgentJoinCode(url: k.url, access: k.access, manage: k.manage, folder: link.folder, account: link.account).text
+    }
+
+    /// Takes the connection another phone made, with its code. The server keeps it as it is, and assistants go on seeing
+    /// that phone's library.
+    func join(_ code: AgentJoinCode) async throws {
+        guard DrimeAPI.shared.isConnected else { throw AgentWorker.Failure(text: String(localized: "Connect Drime first.")) }
+        guard let base = code.base else { throw AgentWorker.Failure(text: String(localized: "This is not a code from Fotos.")) }
+        let w = AgentWorker(base: base)
+        _ = try await w.info()
+        let k = AgentKeys(access: code.access, manage: code.manage, url: code.url)
+        let status: AgentWorker.Status
+        do { status = try await w.status(k) } catch let e as AgentWorker.Failure where e.code == "wrong_key" {
+            throw AgentWorker.Failure(text: String(localized: "This code no longer works. Show a new one on the other phone."))
+        }
+        guard status.connected else {
+            throw AgentWorker.Failure(text: String(localized: "This server has no access to Drime. Allow it again on the other phone."))
+        }
+        let elsewhere = AgentWorker.Failure(text: String(localized: "This code is for another Drime account, or the list there is gone. Use the same Drime account on both phones."))
+        let folder: DrimeEntry
+        do { folder = try await DrimeAPI.shared.entry(code.folder) }
+        catch DrimeError.http(403, _), DrimeError.http(404, _) { throw elsewhere }
+        guard try await AgentDrive.isOwn(folder) else { throw elsewhere }
+        let drive = AgentDrive(folder: folder)
+        let content = try await drive.writer().content
+        guard content != .newer else { throw AgentWorker.Failure(text: String(localized: "The other phone has a newer version. Update this app first.")) }
+        guard case .file(var file) = content else { throw AgentWorker.Failure(text: String(localized: "Show a new code on the other phone.")) }
+        file.shared = true
+        try await drive.write(writer: file)
+
+        syncing?.cancel(); await syncing?.value
+        if link != nil { forget() }
+        allow()   // forgetting the old connection took the consent with it
+        adoptAccount()
+        k.save(); keys = k
+        note(.file(file))
+        Self.d.set(true, forKey: "agents.used")
+        link = AgentLink(base: base, folder: folder.id, account: code.account, signIn: status.sign_in == true)
+        serverSignedOut = status.signed_out == true
+        Self.d.set(Date(), forKey: "agents.renewed")
+        poll()
+    }
+
+    /// The owner's word: from now on assistants see this iPhone's library.
+    func takeOver() async throws {
+        guard let link, let k = keys, let me = Devices.shared.id else { return }
+        try await betweenRounds { [self] in
+            guard await takesKey(k, of: link) else {
+                throw AgentWorker.Failure(text: refused ? String(localized: "This iPhone is no longer connected to the server.")
+                                                        : String(localized: "The server cannot be reached. Try again."))
+            }
+            let drive = AgentDrive(folder: try await DrimeAPI.shared.entry(link.folder))
+            guard try await drive.writer().content != .newer else {
+                throw AgentWorker.Failure(text: String(localized: "The other phone has a newer version. Update this app first."))
+            }
+            let mine = ownWriter(me, since: Date(), shared: true)
+            try await drive.write(writer: mine)
+            note(.file(mine))
+            Self.d.removeObject(forKey: "agents.fingerprint")
+            applier.edit { $0.resultsDirty = true }
+        }
+        exportSoon(urgent: true)
+    }
+
+    /// Removes the server from this iPhone only: it keeps its connection, and the other phones their assistants. Returns
+    /// what to say.
+    func leave() async -> String {
+        guard let link else { return "" }
+        syncing?.cancel()
+        let problem = try? await betweenRounds { [self] () -> String? in
+            var problem: String?
+            if !refused {
+                do {
+                    let drive = AgentDrive(folder: try await DrimeAPI.shared.entry(link.folder))
+                    if case .file(let w) = try await drive.writer().content, w.writer == Devices.shared.id {
+                        // nobody's now, and said first: another phone takes over when its owner asks
+                        try await drive.write(writer: AgentWriter(shared: true))
+                        try await drive.removeList()
+                    }
+                } catch {
+                    problem = String(localized: "This iPhone’s list is still in Drime. On the other phone, choose Use This iPhone’s Library to replace it.")
+                }
+            }
+            applier.withdrawQueued()
+            forget()
+            return problem
+        }
+        return [Self.forgotten, problem].compactMap { $0 }.joined(separator: " ")
     }
 
     // MARK: Account
@@ -539,7 +778,8 @@ final class AgentCenter {
         me.setServer(false)
         me.serverKey = ""; Keychain.set(nil, for: "agents.server.key")
         me.syncing?.cancel()
-        if let link = me.link, let k = me.keys { Task { _ = try? await AgentWorker(base: link.base).disconnect(k) } }
+        // a server other phones use stays theirs
+        if let link = me.link, let k = me.keys, !me.shared, !me.refused { Task { _ = try? await AgentWorker(base: link.base).disconnect(k) } }
         me.forget()
         me.allowChanges = false; me.sharePeople = false; me.shareLocations = false; me.shareOriginals = false; me.pictures = 0
         me.applier.edit { let g = $0.generation; $0 = AgentState(); $0.generation = g }
@@ -570,7 +810,7 @@ final class AgentCenter {
 
     /// `now`: do not wait for the usual time. `urgent`: nor for Wi-Fi.
     private func exportSoon(urgent u: Bool, now: Bool = false) {
-        guard link != nil else { return }
+        guard link != nil, !refused else { return }
         if u { urgent += 1 }
         if u || now { due = true }
         kick(after: 8)
@@ -597,12 +837,14 @@ final class AgentCenter {
 
     private func run(interval: TimeInterval) async {
         let net = Connectivity.shared
-        guard allowed, let link, DrimeAPI.shared.isConnected, PhotoIndex.shared.ready, net.checked, !net.serverOffline else { return }
+        guard allowed, let link, !refused, DrimeAPI.shared.isConnected, PhotoIndex.shared.ready, net.checked, !net.serverOffline else { return }
         keepSignIn()
         do {
             let folder = try await DrimeAPI.shared.entry(link.folder)
             await endWorkerLinks()
             var drive = AgentDrive(folder: folder, anyNetwork: true)
+            // one phone at a time: the others read no changes and write nothing
+            guard let holds = try await myTurn(drive, link) else { syncError = nil; return }
             let finished = try await takeChanges(drive)
             if state.resultsDirty == true {
                 applier.edit { $0.resultsDirty = nil }
@@ -616,7 +858,7 @@ final class AgentCenter {
             if hurry > 0 || (free && (age >= interval || (due && age >= 120))) {
                 due = false
                 drive.anyNetwork = hurry > 0
-                do { try await export(drive, pictures: free) } catch { due = true; throw error }
+                do { try await export(drive, pictures: free, holds: holds) } catch { due = true; throw error }
                 if urgent == hurry { urgent = 0 }
             }
             try await drive.trash(finished)
@@ -643,7 +885,8 @@ final class AgentCenter {
             switch try await drive.read(f) {
             case .failure(let r): applier.reject(r); finished.append(f.id)
             case .success(let c):
-                if allowChanges { new.append((f.id, c)) }
+                if writer?.outdates(c) == true { applier.refuse(c, "The list now comes from another phone. Ask again."); finished.append(f.id) }
+                else if allowChanges { new.append((f.id, c)) }
                 else { applier.refuse(c, "Changes are switched off in the app."); finished.append(f.id) }
             }
         }
@@ -654,7 +897,7 @@ final class AgentCenter {
         return finished + new.filter { applier.isDone($0.change.id) }.map(\.entry)
     }
 
-    private func export(_ drive: AgentDrive, pictures: Bool) async throws {
+    private func export(_ drive: AgentDrive, pictures: Bool, holds: @escaping AgentDrive.Holds) async throws {
         guard let s = await snapshot(exact: true) else { return }
         try Task.checkCancellation()
         let last = Self.d.string(forKey: "agents.fingerprint")
@@ -669,7 +912,7 @@ final class AgentCenter {
         }.value
         exported = marks
         let app = AppInfo.version
-        let r = try await Task.detached(priority: .utility) { try await drive.export(s, app: app, last: last, newPictures: pictures) }.value
+        let r = try await Task.detached(priority: .utility) { try await drive.export(s, app: app, last: last, newPictures: pictures, holds: holds) }.value
         Self.d.set(r.fingerprint, forKey: "agents.fingerprint")
         lastExport = Date(); Self.d.set(lastExport, forKey: "agents.lastExport")
         Log.note("agents: catalogue \(r.wrote ? "written" : "unchanged"), items=\(s.items.count)")

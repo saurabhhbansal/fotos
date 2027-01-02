@@ -62,6 +62,8 @@ struct AgentServerSetup: View {
 
     private var others: some View {
         Section {
+            NavigationLink("Use the Server of Another Phone") { AgentJoinPage() }
+                .accessibilityIdentifier("agents.join")
             if maker.setup != nil { Button("Start Over", role: .destructive) { maker.clear() } }
             NavigationLink("Set Up by Hand") { AgentByHandPage() }
         }
@@ -93,9 +95,10 @@ struct AgentServerPage: View {
     }
 
     private var what: LocalizedStringKey {
-        purpose == .remove
-            ? "Assistants lose access, and the server is deleted from your Cloudflare account together with its access to your Drime and all links. The list and pictures in Drime are moved to its trash. Your photos stay."
-            : "This version of the app brings another version of the server along. Your address, your key and the connection stay as they are."
+        guard purpose == .remove else { return "This version of the app brings another version of the server along. Your address, your key and the connection stay as they are." }
+        return AgentCenter.shared.shared
+            ? "Assistants lose access, on all your phones, and the server is deleted from your Cloudflare account together with its access to your Drime and all links. The list and pictures in Drime are moved to its trash. Your photos stay."
+            : "Assistants lose access, and the server is deleted from your Cloudflare account together with its access to your Drime and all links. The list and pictures in Drime are moved to its trash. Your photos stay."
     }
 }
 
@@ -184,7 +187,7 @@ struct AgentServerState: View {
             Button("Use This Server") { maker.confirm() }
             Button("Cancel", role: .cancel) { maker.cancel() }
         } header: { Text("There Is a Server Already") } footer: {
-            Text("“\(name)” in your Cloudflare account is a server made for Fotos. The app can bring it up to date and connect it to this iPhone. What was connected to it before loses access.")
+            Text("“\(name)” in your Cloudflare account is a server made for Fotos. The app can bring it up to date and connect it to this iPhone. What was connected to it before loses access. If another phone of yours uses it, tap Cancel and choose Use the Server of Another Phone, so that both keep working.")
         }
     }
 

@@ -244,6 +244,9 @@ final class AgentCloudflare {
     /// Update or remove the connected server.
     private func existing(_ purpose: Purpose) async throws {
         guard let link = AgentCenter.shared.link, let account = link.account else { return }
+        guard await AgentCenter.shared.stillConnected() else {
+            throw CloudflareFailure(text: String(localized: "This iPhone is no longer connected to this server, and another phone may use it. Join again with that phone’s code, or remove the server from this iPhone."))
+        }
         let i = try installer()
         switch try await i.find(link.base, account: account) {
         case .otherAccount: throw CloudflareFailure(text: String(localized: "The server is in another Cloudflare account. Sign in to that one."))
