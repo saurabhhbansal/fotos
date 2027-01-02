@@ -1054,3 +1054,13 @@ Everything that can be done without a developer account. What only the owner can
 - **Hidden list**: `contents` keeps what is known by its content only (`docs/devices-format.md`, 8).
 - **Checks**: `scripts/check-backup.swift`, `HiddenSelfTest.sameNames`, `.folderInTrash`, `.deletedInDrime`. The live check asks Drime what it does with a taken name for large uploads, uploads to
   the storage, copies and restoring, and what it says about files in a trashed folder. The app depends on none of the answers.
+
+## 2 Jan 2027: interrupted deletions, and choices in synced albums (#295, #296)
+
+- **Delete** asks Drime for a sign of life first. `Departure` (ledger table `departure`) notes what goes before iOS asks; `Departures` finishes it after the next look at the library and when the
+  app comes back. Until then it is shown nowhere (`Ledger.shown`). What is in Photos again keeps its files.
+- **Free Up Space** sets `BackupRecord.leaving` and the snapshot before the removal: absent at the next start means freed (`HiddenRules.leftUnnoted`), still there means as before (`FreeUp.settle`).
+- **Synced Shared Albums**: each choice has a time (`SyncedItem.at`). The notes in the folder are read before anything is compared, and again right before they are written
+  (`AlbumSyncRules.merged`); notes of a newer version are never written over.
+- **The app's own small files** in Drime (lists, notes, analysis) are all replaced by `DrimeAPI.replace`.
+- **Checks**: `check-backup.swift` (departures), `check-album-sync.swift` (two devices), `HiddenSelfTest.deletionsCutOff`, `.freeUpCutOff`. Two devices with one shared album were not tried.
