@@ -91,7 +91,7 @@ final class ShareModel {
                         let ext = UTType(preferred)?.preferredFilenameExtension ?? "jpg"
                         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
                         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                        let f = dir.appendingPathComponent("geteilt.\(ext)")
+                        let f = dir.appendingPathComponent("photo.\(ext)")
                         if (try? d.write(to: f)) != nil {
                             cont.resume(returning: (f, f.lastPathComponent))
                         } else {
@@ -139,7 +139,9 @@ struct Uploader {
             if (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["exists"] as? Bool == true { return .duplicate }
         }
         let created = ((try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date())
-        let fields = ["workspaceId": String(workspace), "relativePath": "/\(folder)/\(safeFilename(name))", "fileHash": sum,
+        // Many apps give every picture the same name, and the extension can't see which ones are taken
+        let target = FileNames.own(safeFilename(name), sha: sum)
+        let fields = ["workspaceId": String(workspace), "relativePath": "/\(folder)/\(target)", "fileHash": sum,
                       "lastModified": String(Int64(created.timeIntervalSince1970 * 1000))]
         let boundary = "fotos-\(UUID().uuidString)"
         let body = FileManager.default.temporaryDirectory.appendingPathComponent("upload-\(UUID().uuidString)")
@@ -150,7 +152,7 @@ struct Uploader {
         var head = ""
         for (k, v) in fields.sorted(by: { $0.key < $1.key }) { head += "--\(boundary)\r\nContent-Disposition: form-data; name=\"\(k)\"\r\n\r\n\(v)\r\n" }
         let mime = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-        head += "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(safeFilename(name))\"\r\nContent-Type: \(mime)\r\n\r\n"
+        head += "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(target)\"\r\nContent-Type: \(mime)\r\n\r\n"
         do {   // with the storage full, half a file must not go out under the hash of the whole one
             try out.write(contentsOf: Data(head.utf8))
             try src.forEachChunk { try out.write(contentsOf: $0) }

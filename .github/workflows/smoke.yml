@@ -63,9 +63,10 @@ jobs:
           swiftc -parse-as-library App/Sharing/SharedManifest.swift App/Sharing/AlbumTalkRules.swift scripts/check-album-talk.swift -o /tmp/check-album-talk && /tmp/check-album-talk
           swiftc -parse-as-library App/Sharing/AlbumPostRules.swift scripts/check-album-post.swift -o /tmp/check-album-post && /tmp/check-album-post
           swiftc -parse-as-library App/Backup/RestoreRules.swift scripts/check-restore.swift -o /tmp/check-restore && /tmp/check-restore
+          swiftc -parse-as-library App/Library/GridDiff.swift scripts/check-grid.swift -o /tmp/check-grid && /tmp/check-grid
       - name: Check backup and preview rules
         run: |
-          swiftc App/Backup/BackupRules.swift App/Backup/BackupScope.swift App/Core/PreviewPolicy.swift scripts/check-backup.swift -o /tmp/check-backup
+          swiftc Shared/FileNames.swift App/Backup/FolderTrail.swift App/Drime/Departure.swift App/Backup/BackupRules.swift App/Backup/BackupScope.swift App/Core/PreviewPolicy.swift scripts/check-backup.swift -o /tmp/check-backup
           /tmp/check-backup
           swiftc -parse-as-library App/Core/LogText.swift scripts/check-log.swift -o /tmp/check-log && /tmp/check-log
           swiftc -parse-as-library App/Core/ReportRules.swift App/Core/ReportSender.swift scripts/check-report.swift -o /tmp/check-report && /tmp/check-report
@@ -94,15 +95,15 @@ jobs:
           swiftc -O App/Viewer/SpatialFill.swift scripts/check-spatial.swift -o /tmp/check-spatial
           /tmp/check-spatial
           swiftc -parse-as-library App/Drime/AppFolder.swift scripts/check-app-folder.swift -o /tmp/check-app-folder && /tmp/check-app-folder
-          swiftc -parse-as-library App/Drime/BackupLocation.swift scripts/check-location.swift -o /tmp/check-location && /tmp/check-location
-          swiftc -parse-as-library App/Drime/BackupLocation.swift App/Drime/DeviceList.swift scripts/check-devices.swift -o /tmp/check-devices && /tmp/check-devices
-          swiftc -parse-as-library App/Drime/BackupLocation.swift App/Drime/DeviceList.swift App/Drime/LibraryNotes.swift scripts/check-notes.swift -o /tmp/check-notes && /tmp/check-notes
+          swiftc -parse-as-library Shared/FileNames.swift App/Drime/BackupLocation.swift scripts/check-location.swift -o /tmp/check-location && /tmp/check-location
+          swiftc -parse-as-library Shared/FileNames.swift App/Drime/BackupLocation.swift App/Drime/DeviceList.swift App/Drime/Reliance.swift scripts/check-devices.swift -o /tmp/check-devices && /tmp/check-devices
+          swiftc -parse-as-library Shared/FileNames.swift App/Drime/BackupLocation.swift App/Drime/DeviceList.swift App/Drime/LibraryNotes.swift scripts/check-notes.swift -o /tmp/check-notes && /tmp/check-notes
           swiftc -parse-as-library App/Intelligence/AnalysisParts.swift scripts/check-analysis-parts.swift -o /tmp/check-analysis-parts && /tmp/check-analysis-parts
-          swiftc -parse-as-library App/Drime/BackupLocation.swift App/Drime/DeviceList.swift App/Cloud/{SharedLibrary,DeletionLog,CloudStore,CloudHashes,CloudPlan,CloudSync,CopyRules,LibraryMatch}.swift scripts/check-clouds.swift -o /tmp/check-clouds && /tmp/check-clouds
+          swiftc -parse-as-library Shared/FileNames.swift App/Drime/BackupLocation.swift App/Drime/DeviceList.swift App/Cloud/{SharedLibrary,DeletionLog,CloudStore,CloudHashes,CloudPlan,CloudSync,CopyRules,LibraryMatch}.swift scripts/check-clouds.swift -o /tmp/check-clouds && /tmp/check-clouds
           swiftc -parse-as-library App/Cloud/{CloudStore,CloudHTTP,CloudAuth,CloudHashes,KoofrStore,PCloudStore,DropboxStore,OneDriveStore,GoogleDriveStore,S3Signer,S3Store,USBStore}.swift scripts/check-cloud-stores.swift -o /tmp/check-cloud-stores && /tmp/check-cloud-stores
           swiftc -parse-as-library App/Backup/MoveBox.swift scripts/check-move.swift -o /tmp/check-move && /tmp/check-move
           swiftc App/Collections/SectionOrder.swift App/Collections/FeaturedRules.swift App/Library/LeftOutRules.swift scripts/check-collections.swift -o /tmp/check-collections && /tmp/check-collections
-          swiftc -parse-as-library App/MCP/{AgentModels,AgentApply,AgentDuplicates,AgentCatalog,AgentConsent,AgentExport,AgentFiles,AgentTools,Cloudflare,MCPJSON,MCPCore}.swift scripts/check-mcp.swift -o /tmp/check-mcp && /tmp/check-mcp
+          swiftc -parse-as-library App/MCP/{AgentModels,AgentApply,AgentDuplicates,AgentCatalog,AgentConsent,AgentExport,AgentFiles,AgentTools,Cloudflare,AgentPhones,MCPJSON,MCPCore}.swift scripts/check-mcp.swift -o /tmp/check-mcp && /tmp/check-mcp
           # the Worker's tests read files made by this exporter (worker/test/fixture): are they still what it writes?
           /tmp/check-mcp export /tmp/fixture
           python3 -c "import json,os,sys;r=lambda d:{f:json.load(open(d+'/'+f)) for f in os.listdir(d)};sys.exit(0 if r('/tmp/fixture')==r('worker/test/fixture') else 'worker/test/fixture is out of date: run check-mcp export worker/test/fixture')"
@@ -114,7 +115,7 @@ jobs:
       # last and alone: it plays films in real time
       - name: Check streaming in pieces (slow and broken connections, a real player)
         run: |
-          swiftc App/Drime/RemoteFile.swift App/Drime/DrimeAPI.swift App/Drime/OAuthCore.swift scripts/check-stream.swift -parse-as-library -o /tmp/check-stream
+          swiftc Shared/FileNames.swift App/Drime/RemoteFile.swift App/Drime/DrimeAPI.swift App/Drime/OAuthCore.swift scripts/check-stream.swift -parse-as-library -o /tmp/check-stream
           /tmp/check-stream
       - name: Save Auto's pictures
         if: always()
@@ -405,7 +406,7 @@ jobs:
     needs: [build, checks, iphone]
     name: tests (${{ matrix.part }})
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 52
     strategy:
       fail-fast: false
       matrix:
@@ -454,7 +455,7 @@ jobs:
           echo "XCTESTRUN=$(ls "$PWD"/build-sim/Build/Products/*.xctestrun)" >> "$GITHUB_ENV"
           scripts/fill-simulator.sh wait
       - name: Test
-        timeout-minutes: 35
+        timeout-minutes: 42
         run: |
           rm -rf /tmp/hr-stress-shots /tmp/hr-shots; mkdir -p /tmp/hr-stress-shots /tmp/hr-shots
           only=(); for t in ${{ matrix.tests }}; do only+=("-only-testing:FotosUITests/$t"); done
@@ -481,4 +482,5 @@ jobs:
           path: |
             /tmp/hr-stress-shots/
             /tmp/hr-shots/
+            stress.log
           retention-days: 14

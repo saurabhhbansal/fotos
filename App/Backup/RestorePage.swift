@@ -184,7 +184,7 @@ struct RestorePage: View {
                 .accessibilityIdentifier("restore.result")
             } footer: {
                 Text(verbatim: L(failed > 0 ? "They are still in Drime, and their small copies stay. Restore again to try once more."
-                                 : "\(items(restore.state.done)) came back. If you want to leave the app, you can disconnect Drime in the menu now."))
+                                 : "\(items(restore.state.done)) came back. If you want to leave the app, you can disconnect Drime under Cloud now."))
             }
         }
     }

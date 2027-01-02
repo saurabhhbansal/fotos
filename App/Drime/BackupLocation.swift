@@ -42,7 +42,7 @@ struct LocationState: Codable, Equatable, Sendable {
 /// The same list in Drime ("Camera uploads/drime-photos-folders.json"), for the other devices and after a reinstall.
 struct LocationFile: Codable, Equatable, Sendable {
     static let name = "drime-photos-folders.json"
-    static func matches(_ n: String) -> Bool { n == name || n == "." + name }
+    static func matches(_ n: String) -> Bool { FileNames.isCopy(n, of: name) || n == "." + name }
 
     var version: Int?
     var folders: [BackupLocation]

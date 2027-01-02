@@ -1,6 +1,6 @@
 import Foundation
 
-// What was deleted, restored and added again: "Camera uploads/fotos-deletions-<deviceId>.json" (docs/devices-format.md, section 8).
+// What was deleted, restored and added again: "Camera uploads/fotos-deletions-<deviceId>.json" (docs/devices-format.md, section 10).
 // Foundation only – tested by scripts/check-clouds.swift.
 
 /// One device's file, or all of them combined. Entries are only ever added.

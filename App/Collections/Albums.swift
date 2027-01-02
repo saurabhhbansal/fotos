@@ -51,30 +51,67 @@ enum AlbumSort: String, Identifiable {
 enum AlbumActions {
     static func changed() { NotificationCenter.default.post(name: .albumsChanged, object: nil) }
 
-    static func rename(_ id: String, _ name: String) async {
-        try? await ImmichClient.shared.updateAlbum(id, ["albumName": name]); changed()
+    // Each says what came of it: iOS asks before an album is deleted, and albums of a computer take nothing.
+
+    @discardableResult static func rename(_ id: String, _ name: String, app: AppModel) async -> Bool {
+        await change(app, failed: "Couldn’t rename the album") { try await $0.updateAlbum(id, ["albumName": name]) }
     }
-    static func delete(_ id: String) async {
-        guard (try? await ImmichClient.shared.deleteAlbum(id)) != nil else { Haptics.error(); changed(); return }
-        Haptics.success(); changed()
+    @discardableResult static func setCover(_ id: String, _ asset: String, app: AppModel) async -> Bool {
+        await change(app, done: String(localized: "Schlüsselfoto festgelegt"), failed: "Couldn’t set the key photo") { try await $0.updateAlbum(id, ["albumThumbnailAssetId": asset]) }
     }
-    static func setCover(_ id: String, _ asset: String) async {
-        try? await ImmichClient.shared.updateAlbum(id, ["albumThumbnailAssetId": asset]); changed()
+    @discardableResult static func add(_ id: String, _ ids: [String], app: AppModel, done: String, failed: String = "Couldn’t add to the album") async -> Bool {
+        await change(app, done: done, failed: failed) { try await $0.addToAlbum(id, ids) }
     }
-    /// Whether anything was added
-    @discardableResult static func add(_ id: String, _ ids: [String]) async -> Bool {
-        let added = (try? await ImmichClient.shared.addToAlbum(id, ids)) != nil
-        changed()
-        return added
+    @discardableResult static func remove(_ id: String, _ ids: [String], app: AppModel) async -> Bool {
+        await change(app, done: ids.count == 1 ? String(localized: "Aus Album entfernt") : String(localized: "\(ids.count) aus Album entfernt"),
+                     failed: "Couldn’t remove from the album") { try await $0.removeFromAlbum(id, ids) }
     }
-    static func remove(_ id: String, _ ids: [String]) async {
-        try? await ImmichClient.shared.removeFromAlbum(id, ids); changed()
+    /// The album also leaves the pinned ones.
+    @discardableResult static func delete(_ id: String, app: AppModel) async -> Bool {
+        guard await change(app, done: String(localized: "Album gelöscht"), failed: "Album not deleted", { try await $0.deleteAlbum(id) }) else { return false }
+        Haptics.success()
+        let d = UserDefaults.standard, pinned = PinItem.parse(d.string(forKey: "pinned") ?? PinItem.defaults), left = pinned.filter { $0 != .album(id) }
+        if left.count < pinned.count { d.set(PinItem.join(left), forKey: "pinned") }
+        return true
+    }
+    private static func change(_ app: AppModel, done: String? = nil, failed: String, _ work: (ImmichClient) async throws -> Void) async -> Bool {
+        defer { changed() }
+        do { try await work(ImmichClient.shared) } catch {
+            if !PhotoEdits.declined(error) { Haptics.error() }
+            app.toast(failed)
+            return false
+        }
+        if let done { app.toast(done) }
+        return true
     }
     /// Asks first how: a link, people, or copies of everything.
     static func share(_ ref: AlbumRef, app: AppModel) async {
         let ids = ((try? await ImmichClient.shared.albumAssets(ref.id)) ?? []).map(\.id)
         guard !ids.isEmpty else { return }
         app.sheet = .shareAlbum(ref, ids)
+    }
+}
+
+/// Renaming and deleting, for the album's page and its tile
+private struct AlbumQuestions: ViewModifier {
+    let id: String, name: String
+    @Binding var renaming: Bool
+    @Binding var deleting: Bool
+    var deleted: () -> Void = {}
+    @State private var title = ""
+    @Environment(AppModel.self) private var app
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: renaming) { _, on in if on { title = name } }
+            .alert(String(localized: "Album umbenennen"), isPresented: $renaming) {
+                TextField(String(localized: "Titel"), text: $title)
+                Button(String(localized: "Sichern")) { let n = title; Task { await AlbumActions.rename(id, n, app: app) } }
+                Button(String(localized: "Abbrechen"), role: .cancel) {}
+            }
+            .confirmationDialog(String(localized: "Möchtest du das Album „\(name)“ wirklich löschen?"), isPresented: $deleting, titleVisibility: .visible) {
+                Button(String(localized: "Album löschen"), role: .destructive) { Task { if await AlbumActions.delete(id, app: app) { deleted() } } }
+            } message: { Text(String(localized: "Die Fotos und Videos bleiben in deiner Mediathek.")) }
     }
 }
 
@@ -95,7 +132,6 @@ struct AlbumScreen: View {
     /// picking photos for an iCloud Shared Album
     @State private var posting = false
     @State private var renaming = false
-    @State private var newName = ""
     @State private var confirmDelete = false
     @State private var showMap = false
     @State private var markers: [MapMarkerDTO] = []
@@ -150,21 +186,10 @@ struct AlbumScreen: View {
         .onChange(of: app.viewer == nil) { _, closed in if closed { Task { await load() } } }
         .sheet(isPresented: $picker) {
             PhotoPicker(exclude: Set((assets ?? []).map(\.id))) { ids in
-                Task { await AlbumActions.add(ref.id, ids) }
-                app.toast(ids.count == 1 ? String(localized: "1 Objekt hinzugefügt") : String(localized: "\(ids.count) Objekte hinzugefügt"))
+                Task { await AlbumActions.add(ref.id, ids, app: app, done: ids.count == 1 ? String(localized: "1 Objekt hinzugefügt") : String(localized: "\(ids.count) Objekte hinzugefügt")) }
             }
         }
-        .alert(String(localized: "Album umbenennen"), isPresented: $renaming) {
-            TextField(String(localized: "Titel"), text: $newName)
-            Button(String(localized: "Sichern")) { let n = newName; Task { await AlbumActions.rename(ref.id, n) } }
-            Button(String(localized: "Abbrechen"), role: .cancel) {}
-        }
-        .confirmationDialog(String(localized: "Möchtest du das Album „\(name)“ wirklich löschen?"), isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button(String(localized: "Album löschen"), role: .destructive) {
-                Task { await AlbumActions.delete(ref.id) }
-                app.toast(String(localized: "Album gelöscht")); dismiss()
-            }
-        } message: { Text(String(localized: "Die Fotos und Videos bleiben in deiner Mediathek.")) }
+        .modifier(AlbumQuestions(id: ref.id, name: name, renaming: $renaming, deleting: $confirmDelete) { dismiss() })
         .navigationDestination(isPresented: $showMap) { MapScreen(markers: markers) }
         .addsToSharedAlbum(ref.id, isPresented: $posting) { Task { await load() } }
         .sharedAlbumSteps(ref.id, step: $sharing) { dismiss() }
@@ -186,15 +211,13 @@ struct AlbumScreen: View {
 
     private func setCover(_ a: Asset) {
         Haptics.light()
-        Task { await AlbumActions.setCover(ref.id, a.id) }
-        app.toast(String(localized: "Schlüsselfoto festgelegt"))
+        Task { await AlbumActions.setCover(ref.id, a.id, app: app) }
     }
 
     private func remove(_ ids: [String]) {
         let gone = Set(ids)
         withAnimation(.snappy) { assets?.removeAll { gone.contains($0.id) } }
-        Task { await AlbumActions.remove(ref.id, ids) }
-        app.toast(ids.count == 1 ? String(localized: "Aus Album entfernt") : String(localized: "\(ids.count) aus Album entfernt"))
+        Task { await AlbumActions.remove(ref.id, ids, app: app) }       // (did it not work, `albumsChanged` brings them back)
     }
 
     // MARK: Menüs
@@ -236,7 +259,7 @@ struct AlbumScreen: View {
                 .disabled(sorted.isEmpty)
             } else {
                 Button("Add Photos", systemImage: "plus") { picker = true }
-                Button("Rename Album", systemImage: "pencil") { newName = name; renaming = true }
+                Button("Rename Album", systemImage: "pencil") { renaming = true }
                 ExcludeToggle(id: ref.id, app: app)
             }
         }
@@ -293,10 +316,8 @@ private struct AlbumDropTarget: ViewModifier {
                         ids.append(String(s.dropFirst(mark.count)))
                     }
                     guard !ids.isEmpty else { return }
-                    guard await AlbumActions.add(id, ids) else {
-                        app.toast(String(localized: "Couldn’t add to “\(name)”")); return
-                    }
-                    app.toast(ids.count == 1 ? String(localized: "Zu „\(name)“ hinzugefügt") : String(localized: "\(ids.count) Objekte zu „\(name)“ hinzugefügt"))
+                    await AlbumActions.add(id, ids, app: app, done: ids.count == 1 ? String(localized: "Zu „\(name)“ hinzugefügt") : String(localized: "\(ids.count) Objekte zu „\(name)“ hinzugefügt"),
+                                           failed: String(localized: "Couldn’t add to “\(name)”"))
                 }
                 return true
             }
@@ -309,7 +330,6 @@ private struct AlbumContextMenu: ViewModifier {
     @AppStorage("pinned") private var pinnedRaw = PinItem.defaults
     @State private var picker = false
     @State private var renaming = false
-    @State private var newName = ""
     @State private var confirmDelete = false
 
     private var pinned: Bool { PinItem.parse(pinnedRaw).contains(.album(album.id)) }
@@ -321,7 +341,7 @@ private struct AlbumContextMenu: ViewModifier {
                     .disabled(album.assetCount == 0)
                 Button(String(localized: "Fotos hinzufügen"), systemImage: "plus") { picker = true }
                 Divider()
-                Button(String(localized: "Titel bearbeiten"), systemImage: "pencil") { newName = album.albumName; renaming = true }
+                Button(String(localized: "Titel bearbeiten"), systemImage: "pencil") { renaming = true }
                 let folders = AlbumFolders.shared
                 let current = folders.folder(of: album.id)
                 if !folders.folders.isEmpty {
@@ -348,23 +368,10 @@ private struct AlbumContextMenu: ViewModifier {
             }
             .sheet(isPresented: $picker) {
                 PhotoPicker(exclude: []) { ids in
-                    Task { await AlbumActions.add(album.id, ids) }
-                    app.toast(String(localized: "Zu „\(album.albumName)“ hinzugefügt"))
+                    Task { await AlbumActions.add(album.id, ids, app: app, done: String(localized: "Zu „\(album.albumName)“ hinzugefügt")) }
                 }
             }
-            .alert(String(localized: "Album umbenennen"), isPresented: $renaming) {
-                TextField(String(localized: "Titel"), text: $newName)
-                Button(String(localized: "Sichern")) { let n = newName, id = album.id; Task { await AlbumActions.rename(id, n) } }
-                Button(String(localized: "Abbrechen"), role: .cancel) {}
-            }
-            .confirmationDialog(String(localized: "Möchtest du das Album „\(album.albumName)“ wirklich löschen?"), isPresented: $confirmDelete,
-                                titleVisibility: .visible) {
-                Button(String(localized: "Album löschen"), role: .destructive) {
-                    let id = album.id
-                    Task { await AlbumActions.delete(id) }
-                    pinnedRaw = PinItem.join(PinItem.parse(pinnedRaw).filter { $0 != .album(id) })
-                }
-            } message: { Text(String(localized: "Die Fotos und Videos bleiben in deiner Mediathek.")) }
+            .modifier(AlbumQuestions(id: album.id, name: album.albumName, renaming: $renaming, deleting: $confirmDelete))
     }
 }
 

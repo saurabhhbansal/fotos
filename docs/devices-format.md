@@ -19,8 +19,9 @@ Change it first, then the code of both apps. The rules are in `App/Drime/DeviceL
 |---|---|
 | `Camera uploads/fotos-devices.json` | the devices (section 2) |
 | `Camera uploads/drime-photos-folders.json` | every folder a backup ever went to outside `Camera uploads` (as before) |
-| `Camera uploads/drime-photos-hidden.json` | the hidden list, version 2 (as before) |
+| `Camera uploads/drime-photos-hidden.json` | the hidden list, version 2 (section 8) |
 | `Camera uploads/fotos-android.json` | favorites, captions and albums, of all devices (section 7) |
+| `Camera uploads/fotos-relied-<deviceId>.json` | the files in Drime one device can't do without (section 9) |
 | `Camera uploads/<device>/…` | the photos of one device |
 | `Fotos/analysis-v2-<deviceId>-<number>.deflate` | the analysis of one device, in parts (section 4) |
 | `Fotos/analysis-v1.lzfse` | the analysis of versions before this one: read, never written or removed by newer versions |
@@ -69,11 +70,16 @@ All times are seconds since 1970, in UTC, with fractions.
 ### Reading and writing
 
 - A device changes only its own entry. It keeps the entries of all others, and every field it does not know, exactly as they are.
-- What counts as a copy: `fotos-devices.json` and `fotos-devices (<n>).json`, without regard to capitals. Drime adds the number when a name is taken.
+- What counts as a copy: `fotos-devices.json` and `fotos-devices (<n>).json`, without regard to capitals.
+  (A number is written only where the plain name belongs to a file the device has not read or could not understand: uploading under that name would erase it.
+  Older versions expected Drime to add one.)
 - To write: read every copy of the file, combine them, change your own entry, upload the result as a new file, let Drime prove it
   (`verify-integrity`), then move the copies you have read to the trash. Never one you have not read, or could not understand, and never the ID
   the upload has just returned.
-- Several copies are normal after two devices wrote at the same time. Combine: per `deviceId` the entry with the later `changedAt`.
+- **Drime does not number a name that is taken.** The file that had it is gone for good, not even in the trash (measured on 2 January 2027). So of two devices that
+  write at the same moment, what one of them wrote is lost. Therefore every device looks at the file again the next time it uses the library, and writes again if its own
+  part is missing or older than what it knows. Nothing that only this file knows may be needed to do that.
+- Several copies can still be there (from older versions, or under another name). Combine: per `deviceId` the entry with the later `changedAt`.
 - A file that can't be read is left alone and stops nothing: a device then works as if it were the only one it knows of, and takes no folder that is there already.
 - An entry is never removed by another device.
 
@@ -102,6 +108,17 @@ All times are seconds since 1970, in UTC, with fractions.
   Files of another form (an edit, a JPEG of a HEIC) in another device's folder only count for a photo whose original was found in that same folder.
 - An edit is saved beside the original only in this device's own folder. Else it goes into this device's folder.
 - A replaced edit is moved to the trash only if no other device is known. Else it stays as a further version of the photo.
+- An upload never takes a name that another file in the folder has, because that file would be gone for good:
+  - in the device's own folder the plain name, or `name (1).ext`, `name (2).ext` …, chosen with a listing of the folder that is at most a quarter of an hour old, and with the
+    names of uploads that are still under way, also after the app was ended;
+  - wherever several people or programs write (shared albums, files shared to the app from other apps) `<name>-<first 8 digits of the SHA-256, small letters>.<ext>`. If a file of
+    that name and content is there already, it is the same photo and is not sent again;
+  - before Drime copies a file into a shared album (a copy keeps its name), a file of that name in the owner's own album is renamed first, to `<name>-<8 digits>.<ext>` or
+    `<name>-<its ID>.<ext>`. In somebody else's album, or if Drime refuses, the photo is sent under the name of the point before.
+- Before a photo leaves the device (Free Up Space, Hide), Drime is asked once more about each of its files: it must be there, out of the trash, and so must every folder above it up
+  to the top of the workspace. Nobody relies on Drime saying something about files inside a trashed folder.
+- A backed-up photo whose file was deleted in Drime is not sent again by itself. Both apps list it as "Deleted in Drime" with a button. If the same content lies elsewhere in the
+  library, that file takes its place.
 - Signing out ends only the sign-in of the device in hand (the **access** token is revoked; revoking the refresh token would end all of them).
 
 - Android writes `fotos-android.json` before its folder appears, as before: iPhone versions from before this page take over the only folder there is if that
@@ -125,7 +142,7 @@ a zlib or gzip header: `.zlib` of Apple's Compression, `Inflater(true)` in Java 
 }
 ```
 
-- `<number>` grows by one with each part and has at least four digits (`0007`). Drime may add ` (1)` to a name: `device` and `part` **in** the file count.
+- `<number>` grows by one with each part and has at least four digits (`0007`). `device` and `part` **in** the file count, not its name.
 - A part holds only what is new or changed since the last one. `people` is always the whole list. Without a yes to people in Drime, `faces` and `people` are missing and
   the items say nothing about faces.
 - Reading: from the newest part with `base: true` on, in the order of `part`; for each SHA-256 the later part counts. A part without `people` changes nothing about faces.
@@ -220,8 +237,8 @@ What people say about photos in the app. Fotos for Android made this file, so it
   and a branch on the other, everybody keeps their own.
 - A change gets the time now, but always at least 0.001 later than the leaf it replaces.
 - **Everything a device doesn't know stays as it is**, in every branch. If `version` is above 1, the file is only read.
-- What counts as a copy, and how to write: as in section 2. `fotos-android (<n>).json` is a copy as well. If Drime gave the new file such a name, the iPhone
-  leaves the copies before it: older versions for Android only find the plain name.
+- What counts as a copy, and how to write: as in section 2. `fotos-android (<n>).json` is a copy as well. Should the new file have got such a name, the
+  iPhone leaves the copies before it: older versions for Android only find the plain name.
 
 ### Which photo is meant
 
@@ -243,14 +260,89 @@ What people say about photos in the app. Fotos for Android made this file, so it
   Drime stays in this file and shows in the album in the app, not in Apple's Photos. Albums synced from a computer, shared and smart albums are not in it.
   After a reinstall and on another iPhone, an album takes the `apple` entry of the same name, and both have all photos.
 - Deleted on another device: iOS asks before the album is deleted in Photos. After a no it stays on that iPhone only. Deleted in Photos: `deleted` is noted, unless all albums are gone at once.
-- Order, key photo and `excluded` of these albums are not shared. `rating`, `taken`, `place`, `archived`, `pinned`, `stacks` and an album's `description` are kept and not shown.
+- Order, key photo and `excluded` of these albums are not shared. `rating`, `archived`, `pinned`, `stacks` and an album's `description` are kept and not shown.
+- `taken` (ISO 8601 with the zone) and `place` (`[latitude, longitude]`, `null`: none) are written when somebody corrects a photo on the iPhone whose original is only in Drime. Drime's
+  own metadata of all its files gets the same. What another device says there is kept and not shown yet.
 
 ### What Android has to do
 
 - Nothing more for the albums of Apple's Photos: they are albums like its own. `apple` has to stay in the entry.
 - Expect leaves from an iPhone: also `description` with the value `null`, and whole seconds in a time.
 
-## 8. More than one cloud
+## 8. The hidden list: `drime-photos-hidden.json`
+
+```json
+{
+  "version": 2,
+  "entries": [123456],
+  "hashes": ["<sha256>"],
+  "marks": [ { "e": 123456, "s": "<sha256>", "h": true, "t": 1798650000.5 } ],
+  "contents": [ { "s": "<sha256>", "h": false, "t": 1798650000.5 } ]
+}
+```
+
+- `marks`: one per file that was hidden (`h` true) or shown again (false), by Drime's ID (`e`), with the SHA-256 if it is known (`s`) and the time of the change (`t`, seconds since 1970).
+- `entries` and `hashes`: what is hidden now, for versions that know nothing else.
+- Copies: also `drime-photos-hidden (<n>).json`, written beside one that can't be read. The same goes for `drime-photos-folders.json`.
+- `contents` (optional, since January 2027): the same as `marks` for a photo that is known by its content only, because no file in Drime is known for it. Left out if it would be empty.
+- Combining: for each file, and for each content, the later `t` counts, at the same time hidden.
+- A hash that is in `hashes` but neither in `marks` nor in `contents` comes from a list of version 1: hidden, with the time the file was written. Who writes the list gives it an
+  entry in `contents` with that time, so it does not move any further.
+- A device keeps and writes back what it reads, also about photos it does not know. Who writes combines with the list in Drime first.
+
+## 9. Deleted in the phone's own gallery
+
+A backed-up photo that its owner deletes in Apple's Photos or the Android gallery goes to Drime's trash as well (owner, 2 January 2027). Never for
+good, and only when the app is sure that a person deleted it.
+
+### What counts as deleted
+
+- **iPhone**: Photos' history of changes names the photo as deleted, it is not in the library, and the app itself didn't remove it. The history is
+  followed from the first start of a version that knows this rule. **Android**: the photo is in MediaStore's trash.
+- The app notes what it removes itself (Free Up Space, hiding, merging, putting originals back) before the system asks. That never counts.
+- Nothing counts without access to every photo, while the library can't be read completely, or after the history was lost (reinstall, another phone,
+  another app ID): the app starts afresh then.
+- A photo that is gone without that proof (deleted before the update, moved to a locked folder or a computer) is collected and offered with one
+  tap (Android doesn't offer what vanished before the update). Nothing happens by itself.
+- With the backup switched off the app asks as well.
+- What is deleted in the app itself leaves the gallery, too: that is settled. Restored from Drime's trash, it is not deleted again.
+- The small copy of a freed photo counts like the photo.
+- If a photo of the same name and capture time is on the phone and not known to the backup yet, the app waits until it is.
+
+### `fotos-relied-<deviceId>.json`
+
+An iPhone and an iPad with iCloud Photos share one library: Free Up Space on one looks like a deletion on the other. So each device says what it needs.
+
+```json
+{ "version": 1, "deviceId": "0b7c…", "at": 1798650000.0, "freed": [123], "uses": [456], "unused": [{ "deviceId": "77aa…", "at": 1798650000.0 }] }
+```
+
+| Field | |
+|---|---|
+| `freed` | File entries whose only original is in Drime, because this device removed it: freed and hidden photos with all their files. **Written before the originals are removed**, taken out only once they are back on the device or deleted by the owner. After a reinstall, what was said before stays as long as the device knows nothing else about it. |
+| `uses` | File entries outside this device's own folder that its photos rely on |
+| `unused` | Devices the owner says they no longer use, and when they said so. It ends when that device's `lastSeen` is later. |
+| `at` | When this was written. At least once a week while the app is used. |
+
+Only the device itself writes its file. Unknown fields are written back.
+
+### Before a file goes to the trash
+
+1. One hour has passed since the deletion was noticed, and the photo is still gone.
+2. The lists of all other devices in `fotos-devices.json` were read just now. One without a list (an older version), or whose list can't be read: nothing
+   happens by itself, the app offers it with one tap. Devices in `unused`, and those another device `replaces`, are left out. A list whose device is missing in `fotos-devices.json` still counts.
+3. Files that lie in another device's folder stay: that device decides. Nobody is left to decide about the folder of a device in `unused`: its
+   files are treated like those of no device. Files in a folder nobody has claimed (a phone with an
+   older version) only go when the owner says so.
+4. An original that is in another device's `freed` was not deleted but freed there: it is shown as only in Drime. If it is the small copy that was
+   deleted, the app waits until the other device has noticed it too.
+5. A file in another device's `uses` waits until it is gone from there. A list older than 30 days no longer counts for this, but its `freed` always does.
+6. Files that another photo of this device needs stay.
+7. More than 100 photos at once, or more than a quarter of the backed-up ones (and at least 10): the app asks once.
+
+Recovered in the gallery within 60 days: its files come back from Drime's trash, or it is backed up again.
+
+## 10. More than one cloud
 
 Fotos can keep a library on several clouds and drives ([fotos#233](https://github.com/saurabhhbansal/fotos/issues/233)). Sections 1 to 7 stay as they are:
 **Drime's files are not changed**, and they go on naming photos by Drime's own file IDs. What is not tied to Drime is in the new files below. The rules are

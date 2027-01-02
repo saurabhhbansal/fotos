@@ -21,6 +21,15 @@ The app then shows the address and the key for your assistant. It keeps no acces
 the same page, and **Remove Server** deletes it from your account. **Set Up by Hand** is the way through your own GitHub account; what the server is and what Cloudflare asks for then is
 in [worker/README.md](../worker/README.md).
 
+## More than one phone
+
+Your phones, iPhone or Android, can use one server, so your assistant keeps one address and key. Set it up on one phone. There, open **Your Own
+Cloudflare → Add Another Phone** and send the code to the other one, which enters it under **Use the Server of Another Phone**. Both phones use the same
+Drime account. The code holds the server's keys, so treat it like a password.
+
+The assistant sees one phone's library at a time, and its changes are applied on that phone. **Use This iPhone's Library** switches. Do not set the
+server up a second time on the other phone: that disconnects the first one.
+
 ## What an assistant can and cannot do
 
 - It never sees hidden, recently deleted or shared-album photos.

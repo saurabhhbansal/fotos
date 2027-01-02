@@ -60,7 +60,7 @@ final class ShareInboxSender {
                       mime: e.mime ?? mime, captured: nil, modified: taken, thumbnail: nil,
                       workspace: e.workspaceId == 0 ? nil : e.workspaceId)
         }
-        if let e = try await api.existing(sha256: sha), try await !BackupEngine.shared.liesInTrash(e.id, trustCloud: false) {
+        if let e = try await api.existing(sha256: sha), try await BackupEngine.shared.inDrime(e) {
             // known already with its real folder and dates: leave that as it is
             return Ledger.shared.cloud[e.id] ?? item(e, LocationRules.shown(i.folder.split(separator: "/").map(String.init)))
         }
@@ -69,7 +69,7 @@ final class ShareInboxSender {
         if big, BackupEngine.shared.wifiOnly, !Connectivity.shared.previewNetworkOK { return nil }
         // (this device's folder as it is now: when the file was left here it may not have had one)
         let folder = try await DrimeLayout.shared.sharedFolder()
-        let u = DrimeAPI.Upload(file: file, name: i.name, size: size, mime: mime, parentID: folder.entry.id, sha256: sha, lastModified: i.created, workspace: folder.entry.workspaceId ?? 0)
+        let u = DrimeAPI.Upload(file: file, name: FileNames.own(safeFilename(i.name), sha: sha), size: size, mime: mime, parentID: folder.entry.id, sha256: sha, lastModified: i.created, workspace: folder.entry.workspaceId ?? 0)
         if big { return item(try await api.multipartUpload(u) { _ in }, folder.path) }
         let body = FileManager.default.temporaryDirectory.appendingPathComponent("shared-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: body) }

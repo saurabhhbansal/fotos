@@ -29,8 +29,8 @@ struct AgentByHandPage: View {
             Button("Connect") { connect() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            if allowing { Text("The setup secret is sent to this server. Then Drime asks you whether it may reach the files in your Drime.") }
-            else { Text("The setup secret and your Drime token are sent to this server. With the token it can reach all files in your Drime.") }
+            if allowing { Text("The setup secret is sent to this server. Then Drime asks you whether it may reach the files in your Drime. Phones and assistants connected to it before lose access.") }
+            else { Text("The setup secret and your Drime token are sent to this server. With the token it can reach all files in your Drime. Phones and assistants connected to it before lose access.") }
         }
         .alert("AI Assistants", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK", role: .cancel) {}
