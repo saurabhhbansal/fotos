@@ -1,6 +1,6 @@
 import Foundation
 
-// A cloud or drive besides today's Drime code, and what is done with files there (docs/devices-format.md, section 8).
+// A cloud or drive besides today's Drime code, and what is done with files there (docs/devices-format.md, section 10).
 // Foundation only – tested by scripts/check-clouds.swift against a stand-in.
 
 struct CloudFile: Equatable, Sendable {

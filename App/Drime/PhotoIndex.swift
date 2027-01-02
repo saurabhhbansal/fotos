@@ -182,10 +182,11 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
     func rebuild() {
         register()
         let ledger = Ledger.shared
-        let records = ledger.records, cloud = ledger.cloud, names = ledger.names
+        let (records, cloud) = ledger.shown, names = ledger.names
         let ratios = ledger.extras.compactMapValues(\.ratio)
         let favorites = ledger.extras.compactMapValues(\.favorite)
         let hidden = Set(ledger.extras.compactMap { $0.value.hidden == true ? $0.key : nil })
+        let places = ledger.extras.compactMapValues(\.place)
         let motion = ledger.extras.compactMapValues(\.motion), marks = FileMarks.shared.all
         let revision = ledger.revision, taken = ledger.takenAway
         let excluded = ExcludedAlbums.shared.ids, noted = AndroidNotes.shared.members(of: excluded)
@@ -203,8 +204,10 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             let begun = Date()
             var built = await Task.detached(priority: .userInitiated) {
                 Self.build(canRead: canRead, full: full, records: records, cloud: cloud, names: names,
-                           ratios: ratios, favorites: favorites, hidden: hidden, motion: motion, excluded: excluded, noted: noted, marks: marks)
+                           ratios: ratios, favorites: favorites, hidden: hidden, places: places, motion: motion, excluded: excluded, noted: noted, marks: marks)
             }.value
+            // what the owner deleted in Photos, before a record forgets the small copy that is gone
+            await GalleryDeletions.shared.read()
             #if DEBUG && targetEnvironment(simulator)
             if AlbumSync.shared.isSample {
                 let some = built.items.values.filter { $0.localID != nil && !$0.asset.isHidden }.sorted { ($0.taken, $0.asset.id) < ($1.taken, $1.asset.id) }.prefix(6)
@@ -254,6 +257,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             ClipCheck.shared.kick()
             FileMarks.shared.kick()
             AndroidNotes.shared.libraryChanged()
+            Departures.resume()
         }
     }
 
@@ -636,10 +640,10 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             for r in records.values { claim(r) }
             // Originals back on the iPhone (Recently Deleted): no longer freed; the copy stays part of the item
             for (k, r) in records where r.freed && present.contains(k) { var x = r; x.freed = false; change(x) }
-            // Hide removed the original, but the app ended before it noted that
+            // Hide or Free Up Space removed the original, but the app ended before it noted that
             for (k, r) in records where HiddenRules.leftUnnoted(freed: r.freed, present: present.contains(k), snapshot: r.snapshot != nil,
-                                                                hidden: flagged.contains(r.assetID), full: full) {
-                var x = r; x.freed = true; change(x)
+                                                                hidden: flagged.contains(r.assetID), leaving: r.leaving != nil, full: full) {
+                var x = r; x.left(); change(x)
             }
 
             // 1. everything that can be an original; records of copies (made by earlier versions) are matched themselves
@@ -812,7 +816,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
     // MARK: Build
 
     nonisolated static func build(canRead: Bool, full: Bool, records: [String: BackupRecord], cloud: [Int64: CloudItem], names: [String: String],
-                                  ratios: [String: Double], favorites: [String: Bool], hidden: Set<String>, motion: [String: Bool] = [:], excluded: Set<String> = [], noted: Set<String> = [], marks: [String: String] = [:]) -> Built {
+                                  ratios: [String: Double], favorites: [String: Bool], hidden: Set<String>, places: [String: [Double]] = [:], motion: [String: Bool] = [:], excluded: Set<String> = [], noted: Set<String> = [], marks: [String: String] = [:]) -> Built {
         var b = Built()
         var links = CopyLinks(records)
         links.flagged = hidden
@@ -969,15 +973,16 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             let taken = c.captured ?? c.modified ?? Date(timeIntervalSince1970: 0)
             let offset = TimeZone.current.secondsFromGMT(for: taken)
             let liveVideo = motions.motionOf[c.entryID].flatMap { cloud[$0] }
+            let at = places[id].flatMap { $0.count == 2 ? $0 : nil }, place = PlaceNames.shared?.place(at?[0], at?[1])
             let asset = Asset(id: id, isImage: !c.isVideo, isFavorite: favorites[id] ?? false,
                               date: taken.addingTimeInterval(TimeInterval(offset)), ratio: ratios[id] ?? 1,
-                              durationMs: nil, livePhotoVideoId: liveVideo.map { _ in "live-\(id)" }, city: nil, country: nil)
+                              durationMs: nil, livePhotoVideoId: liveVideo.map { _ in "live-\(id)" }, city: place?.city, country: place?.country)
             var t: [String] = []
             if liveVideo != nil { t.append(tagPrefix + "Live Photos") }
             if c.name.lowercased().hasPrefix("screenshot") || c.name.hasPrefix("Bildschirmfoto") { t.append(tagPrefix + "Bildschirmfotos") }
             if c.isVideo, CatalogRules.isScreenRecording(c.name) { t.append(tagPrefix + "Bildschirmaufnahmen") }
             let item = CatalogItem(asset: asset, source: .cloud(c.entryID), token: "~c\(c.entryID)", taken: taken, offset: offset,
-                            width: 0, height: 0, latitude: nil, longitude: nil, filename: c.name, size: c.size, mime: c.mime,
+                            width: 0, height: 0, latitude: at?[0], longitude: at?[1], filename: c.name, size: c.size, mime: c.mime,
                             entryID: c.entryID, entryHash: c.hash, liveHash: liveVideo?.hash, tags: t)
             // a clip without its photo; one that was hidden stays hidden, a favourite stays in the library
             if c.isVideo, !hidden.contains(id), favorites[id] != true {

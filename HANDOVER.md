@@ -1055,10 +1055,65 @@ Everything that can be done without a developer account. What only the owner can
   can't be taken. The website's privacy policy has to be online with the release that has the button.
 - Not tried on a real iPhone, and no report has gone through the real website yet.
 
+## 2 Jan 2027: what Drime really holds (#292, #294, #293)
+
+- **Names**: Drime replaces a file when another one of its name comes, for good. `FileNames` (`Shared/`, used by the app and the share extension) makes all free names: numbered in the
+  device's own folder (`DrimeLayout.reserve`, which asks Drime for the folder's names and keeps those of uploads iOS still holds, `UploadNames.hold`), marked by the content where
+  several people or programs write (share sheet, shared albums). Before Drime copies into an own album, a file of that name there steps aside (`SharedAlbums.Room`); before a file is restored
+  from the trash as well (`restoreWithFreeNames`).
+- **Folders**: `DrimeNow` is what Drime holds at one moment, the trash with its folders and the way from a file up to the top (`FolderTrail`). Free Up Space, Hide and the search by content
+  all ask it; nothing trusts the last listing for that any more.
+- **Deleted in Drime**: `GoneFromDrime` looks at every record a complete listing has no file for. `BackupRecord.lost` marks those without one; they are on the Backup page and only sent again
+  by hand. The same content elsewhere takes the lost file's place.
+- **Hidden list**: `contents` keeps what is known by its content only (`docs/devices-format.md`, 8).
+- **Checks**: `scripts/check-backup.swift`, `HiddenSelfTest.sameNames`, `.folderInTrash`, `.deletedInDrime`. The live check asks Drime what it does with a taken name for large uploads, uploads to
+  the storage, copies and restoring, and what it says about files in a trashed folder. The app depends on none of the answers.
+
+## 2 Jan 2027: interrupted deletions, and choices in synced albums (#295, #296)
+
+- **Delete** asks Drime for a sign of life first. `Departure` (ledger table `departure`) notes what goes before iOS asks; `Departures` finishes it after the next look at the library and when the
+  app comes back. Until then it is shown nowhere (`Ledger.shown`). What is in Photos again keeps its files.
+- **Free Up Space** sets `BackupRecord.leaving` and the snapshot before the removal: absent at the next start means freed (`HiddenRules.leftUnnoted`), still there means as before (`FreeUp.settle`).
+- **Synced Shared Albums**: each choice has a time (`SyncedItem.at`). The notes in the folder are read before anything is compared, and again right before they are written
+  (`AlbumSyncRules.merged`); notes of a newer version are never written over.
+- **The app's own small files** in Drime (lists, notes, analysis) are all replaced by `DrimeAPI.replace`. It never uploads under a name that a file holds which was not read (damaged, or
+  written by another device a moment ago): the new one gets a number, and every reader takes numbered copies (`FileNames.isCopy`).
+- **Checks**: `check-backup.swift` (departures), `check-album-sync.swift` (two devices), `HiddenSelfTest.deletionsCutOff`, `.freeUpCutOff`. Two devices with one shared album were not tried.
+  The self-test's first try is kept as `hidden-first-try.txt`; the second one starts without the first one's settings.
+
+## 2 Jan 2027: a photo deleted in Apple's Photos goes to Drime's trash, too (#295)
+
+Decided by Saurabh: nobody should have to clean up twice. The rule for both apps is in `docs/devices-format.md`, section 9. **The next release's What's New has to say it.**
+
+- `GalleryDeletions` reads Photos' history of changes (`gallery.history`, before each new list of the library is taken over) and notes what was deleted in the ledger table `vanished`.
+  `FreeUp.deleteFromLibrary` is the only place where the app removes photos: it notes its own removals first (`gallery.own`). Settings with `gallery.` don't move to another app ID.
+- An hour later, when every other device has said what it needs (`RelianceList`, `fotos-relied-<device>.json`, `GalleryRules`), the files go through `Departures`, like a deletion in the app.
+  Else, or when many go at once, the Backup page lists them under "No Longer in Photos". `RootView` asks once when there are many.
+- Free Up Space and hiding write this device's list **before** the originals go (`announce`); without Drime nothing is removed then.
+- A row in `vanished` with `trashed` keeps the record for 60 days: recovered in Photos, its files come back from Drime's trash.
+- **Checks**: `check-devices.swift` (lists and rules), `HiddenSelfTest.galleryDeletions`. Not tried: a real recovery in Photos (the test stands in for it), iCloud Photos with two real
+  devices, and Photos forgetting its history.
+
+## 2 Jan 2027: editor, selection, date and place, sharing (#299, #298, #297, #300, #301)
+
+- **Made in the app** (copy, frame, edited video): `MadeItem.add` is the one way in. Names from `CatalogRules.madeName`, favorites, albums, caption and "hidden" come along (`ImmichClient.passOn`).
+  The stacks and the metadata route of the local server are gone.
+- **Long work** goes through `AppModel.stoppable`: one Cancel in the busy badge, `Task.isCancelled` in the loop, and what is half done is left out.
+- **Leaving the editor** from outside (widget, link, search, assistant): `AppModel.leavingEditor` asks first, or waits for a running save. Edits pasted on many photos ask iOS once per 50.
+- **What is gone** in Apple's Photos leaves the selection (`trimSelection`) and the open viewer (`dropGone`). Album actions say what came of them (`AlbumActions` returns a result).
+- **Date and place**: `Actions.adjust` is the one way, for photos in Photos as well as those only in Drime (`ItemExtra.place`). Other devices learn it from `taken` and `place` in the notes
+  (`docs/devices-format.md`, 7).
+- **Sharing without place or caption**: `CleanPicture` changes only the description where the format can do that, else writes all frames, the HDR map and the depth along, and looks at the result
+  again. Assistants' originals use the same check. RAW photos can't be written: they stay behind, and that is said.
+- **Memory video**: pictures are read one after the other, the iPhone stays awake, leaving the app is said as the reason. Print gets files.
+- **The log** (`LogText`) swallows whole file names with spaces. Days of birth are read the same in every calendar (`DateParsing.day`, `.here`).
+- **Checks**: `check-catalog.swift` (names), `check-log.swift`, `HiddenSelfTest.correctedDates`, `.cleanPictures`. Not tried on a device: real HDR, portrait and RAW photos through the share
+  sheet, AirPrint, a memory video with many pictures.
+
 ## 2 Jan 2027: more than one cloud, step 1 (groundwork, fotos#233)
 
 - **Order** (the owner): (1) this groundwork, on Drime only, (2) pCloud and Koofr, (3) OneDrive, Dropbox, Google Drive, (4) S3 and USB. Decisions and safety rules
-  are at the top of the issue; the shared files are `docs/devices-format.md` section 8 (change it first, then both apps).
+  are at the top of the issue; the shared files are `docs/devices-format.md` section 10 (change it first, then both apps).
 - **`App/Cloud/`**: the rules without iOS – the library's list of clouds (`SharedLibrary`), the deletion log, what a cloud needs (`CloudPlan`: copy, trash,
   restore, purge, "disappeared", broken), when an original may go (`CopyRules`), whether a library found on a cloud is this one (`LibraryMatch`), and the
   `CloudStore` protocol with "never replace a file". `scripts/check-clouds.swift` runs them against a stand-in cloud (also with Swift on Linux).

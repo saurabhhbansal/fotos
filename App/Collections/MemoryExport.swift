@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreImage
+import ImageIO
 import UIKit
 
 /// Rückblick als Video sichern/teilen wie bei Apple: Titelbild, langsamer Zoom/Schwenk, Überblenden,
@@ -15,14 +16,25 @@ enum MemoryExport {
     static func share(_ memory: Memory, slides: [Asset], title: String, style: MemoryStyle, mood: MemoryMood, app: AppModel) async {
         guard !exporting else { return }
         exporting = true
-        var finished = false
-        app.busy = String(localized: "Video wird erstellt …")
-        defer { finished = true; exporting = false; app.busy = nil }
-        guard let url = await render(memory, slides: slides, title: title, style: style, mood: mood, progress: { p in
-            guard !finished else { return }
-            app.busy = String(localized: "Video wird erstellt … \(Int(p * 100)) %")
-        }) else { app.toast(String(localized: "Video konnte nicht erstellt werden")); return }
-        ShareService.present([url])
+        // iOS takes the encoder away from an app that is not in front
+        nonisolated(unsafe) var left = false
+        var made: URL?, stopped = false
+        let watch = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in left = true }
+        ScreenAwake.set(.video, true)
+        defer { exporting = false; ScreenAwake.set(.video, false); NotificationCenter.default.removeObserver(watch) }
+        await app.stoppable {
+            app.busy = String(localized: "Video wird erstellt …")
+            made = await render(memory, slides: slides, title: title, style: style, mood: mood) { p in
+                if exporting, app.busy != nil { app.busy = String(localized: "Video wird erstellt … \(Int(p * 100)) %") }
+            }
+            stopped = Task.isCancelled
+        }
+        guard let made, !stopped else {
+            if let made { try? FileManager.default.removeItem(at: made.deletingLastPathComponent()) }
+            if !stopped { app.toast(left ? "The video wasn’t finished because you left Fotos. Keep it open until it is done." : String(localized: "Video konnte nicht erstellt werden")) }
+            return
+        }
+        ShareService.present([made], removing: made.deletingLastPathComponent())
     }
 
     static func render(_ memory: Memory, slides: [Asset], title: String, style: MemoryStyle, mood: MemoryMood,
@@ -35,25 +47,24 @@ enum MemoryExport {
         let videoOnly = dir.appendingPathComponent("bild.mp4"), audio = dir.appendingPathComponent("ton.m4a")
         let out = dir.appendingPathComponent("\(safe.isEmpty ? "Rückblick" : safe).mp4")
 
-        // Bilder laden (große Vorschau reicht für 1080p)
-        var images: [CIImage] = []
+        // the large previews are enough for 1080p. Kept as files: all of them decoded at once would be hundreds of megabytes
+        var files: [URL] = []
         for (i, a) in slides.enumerated() {
+            guard !Task.isCancelled else { return nil }
             progress(Double(i) / Double(max(slides.count, 1)) * 0.15)
-            if let img = await ImageCache.shared.load(a.id, .preview), let ci = CIImage(image: img),
-               ci.extent.width > 0, ci.extent.height > 0, !ci.extent.isInfinite { images.append(ci) }
+            if let f = await picture(a.id, dir.appendingPathComponent("\(i).jpg")) { files.append(f) }
         }
-        guard !images.isEmpty else { return nil }
-        let keyImage = await ImageCache.shared.load(memory.key.id, .preview)
-            .flatMap { CIImage(image: $0) }
-            .flatMap { $0.extent.width > 0 && $0.extent.height > 0 && !$0.extent.isInfinite ? $0 : nil } ?? images[0]
+        guard !files.isEmpty else { return nil }
+        let key = await picture(memory.key.id, dir.appendingPathComponent("key.jpg")) ?? files[0], images = Slides(files: files, key: key)
         let titleCard = titleOverlay(title, memory.subtitle)
-        let duration = titleTime + Double(images.count) * perPhoto + fade
+        let duration = titleTime + Double(files.count) * perPhoto + fade
 
-        let ok = await Task.detached(priority: .userInitiated) {
-            await writeVideo(to: videoOnly, images: images, key: keyImage, titleCard: titleCard, style: style,
+        let video = Task.detached(priority: .userInitiated) {
+            await writeVideo(to: videoOnly, images: images, titleCard: titleCard, style: style,
                              duration: duration) { p in Task { @MainActor in progress(0.15 + p * 0.75) } }
-        }.value
-        guard ok else { return nil }
+        }
+        let ok = await withTaskCancellationHandler { await video.value } onCancel: { video.cancel() }
+        guard ok, !Task.isCancelled else { return nil }
         progress(0.92)
         var withMusic = false
         if mood != .none { withMusic = await Task.detached { writeAudio(to: audio, mood: mood, duration: duration) }.value }
@@ -69,7 +80,29 @@ enum MemoryExport {
 
     // MARK: Bild
 
-    private nonisolated static func writeVideo(to url: URL, images: [CIImage], key: CIImage, titleCard: CIImage?, style: MemoryStyle,
+    private static func picture(_ id: String, _ file: URL) async -> URL? {
+        guard let img = await ImageCache.shared.load(id, .preview), img.size.width > 0, img.size.height > 0 else { return nil }
+        return await EditWork.run { img.jpegData(compressionQuality: 0.92).flatMap { try? $0.write(to: file) } != nil ? file : nil }
+    }
+
+    /// The pictures of the video, decoded when their turn comes. Only used by the one task that writes it.
+    private final class Slides: @unchecked Sendable {
+        let count: Int
+        private let files: [URL], key: URL
+        private var ready: [Int: CIImage] = [:]
+        init(files: [URL], key: URL) { self.files = files; self.key = key; count = files.count }
+        /// -1: the title's
+        subscript(_ i: Int) -> CIImage {
+            if let r = ready[i] { return r }
+            ready = ready.filter { abs($0.key - i) <= 1 }
+            let image = CGImageSourceCreateWithURL((i < 0 ? key : files[i]) as CFURL, nil)
+                .flatMap { CGImageSourceCreateImageAtIndex($0, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) }.map { CIImage(cgImage: $0) } ?? .empty()
+            ready[i] = image
+            return image
+        }
+    }
+
+    private nonisolated static func writeVideo(to url: URL, images: Slides, titleCard: CIImage?, style: MemoryStyle,
                                                duration: Double, progress: @escaping @Sendable (Double) -> Void) async -> Bool {
         guard let w = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return false }
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
@@ -86,6 +119,7 @@ enum MemoryExport {
         let frames = Int(duration * Double(fps))
         let black = CIImage(color: .black).cropped(to: CGRect(origin: .zero, size: size))
         for f in 0..<frames {
+            guard !Task.isCancelled else { w.cancelWriting(); return false }
             while !input.isReadyForMoreMediaData {
                 // left the app meanwhile: iOS takes the encoder away, and it never gets ready again
                 guard w.status == .writing, !Task.isCancelled else { w.cancelWriting(); return false }
@@ -95,7 +129,7 @@ enum MemoryExport {
             var frame = black
             if t < titleTime + fade {
                 // Titelbild: Schlüsselfoto mit Verlauf und Titel
-                var title = kenBurns(key, seed: 99, progress: t / (titleTime + fade))
+                var title = kenBurns(images[-1], seed: 99, progress: t / (titleTime + fade))
                 if let titleCard { title = titleCard.composited(over: title) }
                 frame = alpha(title, t < titleTime ? 1 : 1 - (t - titleTime) / fade).composited(over: frame)
             }

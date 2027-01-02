@@ -1,6 +1,6 @@
 import Foundation
 
-// swiftc -parse-as-library App/Drime/BackupLocation.swift App/Drime/DeviceList.swift scripts/check-devices.swift -o /tmp/check-devices && /tmp/check-devices
+// swiftc -parse-as-library Shared/FileNames.swift App/Drime/BackupLocation.swift App/Drime/DeviceList.swift App/Drime/Reliance.swift scripts/check-devices.swift -o /tmp/check-devices && /tmp/check-devices
 
 nonisolated(unsafe) var failed = 0
 func expect(_ ok: Bool, _ what: String) { if !ok { failed += 1; print("FAILED: \(what)") } }
@@ -11,6 +11,46 @@ func expect(_ ok: Bool, _ what: String) { if !ok { failed += 1; print("FAILED: \
         if let folder { e.take(folder: folder, path: path ?? "Camera uploads/\(folder)", workspace: nil, now: at) }
         else if let path { e.folderPath = path; e.claimedAt = at }
         return e
+    }
+    static func reliance() {
+        // what the devices need in Drime
+        var l = RelianceList(device: "b"); l.freed = [3, 1]; l.uses = [7]; l.unused = ["c": 150]; l.at = 200
+        let back = RelianceList.read((try? l.data()) ?? Data())
+        expect(back?.same(as: l) == true && back?.device == "b" && back?.at == 200, "written and read")
+        func relied(_ s: String) -> RelianceList? { RelianceList.read(Data(s.utf8)) }
+        let newer = relied(#"{"version":2,"deviceId":"b","at":1,"freed":[1],"uses":[],"colour":"red"}"#)
+        expect(newer.flatMap { try? $0.data() }.flatMap { String(data: $0, encoding: .utf8) }?.contains(#""colour":"red""#) == true, "fields of newer versions stay")
+        expect(relied(#"{"deviceId":"b","at":1,"freed":[1,"x"],"uses":[]}"#) == nil, "an entry it can't read: no list to rely on")
+        expect(relied(#"{"deviceId":"b","at":1,"freed":[1,1],"uses":[]}"#)?.freed == [1], "listed twice")
+        expect(relied(#"{"deviceId":"b","at":1,"freed":[1]}"#) == nil && relied("[]") == nil && relied("") == nil, "not such a file")
+        expect(RelianceList.matches(RelianceList.name("B-1")) && RelianceList.matches("Fotos-Relied-x.JSON") && !RelianceList.matches("fotos-devices.json"), "its name")
+
+        // deleted in the phone's own gallery
+        let all = list(device("a"), device("b"), device("c"))
+        func names(_ e: [DeviceEntry]) -> Set<String> { Set(e.map(\.id)) }
+        expect(names(GalleryRules.others(all, lists: [], me: "a")) == ["b", "c"], "the others")
+        expect(names(GalleryRules.others(all, lists: [l], me: "a")) == ["b"], "one that is no longer used has no say")
+        var later = l; later.unused = ["c": 50]
+        expect(names(GalleryRules.others(all, lists: [later], me: "a")) == ["b", "c"], "used again since")
+        var b2 = device("d"); b2.replaces = ["b"]
+        expect(names(GalleryRules.others(list(device("a"), device("b"), b2), lists: [], me: "a")) == ["d"], "another one took its place")
+        let others = GalleryRules.others(all, lists: [l], me: "a")
+        expect(GalleryRules.allKnown(others, lists: [l]) && !GalleryRules.allKnown(others, lists: []) && GalleryRules.allKnown([], lists: []), "has everybody said it")
+        let heard = GalleryRules.heard(all, lists: [l], me: "a")
+        func verdict(_ f: Set<Int64>, small: Bool = false, twin: Bool = false, now: Double = 300) -> GalleryRules.Verdict {
+            GalleryRules.verdict(f, smallCopy: small, twin: twin, heard: heard, now: now)
+        }
+        expect(verdict([5]) == .trash && verdict([5], small: true) == .trash, "nobody needs it")
+        expect(verdict([5, 3]) == .freedElsewhere && verdict([3], small: true) == .wait, "freed on the other one")
+        expect(verdict([7]) == .wait && verdict([5], twin: true) == .wait, "needed there, or perhaps the same photo here")
+        let month: Double = 31 * 86_400
+        expect(verdict([7], now: 200 + month) == .trash && verdict([3], now: 200 + month) == .freedElsewhere, "an old list: only what was freed counts")
+        var gone = l; gone.unused = ["b": 500]
+        expect(GalleryRules.heard(all, lists: [gone], me: "a").isEmpty && GalleryRules.heard(list(device("a"), b2), lists: [l], me: "a").isEmpty
+               && GalleryRules.heard(all, lists: [l], me: "b").isEmpty, "the list of a device nobody uses, of one that was replaced, and one's own")
+        expect(GalleryRules.heard(list(device("a")), lists: [l], me: "a") == [l], "a device that is missing in the list of devices still counts")
+        expect(GalleryRules.carried([1, 2, 3], known: [2]) == [1, 3], "what an earlier installation freed stays said")
+        expect(!GalleryRules.asks(9, of: 9) && GalleryRules.asks(10, of: 39) && !GalleryRules.asks(10, of: 40) && !GalleryRules.asks(100, of: 9999) && GalleryRules.asks(101, of: 99999), "how many are many")
     }
     static func list(_ l: DeviceEntry...) -> DeviceList { var d = DeviceList(); l.forEach { d.add($0) }; return d }
 
@@ -101,6 +141,8 @@ func expect(_ ok: Bool, _ what: String) { if !ok { failed += 1; print("FAILED: \
         let f = DeviceFolders([.init(device: "a", folder: "iPhone", mine: true), .init(device: "b", folder: "iPhone/iPad", mine: false), .init(device: "c", folder: "iPad", mine: false), .init(device: "d", folder: "", mine: false)])
         expect(f.foreign("iPhone/2026/01") == nil && f.foreign("iPhone/iPad/x") == "b" && f.foreign("iPad") == "c", "folders")
         expect(f.foreign("iPad 2") == nil && f.place("") == nil && f.place("iPhone 2/x") == nil, "nobody's folder")
+
+        reliance()
 
         print(failed == 0 ? "devices: all checks passed" : "devices: \(failed) FAILED")
         exit(failed == 0 ? 0 : 1)

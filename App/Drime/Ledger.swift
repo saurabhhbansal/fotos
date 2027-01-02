@@ -23,6 +23,12 @@ struct ItemSnapshot: Codable, Sendable, Hashable {
     var tags: [String]? = nil
 }
 
+/// A file in Drime: its ID, its download key, its name and its SHA-256
+struct FileAt: Sendable {
+    var entry: Int64, hash: String, name: String, sha: String
+    init(_ entry: Int64, _ hash: String, _ name: String, _ sha: String) { self.entry = entry; self.hash = hash; self.name = name; self.sha = sha }
+}
+
 /// One iPhone asset and where its files are in Drime.
 struct BackupRecord: Codable, Sendable, Hashable {
     var localID: String
@@ -78,6 +84,15 @@ struct BackupRecord: Codable, Sendable, Hashable {
     var editedHere: Bool? = nil
     /// Edited versions that a newer one or the original has replaced, on their way to Drime's trash
     var replacedEdits: [Int64]? = nil
+    /// One of its files is no longer in Drime: when Drime last said so (seconds since 1970, `GoneFromDrime`)
+    var lost: Double? = nil
+    /// Free Up Space asked iOS to remove it (seconds since 1970): with `snapshot`, enough to know it again if the app is ended right after
+    var leaving: Double? = nil
+
+    /// Photos has let go of it: shown from `snapshot` and Drime from here on
+    mutating func left() { freed = true; kept = nil; leaving = nil }
+    /// It stays in Photos after all
+    mutating func stayed() { leaving = nil; snapshot = nil }
 
     /// Another edited version is in Drime now, or none any more (nil): what becomes of the one before (`BackupRules.oldEdit`).
     mutating func setEdit(_ new: (entry: Int64, hash: String, here: Bool)?, modified mod: Double, several: Bool) {
@@ -99,7 +114,25 @@ struct BackupRecord: Codable, Sendable, Hashable {
         if alternates?.isEmpty == true { alternates = nil }
     }
 
-    private var backedUp: [Int64] { [entryID] + [liveEntryID, editedEntryID].compactMap { $0 } }
+    /// What the backup sends of a photo: the original, a Live Photo's motion and the edited version
+    var backedUp: [Int64] { [entryID] + [liveEntryID, editedEntryID].compactMap { $0 } }
+    /// What is known of the content of one of them
+    func sha(of entry: Int64) -> String? {
+        let s = (proven ?? []).first { $0.entry == entry }?.sha ?? (sent ?? []).first { $0.entry == entry }?.sha
+        return (s ?? (entry == entryID && alternateOnly != true ? sha256 : nil))?.lowercased()
+    }
+    /// The same content lies in Drime under another ID
+    mutating func replace(_ old: Int64, by new: FileAt) {
+        if entryID == old { entryID = new.entry; entryHash = new.hash; name = new.name; sha256 = new.sha }
+        if liveEntryID == old { liveEntryID = new.entry; liveEntryHash = new.hash }
+        if editedEntryID == old { editedEntryID = new.entry; editedEntryHash = new.hash; editedHere = nil }
+        func moved(_ p: [FileProof]?) -> [FileProof]? { p?.map { $0.entry == old ? FileProof(entry: new.entry, sha: new.sha) : $0 } }
+        sent = moved(sent)
+        // (nobody has compared this one yet; of a freed photo this is all that is known of its original)
+        proven = freed ? moved(proven) : nil
+        verified = freed && verified
+        alternates = alternates?.filter { $0 != new.entry }
+    }
     /// Every file in Drime that is this photo
     var entries: [Int64] {
         let main = backedUp + (alternates ?? []) + (replacedEdits ?? [])
@@ -150,6 +183,22 @@ struct CloudItem: Codable, Sendable, Hashable {
     var stem: String { (name as NSString).deletingPathExtension }
 }
 
+/// A photo that left Photos without this app. Kept in the ledger's table `vanished`: new fields must be Optional.
+struct Vanished: Codable, Equatable, Sendable {
+    /// localIdentifier of its record
+    var id: String
+    /// What left Photos: the original, or the small copies of a freed photo
+    var photos: [String]
+    var smallCopy: Bool
+    /// Seconds since 1970
+    var noticed: Double
+    /// As it was when its files went to the trash
+    var record: BackupRecord?
+    var trashed: Double? = nil
+    /// The owner said that the files in Drime are to go
+    var approved: Bool? = nil
+}
+
 /// Things the app stores per item that Photos has no field for (captions, learned aspect ratio).
 struct ItemExtra: Codable, Sendable, Hashable {
     var caption: String?
@@ -162,6 +211,8 @@ struct ItemExtra: Codable, Sendable, Hashable {
     var motion: Bool? = nil
     /// The caption Photos had when it was last compared with ours (iOS 27, `PhotosCaptions`)
     var captionInPhotos: String? = nil
+    /// Latitude and longitude the owner gave a photo that is only in Drime (a freed one has them in its snapshot)
+    var place: [Double]? = nil
 }
 
 /// Backup memory on the iPhone (SQLite, excluded from iCloud backup). Everything is loaded into memory at launch
@@ -183,6 +234,10 @@ final class Ledger {
     private(set) var sizes: [String: Int64] = [:]
     /// Photos items that are compressed copies by their name, linked to a record or not
     private(set) var markedCopies: Set<String> = []
+    /// Deletions that are not finished (`Departures`)
+    private(set) var departures: [String: Departure] = [:]
+    /// Deleted in Photos, not by this app (`GalleryDeletions`)
+    private(set) var vanished: [String: Vanished] = [:]
     /// Changes whenever records or the cloud index change (catalog rebuilds compare it).
     private(set) var revision = 0
     /// Counts what must not be shown any more: something was hidden, deleted or left with its account. A list of the library made
@@ -209,6 +264,8 @@ final class Ledger {
             CREATE TABLE IF NOT EXISTS extra (asset_id TEXT PRIMARY KEY, value BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS name (local_id TEXT PRIMARY KEY, value BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS size (file TEXT PRIMARY KEY, value BLOB NOT NULL);
+            CREATE TABLE IF NOT EXISTS departure (id TEXT PRIMARY KEY, value BLOB NOT NULL);
+            CREATE TABLE IF NOT EXISTS vanished (local_id TEXT PRIMARY KEY, value BLOB NOT NULL);
             """)
         let dec = JSONDecoder()
         for (k, v) in rows("SELECT local_id, value FROM backup") {
@@ -228,6 +285,8 @@ final class Ledger {
             names[k] = n
             if StandIn.isMarked(n) { markedCopies.insert(k) }
         }
+        for (k, v) in rows("SELECT id, value FROM departure") { departures[k] = try? dec.decode(Departure.self, from: v) }
+        for (k, v) in rows("SELECT local_id, value FROM vanished") { vanished[k] = try? dec.decode(Vanished.self, from: v) }
         for (k, v) in rows("SELECT file, value FROM size") { sizes[k] = String(data: v, encoding: .utf8).flatMap(Int64.init) }
     }
 
@@ -279,6 +338,36 @@ final class Ledger {
         if let s = r.standIn { standIns[s] = nil }
         delete("DELETE FROM backup WHERE local_id = ?", text: id)
         revision += 1; tookAway()
+    }
+
+    // MARK: Deletions under way
+
+    func save(_ d: Departure) {
+        departures[d.id] = d
+        write("INSERT OR REPLACE INTO departure VALUES (?, ?)", d.id, d)
+    }
+    func remove(departure id: String) {
+        guard departures.removeValue(forKey: id) != nil else { return }
+        delete("DELETE FROM departure WHERE id = ?", text: id)
+        revision += 1
+    }
+    func save(_ v: Vanished) {
+        vanished[v.id] = v
+        write("INSERT OR REPLACE INTO vanished VALUES (?, ?)", v.id, v)
+        revision += 1
+    }
+    func remove(vanished id: String) {
+        guard vanished.removeValue(forKey: id) != nil else { return }
+        delete("DELETE FROM vanished WHERE local_id = ?", text: id)
+        revision += 1
+    }
+    /// The library without what was deleted and only waits for Drime
+    var shown: (records: [String: BackupRecord], cloud: [Int64: CloudItem]) {
+        let going = departures.values.filter(\.removed).flatMap(\.items), waiting = vanished.values.filter { $0.trashed == nil }.map(\.id)
+        guard !going.isEmpty || !waiting.isEmpty else { return (records, cloud) }
+        let lids = Set(going.flatMap(\.records) + waiting), left = records.filter { !lids.contains($0.key) }
+        let files = Set(going.flatMap(\.files) + waiting.flatMap { records[$0]?.entries ?? [] }).subtracting(left.values.flatMap(\.entries))
+        return (left, cloud.filter { !files.contains($0.key) })
     }
 
     /// All Drime entry IDs that belong to a known iPhone asset (they are not shown a second time as cloud items).
@@ -384,8 +473,8 @@ final class Ledger {
     /// hidden) stays: for an account without an Android phone it is kept nowhere else, and it counts again with the same account. Drime counts
     /// its files over all accounts, so another account has none of these IDs.
     func reset() {
-        exec("DELETE FROM backup; DELETE FROM cloud;")
-        records = [:]; byAsset = [:]; cloud = [:]; standIns = [:]; folderNames = [:]
+        exec("DELETE FROM backup; DELETE FROM cloud; DELETE FROM departure; DELETE FROM vanished;")
+        departures = [:]; vanished = [:]; records = [:]; byAsset = [:]; cloud = [:]; standIns = [:]; folderNames = [:]
         HiddenSync.reset()   // read Drime's hidden list again
         revision += 1; tookAway()
     }

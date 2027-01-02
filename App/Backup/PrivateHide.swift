@@ -238,7 +238,7 @@ enum PrivateHide {
         if list.count >= large { LongWork.shared.begin(list.count) }
         let began = Date(), log = Task { await tellLog() }
         defer { log.cancel() }
-        var settled = 0, asked = false, ended = false, trashed: Set<Int64>?
+        var settled = 0, asked = false, ended = false, drime: DrimeNow?
         /// false: no use going on
         func go(_ list: [CatalogItem], patient: Bool) async {
             var at = 0
@@ -250,7 +250,7 @@ enum PrivateHide {
                 let size = patient ? batch : max(batch, min(quick - at, batch * 5))
                 let part = Array(list[at..<min(list.count, at + size)])
                 let base = settled
-                let (r, late) = await finish(part, of: items, patient: patient, many: many, trashed: &trashed) { n in progress.done = max(progress.done, min(progress.total, base + n)) }
+                let (r, late) = await finish(part, of: items, patient: patient, many: many, drime: &drime) { n in progress.done = max(progress.done, min(progress.total, base + n)) }
                 at += part.count; settled += part.count - late.count
                 later += late
                 progress.done = settled
@@ -377,8 +377,8 @@ enum PrivateHide {
 
     /// One part. `all`: everything that is being hidden (for further copies of the same photos).
     /// Not `patient`: whatever takes longer is handed back (second result) and the others leave. `many`: so is everything
-    /// that has to be uploaded first. `trashed`: what lay in Drime's trash a moment ago.
-    private static func finish(_ items: [CatalogItem], of all: [CatalogItem], patient: Bool, many: Bool, trashed before: inout Set<Int64>?,
+    /// that has to be uploaded first. `drime`: what Drime held a moment ago.
+    private static func finish(_ items: [CatalogItem], of all: [CatalogItem], patient: Bool, many: Bool, drime before: inout DrimeNow?,
                                step: @escaping @MainActor (Int) -> Void) async -> (Report, [CatalogItem]) {
         var report = Report()
         let ledger = Ledger.shared, watch = HideWatch.shared
@@ -395,8 +395,8 @@ enum PrivateHide {
         let freed = items.filter { !$0.isLocal && $0.standIn != nil }
         guard !local.isEmpty || !freed.isEmpty else { return (report, []) }
         // what lies in Drime's trash is no backup: it is deleted there after a while (asked again right before the removal)
-        if before == nil { before = await inTrash() }
-        guard let trashed = before else {
+        if before == nil { before = try? await DrimeNow.look() }
+        guard let first = before else {
             report.waiting += local.count + freed.count
             report.stopped = true
             return (report, [])
@@ -410,7 +410,7 @@ enum PrivateHide {
             if ok != true { watch.copy(id, to: mine.map(key)) }
             if ok == nil, !patient { count.late += mine } else { count.done += 1; step(count.done) }
             // several in a row: is it them, or is Drime out of reach?
-            if ok != true, count.missed % 5 == 0, await inTrash() == nil { count.stopped = true }
+            if ok != true, count.missed % 5 == 0, (try? await DrimeNow.look()) == nil { count.stopped = true }
         }
         /// Many in a row that lead nowhere: the rest would only take as long
         func skipped(_ id: String, _ mine: [CatalogItem]) -> Bool {
@@ -432,8 +432,8 @@ enum PrivateHide {
             let listed = Dictionary(sure.map { ($0.entry, $0.sha) }, uniquingKeysWith: { a, _ in a })
             let missing = Flag()
             let ok = await limited(lid, total: patient ? nil : quickLimit, idle: patient ? idleLimit : quickLimit) {
-                switch await FreeUp.shared.prove(a, trashed: trashed, listed: listed) {
-                case .proven: return await sendParts(a, wholes[lid]?.others ?? [], trashed)
+                switch await FreeUp.shared.prove(a, now: first, listed: listed) {
+                case .proven: return await sendParts(a, wholes[lid]?.others ?? [], first)
                 case .unknown: return false
                 case .missing: missing.on = true; return false
                 }
@@ -454,16 +454,16 @@ enum PrivateHide {
                 watch.now(lid, .upload)
                 if !engine.currentVersionBackedUp(a) {
                     guard await engine.backUpNow([lid]).contains(lid) else { return false }
-                    proof = await FreeUp.shared.prove(a, trashed: trashed)
+                    proof = await FreeUp.shared.prove(a, now: first)
                 }
                 // the file is gone from Drime although it was backed up once, or Drime has it in another form only:
                 // upload the original, then prove it
                 if proof == .missing {
                     watch.now(lid, .upload)
-                    if await engine.backUpAgain(a) { proof = await FreeUp.shared.prove(a, trashed: trashed) }
+                    if await engine.backUpAgain(a) { proof = await FreeUp.shared.prove(a, now: first) }
                 }
                 guard proof == .proven else { return false }
-                return await sendParts(a, wholes[lid]?.others ?? [], trashed)
+                return await sendParts(a, wholes[lid]?.others ?? [], first)
             }
             if ok == true { fresh[lid] = Date() }
             await settled(lid, ok, mine)
@@ -482,7 +482,7 @@ enum PrivateHide {
         await each(freed, atOnce: 6) { it in
             guard let r = ledger.record(asset: it.asset.id), it.standIn.flatMap({ there[$0] }) != nil else { count.done += 1; step(count.done); return }
             let ok = await limited(it.asset.id, total: patient ? nil : quickLimit, idle: patient ? idleLimit : quickLimit) {
-                if let trouble = await FreeUp.originalMissing(r, trashed: trashed) { watch.failed(it.asset.id, trouble); return false }
+                if let trouble = await FreeUp.originalMissing(r, now: first) { watch.failed(it.asset.id, trouble); return false }
                 watch.now(it.asset.id, .preview)
                 guard let trouble = await FreeUp.keepPreviews(it.asset.id) else { return true }
                 watch.failed(it.asset.id, trouble)
@@ -505,11 +505,7 @@ enum PrivateHide {
             return (report, count.late)
         }
         // deleted in Drime while the others were on their way?
-        before = await inTrash()
-        guard let now = before else {
-            report.waiting += originals.count + copies.count; report.stopped = true
-            return (report, count.late)
-        }
+        before = try? await DrimeNow.look()
         // on a cloud this version can't check: backed up and hidden in the app, but nothing leaves Photos
         switch await CloudGate.mayRemove() {
         case nil:
@@ -521,12 +517,16 @@ enum PrivateHide {
             return (report, count.late)
         case true?: break
         }
-        func held(_ r: BackupRecord?) -> Bool {
-            r.map { BackupRules.stillInDrime([$0.entryID, $0.liveEntryID, $0.editedEntryID] + ($0.files ?? []).map(\.entry), trashed: now) } ?? false
-        }
         let sure = originals.count + copies.count
-        originals.removeAll { !held(ledger.record(local: $0.localIdentifier)) }
-        copies.removeAll { !held(ledger.record(local: $0.record.localID)) }
+        guard let now = before else { report.waiting += sure; report.stopped = true; return (report, count.late) }
+        var held = Set<String>()
+        do {
+            for r in originals.compactMap({ ledger.record(local: $0.localIdentifier) }) + copies.compactMap({ ledger.record(local: $0.record.localID) }) {
+                if try await now.stillHolds(r.backedUp + (r.files ?? []).map(\.entry)) { held.insert(r.localID) }
+            }
+        } catch { report.waiting += sure; report.stopped = true; return (report, count.late) }
+        originals.removeAll { !held.contains($0.localIdentifier) }
+        copies.removeAll { !held.contains($0.record.localID) }
         report.waiting += sure - originals.count - copies.count
 
         // All this can take minutes: shown again, or edited, meanwhile → it stays.
@@ -566,6 +566,11 @@ enum PrivateHide {
         let frames = originals.flatMap { wholes[$0.localIdentifier]?.others ?? [] }
         // other iPhones must not take the frames and the RAW for photos of their own
         if originals.contains(where: { ledger.record(local: $0.localIdentifier)?.files != nil }) { HiddenSync.changed() }
+        // and none of these for deleted
+        do { try await GalleryDeletions.shared.announce(originals.compactMap { ledger.record(local: $0.localIdentifier) }) } catch {
+            report.waiting += originals.count + copies.count; report.stopped = true
+            return (report, count.late)
+        }
         // one prompt from iOS for all of them
         do {
             try await FreeUp.deleteFromLibrary(originals + frames + copies.map(\.copy) + extra)
@@ -621,24 +626,19 @@ enum PrivateHide {
         return s
     }()
 
-    /// Everything in Drime's trash. nil: Drime can't be reached.
-    private static func inTrash() async -> Set<Int64>? {
-        (try? await DrimeAPI.within(120) { try await DrimeAPI.shared.trashedMedia(all: true) }).map { Set($0.map(\.id)) }
-    }
-
     /// The files of this photo that the backup leaves out go to Drime. true: Drime has proven to hold every one of them.
-    private static func sendParts(_ a: PHAsset, _ others: [PHAsset], _ trashed: Set<Int64>) async -> Bool {
+    private static func sendParts(_ a: PHAsset, _ others: [PHAsset], _ now: DrimeNow) async -> Bool {
         var bad = Set<Int64>()
         HideWatch.shared.now(a.localIdentifier, .files)
         for _ in 0..<2 {
-            do { try await BackupEngine.shared.backUpParts(a, others: others, trashed: trashed.union(bad)) } catch {
+            do { try await BackupEngine.shared.backUpParts(a, others: others, not: bad) } catch {
                 Log.note("hide: not all files in Drime – \(error.localizedDescription)")
                 HideWatch.shared.failed(a.localIdentifier, .files)
                 return false
             }
             guard let r = Ledger.shared.record(local: a.localIdentifier) else { return false }
             guard r.files != nil else { return true }   // the backup has everything
-            guard let missing = await PhotoParts.unproven(r, trashed: trashed) else { HideWatch.shared.failed(a.localIdentifier, .drime); return false }
+            guard let missing = await PhotoParts.unproven(r, now: now) else { HideWatch.shared.failed(a.localIdentifier, .drime); return false }
             if missing.isEmpty { return true }
             bad = missing   // gone from Drime, though it said it has them: sent again
         }

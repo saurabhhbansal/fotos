@@ -189,20 +189,6 @@ enum HiddenSync {
     /// the new one. A copy that can't be read stays, and so does one that was not read or was written meanwhile.
     private static func write(_ m: HiddenManifest, replacing list: List) async throws {
         let folder = if let f = list.folder { f } else { try await DrimeLayout.shared.makeRoot() }
-        let dir = FileManager.default.temporaryDirectory
-        let file = dir.appendingPathComponent("hidden-\(UUID().uuidString).json")
-        let body = dir.appendingPathComponent("hidden-body-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: file); try? FileManager.default.removeItem(at: body) }
-        try JSONEncoder().encode(m).write(to: file, options: .atomic)
-        let (sha, size) = try BackupEngine.sha256(of: file)
-        let u = DrimeAPI.Upload(file: file, name: HiddenListFile.name, size: size, mime: "application/json", parentID: folder.id,
-                                sha256: sha, lastModified: Int64(Date().timeIntervalSince1970 * 1000), workspace: folder.workspaceId ?? 0)
-        var r = try DrimeAPI.shared.directUploadRequest(u, body: body)
-        r.httpBody = try Data(contentsOf: body)
-        let (d, resp) = try await DrimeAPI.shared.send(r, retries: 1)
-        let entry = try DrimeAPI.uploadResult(d, resp)
-        guard try await DrimeAPI.shared.verify(entry.id, sha256: sha) else { throw DrimeError.integrity }
-        let stale = list.readable.map(\.id).filter { $0 != entry.id }
-        if !stale.isEmpty { try? await DrimeAPI.shared.trash(stale) }
+        try await DrimeAPI.shared.replace(list.readable.map(\.id), with: try JSONEncoder().encode(m), as: HiddenListFile.name, in: folder)
     }
 }

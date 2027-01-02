@@ -70,11 +70,6 @@ final class LocalServer {
             let id = p[1]
             if p.count == 2 { return try json(await detail(id)) }
             if p[2] == "edits" { return try json(["edits": []]) }
-            if p[2] == "metadata", p.count > 3 {
-                guard let s = Ledger.shared.extra(id).metadata[p[3]], let v = try? JSONSerialization.jsonObject(with: Data(s.utf8))
-                else { return try json([:]) }
-                return try json(["key": p[3], "value": v])
-            }
             throw Failure.notFound
         case "albums":
             if p.count == 1 {
@@ -233,14 +228,6 @@ final class LocalServer {
         }
         if p == ["assets"] { try await Actions.update(f["ids"] as? [String] ?? [], f); return ok }
         if p.count == 2, p[0] == "assets" { try await Actions.update([p[1]], f); return ok }
-        if p.count == 3, p[0] == "assets", p[2] == "metadata" {
-            for item in f["items"] as? [[String: Any]] ?? [] {
-                guard let k = item["key"] as? String, let v = item["value"],
-                      let d = try? JSONSerialization.data(withJSONObject: v), let s = String(data: d, encoding: .utf8) else { continue }
-                Ledger.shared.updateExtra(p[1]) { $0.metadata[k] = s }
-            }
-            return ok
-        }
         if p.count == 3, p[0] == "albums", p[2] == "assets" {
             let ids = f["ids"] as? [String] ?? []
             if AndroidNotes.owns(p[1]) { try AndroidNotes.shared.add(ids, to: p[1]); return try json([]) }
@@ -327,7 +314,6 @@ final class LocalServer {
             if p.count == 3 { try await Albums.remove(f["ids"] as? [String] ?? [], from: a) } else { try await Albums.delete(a) }
             return ok
         }
-        if p.first == "stacks" { return ok }
         throw Failure.unsupported
     }
 
@@ -404,6 +390,9 @@ final class LocalServer {
         guard case .local(let lid) = it.source else { return nil }
         return Ledger.shared.names[lid]
     }
+
+    /// Their date or place was changed without a new version of the picture.
+    func forget(_ ids: [String]) { details = details.filter { d in !ids.contains { d.key.hasPrefix($0) } } }
 
     /// GET /assets/{id}: list fields plus EXIF (camera, lens, exposure) read from the file header, cached.
     private func detail(_ id: String) async -> [String: Any] {
