@@ -1,0 +1,29 @@
+name: Cloud live check
+on:
+  push:
+    branches-ignore: [main]
+    paths: ["CloudCheck/**", ".github/workflows/cloud-live.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build the check with the app's cloud connections
+        run: swiftc -O -o cloud-live-check App/Cloud/{CloudStore,CloudHTTP,KoofrStore,PCloudStore}.swift CloudCheck/main.swift
+      - name: Run against the test accounts
+        env:
+          TEST_KOOFR_EMAIL: ${{ secrets.TEST_KOOFR_EMAIL }}
+          TEST_KOOFR_APP_PASSWORD: ${{ secrets.TEST_KOOFR_APP_PASSWORD }}
+          TEST_TOKEN_PCLOUD: ${{ secrets.TEST_TOKEN_PCLOUD }}
+          TEST_PCLOUD_HOST: ${{ secrets.TEST_PCLOUD_HOST }}
+        run: ./cloud-live-check

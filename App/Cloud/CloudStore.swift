@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 
 // A cloud or drive besides today's Drime code, and what is done with files there (docs/devices-format.md, section 10).
 // Foundation only – tested by scripts/check-clouds.swift against a stand-in.
@@ -13,7 +16,44 @@ struct CloudFile: Equatable, Sendable {
 
 enum CloudError: Error, Equatable {
     case nameTaken, notFound, offline, signedOut, full, integrity
+    /// Anything else the cloud answered: its own code
+    case failed(Int)
 }
+
+/// The size and checksums of a file. Each cloud tells its own kind; two are compared by a kind both have.
+struct FileDigest: Equatable, Sendable, Codable {
+    var size: Int64
+    var sha256: String? = nil
+    var sha1: String? = nil
+    var md5: String? = nil
+
+    /// nil: there is no kind of checksum both have
+    func same(as other: FileDigest) -> Bool? {
+        if size != other.size { return false }
+        for kind in [\FileDigest.sha256, \.sha1, \.md5] {
+            if let a = self[keyPath: kind], let b = other[keyPath: kind] { return a.lowercased() == b.lowercased() }
+        }
+        return nil
+    }
+
+    #if canImport(CryptoKit)
+    /// All three of a file, read once
+    static func of(_ url: URL) throws -> FileDigest {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        var size: Int64 = 0, a = SHA256(), b = Insecure.SHA1(), c = Insecure.MD5()
+        while try autoreleasepool(invoking: {
+            guard let chunk = try file.read(upToCount: 4 << 20), !chunk.isEmpty else { return false }
+            size += Int64(chunk.count); a.update(data: chunk); b.update(data: chunk); c.update(data: chunk)
+            return true
+        }) {}
+        func hex(_ d: some Sequence<UInt8>) -> String { d.map { String(format: "%02x", $0) }.joined() }
+        return FileDigest(size: size, sha256: hex(a.finalize()), sha1: hex(b.finalize()), md5: hex(c.finalize()))
+    }
+    #endif
+}
+/// Reads a file's size and checksums (`FileDigest.of` in the app)
+typealias FileHasher = @Sendable (URL) throws -> FileDigest
 
 protocol CloudStore: Sendable {
     /// Its own trash lists, restores and deletes single files and keeps them 30 days.
@@ -23,8 +63,9 @@ protocol CloudStore: Sendable {
     func file(at path: String) async throws -> CloudFile?
     /// A new file. Where something has the name: `CloudError.nameTaken`, also where the cloud would replace it by itself.
     func create(_ source: URL, at path: String) async throws -> CloudFile
-    /// By the cloud's own checksum, else by reading the file back
-    func sha256(of file: CloudFile) async throws -> String
+    /// The size and the checksums the cloud tells by itself
+    func digest(of file: CloudFile) async throws -> FileDigest
+    func download(_ file: CloudFile, to url: URL) async throws
     /// Never onto another file: `CloudError.nameTaken`
     func move(_ file: CloudFile, to path: String) async throws -> CloudFile
     /// For good
@@ -60,22 +101,32 @@ enum CloudFiles {
 
     /// Puts a file at `path` or beside it: never over another one, and proven by the cloud before it counts. A file with the same
     /// content that is there already (an upload whose answer got lost) is taken as it is, unless it is another photo's (`others`).
-    static func put(_ source: URL, sha256: String, at path: String, others: Set<String> = [], in store: any CloudStore) async throws -> CloudFile {
+    static func put(_ source: URL, is digest: FileDigest, at path: String, others: Set<String> = [], in store: any CloudStore,
+                    hash: FileHasher) async throws -> CloudFile {
         for n in 0..<tries {
             let p = numbered(path, n)
             if let there = try await store.file(at: p) {
-                if !others.contains(there.id), try await store.sha256(of: there) == sha256 { return there }
+                if !others.contains(there.id), try await proves(there, is: digest, in: store, hash: hash) { return there }
                 continue
             }
             let made: CloudFile
             do { made = try await store.create(source, at: p) } catch CloudError.nameTaken { continue }   // taken meanwhile
-            guard try await store.sha256(of: made) == sha256 else {
+            guard try await proves(made, is: digest, in: store, hash: hash) else {
                 try await store.purge(made)     // our own upload of a moment ago
                 throw CloudError.integrity
             }
             return made
         }
         throw CloudError.nameTaken
+    }
+
+    /// Does the cloud hold these bytes? By its own checksum, else by reading the file back.
+    static func proves(_ file: CloudFile, is digest: FileDigest, in store: any CloudStore, hash: FileHasher) async throws -> Bool {
+        if let same = try await store.digest(of: file).same(as: digest) { return same }
+        let back = FileManager.default.temporaryDirectory.appendingPathComponent("cloud-check-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: back) }
+        try await store.download(file, to: back)
+        return try hash(back).same(as: digest) == true
     }
 
     private static func move(_ file: CloudFile, near path: String, in store: any CloudStore) async throws {

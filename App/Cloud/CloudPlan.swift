@@ -10,7 +10,7 @@ enum CloudPlan {
         let path: String
     }
     /// This cloud was proven to hold the photo: where, and when that was seen last
-    struct Held: Equatable, Sendable {
+    struct Held: Equatable, Sendable, Codable {
         let path: String
         let at: Double
     }
@@ -24,6 +24,8 @@ enum CloudPlan {
     }
     struct Result: Equatable, Sendable {
         var actions: [Action] = []
+        /// The photos that lie there now, and where
+        var found: [String: String] = [:]
         /// Too much is missing at once to believe it: nothing is done with this cloud
         var broken = false
     }
@@ -46,14 +48,19 @@ enum CloudPlan {
         for p in photos where live[p.id] == nil {
             if let f = byContent[p.sha256]?.first(where: { !taken.contains($0.file.id) }) { live[p.id] = f.file; taken.insert(f.file.id) }
         }
-        for p in photos where live[p.id] == nil {
-            let path = held[p.id]?.path ?? p.path
-            let found = trashed.first { !taken.contains($0.copy.file.id) && $0.sha256 == p.sha256 }
-                ?? trashed.first { !taken.contains($0.copy.file.id) && $0.sha256 == nil && $0.copy.path == path }
-            if let found { gone[p.id] = found.copy; taken.insert(found.copy.file.id) }
+        // in the trash: first by where the photo was (two with the same content must not swap), then by content
+        for byPath in [true, false] {
+            for p in photos where live[p.id] == nil && gone[p.id] == nil {
+                let path = held[p.id]?.path ?? p.path
+                let found = trashed.first { t in
+                    !taken.contains(t.copy.file.id) && (byPath ? t.copy.path == path && t.sha256 ?? p.sha256 == p.sha256 : t.sha256 == p.sha256)
+                }
+                if let found { gone[p.id] = found.copy; taken.insert(found.copy.file.id) }
+            }
         }
 
         var out = Result(), lost = 0
+        out.found = live.mapValues(\.path)
         for p in photos {
             switch log[p.id]?.action {
             case .delete:
