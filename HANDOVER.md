@@ -497,6 +497,9 @@ Numbers, licences and limits: `docs/people-quality.md`. Photos' own People canno
   `MCPCore`, `Cloudflare`, `AgentConsent` – Foundation only, checked on Linux by `scripts/check-mcp.swift` (its file list is in `smoke.yml`; add new files there).
 - **App side**: `AgentCenter` (switches `agents.*`, sync, proposals, links), `AgentAdapter` (library), `AgentDrive` (folder `AI Assistants/`),
   `AgentOriginals` (files behind download links), `AgentWorker`, pages `AgentPage`, `AgentWorkerPage`, `AgentActivity`. State in `Application Support/Drime/agent/`.
+- **Several phones, one server** (docs/mcp-format.md, 8b; agreed with Fotos for Android: change it there first): `AgentPhones` (join code,
+  writer file), `AgentPhonesPage`. Only the phone named in `agent-writer-v1.json` writes the list or takes changes. Never send `DELETE /api/connection`
+  or clear the folder on a phone whose key is refused or that shares the server and only leaves.
 - **Never weaken**: no tool deletes; hidden, deleted and shared-album items do not exist for agents, also behind an old link; `AgentLibraryAdapter.exists`
   is the one check for that. Without "Share Locations" the app hands out no file with a place in it; when in doubt it refuses.
 - Every way to narrow what is shared calls `endLinks()` and an urgent export. A new switch has to do the same.
