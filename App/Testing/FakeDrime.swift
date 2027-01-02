@@ -53,6 +53,10 @@ final class FakeDrime: @unchecked Sendable {
     /// The search by hash also finds what lies in the trash
     var findsTrashed: Bool { get { lock.withLock { _findsTrashed } } set { lock.withLock { _findsTrashed = newValue } } }
 
+    /// As Drime does with an upload whose name is taken in the folder: "name (1).ext"
+    var numbersTakenNames: Bool { get { lock.withLock { _numbersTakenNames } } set { lock.withLock { _numbersTakenNames = newValue } } }
+    private var _numbersTakenNames = false
+
     func start() throws {
         let p = NWParameters.tcp
         p.allowLocalEndpointReuse = true
@@ -219,8 +223,13 @@ final class FakeDrime: @unchecked Sendable {
             } else if let k = value("name") { fields[k] = String(decoding: content, as: UTF8.self) }
         }
         guard let file else { return nil }
-        return add(file.name, file.data, mime: file.mime, in: fields["parentId"].flatMap { Int64($0) }, modified: fields["lastModified"].flatMap { Int64($0) },
-                   workspace: fields["workspaceId"].flatMap { Int64($0) } ?? 0)
+        let parent = fields["parentId"].flatMap { Int64($0) }, workspace = fields["workspaceId"].flatMap { Int64($0) } ?? 0
+        var name = file.name, n = 0
+        while numbersTakenNames, files.contains(where: { $0.name == name && $0.parent == parent && $0.workspace == workspace && !$0.trashed }) {
+            n += 1
+            name = "\((file.name as NSString).deletingPathExtension) (\(n)).\((file.name as NSString).pathExtension)"
+        }
+        return add(name, file.data, mime: file.mime, in: parent, modified: fields["lastModified"].flatMap { Int64($0) }, workspace: workspace)
     }
 }
 #endif

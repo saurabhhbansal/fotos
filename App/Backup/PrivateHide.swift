@@ -310,10 +310,11 @@ enum PrivateHide {
         }
     }
 
-    /// The answer of `work`, or nil once it has taken `total` seconds, or nothing about this photo has moved for `idle` –
-    /// also when the work itself does not listen. Seconds in which iOS had stopped the app don't count.
+    /// Photos whose work is still running, also work that was given up on: never two at a time for one photo
     private static var limitedIDs = Set<String>()
 
+    /// The answer of `work`, or nil once it has taken `total` seconds, or nothing about this photo has moved for `idle` –
+    /// also when the work itself does not listen. Seconds in which iOS had stopped the app don't count.
     private static func limited(_ id: String, total: Int? = nil, idle: Int, _ work: @escaping @MainActor () async -> Bool) async -> Bool? {
         guard limitedIDs.insert(id).inserted else { return nil }
         let watch = HideWatch.shared

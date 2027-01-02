@@ -160,7 +160,8 @@ final class RestoreOriginals {
     func start(devices: Set<String>, albums: Set<String>) {
         guard !running else { return }
         let before = state
-        state = RestoreState(active: true, devices: devices.sorted(), albums: albums.sorted(), copies: before.copies, copyBytes: before.copyBytes, hidden: before.hidden, made: before.made)
+        state = RestoreState(active: true, devices: devices.sorted(), albums: albums.sorted(), copies: before.copies, copyBytes: before.copyBytes,
+                             unchecked: before.unchecked, hidden: before.hidden, made: before.made)
         tooLarge = 0
         save()
         // else it would take the originals away again a few days later
@@ -256,7 +257,7 @@ final class RestoreOriginals {
         let list = wanted(Set(state.devices))
         left = list.count; leftBytes = list.reduce(0) { $0 + $1.size }
         LongWork.shared.begin(max(LongWork.enough, left))
-        var failed: [String] = [], skipped = 0, inRow = 0
+        var failed = await compareAgain(), skipped = 0, inRow = 0
         await withTaskGroup(of: (Item, Bool).self) { g in
             var next = 0, underway = 0, busy: Int64 = 0
             while true {
@@ -308,7 +309,10 @@ final class RestoreOriginals {
         let unknown = it.source == .cloud(r.entryID)
         // (it may have been hidden since the list was made)
         let hidden = it.asset.isHidden || Ledger.shared.isHidden(r)
-        guard let edited = await PrivateHide.bring(back: r, unknown: unknown, conceal: hidden) else { return false }
+        let copies = Set([it.standIn, r.standIn].compactMap { $0 } + it.copies)
+        // noted before the photo is made: afterwards it counts as here and no run takes it up again
+        if !hidden, !copies.isEmpty { setUnchecked(i.id, copies.sorted()) }
+        guard let edited = await PrivateHide.bring(back: r, unknown: unknown, conceal: hidden) else { setUnchecked(i.id, nil); return false }
         if !edited { Log.note("restore: one without its edit for now") }
         if hidden {
             state.hidden = Array(Set(state.hidden).union(r.entries)).sorted()
@@ -317,14 +321,43 @@ final class RestoreOriginals {
             Log.note("restore: Photos does not have the same bytes")
             return false
         }
-        let copies = Set([it.standIn, r.standIn].compactMap { $0 } + it.copies).subtracting(state.copies)
-        if !copies.isEmpty {
-            state.copies += copies.sorted()
-            state.copyBytes = (state.copyBytes ?? 0) + copies.compactMap(PhotoParts.photo).reduce(0) {
-                $0 + (FreeUp.known(FreeUp.size(of: $1)) ?? ($1.localIdentifier == r.standIn ? r.standInSize : nil) ?? 0)
-            }
-        }
+        mayGo(copies, standIn: r.standIn, standInSize: r.standInSize)
+        setUnchecked(i.id, nil)
         return true
+    }
+
+    private func setUnchecked(_ id: String, _ copies: [String]?) {
+        var all = state.unchecked ?? [:]
+        guard all[id] != copies else { return }
+        all[id] = copies
+        state.unchecked = all
+        save()
+    }
+
+    /// Small copies whose original is back and proven: they wait for the button.
+    private func mayGo(_ lids: Set<String>, standIn: String? = nil, standInSize: Int64? = nil) {
+        let new = lids.subtracting(state.copies)
+        guard !new.isEmpty else { return }
+        state.copies += new.sorted()
+        state.copyBytes = (state.copyBytes ?? 0) + new.compactMap(PhotoParts.photo).reduce(0) {
+            $0 + (FreeUp.known(FreeUp.size(of: $1)) ?? ($1.localIdentifier == standIn ? standInSize : nil) ?? 0)
+        }
+        save()
+    }
+
+    /// Originals an earlier run brought back without getting to compare them, or found different. Those still different
+    /// are returned, and their copies stay.
+    private func compareAgain() async -> [String] {
+        var failed: [String] = []
+        for (id, copies) in (state.unchecked ?? [:]).sorted(by: { $0.key < $1.key }) where !Task.isCancelled {
+            // not here (never made, removed again or deleted since): nothing to compare, its copy is all there is
+            guard let r = Ledger.shared.record(asset: id), !r.freed, PhotoParts.photo(r.localID) != nil else { setUnchecked(id, nil); continue }
+            guard await compared(id) else { failed.append(id); continue }
+            mayGo(Set(copies))
+            state.done += 1; state.doneBytes += r.size
+            setUnchecked(id, nil)
+        }
+        return failed
     }
 
     /// (Photos may need a moment before it hands out a new photo's file)

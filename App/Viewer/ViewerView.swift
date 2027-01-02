@@ -879,10 +879,10 @@ private struct ZoomableImage: View {
             if scene != nil { withAnimation(.easeOut(duration: 0.35)) { scene = nil } }
             return
         }
-        spatial.working = true
+        spatial.began(asset.id)
         let made = await SpatialScenes.shared.scene(asset.id)
-        guard !Task.isCancelled, wantsScene else { spatial.working = false; return }
-        spatial.working = false
+        spatial.ended(asset.id)
+        guard !Task.isCancelled, wantsScene else { return }
         if let made { Haptics.light(); scene = made } else {
             withAnimation { spatial.on = false }
             app.toast(String(localized: "Räumliche Szene nicht möglich"))

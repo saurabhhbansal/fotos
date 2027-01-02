@@ -1297,7 +1297,9 @@ enum HiddenSelfTest {
         try await look()
         expect(drime.files.filter(\.folder).count == folders, "no folder is made before there is something to put in it")
         let b = await photo()
+        drime.numbersTakenNames = true
         await backUp([b])
+        drime.numbersTakenNames = false
         let second = top(b)
         expect(second != nil && second?.id != first.id && said()?[mine]?.folderID == second?.id, "a folder of its own with the next photo")
         expect(said()?["0-other"]?.folderID == first.id && lists().count == 1, "the other device's entry is untouched, in one list")

@@ -78,6 +78,7 @@ final class VisionStore: @unchecked Sendable {
         if clipDim == 0 { clipDim = dim }
         guard dim == clipDim else { return }
         let scale = packed.prefix(4).withUnsafeBytes { $0.loadUnaligned(as: Float32.self) }
+        guard scale.isFinite else { return }    // (from a damaged file: every comparison with it would be nonsense)
         let q = packed.dropFirst(4).map { Int8(bitPattern: $0) }
         if let r = clipRow[id] {
             clipScale[r] = scale

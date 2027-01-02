@@ -38,6 +38,9 @@ final class EditVideo {
     /// Play was asked for and the player is still being made ready
     @ObservationIgnored private var starting: Task<Void, Never>?
     @ObservationIgnored private var observer: Any?
+    @ObservationIgnored private var filming: Task<Void, Never>?
+    /// `stop()` was called: a load still under way must set up nothing any more
+    @ObservationIgnored private var stops = 0
     @ObservationIgnored private var seeking = false
     @ObservationIgnored private var nextSeek: Double?
 
@@ -86,17 +89,19 @@ final class EditVideo {
     // MARK: Load
 
     func load(_ av: AVAsset, trim: VideoTrim?) async -> Bool {
+        let stopped = stops
         guard let d = try? await av.load(.duration).seconds, d.isFinite, d > 0 else { return false }
         source = av; duration = d; self.trim = trim
         slowDefault = await SlowMo.detect(av)
         if let track = try? await av.loadTracks(withMediaType: .video).first, let f = try? await track.load(.nominalFrameRate), f > 1 { fps = Double(f) }
         hasAudio = ((try? await av.loadTracks(withMediaType: .audio)) ?? []).isEmpty == false
+        guard stops == stopped else { return false }
         time = range(trim).lowerBound
         player.actionAtItemEnd = .pause
         observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
             MainActor.assumeIsolated { self?.tick(t.seconds) }
         }
-        Task { frames = await Self.strip(av, duration: d, count: 12) }
+        filming = Task { frames = await Self.strip(av, duration: d, count: 12) }
         return true
     }
 
@@ -213,6 +218,8 @@ final class EditVideo {
     @ObservationIgnored private let renderer = EditRenderer()
 
     func stop() {
+        stops += 1
+        filming?.cancel()
         starting?.cancel(); starting = nil
         player.pause(); playing = false; still = nil
         refreshing?.cancel()
@@ -340,6 +347,7 @@ struct MiniPlayer: View {
     let video: EditVideo
     let trim: VideoTrim?
     @State private var from: Double?
+    @GestureState private var touching = false
 
     var body: some View {
         let r = video.range(trim), length = max(0.01, r.upperBound - r.lowerBound)
@@ -359,12 +367,15 @@ struct MiniPlayer: View {
                     .frame(height: 7).frame(maxHeight: .infinity)
                     .contentShape(.rect)
                     .gesture(DragGesture(minimumDistance: 2)
+                        .updating($touching) { _, on, _ in on = true }
                         .onChanged { v in
                             if from == nil { from = part; video.scrub(true) }
                             let p = min(1, max(0, (from ?? 0) + v.translation.width / max(1, g.size.width)))
                             video.seek(r.lowerBound + p * length)
                         }
-                        .onEnded { _ in from = nil; video.scrub(false) })
+                        .onEnded { _ in release() })
+                    // also where iOS takes the gesture away (a call, another gesture): `onEnded` never comes then
+                    .onChange(of: touching) { _, on in if !on { release() } }
                 }
                 .frame(height: 26)
                 HStack {
@@ -376,6 +387,11 @@ struct MiniPlayer: View {
             }
         }
         .foregroundStyle(.white).shadow(color: .black.opacity(0.6), radius: 3)
+    }
+
+    private func release() {
+        guard from != nil else { return }
+        from = nil; video.scrub(false)
     }
 }
 
@@ -414,6 +430,7 @@ private struct TrimBar: View {
     @Binding var scrubbing: Bool
     private enum Grip { case start, end, playhead }
     @State private var grip: (Grip, from: Double)?
+    @GestureState private var touching = false
     private let handle: CGFloat = 18, tall: CGFloat = 51, film: CGFloat = 41
 
     var body: some View {
@@ -451,11 +468,10 @@ private struct TrimBar: View {
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
+                .updating($touching) { _, on, _ in on = true }
                 .onChanged { v in drag(v, w: w, x0: x0, x1: x1, d: d) }
-                .onEnded { _ in
-                    if let g = grip?.0 { video.seek(g == .playhead ? video.time : g == .start ? range.lowerBound : range.upperBound, settled: true) }
-                    grip = nil; session.interacting = false; scrubbing = false
-                })
+                .onEnded { _ in release() })
+            .onChange(of: touching) { _, on in if !on { release() } }     // cancelled by iOS: no `onEnded`
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(String(localized: "Video")).accessibilityIdentifier("editor.trim")
@@ -465,6 +481,12 @@ private struct TrimBar: View {
     private func chevron(_ name: String, _ on: Bool) -> some View {
         Image(systemName: name).font(.system(size: 19, weight: .bold)).foregroundStyle(on ? Color.black : .white)
             .frame(width: handle, height: tall)
+    }
+
+    private func release() {
+        guard let g = grip?.0 else { return }
+        video.seek(g == .playhead ? video.time : g == .start ? range.lowerBound : range.upperBound, settled: true)
+        grip = nil; session.interacting = false; scrubbing = false
     }
 
     private func drag(_ v: DragGesture.Value, w: CGFloat, x0: CGFloat, x1: CGFloat, d: Double) {
@@ -509,6 +531,7 @@ private struct SlowMoBar: View {
     let video: EditVideo
     let range: ClosedRange<Double>
     @State private var grip: (low: Bool, from: Double)?
+    @GestureState private var touching = false
     private let inset: CGFloat = 18
 
     var body: some View {
@@ -530,6 +553,7 @@ private struct SlowMoBar: View {
             }
             .contentShape(Rectangle().inset(by: -6))
             .gesture(DragGesture(minimumDistance: 1)
+                .updating($touching) { _, on, _ in on = true }
                 .onChanged { v in
                     if grip == nil {
                         let low = abs(v.startLocation.x - x0) <= abs(v.startLocation.x - x1)
@@ -542,8 +566,14 @@ private struct SlowMoBar: View {
                     let b = grip.low ? range.upperBound : min(d, max(range.lowerBound + 0.2, t))
                     session.trim { $0.slowStart = a; $0.slowEnd = b }
                 }
-                .onEnded { _ in grip = nil; session.interacting = false })
+                .onEnded { _ in release() })
+            .onChange(of: touching) { _, on in if !on { release() } }     // cancelled by iOS: no `onEnded`
         }
         .accessibilityElement(children: .ignore).accessibilityLabel(String(localized: "Zeitlupe"))
+    }
+
+    private func release() {
+        guard grip != nil else { return }
+        grip = nil; session.interacting = false
     }
 }

@@ -395,8 +395,8 @@ final class AgentCenter {
     private(set) var keys: AgentKeys? = AgentKeys.load()
 
     /// Steps after the owner confirmed the host: keys for the setup secret, then the way into Drime. Neither the
-    /// secret nor a token is kept here.
-    func connect(_ w: AgentWorker, secret: String, drime: AgentDrimeAccess) async throws {
+    /// secret nor a token is kept here. Returns what is left to do in Drime, if anything.
+    func connect(_ w: AgentWorker, secret: String, drime: AgentDrimeAccess) async throws -> String? {
         guard DrimeAPI.shared.isConnected else { throw AgentWorker.Failure(text: String(localized: "Connect Drime first.")) }
         adoptAccount()
         let k = try await w.setUp(secret)
@@ -406,6 +406,7 @@ final class AgentCenter {
             _ = try? await w.disconnect(keys)
             throw error
         }
+        return k.had_signin == true ? AgentAccess.forgotten : nil
     }
 
     /// Gives a server that has its keys the folder and a way into Drime. Can be repeated: nothing is stored here before it worked.

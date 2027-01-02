@@ -163,6 +163,7 @@ final class CropView: UIView, UIGestureRecognizerDelegate {
         guard resized || old.crop != s.crop || old.angle != s.angle || old.mirrored != s.mirrored || old.straighten != s.straighten
                 || old.perspV != s.perspV || old.perspH != s.perspH else { return }
         guard touch == nil else { return }          // the finger has the frame; its result comes back afterwards
+        guard size.width > 0, size.height > 0 else { return }       // not known yet: there is no frame to lay
         state = s; photo = size; space = limits(s)
         guard laid.width > 0 else { return }
         settle?.cancel(); settle = nil

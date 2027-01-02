@@ -440,7 +440,9 @@ struct RootView: View {
                     if id == "latest", !all.isEmpty { app.open(all, at: all.count - 1); return }   // simulator smoke test
                     #endif
                     if let i = all.firstIndex(where: { $0.id == id }) { app.open(all, at: i) }
-                    else if let dto = try? await ImmichClient.shared.asset(id), !dto.asset.isHidden { app.open([dto.asset], at: 0) }
+                    else if let dto = try? await ImmichClient.shared.asset(id), !dto.asset.isHidden, dto.asset.trashedAt == nil {
+                        app.open([dto.asset], at: 0)
+                    }
                 }
             }
     }

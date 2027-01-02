@@ -27,7 +27,9 @@ final class LibraryFolders {
             guard !item.asset.isHidden, let folder = item.entryID.flatMap({ folderOf[$0] }) else { return nil }
             return (item.asset.id, folder, item.taken)
         }
-        let all = Set(folderOf.values)
+        // a folder in which every photo this iPhone shows is hidden is not listed: its name would give it away
+        let hidden = PhotoIndex.shared.items.values.compactMap { $0.asset.isHidden ? $0.entryID.flatMap { folderOf[$0] } : nil }
+        let all = Set(folderOf.values).subtracting(Set(hidden).subtracting(photos.map(\.folder)))
         let (tree, top) = await Task.detached(priority: .userInitiated) {
             let tree = Self.tree(of: all, photos: photos)
             return (tree, Self.start(tree))
