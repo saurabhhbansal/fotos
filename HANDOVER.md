@@ -297,7 +297,8 @@ setting gets its place in one of these pages and, if its name is not enough, an 
   about the backup (`BackupConsentView`). "Not Now" stays: Apple wants the app usable without an account.
 - **Clouds** (`CloudProvider`, order as in fotos#233): only Drime can be connected, the others are greyed out. The App Store build lists only
   what works (guideline 2.1). Logos come from `CloudLogo-<name>` in the asset catalog, each from the company's own
-  brand files, unchanged and never faded (their rules). None for OneDrive (Microsoft wants a licence) and pCloud (written consent).
+  brand files, unchanged and never faded (their rules). pCloud and OneDrive want consent, so their marks are our own drawings in
+  their colours, as the owner asked (`docs/app-store/README.md` has the open point).
 
 ## Backup & Offline (items 13, 15, 16, 26, 29)
 

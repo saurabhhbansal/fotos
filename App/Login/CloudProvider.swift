@@ -18,8 +18,9 @@ enum CloudProvider: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
-    /// The company's logo in the asset catalog, from its own brand files, shown unchanged on white. Where there is none,
-    /// `symbol` stands for it: Microsoft wants a licence for its logos and pCloud written consent.
+    /// The mark in the asset catalog, shown unchanged on white: the company's logo from its own brand files, or, for pCloud
+    /// (written consent) and OneDrive (a licence), our own drawing in its colours (docs/app-store/README.md). Where there is
+    /// none, `symbol` stands for it: S3 and a USB drive are no company's.
     var logo: String { "CloudLogo-\(rawValue)" }
 
     var symbol: String {

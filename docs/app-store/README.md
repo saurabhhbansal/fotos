@@ -38,3 +38,5 @@ For TestFlight alone the name, trader status and tips can wait: [upload.md](uplo
 - [ ] Confirm the name in the App Store, at most 30 characters (draft in listing.md), and reserve it in App Store Connect
 - [ ] Put the TestFlight link into `AppInfo.newApp`, so that the last IPA offers the move
 - [ ] Try the move from the old app to the new one on a real iPhone (new-app-id.md)
+- [ ] Before a store build lists pCloud or OneDrive: the marks shown for them are our own drawings that resemble theirs, made
+      without their consent. Ask pCloud and Microsoft, or have the marks looked at again (the store build lists only Drime today)
