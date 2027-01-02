@@ -1,11 +1,15 @@
 import Foundation
 
-// swiftc -parse-as-library App/Drime/BackupLocation.swift App/Drime/DeviceList.swift App/Cloud/{SharedLibrary,DeletionLog,CloudStore,CloudPlan,CopyRules,LibraryMatch}.swift scripts/check-clouds.swift -o /tmp/check-clouds && /tmp/check-clouds
+// swiftc -parse-as-library App/Drime/BackupLocation.swift App/Drime/DeviceList.swift App/Cloud/{SharedLibrary,DeletionLog,CloudStore,CloudPlan,CloudSync,CopyRules,LibraryMatch}.swift scripts/check-clouds.swift -o /tmp/check-clouds && /tmp/check-clouds
 
 nonisolated(unsafe) var failed = 0
 func expect(_ ok: Bool, _ what: String) { if !ok { failed += 1; print("FAILED: \(what)") } }
 
-/// A stand-in for a cloud: text IDs, names that clash, with or without a trash, and it can fail. A file's content is its SHA-256.
+/// A file of the stand-in "is" its SHA-256
+func digest(_ content: String) -> FileDigest { FileDigest(size: Int64(content.utf8.count), sha256: content) }
+let reading: FileHasher = { digest(try String(contentsOf: $0, encoding: .utf8)) }
+
+/// A stand-in for a cloud: text IDs, names that clash, with or without a trash, and it can fail.
 actor FakeCloud: CloudStore {
     nonisolated let hasTrash: Bool
     private var live: [String: (path: String, content: String)] = [:]
@@ -13,12 +17,17 @@ actor FakeCloud: CloudStore {
     private var next = 0
     var outage: CloudError?
     var spoil = false               // stores something else than it was sent
+    var mute = false                // tells no checksum, as some clouds
+    var downloads = 0
+    var fullAfter: Int?             // room for so many more uploads
     var takenMeanwhile: String?     // another device creates this path just before ours
     var now = 1_000_000.0
 
     init(trash: Bool) { hasTrash = trash }
     func set(outage e: CloudError?) { outage = e }
     func set(spoil s: Bool) { spoil = s }
+    func set(mute m: Bool) { mute = m }
+    func set(fullAfter n: Int?) { fullAfter = n }
     func set(takenMeanwhile p: String?) { takenMeanwhile = p }
     func set(now t: Double) { now = t }
     var paths: [String] { live.values.map(\.path).sorted() }
@@ -26,7 +35,7 @@ actor FakeCloud: CloudStore {
 
     private func up() throws { if let outage { throw outage } }
     private func newID() -> String { next += 1; return "f-\(next)/x" }
-    private func entry(_ id: String, _ path: String) -> CloudFile { CloudFile(id: id, path: path, size: 1) }
+    private func entry(_ id: String, _ path: String) -> CloudFile { CloudFile(id: id, path: path, size: Int64((live[id]?.content ?? bin[id]?.content ?? "").utf8.count)) }
     private func id(at path: String) -> String? { live.first { $0.value.path == path }?.key }
     @discardableResult
     func add(_ path: String, _ content: String) -> CloudFile {
@@ -40,13 +49,22 @@ actor FakeCloud: CloudStore {
         try up()
         if takenMeanwhile == path { takenMeanwhile = nil; add(path, "theirs") }
         if id(at: path) != nil { throw CloudError.nameTaken }
+        if let n = fullAfter { if n == 0 { throw CloudError.full }; fullAfter = n - 1 }
         let content = try String(contentsOf: source, encoding: .utf8)
         return add(path, spoil ? "broken" : content)
     }
-    func sha256(of file: CloudFile) throws -> String {
+    func content(of file: CloudFile) throws -> String {
         try up()
         guard let f = live[file.id] else { throw CloudError.notFound }
         return f.content
+    }
+    func digest(of file: CloudFile) throws -> FileDigest {
+        let c = try content(of: file)
+        return mute ? FileDigest(size: Int64(c.utf8.count)) : FileDigest(size: Int64(c.utf8.count), sha256: c)
+    }
+    func download(_ file: CloudFile, to url: URL) throws {
+        downloads += 1
+        try Data(try content(of: file).utf8).write(to: url)
     }
     func move(_ file: CloudFile, to path: String) throws -> CloudFile {
         try up()
@@ -86,7 +104,7 @@ typealias Photo = CloudPlan.Photo
     static func plan(_ photos: [Photo], _ cloud: FakeCloud, log: DeletionLog = DeletionLog(), held: [String: CloudPlan.Held] = [:], now: Double) async throws -> CloudPlan.Result {
         var files: [(file: CloudFile, sha256: String?)] = [], trashed: [(copy: CloudTrashed, sha256: String?)] = []
         for f in try await cloud.files() {
-            let sha = try await cloud.sha256(of: f)
+            let sha = try await cloud.content(of: f)
             if let t = CloudFiles.inOwnTrash(f) { trashed.append((t, sha)) } else { files.append((f, sha)) }
         }
         for t in try await cloud.trashed() { trashed.append((t, nil)) }
@@ -100,6 +118,7 @@ typealias Photo = CloudPlan.Photo
         deletions()
         try await files()
         try await planning()
+        try await syncing()
         rules()
         matching()
         print(failed == 0 ? "clouds: all good" : "clouds: \(failed) failed")
@@ -166,22 +185,22 @@ typealias Photo = CloudPlan.Photo
         expect(CloudFiles.numbered("a/b/IMG_1.JPG", 2) == "a/b/IMG_1 (2).JPG" && CloudFiles.numbered("x", 1) == "x (1)" && CloudFiles.numbered("a/x.jpg", 0) == "a/x.jpg", "numbered names")
         let cloud = FakeCloud(trash: false), path = "Camera uploads/iPhone/IMG_1.JPG"
         let theirs = await cloud.add(path, "old")
-        let mine = try await CloudFiles.put(try source("new"), sha256: "new", at: path, in: cloud)
+        let mine = try await CloudFiles.put(try source("new"), is: digest("new"), at: path, in: cloud, hash: reading)
         expect(mine.path == "Camera uploads/iPhone/IMG_1 (1).JPG", "beside, never over")
-        let kept = try await cloud.sha256(of: theirs)
+        let kept = try await cloud.content(of: theirs)
         expect(kept == "old", "the other file is as it was")
-        let same = try await CloudFiles.put(try source("new"), sha256: "new", at: path, in: cloud)
+        let same = try await CloudFiles.put(try source("new"), is: digest("new"), at: path, in: cloud, hash: reading)
         expect(same.id == mine.id, "an upload whose answer got lost is not sent twice")
-        let second = try await CloudFiles.put(try source("new"), sha256: "new", at: path, others: [mine.id], in: cloud)
+        let second = try await CloudFiles.put(try source("new"), is: digest("new"), at: path, others: [mine.id], in: cloud, hash: reading)
         expect(second.id != mine.id && second.path.hasSuffix("IMG_1 (2).JPG"), "the same content as another photo")
 
         await cloud.set(takenMeanwhile: "Camera uploads/a.jpg")
-        let raced = try await CloudFiles.put(try source("mine"), sha256: "mine", at: "Camera uploads/a.jpg", in: cloud)
+        let raced = try await CloudFiles.put(try source("mine"), is: digest("mine"), at: "Camera uploads/a.jpg", in: cloud, hash: reading)
         expect(raced.path == "Camera uploads/a (1).jpg", "a name taken at that moment")
 
         await cloud.set(spoil: true)
         let before = await cloud.count
-        do { _ = try await CloudFiles.put(try source("b"), sha256: "b", at: "Camera uploads/b.jpg", in: cloud); expect(false, "spoilt upload counted") }
+        do { _ = try await CloudFiles.put(try source("b"), is: digest("b"), at: "Camera uploads/b.jpg", in: cloud, hash: reading); expect(false, "spoilt upload counted") }
         catch { expect(error as? CloudError == .integrity, "spoilt upload: \(error)") }
         let after = await cloud.count
         expect(before == after, "and it is taken away again")
@@ -189,10 +208,18 @@ typealias Photo = CloudPlan.Photo
 
         for e in [CloudError.offline, .signedOut, .full] {
             await cloud.set(outage: e)
-            do { _ = try await CloudFiles.put(try source("c"), sha256: "c", at: "Camera uploads/c.jpg", in: cloud); expect(false, "put during \(e)") }
+            do { _ = try await CloudFiles.put(try source("c"), is: digest("c"), at: "Camera uploads/c.jpg", in: cloud, hash: reading); expect(false, "put during \(e)") }
             catch { expect(error as? CloudError == e, "put during \(e): \(error)") }
         }
         await cloud.set(outage: nil)
+
+        await cloud.set(mute: true)
+        let quiet = try await CloudFiles.put(try source("quiet"), is: digest("quiet"), at: "Camera uploads/q.jpg", in: cloud, hash: reading)
+        let downloads = await cloud.downloads
+        expect(quiet.path == "Camera uploads/q.jpg" && downloads == 1, "a cloud without a checksum: read back")
+        await cloud.set(mute: false)
+        expect(FileDigest(size: 1, md5: "AB").same(as: FileDigest(size: 1, sha256: "x", md5: "ab")) == true, "compared by a kind both have")
+        expect(FileDigest(size: 1, md5: "ab").same(as: FileDigest(size: 2, md5: "ab")) == false && FileDigest(size: 1).same(as: digest("x")) == nil, "size, and nothing in common")
 
         // Fotos' own trash, and the cloud's
         for trash in [false, true] {
@@ -266,6 +293,77 @@ typealias Photo = CloudPlan.Photo
         for ph in many.dropFirst(10) { await empty.add(ph.path, ph.sha256) }
         r = try await plan(many, empty, held: held, now: now)
         expect(!r.broken && r.actions.count == 10, "a few are gone")
+    }
+
+    static func syncing() async throws {
+        let now = 10_000_000.0
+        let photos = [Photo(id: "1", sha256: "a", path: "Camera uploads/iPhone/1.jpg"),
+                      Photo(id: "2", sha256: "b", path: "Camera uploads/iPhone/2.jpg"),
+                      Photo(id: "3", sha256: "a", path: "Camera uploads/iPhone/3.jpg")]
+        /// The photo's bytes, from "the phone"
+        let source: @Sendable (Photo) async throws -> CloudSource = { p in
+            let u = Check.folder.appendingPathComponent(UUID().uuidString)
+            try Data(p.sha256.utf8).write(to: u)
+            return CloudSource(file: u, temporary: true)
+        }
+        for trash in [false, true] {
+            let cloud = FakeCloud(trash: trash)
+            await cloud.set(now: now)
+            var state = CloudState(), log = DeletionLog()
+            func run(_ at: Double) async -> CloudSyncReport {
+                await CloudSync.run(cloud, photos: photos, log: log.states, state: &state, source: source, hash: reading, now: at)
+            }
+            var r = await run(now)
+            var there = await cloud.paths
+            expect(r == CloudSyncReport(copied: 3) && there == photos.map(\.path) && state.held.count == 3, "first copy: \(r) \(there)")
+            r = await run(now + 1)
+            expect(r == CloudSyncReport(), "in step: \(r)")
+            log.add(.delete, photo: "1", at: now + 2)
+            r = await run(now + 3)
+            there = await cloud.paths
+            expect(r == CloudSyncReport(trashed: 1) && !there.contains(photos[0].path), "deleted: \(r) \(there)")
+            r = await run(now + 4)
+            expect(r == CloudSyncReport(), "and stays so")
+            log.add(.restore, photo: "1", at: now + 5)
+            r = await run(now + 6)
+            there = await cloud.paths
+            expect(r == CloudSyncReport(restored: 1) && there == photos.map(\.path), "restored: \(r) \(there)")
+
+            // removed by somebody else
+            if let f = try await cloud.file(at: photos[1].path) { try await cloud.purge(f) }
+            r = await run(now + 7)
+            there = await cloud.paths
+            expect(r.copied == 0 && state.disappeared == ["2"] && there.count == 2, "gone outside Fotos: listed, not sent again")
+            log.add(.delete, photo: "2", at: now + 8)
+            r = await run(now + 9)
+            expect(state.disappeared.isEmpty, "the owner decided to delete it")
+
+            await cloud.set(outage: .signedOut)
+            r = await run(now + 10)
+            expect(r.stopped == .signedOut, "signed out")
+            await cloud.set(outage: nil)
+        }
+
+        // the cloud fills up: the run ends, and the next one goes on
+        let cloud = FakeCloud(trash: false)
+        var state = CloudState()
+        await cloud.set(fullAfter: 1)
+        var r = await CloudSync.run(cloud, photos: photos, log: [:], state: &state, source: source, hash: reading, now: now)
+        expect(r.copied == 1 && r.stopped == .full, "full: \(r)")
+        await cloud.set(fullAfter: nil)
+        r = await CloudSync.run(cloud, photos: photos, log: [:], state: &state, source: source, hash: reading, now: now + 1)
+        expect(r == CloudSyncReport(copied: 2), "room again: \(r)")
+
+        // a source that is not the photo must not be stored as it
+        let other = FakeCloud(trash: false)
+        var s = CloudState()
+        r = await CloudSync.run(other, photos: [Photo(id: "9", sha256: "z", path: "Camera uploads/9.jpg")], log: [:], state: &s,
+                                source: { _ in try await source(photos[0]) }, hash: reading, now: now)
+        let n = await other.count
+        expect(r.failed == 1 && n == 0 && s.held.isEmpty, "changed since: \(r)")
+
+        let kept = try JSONDecoder().decode(CloudState.self, from: JSONEncoder().encode(state))
+        expect(kept == state, "the state is read back as written")
     }
 
     static func rules() {

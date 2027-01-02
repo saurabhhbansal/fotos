@@ -261,7 +261,7 @@ in `App/Cloud/`, tested by `scripts/check-clouds.swift`.
 - The paths are those of Drime: `Camera uploads/<device>/…` for photos, the shared files in `Camera uploads`. On a cloud other than Drime they start in
   Fotos' own folder there, and nothing outside it is read or touched.
 - **A file is never replaced.** It is created under a free name (`IMG_0001 (1).JPG`), also where the cloud would overwrite by itself. A copy counts once the
-  cloud has proven its SHA-256, by its own checksum or by reading the file back.
+  cloud has proven that it holds these bytes, by a checksum of its own or by reading the file back.
 - A device changes only its own files. To know the whole, read every reachable cloud, combine, and write your own files to all of them. The lists of the
   main cloud are never copied over those of another.
 - **Trash:** where a cloud's own trash can list, restore and delete single files and keeps them 30 days, it is used. Elsewhere a deleted file is moved to
