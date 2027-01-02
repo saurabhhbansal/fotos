@@ -506,6 +506,17 @@ enum PrivateHide {
         }
         // deleted in Drime while the others were on their way?
         before = try? await DrimeNow.look()
+        // on a cloud this version can't check: backed up and hidden in the app, but nothing leaves Photos
+        switch await CloudGate.mayRemove() {
+        case nil:
+            report.waiting += originals.count + copies.count; report.stopped = true
+            return (report, count.late)
+        case false?:
+            for k in originals.map(\.localIdentifier) + copies.map(\.record.assetID) { watch.note(k, .clouds); watch.copy(k, to: (owners[k] ?? []).map(key)) }
+            report.waiting += originals.count + copies.count
+            return (report, count.late)
+        case true?: break
+        }
         let sure = originals.count + copies.count
         guard let now = before else { report.waiting += sure; report.stopped = true; return (report, count.late) }
         var held = Set<String>()

@@ -801,12 +801,30 @@ enum HiddenSelfTest {
         expect(shown(k) && inPhotos(c), "a copy of any other photo is not")
     }
 
+    /// Another device put the library on a cloud this version can't check (`CloudGate`): nothing leaves Photos.
+    static func otherCloud(keeps a: String) async {
+        guard let root = drime.files.first(where: { $0.folder && $0.name == "Camera uploads" }) else { expect(false, "Camera uploads"); return }
+        let e = await photo()
+        await backUp([e])
+        let library = #"{"version":1,"clouds":[{"cloudId":"p","kind":"pCloud"}]}"#
+        let list = drime.add(SharedLibrary.name, Data(library.utf8), mime: "application/json", in: root.id)
+        let freed = await FreeUp.shared.remove([a].compactMap(asset))
+        expect(freed == 0 && inPhotos(a), "the original stays: \(freed)")
+        expect(FreeUp.shared.phase == .failed(CloudGate.reason), "and it says why")
+        let held = await hide([id(e)])
+        expect(held.removed == 0 && held.waiting == 1 && inPhotos(e) && hidden(id(e)), "hidden in the app, still in Photos: \(held)")
+        drime.purge(list.id)
+        let after = await finishPending()
+        expect(after.removed == 1 && !inPhotos(e), "leaves once the cloud is gone from the list: \(after)")
+    }
+
     static func freeUp() async {
         begin("Free Up Space")
         let a = await photo(), b = await photo(), c = await photo(), d = await photo()
         await backUp([a, b, c, d])
         let i = id(a), h = id(d)
         for lid in [a, b, c, d] { if let x = asset(lid) { let ok = await FreeUp.shared.prepare(x, storePreviews: false); expect(ok, "proven") } }
+        await otherCloud(keeps: a)
         if let r = ledger.record(local: b) { drime.purge(r.entryID) }
         if let r = ledger.record(local: c) { drime.change(r.entryID) { $0.trashed = true } }
         ledger.setHidden(h, true)

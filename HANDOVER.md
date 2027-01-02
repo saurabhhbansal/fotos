@@ -1107,3 +1107,16 @@ Decided by Saurabh: nobody should have to clean up twice. The rule for both apps
 - **The log** (`LogText`) swallows whole file names with spaces. Days of birth are read the same in every calendar (`DateParsing.day`, `.here`).
 - **Checks**: `check-catalog.swift` (names), `check-log.swift`, `HiddenSelfTest.correctedDates`, `.cleanPictures`. Not tried on a device: real HDR, portrait and RAW photos through the share
   sheet, AirPrint, a memory video with many pictures.
+
+## 2 Jan 2027: more than one cloud, step 1 (groundwork, fotos#233)
+
+- **Order** (the owner): (1) this groundwork, on Drime only, (2) pCloud and Koofr, (3) OneDrive, Dropbox, Google Drive, (4) S3 and USB. Decisions and safety rules
+  are at the top of the issue; the shared files are `docs/devices-format.md` section 10 (change it first, then both apps).
+- **`App/Cloud/`**: the rules without iOS – the library's list of clouds (`SharedLibrary`), the deletion log, what a cloud needs (`CloudPlan`: copy, trash,
+  restore, purge, "disappeared", broken), when an original may go (`CopyRules`), whether a library found on a cloud is this one (`LibraryMatch`), and the
+  `CloudStore` protocol with "never replace a file". `scripts/check-clouds.swift` runs them against a stand-in cloud (also with Swift on Linux).
+- **In the app so far only `CloudGate`**: before Free Up Space or a hide takes originals off the iPhone, it looks for `fotos-library.json` in Drime. A cloud
+  in it that this version can't check (anything but Drime) keeps every original. No file: as before. **It has to be in a release before step 2's**, or older
+  installs would free photos that never reached the other cloud.
+- **Not there yet**: nothing writes `fotos-library.json`, the deletion log or the photo index, and no `CloudStore` talks to a real cloud. All of that comes
+  with step 2, which is also when Drime's calls move behind the protocol where needed.

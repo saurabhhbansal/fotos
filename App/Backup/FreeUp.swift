@@ -203,14 +203,17 @@ final class FreeUp {
             case .done: phase = .done(0, 0); Haptics.warning()
             case .declined: phase = .idle   // "Don't Allow" in iOS' prompt ends here too
             case .offline: phase = .failed(String(localized: "Drime can’t be reached. Nothing was removed."))
+            case .held: phase = .failed(CloudGate.reason)
             }
         }
         return gone
     }
-    private enum Ending { case done, declined, offline }
+    private enum Ending { case done, declined, offline, held }
 
     /// `seen`: how many of them were dealt with – fewer than given where the copies would have taken too much space.
     private func removePart(_ chosen: [PHAsset], before: Int, of total: Int) async -> (gone: Int, bytes: Int64, seen: Int, end: Ending) {
+        guard let allowed = await CloudGate.mayRemove() else { return (0, 0, 0, .offline) }
+        guard allowed else { return (0, 0, 0, .held) }
         guard let held = await stillInDrime(chosen) else { return (0, 0, 0, .offline) }
         let there = Set(held.map(\.localIdentifier))
         var snapshots: [String: ItemSnapshot] = [:]

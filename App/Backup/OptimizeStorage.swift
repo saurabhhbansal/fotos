@@ -93,6 +93,8 @@ final class OptimizeStorage {
         guard auto, !preparing, PhotoAccess.full, !RestoreOriginals.shared.active, DrimeAPI.shared.token != nil else { return }
         preparing = true
         defer { preparing = false }
+        // nothing is offered that couldn't be removed (`CloudGate`)
+        if await CloudGate.mayRemove() == false { ready = []; readyBytes = 0; return }
         guard let plan = await FreeUp.shared.plan(olderThan: days, keepFavorites: keepFavorites, quiet: true) else { return }
         // drop what no longer qualifies (deleted, edited since, made a favorite …)
         let qualifying = Set(plan.assets.map(\.localIdentifier))
