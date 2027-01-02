@@ -270,8 +270,7 @@ struct PersonMenu: View {
                         ToolbarItem(placement: .topBarLeading) { Button(String(localized: "Abbrechen")) { askBirthday = false } }
                         ToolbarItem(placement: .topBarTrailing) {
                             Button(String(localized: "Sichern")) {
-                                let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
-                                let d = f.string(from: birthdayDraft); birthday = birthdayDraft; askBirthday = false
+                                let d = DateParsing.dayText(here: birthdayDraft); birthday = birthdayDraft; askBirthday = false
                                 Task { try? await ImmichClient.shared.updatePerson(person.id, ["birthDate": d]) }
                                 app.toast(String(localized: "Geburtstag gesichert – erscheint in Rückblicken"))
                             }.bold()
@@ -286,7 +285,7 @@ struct PersonMenu: View {
             contactPhoto = linked && ContactLinks.usesPhoto(person.id)
             if let all = try? await ImmichClient.shared.allPeople(withHidden: true), let me = all.first(where: { $0.id == person.id }) {
                 favorite = me.isFavorite == true; hidden = me.isHidden == true
-                if let b = me.birthDate { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; birthday = f.date(from: String(b.prefix(10))) }
+                birthday = me.birthDate.flatMap(DateParsing.here)
             }
         }
     }

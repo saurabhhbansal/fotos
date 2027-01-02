@@ -38,7 +38,7 @@ final class ImmichClient: @unchecked Sendable {
             BackupPlace.shared.accountChanged()
             AgentCenter.signedOut()
             Self.clearTraces()
-            Ledger.shared.reset(); AndroidNotes.shared.forget(); BackupIssues.shared.reset(); SharedAlbums.shared.forget(); RestoreOriginals.shared.forget(); AlbumSync.shared.forget(); PhotoIndex.shared.rebuild()
+            Ledger.shared.reset(); GalleryDeletions.shared.forget(); AndroidNotes.shared.forget(); BackupIssues.shared.reset(); SharedAlbums.shared.forget(); RestoreOriginals.shared.forget(); AlbumSync.shared.forget(); PhotoIndex.shared.rebuild()
             NotificationCenter.default.post(name: .drimeAccountChanged, object: nil)
         }
     }
@@ -238,40 +238,9 @@ final class ImmichClient: @unchecked Sendable {
     func setEdits(_ id: String, _ edits: [[String: Any]]) async throws { throw APIError.badURL }
     func removeEdits(_ id: String) async throws { try await raw("assets/\(id)/edits", method: "DELETE") }
 
-    func setMetadata(_ id: String, key: String, value: [String: Any]) async throws {
-        try await raw("assets/\(id)/metadata", method: "PUT", body: json(["items": [["key": key, "value": value]]]))
-    }
-    func metadata(_ id: String, key: String) async -> [String: Any]? {
-        guard let d = try? await raw("assets/\(id)/metadata/\(key)"),
-              let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
-        return o["value"] as? [String: Any]
-    }
-
-    func createStack(_ ids: [String]) async throws {}
-    func deleteStack(_ id: String) async throws {}
-
-    /// New photo in the library (Photos), backed up to Drime like any other. Returns its ID.
-    func upload(_ data: Data, filename: String, created: String, mime: String = "image/jpeg", place: CLLocation? = nil) async throws -> String {
-        let ext = UTType(mimeType: mime)?.preferredFilenameExtension ?? (filename as NSString).pathExtension
-        let f = FileManager.default.temporaryDirectory.appendingPathComponent("new-\(UUID().uuidString).\(ext.isEmpty ? "jpg" : ext)")
-        try data.write(to: f)
-        defer { try? FileManager.default.removeItem(at: f) }
-        let date = ISO8601DateFormatter().date(from: created) ?? DateParsing.wallClock(created)
-        let id = try await Actions.add(file: f, video: UTType(mimeType: mime)?.conforms(to: .movie) == true, created: date, location: place)
-        await PhotoIndex.shared.rebuild()
-        await PhotoIndex.shared.settled()
-        return id
-    }
-
-    struct UploadResult: Decodable { let id: String; let status: String }
-
-    func uploadAsset(file: URL, filename: String, uti: String, fields: [String: String],
-                     checksum: String, expensive: Bool) async throws -> UploadResult {
-        let date = fields["fileCreatedAt"].flatMap { ISO8601DateFormatter().date(from: $0) ?? DateParsing.wallClock($0) }
-        let id = try await Actions.add(file: file, video: UTType(uti)?.conforms(to: .movie) == true, created: date, location: nil)
-        await PhotoIndex.shared.rebuild()
-        await PhotoIndex.shared.settled()
-        return UploadResult(id: id, status: "created")
+    /// A copy gets the albums and the favorite of the photo it was made from.
+    func passOn(from id: String, to copy: String) async throws {
+        try await raw("assets/copy", method: "PUT", body: json(["sourceId": id, "targetId": copy, "albums": true, "favorite": true] as [String: Any]))
     }
 
     func duplicates() async throws -> [DuplicateGroupDTO] { try await request("duplicates") }

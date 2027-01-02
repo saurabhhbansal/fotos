@@ -50,6 +50,17 @@ enum CatalogRules {
     /// Apple's name of an edited rendition ("IMG_E1234")
     static func isEdited(_ name: String) -> Bool { plainStem(name) != stem(name) }
 
+    /// Name of a photo made from another one: "IMG_1 copy.jpg", "IMG_1 copy 2.jpg". A number in brackets would not count (`plainStem`), and
+    /// "_edited" belongs to the backup. `free` gets the lowercased name without extension.
+    static func madeName(after original: String, _ word: String, ext: String, free: (String) -> Bool) -> String {
+        var stem = copiedStem(original) ?? (original as NSString).deletingPathExtension
+        // a copy of a copy is the next copy
+        if let r = stem.range(of: " \(word)( [0-9]+)?$", options: .regularExpression) { stem.removeSubrange(r) }
+        if stem.isEmpty { stem = "IMG" }
+        let names = (1...9999).lazy.map { $0 == 1 ? "\(stem) \(word)" : "\(stem) \(word) \($0)" }
+        return (names.first { free(plainStem($0 + ".x")) } ?? "\(stem) \(word) \(UUID().uuidString.prefix(8))") + ".\(ext)"
+    }
+
     /// How the backup names the edited version of a photo that is not called IMG_… (`BackupEngine.editedName`): "beach_edited.jpg".
     /// Others use such names as well: it only counts beside the photo itself, taken at the same moment.
     static func isEditName(_ name: String) -> Bool { plainStem(name).hasSuffix("_edited") }

@@ -42,6 +42,7 @@ final class BackupPlace {
         // a folder's name from another library or account says nothing here; this device's own is found by its entry (`Devices`)
         if other { BackupEngine.shared.deviceFolder = "" }
         DrimeLayout.shared.reset(); Devices.shared.forget()
+        if other { GalleryDeletions.shared.forget() }
         Log.note("backup: the library is in \(library == 0 ? "the personal space" : "a workspace")")
     }
     /// Disconnected, or the settings came to another device: asked again with the next connection. The folders stay known.
@@ -166,18 +167,6 @@ final class BackupPlace {
 
     /// The copies it was made from go to the trash only once Drime proves it holds the new one.
     private func write(_ l: [BackupLocation], in root: DrimeEntry, replacing old: [Int64]) async throws {
-        let dir = FileManager.default.temporaryDirectory
-        let file = dir.appendingPathComponent("folders-\(UUID().uuidString).json"), body = dir.appendingPathComponent("folders-body-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: file); try? FileManager.default.removeItem(at: body) }
-        try JSONEncoder().encode(LocationFile(version: 1, folders: l)).write(to: file, options: .atomic)
-        let (sha, size) = try BackupEngine.sha256(of: file), api = DrimeAPI.shared
-        let u = DrimeAPI.Upload(file: file, name: LocationFile.name, size: size, mime: "application/json", parentID: root.id,
-                                sha256: sha, lastModified: Int64(Date().timeIntervalSince1970 * 1000), workspace: root.workspaceId ?? 0)
-        var r = try api.directUploadRequest(u, body: body)
-        r.httpBody = try Data(contentsOf: body)
-        let (d, resp) = try await api.send(r, retries: 1)
-        let entry = try DrimeAPI.uploadResult(d, resp)
-        guard try await api.verify(entry.id, sha256: sha) else { throw DrimeError.integrity }
-        try? await api.trash(old.filter { $0 != entry.id })
+        try await DrimeAPI.shared.replace(old, with: try JSONEncoder().encode(LocationFile(version: 1, folders: l)), as: LocationFile.name, in: root)
     }
 }

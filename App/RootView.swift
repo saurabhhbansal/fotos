@@ -21,6 +21,7 @@ struct RootView: View {
 
     @State private var optimize = OptimizeStorage.shared
     @State private var albumSync = AlbumSync.shared
+    @State private var gallery = GalleryDeletions.shared
     /// Behind Collections and the sidebar
     @State private var model = CollectionsModel()
     @Environment(\.horizontalSizeClass) private var widthClass
@@ -209,6 +210,13 @@ struct RootView: View {
         #endif
         .sheet(isPresented: $moveArrived, onDismiss: { if BackupEngine.shared.needsConsent { setup = Setup(welcome: nil) } else { askAboutPeople() } }) { MoveArrivedPage() }
         .sheet(isPresented: $askPeople) { FaceConsentPage() }
+        // many at once: an accident, or iCloud Photos was switched off
+        .alert("Delete \(gallery.asking.count.formatted()) Photos in Drime, Too?", isPresented: Binding(get: { gallery.many && !gallery.asked && nothingOpen }, set: { if !$0 { gallery.asked = true } })) {
+            let ids = gallery.asking
+            Button("Move to Drime’s Trash", role: .destructive) { Task { await gallery.delete(ids) } }
+            Button("Keep in Drime") { gallery.keep(ids) }
+            Button("Decide Later", role: .cancel) { }
+        } message: { Text("They were deleted in Photos. In Drime’s trash you can still restore them.") }
         .task {
             PhotoIndex.shared.start()
             await timeline.showCached()
@@ -293,6 +301,7 @@ struct RootView: View {
         }
         // Photos or Drime changed (new photo, edit, backup, freed items) → the timeline picks up what differs
         .onChange(of: index.version) {
+            app.trimSelection()
             AlbumSync.shared.kick()
             AgentCenter.libraryChanged()
             VisionIndexer.shared.kick()   // also without a Drime account
@@ -337,6 +346,7 @@ struct RootView: View {
                 PhotosWatch.shared.start(); BackupBadges.shared.recount()
                 HiddenSync.refresh(); AndroidNotes.shared.refresh(); Task { await PrivateHide.retryEdits(); await PhotoParts.tidy(); await resumeHiding() }
                 RestoreOriginals.shared.appeared()
+                Departures.resume()
                 AlbumSync.shared.kick()
                 BackupEngine.shared.runIfDue(); Task { await timeline.reload(); OfflineSync.shared.kick() }
             }
@@ -416,6 +426,9 @@ struct RootView: View {
     private func open(_ url: URL) {
             // "homeroll": widgets and search results made by an older version
             guard ["fotos", "homeroll"].contains(url.scheme) else { return }
+            app.leavingEditor { go(to: url) }
+    }
+    private func go(to url: URL) {
             // status widget and Live Activity
             if url.host == "backup" { app.viewer = nil; app.showSearch = false; app.tab = .library; app.showBackup = true; return }
             guard let id = url.pathComponents.dropFirst().first else { return }
@@ -471,6 +484,10 @@ struct BusyBadge: View {
                 Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                     .lineLimit(1).minimumScaleFactor(0.75)
                 LoadingIndicator().tint(.white)
+                if let stop = app.stop {
+                    Button("Cancel", action: stop).font(.subheadline).foregroundStyle(.white).buttonStyle(.plain).padding(.vertical, 4).padding(.horizontal, 16).contentShape(.rect)
+                        .accessibilityIdentifier("busy.cancel")
+                }
             }
             .padding(.horizontal, 24).padding(.vertical, 12)
             .glassEffect(.regular.tint(.black.opacity(0.45)), in: .capsule)   // auf hellen Fotos lesbar

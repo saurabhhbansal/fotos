@@ -270,18 +270,20 @@ final class Devices {
     }
 
     private struct There {
-        var list = DeviceList(), copies: [Int64] = []
+        var list = DeviceList(), copies: [Int64] = [], files: [DrimeEntry] = []
         /// A copy could not be loaded now: nothing is written, for it may say something this device doesn't know
         var incomplete = false
+        /// A copy is there that this version can't make sense of
+        var unreadable = false
     }
     private func gather(in root: DrimeEntry) async throws -> ([DrimeEntry], There) {
         if UserDefaults.standard.string(forKey: Key.scope) != scope { clear(); UserDefaults.standard.set(scope, forKey: Key.scope) }
         let asked = scope, api = DrimeAPI.shared, all = try await api.children(of: root)
         let folders = all.filter(\.isFolder), files = all.filter { !$0.isFolder && DeviceList.matches($0.name) }
-        var there = There(), broken = false
+        var there = There(files: all.filter { !$0.isFolder }), broken = false
         for f in files {
             do {
-                if let l = DeviceList.read(try await api.data(f.hash)) { there.list.add(l); there.copies.append(f.id) } else { broken = true }
+                if let l = DeviceList.read(try await api.data(f.hash)) { there.list.add(l); there.copies.append(f.id) } else { broken = true; there.unreadable = true }
             } catch DrimeError.http(404, _) {       // listed, but its content is gone
             } catch let e as DrimeError {           // it must not keep the backup from running
                 Log.note("devices: a list could not be read – \(e.localizedDescription)")
@@ -298,6 +300,12 @@ final class Devices {
         loose = folders.filter { !LocationRules.isYear($0.name) && !claimed.contains($0.id) && !names.contains("\(LocationRules.standard)/\($0.name)".lowercased()) }.map(\.name).sorted()
         keep()
         return (folders, there)
+    }
+
+    /// Everybody in this library as Drime says it now (nil: not all of it could be read), and the files in "Camera uploads". Writes nothing.
+    func lists(in root: DrimeEntry) async throws -> (devices: DeviceList?, files: [DrimeEntry]) {
+        let (_, there) = try await gather(in: root)
+        return (there.incomplete || there.unreadable ? nil : list, there.files)
     }
 
     private func settle(_ id: String, _ folders: [DrimeEntry]) {
@@ -403,23 +411,9 @@ final class Devices {
 
     /// Uploads the list as a new file. The copies it was made from go to the trash only once Drime proves it holds the new one.
     private func write(in root: DrimeEntry, replacing old: [Int64]) async throws {
-        let dir = FileManager.default.temporaryDirectory
-        let file = dir.appendingPathComponent("devices-\(UUID().uuidString).json"), body = dir.appendingPathComponent("devices-body-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: file); try? FileManager.default.removeItem(at: body) }
-        try list.data().write(to: file, options: .atomic)
-        let (sha, size) = try BackupEngine.sha256(of: file), api = DrimeAPI.shared
-        let asked = scope, session = api.accountSession
-        let u = DrimeAPI.Upload(file: file, name: DeviceList.name, size: size, mime: "application/json", parentID: root.id, sha256: sha,
-                                lastModified: Int64(Date().timeIntervalSince1970 * 1000), workspace: root.workspaceId ?? 0)
-        var r = try api.directUploadRequest(u, body: body)
-        r.httpBody = try Data(contentsOf: body)
-        let (d, resp) = try await api.send(r, retries: 1)
-        guard asked == scope, api.accountSession == session else { return }
-        let entry = try DrimeAPI.uploadResult(d, resp)
-        guard try await api.verify(entry.id, sha256: sha) else { throw DrimeError.integrity }
-        guard asked == scope, api.accountSession == session else { return }
+        let asked = scope, api = DrimeAPI.shared, session = api.accountSession
         // Also when Drime numbered the new file's name ("fotos-devices (1).json"): numbered copies are read like any other
-        try? await api.trash(old.filter { $0 != entry.id })
+        try await api.replace(old, with: try list.data(), as: DeviceList.name, in: root) { await Devices.shared.scope == asked && api.accountSession == session }
     }
 
     #if DEBUG

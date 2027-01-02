@@ -51,6 +51,16 @@ enum CheckCatalog {
             ("IMG_1234.HEIC", "img_1234"), ("IMG_E1234.JPG", "img_1234"), ("img_1234 (12).heic", "img_1234"), ("IMG_E1234 (1).MOV", "img_1234"),
             ("IMG_Eiffel.jpg", "img_eiffel"), ("Paris (a).jpg", "paris (a)"), ("a (b) (2).jpg", "a (b)"), ("x().jpg", "x()"), ("noext", "noext")
         ] { expect(R.stem(name) == stem, name) }
+        // what is made from a photo is never taken for the photo itself, nor for another copy of it
+        var names = Set<String>()
+        func made(_ from: String, _ word: String = "copy", _ ext: String = "jpg") -> String {
+            let n = R.madeName(after: from, word, ext: ext) { !names.contains($0) }
+            names.insert(R.plainStem(n))
+            return n
+        }
+        expect([made("IMG_1.HEIC"), made("IMG_1.HEIC"), made("IMG_1 copy.jpg"), made("img_1 (1).jpg")] == ["IMG_1 copy.jpg", "IMG_1 copy 2.jpg", "IMG_1 copy 3.jpg", "img_1 (1) copy.jpg"], "names of copies")
+        expect(made("IMG_2 (Drime preview).heic") == "IMG_2 copy.jpg" && made("", "frame") == "IMG frame.jpg" && made("IMG_3.MOV", "video", "mov") == "IMG_3 video.mov", "of a small copy, without a name, a video")
+        expect(Set(names.map(R.stem)).count == 7 && !names.contains(where: R.isEditName), "all different")
         expect(R.isEditName("beach_edited (1).JPG") && !R.isEditName("beach.jpg") && !R.isEditName("beach_edited_2.jpg"), "an edit sent by the backup")
         expect(R.stem("Beach_edited (1).jpg") == R.editStem(of: "beach.HEIC"), "belongs to its photo")
         expect(R.isEdited("IMG_E1234 (1).JPG") && !R.isEdited("IMG_1234 (1).JPG"), "edited name")

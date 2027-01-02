@@ -94,7 +94,7 @@ struct BackupConsentView: View {
         } footer: {
             Text(verbatim: [count.map { "\($0.formatted()) photos and videos on this \(Devices.kind)." },
                             "Photos Drime’s app already uploaded are recognised and not uploaded again.",
-                            "Nothing is deleted from this \(Devices.kind). You can change this any time in Backup."]
+                            "Nothing is deleted from this \(Devices.kind). A photo you delete in Photos later goes to Drime’s trash, too. You can change this any time in Backup."]
                 .compactMap { $0 }.joined(separator: " "))
         }
     }

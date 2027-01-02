@@ -640,7 +640,7 @@ final class SmokeTests: XCTestCase {
             } else { XCTFail("A collection can be shown as a mosaic") }
             if tapFirst([app.buttons["collection.more"]], timeout: 3) {
                 sleep(1); shot("10b-collection-menu")
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).tap(); sleep(1)
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).tap(); sleep(1)     // beside it, where a tap opens nothing should it be closed already
             } else { XCTFail("A collection must have its menu") }
             XCTAssertTrue(tapFirst([collectionTab]))
             XCTAssertTrue(saved.waitForExistence(timeout: 5) && saved.isHittable, "The tab tapped again must return to Collections")

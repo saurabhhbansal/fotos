@@ -1,6 +1,6 @@
 import Foundation
 
-// Which library this is and which clouds it is on: "Camera uploads/fotos-library.json" (docs/devices-format.md, section 8).
+// Which library this is and which clouds it is on: "Camera uploads/fotos-library.json" (docs/devices-format.md, section 10).
 // Foundation only – tested by scripts/check-clouds.swift.
 
 /// Made when a second cloud is connected; without it a library is on Drime only. What this version doesn't know stays and is written back.

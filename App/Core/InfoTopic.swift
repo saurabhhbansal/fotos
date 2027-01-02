@@ -48,6 +48,7 @@ enum InfoTopic: String, CaseIterable, Identifiable {
         case .backup: [
             Point("icloud.and.arrow.up", "Copies your photos and videos to your Drime in full quality. You choose which albums."),
             Point("iphone", "Nothing is removed from this iPhone."),
+            Point("trash", "A photo you delete in Photos goes to Drime’s trash, too. Recover it in Photos, and it comes back."),
             Point("moon.zzz", "Runs by itself while the app is open, and at night when iOS allows it.")]
         case .backupFolder: [
             Point("rectangle.stack", "By Album makes one folder per album. Photos in no album go next to them."),

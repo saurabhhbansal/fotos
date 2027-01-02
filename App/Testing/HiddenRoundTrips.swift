@@ -192,7 +192,7 @@ extension HiddenSelfTest {
         expect(wrong.isEmpty, wrong.isEmpty ? what : "\(what): \(wrong.map { "\($0): was \((a[$0] ?? "nothing").prefix(160)), is \((b[$0] ?? "nothing").prefix(160))" }.joined(separator: "; "))")
     }
     /// Photos and videos in Drime that nobody deleted
-    static var kept: Set<Int64> { Set(drime.files.filter { !$0.folder && !$0.trashed && !HiddenListFile.matches($0.name) }.map(\.id)) }
+    static var kept: Set<Int64> { Set(drime.files.filter { !$0.folder && !$0.trashed && !$0.name.hasSuffix(".json") }.map(\.id)) }
 
     // MARK: Back and forth
 
