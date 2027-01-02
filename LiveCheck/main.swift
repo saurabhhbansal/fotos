@@ -398,13 +398,23 @@ do {
         do {
             var one = SharedLibrary(id: "a", now: 1), two = SharedLibrary(id: "b", now: 2)
             one.add(SharedLibrary.Cloud(id: "d", kind: "drime", now: 1)); two.add(SharedLibrary.Cloud(id: "p", kind: "pCloud", now: 2))
+            var sent: [DrimeEntry] = []
             for (i, l) in [one, two].enumerated() {
                 let f = tmp.appendingPathComponent("library-\(i)"), b = tmp.appendingPathComponent("library-body-\(i)"), d = try l.data()
                 try d.write(to: f)
                 let u = DrimeAPI.Upload(file: f, name: SharedLibrary.name, size: Int64(d.count), mime: "application/json", parentID: folder.id, sha256: sha(d), lastModified: taken)
                 let (a, r) = try await URLSession.shared.upload(for: try api.directUploadRequest(u, body: b), fromFile: b)
-                created.append(try DrimeAPI.uploadResult(a, r).id)
+                let e = try DrimeAPI.uploadResult(a, r)
+                created.append(e.id)
+                sent.append(e)
             }
+            // what Drime does with a name that is taken (our own test files: nothing of the account shows here)
+            let listedNow = try await api.children(of: folder)
+            var firstKnown = true
+            do { _ = try await api.entry(sent[0].id) } catch DrimeError.http(404, _) { firstKnown = false }
+            let trashedNow = try await api.trashedMedia(all: true)
+            print("INFO same name twice: new ID \(sent[0].id != sent[1].id), same name \(sent[0].name == sent[1].name), first listed \(listedNow.contains { $0.id == sent[0].id }), "
+                + "first known \(firstKnown), first in trash \(trashedNow.contains { $0.id == sent[0].id })")
             var both = SharedLibrary()
             let lists = try await api.children(of: folder).filter { SharedLibrary.matches($0.name) }
             for f in lists { if let l = SharedLibrary.read(try await api.data(f.hash)) { both.add(l) } }
