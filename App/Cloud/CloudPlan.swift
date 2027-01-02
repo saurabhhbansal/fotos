@@ -37,20 +37,31 @@ enum CloudPlan {
     /// A file that belongs to no photo of the library is never touched.
     static func make(_ photos: [Photo], log: [String: DeletionLog.State], files: [(file: CloudFile, sha256: String?)],
                      trashed: [(copy: CloudTrashed, sha256: String?)], held: [String: Held], now: Double) -> Result {
-        // Each file is one photo's: first where that photo was seen, then by content (the same content can be two photos).
+        // Each file is one photo's. The photos the library keeps take theirs first: one that was deleted gets only what is left over, so
+        // it never takes a file that a twin (the same content) needs.
         var live: [String: CloudFile] = [:], gone: [String: CloudTrashed] = [:], taken = Set<String>()
         let atPath = Dictionary(files.map { ($0.file.path, $0) }, uniquingKeysWith: { a, _ in a })
-        for p in photos {
-            guard let h = held[p.id], let f = atPath[h.path], f.sha256 ?? p.sha256 == p.sha256, taken.insert(f.file.id).inserted else { continue }
-            live[p.id] = f.file
-        }
         let byContent = Dictionary(grouping: files.filter { $0.sha256 != nil }, by: { $0.sha256! })
-        for p in photos where live[p.id] == nil {
-            if let f = byContent[p.sha256]?.first(where: { !taken.contains($0.file.id) }) { live[p.id] = f.file; taken.insert(f.file.id) }
+        func leaving(_ p: Photo) -> Bool { log[p.id].map { $0.action == .delete || $0.action == .purge } ?? false }
+        let kept = photos.filter { !leaving($0) }, deleted = photos.filter(leaving)
+        for group in [kept, deleted] {
+            // where the photo was seen, then by content: at its own path before any other
+            for p in group {
+                guard let h = held[p.id], let f = atPath[h.path], f.sha256 ?? p.sha256 == p.sha256, taken.insert(f.file.id).inserted else { continue }
+                live[p.id] = f.file
+            }
+            for p in group where live[p.id] == nil {
+                if let f = atPath[p.path], f.sha256 == p.sha256, taken.insert(f.file.id).inserted { live[p.id] = f.file }
+            }
+            for p in group where live[p.id] == nil {
+                if let f = byContent[p.sha256]?.first(where: { !taken.contains($0.file.id) }) { live[p.id] = f.file; taken.insert(f.file.id) }
+            }
         }
-        // in the trash: first by where the photo was (two with the same content must not swap), then by content
+        // In the trash: first by where the photo was (two with the same content must not swap), then by content. Those that may be brought
+        // back come first, then the deleted ones (their copy must not look like a new twin's that went missing), then the rest.
+        let seen = kept.filter { held[$0.id] != nil || log[$0.id] != nil }, new = kept.filter { held[$0.id] == nil && log[$0.id] == nil }
         for byPath in [true, false] {
-            for p in photos where live[p.id] == nil && gone[p.id] == nil {
+            for p in seen + deleted + new where live[p.id] == nil && gone[p.id] == nil {
                 let path = held[p.id]?.path ?? p.path
                 let found = trashed.first { t in
                     !taken.contains(t.copy.file.id) && (byPath ? t.copy.path == path && t.sha256 ?? p.sha256 == p.sha256 : t.sha256 == p.sha256)
