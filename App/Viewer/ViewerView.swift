@@ -1134,8 +1134,6 @@ private struct InfoPanel: View {
     @Environment(AppModel.self) private var app
     @State private var dto: AssetDTO?
     @State private var nearby = NearbyPhotos()
-    /// Something was taken out of it with Clean Up
-    @State private var cleanedUp = false
     @State private var albums: [AlbumDTO] = []
     @State private var naming: PersonDTO?
     @State private var newName = ""
@@ -1223,7 +1221,6 @@ private struct InfoPanel: View {
                 guard !Task.isCancelled else { return }
                 withAnimation(.easeOut(duration: 0.2)) { full = true }
             }
-            cleanedUp = await EditState.saved(for: asset.id)?.cleanup.isEmpty == false
             albums = (try? await ImmichClient.shared.albums(containing: asset.id)) ?? []
         }
         .actionSheets($sheet)
@@ -1303,11 +1300,6 @@ private struct InfoPanel: View {
                 if !line.isEmpty { Text(line).font(.system(size: 15)).foregroundStyle(.secondary) }
                 if let source, !screen {
                     Label(source, systemImage: "square.and.arrow.down").font(.system(size: 15)).foregroundStyle(.secondary)
-                }
-                if cleanedUp {
-                    let title = "Edited with Clean Up"
-                    Button(title, systemImage: "eraser") { route = .assets(title: title, ids: [asset.id]) }
-                        .font(.system(size: 15)).foregroundStyle(.secondary).buttonStyle(.plain)
                 }
             }
             .padding(14)
