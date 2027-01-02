@@ -95,11 +95,11 @@ jobs:
           swiftc -O App/Viewer/SpatialFill.swift scripts/check-spatial.swift -o /tmp/check-spatial
           /tmp/check-spatial
           swiftc -parse-as-library App/Drime/AppFolder.swift scripts/check-app-folder.swift -o /tmp/check-app-folder && /tmp/check-app-folder
-          swiftc -parse-as-library App/Drime/BackupLocation.swift scripts/check-location.swift -o /tmp/check-location && /tmp/check-location
-          swiftc -parse-as-library App/Drime/BackupLocation.swift App/Drime/DeviceList.swift App/Drime/Reliance.swift scripts/check-devices.swift -o /tmp/check-devices && /tmp/check-devices
-          swiftc -parse-as-library App/Drime/BackupLocation.swift App/Drime/DeviceList.swift App/Drime/LibraryNotes.swift scripts/check-notes.swift -o /tmp/check-notes && /tmp/check-notes
+          swiftc -parse-as-library Shared/FileNames.swift App/Drime/BackupLocation.swift scripts/check-location.swift -o /tmp/check-location && /tmp/check-location
+          swiftc -parse-as-library Shared/FileNames.swift App/Drime/BackupLocation.swift App/Drime/DeviceList.swift App/Drime/Reliance.swift scripts/check-devices.swift -o /tmp/check-devices && /tmp/check-devices
+          swiftc -parse-as-library Shared/FileNames.swift App/Drime/BackupLocation.swift App/Drime/DeviceList.swift App/Drime/LibraryNotes.swift scripts/check-notes.swift -o /tmp/check-notes && /tmp/check-notes
           swiftc -parse-as-library App/Intelligence/AnalysisParts.swift scripts/check-analysis-parts.swift -o /tmp/check-analysis-parts && /tmp/check-analysis-parts
-          swiftc -parse-as-library App/Drime/BackupLocation.swift App/Drime/DeviceList.swift App/Cloud/{SharedLibrary,DeletionLog,CloudStore,CloudPlan,CopyRules,LibraryMatch}.swift scripts/check-clouds.swift -o /tmp/check-clouds && /tmp/check-clouds
+          swiftc -parse-as-library Shared/FileNames.swift App/Drime/BackupLocation.swift App/Drime/DeviceList.swift App/Cloud/{SharedLibrary,DeletionLog,CloudStore,CloudPlan,CopyRules,LibraryMatch}.swift scripts/check-clouds.swift -o /tmp/check-clouds && /tmp/check-clouds
           swiftc -parse-as-library App/Backup/MoveBox.swift scripts/check-move.swift -o /tmp/check-move && /tmp/check-move
           swiftc App/Collections/SectionOrder.swift App/Collections/FeaturedRules.swift App/Library/LeftOutRules.swift scripts/check-collections.swift -o /tmp/check-collections && /tmp/check-collections
           swiftc -parse-as-library App/MCP/{AgentModels,AgentApply,AgentDuplicates,AgentCatalog,AgentConsent,AgentExport,AgentFiles,AgentTools,Cloudflare,AgentPhones,MCPJSON,MCPCore}.swift scripts/check-mcp.swift -o /tmp/check-mcp && /tmp/check-mcp
@@ -114,7 +114,7 @@ jobs:
       # last and alone: it plays films in real time
       - name: Check streaming in pieces (slow and broken connections, a real player)
         run: |
-          swiftc App/Drime/RemoteFile.swift App/Drime/DrimeAPI.swift App/Drime/OAuthCore.swift scripts/check-stream.swift -parse-as-library -o /tmp/check-stream
+          swiftc Shared/FileNames.swift App/Drime/RemoteFile.swift App/Drime/DrimeAPI.swift App/Drime/OAuthCore.swift scripts/check-stream.swift -parse-as-library -o /tmp/check-stream
           /tmp/check-stream
       - name: Save Auto's pictures
         if: always()
@@ -481,4 +481,5 @@ jobs:
           path: |
             /tmp/hr-stress-shots/
             /tmp/hr-shots/
+            stress.log
           retention-days: 14

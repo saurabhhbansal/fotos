@@ -191,8 +191,8 @@ enum HiddenListFile {
     /// The upload strips a leading dot (`safeFilename`), so this is the name Drime really stores.
     static let name = "drime-photos-hidden.json"
 
-    /// Exactly this file, with or without the dot – never another file whose name merely starts like it.
-    static func matches(_ n: String) -> Bool { n == name || n == "." + name }
+    /// Exactly this file, with or without the dot, or numbered (beside one that can't be read) – never another file whose name merely starts like it.
+    static func matches(_ n: String) -> Bool { FileNames.isCopy(n, of: name) || n == "." + name }
 
     /// The copy written last: by its own date, then by entry ID.
     static func newest(_ files: [(id: Int64, modified: Int64?)]) -> Int64? {

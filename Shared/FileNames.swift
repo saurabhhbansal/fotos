@@ -25,6 +25,14 @@ enum FileNames {
         return (1...999).lazy.map { "\(stem) (\($0))\(end)" }.first(where: free) ?? "\(stem)-\(UUID().uuidString.prefix(6))\(end)"
     }
 
+    /// `name` itself, or as `numbered` writes it beside another file of that name
+    static func isCopy(_ n: String, of name: String) -> Bool {
+        if n == name { return true }
+        let stem = (name as NSString).deletingPathExtension + " (", ext = (name as NSString).pathExtension, end = ")" + (ext.isEmpty ? "" : ".\(ext)")
+        guard n.hasPrefix(stem), n.hasSuffix(end), n.count > stem.count + end.count else { return false }
+        return n.dropFirst(stem.count).dropLast(end.count).allSatisfy(\.isNumber)
+    }
+
     struct There: Equatable, Sendable {
         var id: Int64, name: String, sha: String?, video = false
         var stem: String { (name as NSString).deletingPathExtension.lowercased() }

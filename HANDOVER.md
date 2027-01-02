@@ -1076,8 +1076,10 @@ Everything that can be done without a developer account. What only the owner can
 - **Free Up Space** sets `BackupRecord.leaving` and the snapshot before the removal: absent at the next start means freed (`HiddenRules.leftUnnoted`), still there means as before (`FreeUp.settle`).
 - **Synced Shared Albums**: each choice has a time (`SyncedItem.at`). The notes in the folder are read before anything is compared, and again right before they are written
   (`AlbumSyncRules.merged`); notes of a newer version are never written over.
-- **The app's own small files** in Drime (lists, notes, analysis) are all replaced by `DrimeAPI.replace`.
+- **The app's own small files** in Drime (lists, notes, analysis) are all replaced by `DrimeAPI.replace`. It never uploads under a name that a file holds which was not read (damaged, or
+  written by another device a moment ago): the new one gets a number, and every reader takes numbered copies (`FileNames.isCopy`).
 - **Checks**: `check-backup.swift` (departures), `check-album-sync.swift` (two devices), `HiddenSelfTest.deletionsCutOff`, `.freeUpCutOff`. Two devices with one shared album were not tried.
+  The self-test's first try is kept as `hidden-first-try.txt`; the second one starts without the first one's settings.
 
 ## 2 Jan 2027: a photo deleted in Apple's Photos goes to Drime's trash, too (#295)
 

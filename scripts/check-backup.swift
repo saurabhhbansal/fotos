@@ -327,6 +327,7 @@ import Foundation
         // the hidden list's file in Drime
         typealias H = HiddenListFile
         expect(H.matches("drime-photos-hidden.json") && H.matches(".drime-photos-hidden.json"), "both names")
+        expect(H.matches("drime-photos-hidden (1).json") && !H.matches("drime-photos-hidden ().json") && !H.matches("drime-photos-hidden (a).json"), "numbered, beside a damaged one")
         expect(!H.matches("drime-photos-hidden.jpg") && !H.matches("drime-photos-hidden-backup.json") && !H.matches("a.json"), "other files")
         expect(H.newest([]) == nil, "no list")
         expect(H.newest([(id: 5, modified: 200), (id: 9, modified: 100)]) == 5, "newest by date")

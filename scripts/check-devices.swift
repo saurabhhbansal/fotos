@@ -1,6 +1,6 @@
 import Foundation
 
-// swiftc -parse-as-library App/Drime/BackupLocation.swift App/Drime/DeviceList.swift App/Drime/Reliance.swift scripts/check-devices.swift -o /tmp/check-devices && /tmp/check-devices
+// swiftc -parse-as-library Shared/FileNames.swift App/Drime/BackupLocation.swift App/Drime/DeviceList.swift App/Drime/Reliance.swift scripts/check-devices.swift -o /tmp/check-devices && /tmp/check-devices
 
 nonisolated(unsafe) var failed = 0
 func expect(_ ok: Bool, _ what: String) { if !ok { failed += 1; print("FAILED: \(what)") } }

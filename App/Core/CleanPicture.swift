@@ -15,7 +15,9 @@ enum CleanPicture {
     private static let captionFields: [(block: CFString, field: CFString)] = [
         (kCGImagePropertyIPTCDictionary, kCGImagePropertyIPTCCaptionAbstract),
         (kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFImageDescription),
-        (kCGImagePropertyExifDictionary, kCGImagePropertyExifUserComment)]
+        (kCGImagePropertyExifDictionary, kCGImagePropertyExifUserComment),
+        (kCGImagePropertyPNGDictionary, kCGImagePropertyPNGDescription),
+        (kCGImagePropertyPNGDictionary, kCGImagePropertyPNGComment)]
     private static let captionTags: Set<String> = ["description", "ImageDescription", "UserComment"]
     private static let extras = [kCGImageAuxiliaryDataTypeHDRGainMap, kCGImageAuxiliaryDataTypeISOGainMap, kCGImageAuxiliaryDataTypeDepth, kCGImageAuxiliaryDataTypeDisparity,
                                  kCGImageAuxiliaryDataTypePortraitEffectsMatte]

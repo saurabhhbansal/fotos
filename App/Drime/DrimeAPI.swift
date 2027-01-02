@@ -1173,10 +1173,10 @@ import CryptoKit
 extension DrimeAPI {
     /// The app's own small files that it or other devices write again and again: lists, notes, parts of the analysis.
     /// - Drime puts a file in the place of another one of its name, for good. So `old`, the copies the new one was made from, must hold nothing
-    ///   that was not read; a file of this name that is not among them must not be there.
+    ///   that was not read. If another file has the name (one that can't be read, or that another device has just written), the new one gets a number.
     /// - What is left of `old` (numbered copies) goes to the trash, with `proven` only once Drime proves that it holds the new file.
     /// - `valid`: still the same account and folder? Asked after each step; if not, nothing else is touched and the result is nil.
-    /// - `exactly`: if Drime gave the file another name, `old` stays for those who look for this one.
+    /// - `exactly`: one of `old` that has this name stays if the new file got another one, for those who look for this name only.
     @discardableResult
     func replace(_ old: [Int64], with data: Data, as name: String, mime: String = "application/json", in folder: DrimeEntry, proven: Bool = true,
                  exactly: Bool = false, valid: @Sendable () async -> Bool = { true }) async throws -> DrimeEntry? {
@@ -1185,7 +1185,9 @@ extension DrimeAPI {
         defer { try? FileManager.default.removeItem(at: file); try? FileManager.default.removeItem(at: body) }
         try data.write(to: file, options: .atomic)
         let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        let up = Upload(file: file, name: name, size: Int64(data.count), mime: mime, parentID: folder.id, sha256: sha,
+        let there = try await children(of: folder), others = Set(there.filter { !old.contains($0.id) }.map { $0.name.lowercased() })
+        let free = FileNames.numbered(name) { !others.contains($0.lowercased()) }
+        let up = Upload(file: file, name: free, size: Int64(data.count), mime: mime, parentID: folder.id, sha256: sha,
                         lastModified: Int64(Date().timeIntervalSince1970 * 1000), workspace: folder.workspaceId ?? 0)
         guard await valid() else { return nil }
         let entry: DrimeEntry
@@ -1200,8 +1202,13 @@ extension DrimeAPI {
             guard try await verify(entry.id, sha256: sha) else { throw DrimeError.integrity }
             guard await valid() else { return nil }
         }
-        let stale = old.filter { $0 != entry.id }
-        if !stale.isEmpty, !exactly || entry.name == name { try? await trash(stale) }
+        if exactly, entry.name != name, there.contains(where: { old.contains($0.id) && $0.name == name }) { return entry }
+        // the one whose place the new file took is gone already, and Drime may refuse a whole list for it
+        let place = there.filter { old.contains($0.id) && $0.name == entry.name }
+        let stale = old.filter { $0 != entry.id && !(place.count == 1 && place[0].id == $0) }
+        do { try await trash(stale) } catch DrimeError.http {
+            if stale.count > 1 { for x in stale { try? await trash([x]) } }
+        } catch {}
         return entry
     }
 }

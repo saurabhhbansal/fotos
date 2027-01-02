@@ -6,7 +6,7 @@ import Photos
 enum Departures {
     /// iOS is asking about these, or Drime is being told right now
     private static var busy = Set<String>()
-    private static var finishing = false
+    private static var running: Task<Void, Never>?
 
     /// At the start, when the app comes back and after each look at the library: what an end of the app or a lost connection has left open
     static func resume() {
@@ -16,9 +16,14 @@ enum Departures {
 
     /// Everything the app has started to delete and not finished. Until then it is shown nowhere.
     static func finish() async {
-        guard !finishing, !Ledger.shared.departures.isEmpty, PhotoAccess.full, PhotoIndex.shared.ready, DrimeAPI.shared.isConnected else { return }
-        finishing = true
-        defer { finishing = false }
+        // (one that runs may have begun before Drime could be reached, or before the last of them was written down)
+        while let r = running { await r.value }
+        guard !Ledger.shared.departures.isEmpty, PhotoAccess.full, PhotoIndex.shared.ready, DrimeAPI.shared.isConnected else { return }
+        let t = Task { await finishAll(); running = nil }
+        running = t
+        await t.value
+    }
+    private static func finishAll() async {
         for d in Ledger.shared.departures.values.sorted(by: { ($0.at, $0.id) < ($1.at, $1.id) }) where !busy.contains(d.id) {
             let due = d.due(present: present(d.items.flatMap(\.photos)))
             do {

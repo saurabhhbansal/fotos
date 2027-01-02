@@ -71,7 +71,8 @@ All times are seconds since 1970, in UTC, with fractions.
 
 - A device changes only its own entry. It keeps the entries of all others, and every field it does not know, exactly as they are.
 - What counts as a copy: `fotos-devices.json` and `fotos-devices (<n>).json`, without regard to capitals.
-  (Nobody writes a number on purpose. Older versions expected Drime to add one.)
+  (A number is written only where the plain name belongs to a file the device has not read or could not understand: uploading under that name would erase it.
+  Older versions expected Drime to add one.)
 - To write: read every copy of the file, combine them, change your own entry, upload the result as a new file, let Drime prove it
   (`verify-integrity`), then move the copies you have read to the trash. Never one you have not read, or could not understand, and never the ID
   the upload has just returned.
@@ -282,6 +283,7 @@ What people say about photos in the app. Fotos for Android made this file, so it
 
 - `marks`: one per file that was hidden (`h` true) or shown again (false), by Drime's ID (`e`), with the SHA-256 if it is known (`s`) and the time of the change (`t`, seconds since 1970).
 - `entries` and `hashes`: what is hidden now, for versions that know nothing else.
+- Copies: also `drime-photos-hidden (<n>).json`, written beside one that can't be read. The same goes for `drime-photos-folders.json`.
 - `contents` (optional, since January 2027): the same as `marks` for a photo that is known by its content only, because no file in Drime is known for it. Left out if it would be empty.
 - Combining: for each file, and for each content, the later `t` counts, at the same time hidden.
 - A hash that is in `hashes` but neither in `marks` nor in `contents` comes from a list of version 1: hidden, with the time the file was written. Who writes the list gives it an

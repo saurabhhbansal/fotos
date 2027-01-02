@@ -22,6 +22,12 @@ enum HiddenSelfTest {
     nonisolated static func begin() {
         guard active else { return }
         try? FileManager.default.removeItem(atPath: result)
+        // a second try gets another Drime: nothing may be left of what the first one settled with its own
+        let d = UserDefaults.standard
+        if d.integer(forKey: "test.photos") > 0 {
+            let old = ["backup.", "hidden.", "gallery.", "devices."], kept = ["devices.id", "devices.inKeychain"]
+            for k in d.dictionaryRepresentation().keys where old.contains(where: k.hasPrefix) && !kept.contains(k) { d.removeObject(forKey: k) }
+        }
         do { try drime.start() } catch { Log.note("fake drime: \(error)") }
         DrimeAPI.shared.useToken("test")
         DrimeAPI.shared.isSharedCopy = nil
@@ -1296,11 +1302,10 @@ enum HiddenSelfTest {
         let b = await photo(), c = await photo()
         await backUp([b, c])
         let eb = entry(b), ec = entry(c)
-        func written(_ l: String) -> Departure {
-            Departure(id: l, at: 1, items: [.init(photos: [l], records: [l], files: [entry(l) ?? 0], hidden: [])])
-        }
-        ledger.save(written(b)); ledger.save(written(c))
+        // (written down only now: the app that runs here takes what iOS isn't asking about for never removed)
+        let notes = [(b, eb), (c, ec)].map { l, e in Departure(id: l, at: 1, items: [.init(photos: [l], records: [l], files: [e ?? 0], hidden: [])]) }
         if let x = asset(b) { await active(); try await FreeUp.deleteFromLibrary([x]) }
+        for n in notes { ledger.save(n) }
         await index.linkCopies()
         await Departures.finish()
         expect(trashed(eb) && ledger.record(local: b) == nil, "removed, not noted: its file follows")
@@ -1318,11 +1323,14 @@ enum HiddenSelfTest {
         begin("Free Up Space that is cut off")
         let a = await photo(), b = await photo(), i = id(a)
         await backUp([a, b])
+        var noted: [(lid: String, snapshot: ItemSnapshot)] = []
         for l in [a, b] {
-            guard let x = asset(l), var r = ledger.record(local: l) else { expect(false, "backed up"); return }
-            r.snapshot = FreeUp.snapshot(x, r); r.leaving = 1; ledger.save(r)
+            guard let x = asset(l), let r = ledger.record(local: l) else { expect(false, "backed up"); return }
+            noted.append((l, FreeUp.snapshot(x, r)))
         }
         if let x = asset(a) { await active(); try? await FreeUp.deleteFromLibrary([x]) }
+        // (only now: the app that runs here takes what iOS isn't asking about for never removed)
+        for n in noted { if var r = ledger.record(local: n.lid) { r.snapshot = n.snapshot; r.leaving = 1; ledger.save(r) } }
         await index.linkCopies()
         FreeUp.settle()
         let r = ledger.record(local: a), s = ledger.record(local: b)
@@ -1618,7 +1626,8 @@ enum HiddenSelfTest {
         drime.change(ep ?? 0) { $0.trashed = false }
         try await look()
         await until { false }
-        expect(!trashed(ep) && ledger.vanished[p] == nil && !gallery.open.contains(p), "brought back: stays")
+        // (it stays noted for a while: recovered in Photos, it would get its file back)
+        expect(!trashed(ep) && ledger.vanished[p].map { $0.trashed != nil } ?? true && !gallery.open.contains(p), "brought back: stays")
 
         // what this device freed before it was installed again stays said
         for x in lists() where x.name != RelianceList.name(other) { drime.purge(x.id) }
@@ -1664,7 +1673,7 @@ enum HiddenSelfTest {
         try await look()
         expect([i, ci].allSatisfy { index.item($0)?.latitude == 48.1 && index.item($0)?.longitude == 11.5 }, "a place for both")
         expect(index.item(ci).map { abs($0.taken.timeIntervalSince(before) - 3600) < 1 } == true, "Drime lists the new date")
-        try await Actions.update([i, ci], ["latitude": 0, "longitude": 0])
+        try await Actions.update([i, ci], ["latitude": 0.0, "longitude": 0.0])
         await index.linkCopies()
         expect([i, ci].allSatisfy { index.item($0)?.latitude == nil }, "and none again")
         drime.refuse = ""
@@ -1699,6 +1708,21 @@ enum HiddenSelfTest {
             let p = u.flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
             return (p?[kCGImagePropertyTIFFDictionary] as? [CFString: Any])?[kCGImagePropertyTIFFModel] as? String
         }
+        /// Which blocks and tags of a file say it
+        func captions(_ u: URL?) -> [String] {
+            guard let s = u.flatMap({ CGImageSourceCreateWithURL($0 as CFURL, nil) }) else { return ["no file"] }
+            var out: [String] = []
+            for (block, v) in CGImageSourceCopyPropertiesAtIndex(s, 0, nil) as? [String: Any] ?? [:] {
+                for (field, x) in v as? [String: Any] ?? [:] where "\(x)".contains("At the lake") { out.append("\(block) \(field)") }
+            }
+            if let m = CGImageSourceCopyMetadataAtIndex(s, 0, nil) {
+                CGImageMetadataEnumerateTagsUsingBlock(m, nil, nil) { path, tag in
+                    if let x = CGImageMetadataTagCopyValue(tag), "\(x)".contains("At the lake") { out.append(path as String) }
+                    return true
+                }
+            }
+            return out.sorted()
+        }
         for (name, type) in [("a.jpg", UTType.jpeg), ("b.heic", .heic), ("c.png", .png)] {
             let f = make(name, type)
             expect(CleanPicture.says(f, place: true, caption: false) && CleanPicture.says(f, place: false, caption: true), "\(name): says both")
@@ -1709,7 +1733,7 @@ enum HiddenSelfTest {
             o.captions = false
             var h: URL?
             if let g { h = await ShareService.prepare(g, o) }
-            expect(h.map { !CleanPicture.says($0, place: true, caption: true) } == true, "\(name): now the caption, too")
+            expect(h.map { !CleanPicture.says($0, place: true, caption: true) } == true, "\(name): now the caption, too – it stands in \(captions(g)) and \(captions(h))")
         }
         let gif = make("d.gif", .gif, frames: 3)
         var o = ShareOptions(); o.location = false; o.captions = false; o.compatible = true
@@ -1769,14 +1793,16 @@ enum HiddenSelfTest {
         expect(about("favorite", ea) == .bool(false) && asset(a)?.isFavorite == false, "taken away here, also there")
 
         // the other phone writes at the same time, and one copy is damaged
+        // (Drime holds one file of a name: the damaged one has the real one, the other phone's got a number)
         var n = said()
+        for f in files() { drime.purge(f.id) }
         let later = Date().timeIntervalSince1970 + 50
         n.say("favorite", .bool(true), .init(main: ea), [:], now: later); n.say("description", .null, .init(main: ea), [:], now: later)
-        _ = give(try n.data())
+        drime.add("fotos-android (1).json", try n.data(), mime: "application/json", in: camera())
         let bad = give(Data("{\"version\": 1, \"pho".utf8))
         await notes.sync()
         expect(asset(a)?.isFavorite == true && ledger.extra(ia).caption == nil, "changed there again")
-        expect(files().count == 2 && drime.file(bad.id)?.trashed == false, "one file, and the damaged one where it was")
+        expect(files().count == 2 && drime.file(bad.id)?.trashed == false, "one file, and the damaged one where it was: \(files().map(\.name))")
         drime.purge(bad.id)
 
         begin("Album of Android, changed here")
@@ -1800,6 +1826,7 @@ enum HiddenSelfTest {
         expect(trips() == nil && !ExcludedAlbums.shared.ids.contains(trip.id) && shown(ia) && shown(ic), "the album is gone, its photos stay")
 
         begin("Albums of Apple's Photos on Android")
+        let old = Set(try await api.albums().map(\.id))      // (of a first try)
         guard let ec = ledger.record(local: c)?.entryID, let made = try? await Albums.create("Berlin", assets: [ia, ib]) else { return expect(false, "an album in Photos") }
         func berlin() -> [LibraryNotes.Album] { said().albums.filter { $0.name.hasPrefix("Berlin") } }
         func inIt() -> Set<String> {
@@ -1818,7 +1845,7 @@ enum HiddenSelfTest {
         await index.linkCopies()
         await notes.sync()
         expect(inIt() == [a, c], "taken out and put in there, so in Photos: \(inIt().count)")
-        let named = try await api.albums().filter { $0.albumName.hasPrefix("Berlin") }
+        let named = try await api.albums().filter { $0.albumName.hasPrefix("Berlin") && !old.contains($0.id) }
         expect(named.count == 1 && named.first?.albumName == "Berlin 2026" && named.first?.id == made.id, "renamed, and not there twice")
         expect(Set(try await api.albumAssets(made.id).map(\.id)) == [ia, ic, cloud], "with the photo that is only in Drime")
         try await api.removeFromAlbum(made.id, [cloud])
