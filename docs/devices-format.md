@@ -260,8 +260,8 @@ in `App/Cloud/`, tested by `scripts/check-clouds.swift`.
 
 - The paths are those of Drime: `Camera uploads/<device>/…` for photos, the shared files in `Camera uploads`. On a cloud other than Drime they start in
   Fotos' own folder there, and nothing outside it is read or touched.
-- **A file is never replaced.** It is created under a free name (`IMG_0001 (1).JPG`), also where the cloud would overwrite by itself. A copy counts once the
-  cloud has proven that it holds these bytes, by a checksum of its own or by reading the file back.
+- **A photo's file is never replaced.** It is created under a free name (`IMG_0001 (1).JPG`), also where the cloud would overwrite by itself, as Drime does
+  with a name that is taken. A copy counts once the cloud has proven that it holds these bytes, by a checksum of its own or by reading the file back.
 - A device changes only its own files. To know the whole, read every reachable cloud, combine, and write your own files to all of them. The lists of the
   main cloud are never copied over those of another.
 - **Trash:** where a cloud's own trash can list, restore and delete single files and keeps them 30 days, it is used. Elsewhere a deleted file is moved to
@@ -290,8 +290,10 @@ Which library this is and where it is. It is **made when a second cloud is conne
 - `libraryId`, `cloudId`: UUIDs in small letters. `kind`: `drime`, `pCloud`, `koofr`, `oneDrive`, `dropbox`, `googleDrive`, `s3`, `usb`.
 - `device`: only that device uses this cloud (a USB drive). All others have nothing to do with it.
 - A cloud that was removed keeps its entry, with `removedAt`. Its files stay where they are.
-- What counts as a copy and how to write: as in section 2 (`fotos-library (<n>).json` too). Combining: per `cloudId` the entry with the later
-  `changedAt`, `main` the later one, `libraryId` the one with the earlier `createdAt`. Unknown fields are kept.
+- What counts as a copy and how to write: as in section 2 (`fotos-library (<n>).json` too). In Drime the new file takes the old one's place, so of two
+  devices writing at once one is lost: a device keeps the list it last knew, combines it with what it reads, and writes again when something is missing there.
+  Combining: per `cloudId` the entry with the later `changedAt`, `main` the later one, `libraryId` the one with the earlier `createdAt`. Unknown fields
+  are kept.
 - **Every app from this version on reads it right before it takes originals off the phone** (Free Up Space, and hidden photos leaving the gallery).
   If it names a cloud that this app can't check, or `version` is above 1, or a copy can't be understood: **free nothing and finish no hide**, and say so.
   Backing up and hiding inside the app go on. Versions from before this page can't be changed.

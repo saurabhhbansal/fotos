@@ -396,20 +396,33 @@ do {
 
         // ---- the list of clouds, as two devices would leave it: Drime numbers the second name, and both copies count ----
         do {
-            var one = SharedLibrary(id: "a", now: 1), two = SharedLibrary(id: "b", now: 2)
+            var one = SharedLibrary(id: "a", now: 1), two = SharedLibrary(id: "b", now: 2), three = SharedLibrary(id: "a", now: 1)
             one.add(SharedLibrary.Cloud(id: "d", kind: "drime", now: 1)); two.add(SharedLibrary.Cloud(id: "p", kind: "pCloud", now: 2))
-            for (i, l) in [one, two].enumerated() {
-                let f = tmp.appendingPathComponent("library-\(i)"), b = tmp.appendingPathComponent("library-body-\(i)"), d = try l.data()
+            three.add(SharedLibrary.Cloud(id: "d", kind: "drime", now: 1)); three.add(SharedLibrary.Cloud(id: "k", kind: "koofr", now: 3))
+            func put(_ name: String, _ l: SharedLibrary) async throws -> DrimeEntry {
+                let f = tmp.appendingPathComponent("library-list"), b = tmp.appendingPathComponent("library-body"), d = try l.data()
                 try d.write(to: f)
-                let u = DrimeAPI.Upload(file: f, name: SharedLibrary.name, size: Int64(d.count), mime: "application/json", parentID: folder.id, sha256: sha(d), lastModified: taken)
+                let u = DrimeAPI.Upload(file: f, name: name, size: Int64(d.count), mime: "application/json", parentID: folder.id, sha256: sha(d), lastModified: taken)
                 let (a, r) = try await URLSession.shared.upload(for: try api.directUploadRequest(u, body: b), fromFile: b)
-                created.append(try DrimeAPI.uploadResult(a, r).id)
+                return try DrimeAPI.uploadResult(a, r)
             }
-            var both = SharedLibrary()
-            let lists = try await api.children(of: folder).filter { SharedLibrary.matches($0.name) }
-            for f in lists { if let l = SharedLibrary.read(try await api.data(f.hash)) { both.add(l) } }
-            check("both copies of a list of clouds are found and read", lists.count == 2 && both.id == "a" && both.clouds.count == 2, "lists: \(lists.count)")
-            check("a cloud in it keeps originals on the iPhone", both.holdsOriginals(device: nil) { $0.kind == "drime" })
+            func read() async throws -> (lists: [DrimeEntry], all: SharedLibrary) {
+                var all = SharedLibrary()
+                let lists = try await api.children(of: folder).filter { SharedLibrary.matches($0.name) }
+                for f in lists { if let l = SharedLibrary.read(try await api.data(f.hash)) { all.add(l) } }
+                return (lists, all)
+            }
+            let first = try await put(SharedLibrary.name, one), numbered = try await put("fotos-library (1).json", two)
+            created += [first.id, numbered.id]
+            var now = try await read()
+            check("both copies of a list of clouds are found and read", now.lists.count == 2 && now.all.id == "a" && now.all.clouds.count == 2, "lists: \(now.lists.count)")
+            check("a cloud in it keeps originals on the iPhone", now.all.holdsOriginals(device: nil) { $0.kind == "drime" })
+            // Drime puts a second file of one name in the first one's place: writing the list again leaves one of that name
+            let again = try await put(SharedLibrary.name, three)
+            created.append(again.id)
+            now = try await read()
+            check("a list written again takes the old one's place", now.lists.count == 2 && now.lists.contains { $0.id == again.id }
+                && !now.lists.contains { $0.id == first.id } && now.all.clouds.count == 3, "lists: \(now.lists.count)")
         }
 
         try await api.trash(created)
