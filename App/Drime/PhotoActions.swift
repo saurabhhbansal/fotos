@@ -256,11 +256,9 @@ enum Actions {
         let items = ids.compactMap { PhotoIndex.shared.ownItem($0) }
         let local = items.compactMap(\.localID)
         let assets = PHAsset.fetchAssets(withLocalIdentifiers: local, options: PhotoIndex.fetchOptions(hidden: true))
-        var date: Date?
-        if let s = f["dateTimeOriginal"] as? String {
-            let iso = ISO8601DateFormatter()
-            date = iso.date(from: s) ?? DateParsing.wallClock(s).map { $0.addingTimeInterval(-TimeInterval(TimeZone.current.secondsFromGMT(for: $0))) }
-        }
+        let said = f["dateTimeOriginal"] as? String
+        let exact = said.flatMap { ISO8601DateFormatter().date(from: $0) }, clock = exact == nil ? said.flatMap(DateParsing.wallClock) : nil
+        let date = exact ?? clock.map { $0.addingTimeInterval(-TimeInterval(TimeZone.current.secondsFromGMT(for: $0))) }
         // several items at once: each keeps its distance to the others
         let shift = (f["dateTimeRelative"] as? Int).flatMap { $0 == 0 ? nil : TimeInterval($0) * 60 }
         var location: CLLocation?? = nil
@@ -289,6 +287,12 @@ enum Actions {
                     if let location { r.location = location }
                 }
             }
+        }
+        if said != nil || shift != nil || location != nil {
+            try await adjust(items.filter { !$0.isLocal }, date: { it in
+                // (a freed one keeps the zone it was taken in, others are shown in the one of this device)
+                exact ?? clock.map { c in if case .freed = it.source { c.addingTimeInterval(-TimeInterval(it.offset)) } else { c.addingTimeInterval(-TimeInterval(TimeZone.current.secondsFromGMT(for: c))) } } ?? shift.map { it.taken.addingTimeInterval($0) }
+            }, place: location)
         }
         var touched = false
         for it in items where !it.isLocal {

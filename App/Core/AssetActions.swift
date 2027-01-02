@@ -209,6 +209,18 @@ enum AssetActions {
             : " \(n == assets.count ? "They" : "\(n) of them") are uploaded to Drime first, so that they are hidden on all your devices."
     }
 
+    /// Date or place: what didn't work is said.
+    static func adjust(_ app: AppModel, _ timeline: TimelineStore, _ work: @escaping @MainActor () async throws -> Void) async {
+        var failed: String?
+        await app.stoppable {
+            app.busy = "Adjusting …"
+            do { try await work() } catch { if !PhotoEdits.declined(error), !Task.isCancelled { failed = error.localizedDescription } }
+        }
+        await PhotoIndex.shared.linkCopies()
+        await timeline.reload()
+        if let failed { Haptics.error(); app.toast(failed) }
+    }
+
     static func setFavorite(_ assets: [Asset], _ on: Bool, timeline: TimelineStore) {
         for var a in assets { a.isFavorite = on; timeline.update(a) }
         Task { try? await ImmichClient.shared.update(assets.map(\.id), ["isFavorite": on]) }
@@ -309,6 +321,7 @@ struct AddToAlbumSheet: View {
 struct DateTimeSheet: View {
     let assets: [Asset]
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
     @State private var date = Date()
 
@@ -343,17 +356,16 @@ struct DateTimeSheet: View {
         guard let first = assets.first else { return }
         let api = ImmichClient.shared
         let minutes = Int((date.timeIntervalSince(first.date) / 60).rounded())
+        let all = assets
         Task {
-            if assets.count == 1 {
-                // Wanduhrzeit ohne Zone → Server rechnet mit der bisherigen Zeitzone des Fotos
-                let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = DateParsing.utc
-                f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
-                try? await api.raw("assets/\(first.id)", method: "PUT", body: api.json(["dateTimeOriginal": f.string(from: date)]))
-            } else if minutes != 0 {
-                try? await api.update(assets.map(\.id), ["dateTimeRelative": minutes])
+            await AssetActions.adjust(app, timeline) {
+                if all.count > 1 {
+                    if minutes != 0 { try await api.update(all.map(\.id), ["dateTimeRelative": minutes]) }
+                } else {
+                    // the clock where it was taken, without its zone: that one stays
+                    try await api.raw("assets/\(first.id)", method: "PUT", body: api.json(["dateTimeOriginal": LocalServer.utc.string(from: date)]))
+                }
             }
-            try? await Task.sleep(for: .seconds(2))   // Server liest Metadaten neu ein
-            await timeline.reload()
         }
         dismiss()
     }
@@ -363,6 +375,7 @@ struct DateTimeSheet: View {
 struct LocationSheet: View {
     let assets: [Asset]
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
     @State private var query = ""
     @State private var results: [MKMapItem] = []
@@ -417,9 +430,7 @@ struct LocationSheet: View {
         // Immich kennt kein „Ort löschen“ – 0/0 wird beim Einlesen als „kein Ort“ behandelt
         let lat = c?.latitude ?? 0, lon = c?.longitude ?? 0
         Task {
-            try? await ImmichClient.shared.update(assets.map(\.id), ["latitude": lat, "longitude": lon])
-            try? await Task.sleep(for: .seconds(2))
-            await timeline.reload()
+            await AssetActions.adjust(app, timeline) { try await ImmichClient.shared.update(assets.map(\.id), ["latitude": lat, "longitude": lon]) }
         }
         dismiss()
     }

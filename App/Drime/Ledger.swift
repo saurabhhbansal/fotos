@@ -211,6 +211,8 @@ struct ItemExtra: Codable, Sendable, Hashable {
     var motion: Bool? = nil
     /// The caption Photos had when it was last compared with ours (iOS 27, `PhotosCaptions`)
     var captionInPhotos: String? = nil
+    /// Latitude and longitude the owner gave a photo that is only in Drime (a freed one has them in its snapshot)
+    var place: [Double]? = nil
 }
 
 /// Backup memory on the iPhone (SQLite, excluded from iCloud backup). Everything is loaded into memory at launch

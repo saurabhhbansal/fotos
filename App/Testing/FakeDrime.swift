@@ -206,7 +206,9 @@ final class FakeDrime: @unchecked Sendable {
             // as Drime does it: a file below a deleted folder doesn't say so itself
             case "model" where buried(f): return (403, Data("{\"message\":\"This action is unauthorized.\"}".utf8))
             case "model": return ok(["fileEntry": f.json])
-            case "metadata": return ok(["status": "success"])
+            case "metadata":
+                if let m = (b["lastModified"] as? NSNumber)?.int64Value { change(id) { $0.modified = m } }
+                return ok(["status": "success"])
             case "verify-integrity" where confirmsNothing || damaged.contains(id): return ok(["verified": false, "serverHash": "damaged"])
             case "verify-integrity": return ok(["verified": f.sha == b["sha256"] as? String, "serverHash": f.sha])
             default: break

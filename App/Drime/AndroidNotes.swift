@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import Photos
 import UIKit
@@ -449,6 +450,24 @@ final class AndroidNotes {
     /// A duplicate, or the one of several that stays, gets the albums of the others.
     func passOn(from others: [String], to item: String) {
         for a in albums where !a.members.contains(item) && others.contains(where: { a.members.contains($0) }) { try? add([item], to: a.id) }
+    }
+
+    /// Date and place were corrected here, for photos that are only in Drime. Android shows what is noted rather than what Drime says, so an
+    /// older note must not win.
+    func moved(_ photos: [(item: CatalogItem, taken: Date?, place: CLLocation??)]) {
+        guard loaded, notes.writable, !notes.isEmpty else { return }
+        let same = notes.byContent(), now = Date().timeIntervalSince1970, records = Ledger.shared.records, cloud = Ledger.shared.cloud
+        edits += 1
+        for p in photos where !p.item.asset.isHidden {
+            guard let f = Self.files(p.item, records, cloud) else { continue }
+            if let t = p.taken {
+                let iso = ISO8601DateFormatter()
+                iso.timeZone = TimeZone(secondsFromGMT: p.item.offset) ?? .current
+                notes.say("taken", .string(iso.string(from: t)), f, same, now: now)
+            }
+            if let place = p.place { notes.say("place", place.map { .array([.double($0.coordinate.latitude), .double($0.coordinate.longitude)]) } ?? .null, f, same, now: now) }
+        }
+        save(); syncSoon()
     }
 
     // MARK: Albums of Apple's Photos

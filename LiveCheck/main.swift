@@ -135,6 +135,15 @@ do {
         check("verify-integrity", try await api.verify(e.id, sha256: sha(small)))
         do { try await api.setMetadata(e.id, lastModified: taken, exif: ["DateTimeOriginal": "2023-11-14T22:13:20Z"], livePhotoCID: nil); check("set metadata", true) }
         catch { check("set metadata", false, "\(error)") }
+        // a corrected date (#297): does a second one replace the first, and does a place alone leave the date as it is?
+        do {
+            func said() async throws -> String { let n = try await api.entry(e.id); return "captured_at \(n.capturedAt?.prefix(10) ?? "-"), modified time as sent: \(n.clientLastModified == taken + 86_400_000)" }
+            try await api.setMetadata(e.id, lastModified: taken + 86_400_000, exif: ["DateTimeOriginal": "2023-11-15T22:13:20Z", "latitude": 48.1, "longitude": 11.5], livePhotoCID: nil)
+            print("INFO corrected to 2023-11-15: \(try await said())")
+            try await api.setMetadata(e.id, lastModified: nil, exif: ["latitude": 48.2, "longitude": 11.6], livePhotoCID: nil)
+            print("INFO after a place alone: \(try await said())")
+            try await api.setMetadata(e.id, lastModified: taken, exif: ["DateTimeOriginal": "2023-11-14T22:13:20Z"], livePhotoCID: nil)
+        } catch { check("correct a date", false, "\(error)") }
         let model = try await api.entry(e.id)
         check("lastModified kept", model.clientLastModified == taken, "\(model.clientLastModified.map(String.init) ?? "nil")")
         let again = try await api.existing(sha256: sha(small))

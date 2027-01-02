@@ -259,7 +259,9 @@ What people say about photos in the app. Fotos for Android made this file, so it
   Drime stays in this file and shows in the album in the app, not in Apple's Photos. Albums synced from a computer, shared and smart albums are not in it.
   After a reinstall and on another iPhone, an album takes the `apple` entry of the same name, and both have all photos.
 - Deleted on another device: iOS asks before the album is deleted in Photos. After a no it stays on that iPhone only. Deleted in Photos: `deleted` is noted, unless all albums are gone at once.
-- Order, key photo and `excluded` of these albums are not shared. `rating`, `taken`, `place`, `archived`, `pinned`, `stacks` and an album's `description` are kept and not shown.
+- Order, key photo and `excluded` of these albums are not shared. `rating`, `archived`, `pinned`, `stacks` and an album's `description` are kept and not shown.
+- `taken` (ISO 8601 with the zone) and `place` (`[latitude, longitude]`, `null`: none) are written when somebody corrects a photo on the iPhone whose original is only in Drime. Drime's
+  own metadata of all its files gets the same. What another device says there is kept and not shown yet.
 
 ### What Android has to do
 

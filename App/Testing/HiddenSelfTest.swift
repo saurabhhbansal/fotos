@@ -198,6 +198,7 @@ enum HiddenSelfTest {
             try await otherFolder()
             try await severalDevices()
             try await galleryDeletions()
+            try await correctedDates()
             try await androidNotes()
             try await moving()
         } catch { expect(false, "stopped: \(error.localizedDescription)") }
@@ -1582,6 +1583,37 @@ enum HiddenSelfTest {
 
         for x in lists() { drime.purge(x.id) }
         gallery.forget()
+    }
+
+    /// Date and place of a freed photo and of one that is only in Drime (#297)
+    static func correctedDates() async throws {
+        begin("Date and place in Drime")
+        let a = await photo(), i = id(a), small = await photo()
+        await backUp([a])
+        guard let x = asset(a), var r = ledger.record(local: a), let was = x.creationDate else { return expect(false, "backed up") }
+        r.snapshot = FreeUp.snapshot(x, r); r.freed = true; r.standIn = small; ledger.save(r)
+        await active(); try await FreeUp.deleteFromLibrary([x])
+        let c = drime.add("ONLY_\(count).JPG", picture(count, "only"), mime: "image/jpeg", in: drime.file(r.entryID)?.parent, modified: 1_400_000_000_000)
+        try await look()
+        let ci = HiddenRules.cloudID(c.id)
+        guard let before = index.item(ci)?.taken, index.item(i)?.isLocal == false else { return expect(false, "both are in the library") }
+        try await Actions.update([i, ci], ["dateTimeRelative": 60])
+        await index.linkCopies()
+        expect(index.item(i).map { abs($0.taken.timeIntervalSince(was) - 3600) < 1 } == true && index.item(ci).map { abs($0.taken.timeIntervalSince(before) - 3600) < 1 } == true, "an hour later, both")
+        expect(asset(small)?.creationDate.map { abs($0.timeIntervalSince(was) - 3600) < 1 } == true, "the small copy in Photos, too")
+        try await Actions.update([i, ci], ["latitude": 48.1, "longitude": 11.5])
+        try await look()
+        expect([i, ci].allSatisfy { index.item($0)?.latitude == 48.1 && index.item($0)?.longitude == 11.5 }, "a place for both")
+        expect(index.item(ci).map { abs($0.taken.timeIntervalSince(before) - 3600) < 1 } == true, "Drime lists the new date")
+        try await Actions.update([i, ci], ["latitude": 0, "longitude": 0])
+        await index.linkCopies()
+        expect([i, ci].allSatisfy { index.item($0)?.latitude == nil }, "and none again")
+        drime.refuse = ""
+        do { try await Actions.update([i, ci], ["dateTimeRelative": 60]); expect(false, "offline: refused") } catch { expect((error as? Actions.NotAdjusted)?.count == 2, "offline: said so: \(error)") }
+        drime.refuse = nil
+        await index.linkCopies()
+        expect(index.item(i).map { abs($0.taken.timeIntervalSince(was) - 3600) < 1 } == true, "and nothing changed")
+        ledger.remove(local: a); drime.purge(r.entryID); drime.purge(c.id)
     }
 
     /// What Fotos for Android keeps in "fotos-android.json", and what this iPhone says there

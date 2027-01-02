@@ -391,6 +391,9 @@ final class LocalServer {
         return Ledger.shared.names[lid]
     }
 
+    /// Their date or place was changed without a new version of the picture.
+    func forget(_ ids: [String]) { details = details.filter { d in !ids.contains { d.key.hasPrefix($0) } } }
+
     /// GET /assets/{id}: list fields plus EXIF (camera, lens, exposure) read from the file header, cached.
     private func detail(_ id: String) async -> [String: Any] {
         guard let it = index.anyItem(id) else { return ["id": id, "type": "IMAGE", "isFavorite": false, "fileCreatedAt": "1970-01-01T00:00:00.000Z"] }
