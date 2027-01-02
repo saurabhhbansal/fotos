@@ -241,6 +241,45 @@ final class WorkTests: XCTestCase {
         any["account.news"].firstMatch.tap(); sleep(2); shot("41-news")
     }
 
+    /// A problem report from About Fotos, and the question after the app was ended while in use. Nothing reaches anybody: in the
+    /// simulator the reports go to a port where nobody listens.
+    @MainActor
+    func testProblemReport() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication(), any = app.descendants(matching: .any)
+        // as if the last question was long ago: the app asks once a day, and another run of this test may just have asked
+        app.launchArguments = ["-backup.consented", "YES", "-report.asked", "<date>2020-01-01T00:00:00Z</date>", "-report.afterCrash", "YES"]
+        app.launchEnvironment = ["HR_TEST_CRASH_ASK": "1"]
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["Collections"].waitForExistence(timeout: 40)); sleep(5)
+        // whatever the test before left behind
+        if app.buttons["problem.cancel"].exists { app.buttons["problem.cancel"].tap(); sleep(1) }
+        app.tabBars.buttons["Collections"].tap()
+        let me = app.buttons["collections.account"]
+        XCTAssertTrue(me.waitForExistence(timeout: 12)); me.tap()
+        let about = any["account.about"].firstMatch
+        for _ in 0..<4 where !(about.exists && about.isHittable) { app.swipeUp() }
+        about.tap()
+        let row = app.buttons["about.report"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10)); row.tap()
+        let send = app.buttons["problem.send"], note = any["problem.note"].firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 10))
+        XCTAssertFalse(send.isEnabled, "nothing to say, nothing to send")
+        XCTAssertTrue(app.buttons["problem.see"].waitForExistence(timeout: 20), "what goes along can be read first")
+        note.tap(); note.typeText("A test")
+        XCTAssertTrue(send.isEnabled); shot("60-report"); send.tap()
+        XCTAssertTrue(any["problem.failed"].firstMatch.waitForExistence(timeout: 45), "that it did not arrive is said")
+        shot("61-report-failed")
+
+        // ended while in use: asked at the next start
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Fotos Closed Unexpectedly"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.buttons["problem.send"].waitForExistence(timeout: 10)); shot("62-report-after-crash")
+        app.buttons["problem.cancel"].tap()
+        XCTAssertTrue(app.tabBars.buttons["Collections"].waitForExistence(timeout: 10))
+    }
+
     /// Utilities: Apple's list, and Edit with Reset and a ✓ in place of the way back
     @MainActor
     func testUtilitiesList() throws {

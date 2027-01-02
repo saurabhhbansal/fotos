@@ -3,7 +3,8 @@
 The answers for App Store Connect, App Privacy. `Resources/PrivacyInfo.xcprivacy` and the privacy policy say the same; change all three together.
 
 **What counts.** Apple: data is collected when it leaves the device so that the developer *or a partner* can access it for longer than the request takes. The developer of Fotos
-receives nothing. But Drime keeps the person's photos and can read them, and services the person connects receive what they are sent. Whether a person's own account at Drime is
+receives only what somebody sends themselves: a problem report (*Report a Problem*, or the question after a crash), or a mail. A report also holds an e-mail address if the
+person typed one to get an answer. But Drime keeps the person's photos and can read them, and services the person connects receive what they are sent. Whether a person's own account at Drime is
 a partner of the developer is not said in Apple's text. This table takes the careful side and names it.
 
 **Tracking: no.** No advertising, no analytics, no identifiers for other companies.
@@ -18,11 +19,12 @@ a partner of the developer is not said in Apple's text. This table takes the car
 | Contacts | names and birthdays the person gave or confirmed for people | the person's Drime | only with "Keep People in Drime" or "Include People" |
 | Precise Location | the place inside of photos | the person's Drime; assistants if allowed | part of the original files |
 | Sensitive Info | places and numerical descriptions of faces, and who they belong to | the person's Drime | only with "Keep People in Drime" or, without the numbers, "Include People" |
-| Customer Support | what somebody writes in a mail, and a log they attach | the developer, by mail | only when they send it |
+| Customer Support | what somebody writes in a problem report or a mail, and a log they attach | the developer, by mail | only when they send it |
+| Crash Data, Other Diagnostic Data | iOS' reports of crashes and freezes, how the app stands and its log, in a problem report | the developer: the website passes it on as a mail and keeps nothing | only when they tap Send |
 
 For each: **linked to the person** yes, **used for tracking** no, purpose **App Functionality** only.
 
-Not collected, because it stays on the device: Face ID, the address book, analysis without Drime, searches, the log, crash reports the app shows. What Apple itself collects
+Not collected, because it stays on the device: Face ID, the address book, analysis without Drime, searches, and the log and iOS' crash reports unless the person sends them. What Apple itself collects
 (crash reports of TestFlight, the purchase of the app) is Apple's and is described in the policy.
 
 **Interfaces with a reason** (`NSPrivacyAccessedAPITypes`): the reasons stand beside them in the manifest. The free space of the iPhone is no longer in the list for assistants:
