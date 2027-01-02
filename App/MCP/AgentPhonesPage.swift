@@ -121,7 +121,7 @@ struct AgentPhonesSection: View {
         case .mine, .claim:
             agents.shared ? Text("Assistants see this iPhone’s library, and your choices under What They May Do count.")
                           : Text("Your other phone can use the same server. Assistants then see the library of one of them.")
-        case .another: Text("Assistants see one phone’s library at a time. Changes they make are applied on that phone.")
+        case .another: Text("Assistants see one phone’s library at a time, with that phone’s choices under What They May Do. Changes they make are applied there.")
         case .outdated: Text(verbatim: "")
         }
     }
