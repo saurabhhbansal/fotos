@@ -21,6 +21,12 @@ enum CloudPlan {
         case purge(photo: String, CloudFile)
         /// Gone from this cloud, and not by Fotos: the other copies stay, the owner decides
         case disappeared(photo: String)
+
+        var photo: String {
+            switch self {
+            case .copy(let p), .trash(let p, _), .restore(let p, _), .purge(let p, _), .disappeared(let p): p
+            }
+        }
     }
     struct Result: Equatable, Sendable {
         var actions: [Action] = []
@@ -79,7 +85,8 @@ enum CloudPlan {
                 }
             }
         }
-        if lost >= brokenFiles, lost * brokenShare >= held.count { return Result(broken: true) }
+        let kept = held.keys.count { log[$0]?.action != .delete && log[$0]?.action != .purge }
+        if lost >= brokenFiles, lost * brokenShare >= kept { return Result(broken: true) }
         return out
     }
 }

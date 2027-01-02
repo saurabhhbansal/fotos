@@ -367,7 +367,8 @@ final class BackupEngine {
     /// Photos has something new, or has something no longer
     func photosChanged() {
         let mayRun = enabled && connected && !paused && !needsConsent
-        if mayRun, running { rerun = true } else if mayRun { start() }
+        // (a run that is done can still be copying to other clouds)
+        if mayRun, running || task != nil { rerun = true } else if mayRun { start() }
     }
 
     func start() {
@@ -520,6 +521,11 @@ final class BackupEngine {
         PhotoIndex.shared.ledgerChanged()
         WorkStatus.publish()
         toldIfDone()
+        // the other clouds of the library get what is new (nothing to do where there is only Drime)
+        // (it makes way when new photos wait to be backed up)
+        if !Task.isCancelled {
+            await Clouds.shared.sync(listedAt: lastListing?.timeIntervalSince1970 ?? 0, makeWay: { @MainActor [weak self] in self?.rerun == true })
+        }
         // a few more items ready for Free Up Space (the night run does the bulk)
         if UIApplication.shared.applicationState == .active, !Task.isCancelled { Task { await OptimizeStorage.shared.prepare(limit: 100) } }
     }

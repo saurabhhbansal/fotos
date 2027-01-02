@@ -215,7 +215,9 @@ final class FreeUp {
         guard let allowed = await CloudGate.mayRemove() else { return (0, 0, 0, .offline) }
         guard allowed else { return (0, 0, 0, .held) }
         guard let held = await stillInDrime(chosen) else { return (0, 0, 0, .offline) }
-        let there = Set(held.map(\.localIdentifier))
+        var there = Set(held.map(\.localIdentifier))
+        // and every other cloud of the library has it, too
+        there.subtract(await Clouds.shared.holding(held.compactMap { Ledger.shared.record(local: $0.localIdentifier) }))
         var snapshots: [String: ItemSnapshot] = [:]
         // The compressed copies that stay in Photos in the originals' place (made now, added after iOS' prompt).
         // Nothing is removed without one, nor without its previews in the app – a fallback for the moment between

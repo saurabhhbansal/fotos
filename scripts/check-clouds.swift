@@ -1,6 +1,6 @@
 import Foundation
 
-// swiftc -parse-as-library Shared/FileNames.swift App/Drime/BackupLocation.swift App/Drime/DeviceList.swift App/Cloud/{SharedLibrary,DeletionLog,CloudStore,CloudPlan,CloudSync,CopyRules,LibraryMatch}.swift scripts/check-clouds.swift -o /tmp/check-clouds && /tmp/check-clouds
+// swiftc -parse-as-library Shared/FileNames.swift App/Drime/BackupLocation.swift App/Drime/DeviceList.swift App/Cloud/{SharedLibrary,DeletionLog,CloudStore,CloudPlan,CloudSync,CloudPhotos,CopyRules,LibraryMatch}.swift scripts/check-clouds.swift -o /tmp/check-clouds && /tmp/check-clouds
 
 nonisolated(unsafe) var failed = 0
 func expect(_ ok: Bool, _ what: String) { if !ok { failed += 1; print("FAILED: \(what)") } }
@@ -119,6 +119,7 @@ typealias Photo = CloudPlan.Photo
         try await files()
         try await planning()
         try await syncing()
+        try await listing()
         rules()
         matching()
         print(failed == 0 ? "clouds: all good" : "clouds: \(failed) failed")
@@ -364,6 +365,86 @@ typealias Photo = CloudPlan.Photo
 
         let kept = try JSONDecoder().decode(CloudState.self, from: JSONEncoder().encode(state))
         expect(kept == state, "the state is read back as written")
+
+        // ten that always fail must not stop the eleventh every time
+        let many = (0..<11).map { Photo(id: String(format: "p%02d", $0), sha256: "c\($0)", path: "Camera uploads/iPhone/\($0).jpg") }
+        let healthy: @Sendable (Photo) async throws -> CloudSource = { p in
+            if p.id != "p10" { throw CloudError.failed(-1) }
+            return try await source(p)
+        }
+        let stuck = FakeCloud(trash: false)
+        var t = CloudState()
+        r = await CloudSync.run(stuck, photos: many, log: [:], state: &t, source: healthy, hash: reading, now: now)
+        expect(r.copied == 0 && r.stopped != nil && t.failed?.count == 10, "ten in a row end a run: \(r)")
+        r = await CloudSync.run(stuck, photos: many, log: [:], state: &t, source: healthy, hash: reading, now: now + 1)
+        let paths = await stuck.paths
+        expect(r.copied == 1 && paths == [many[10].path] && t.failed?.count == 10, "the next run reaches the eleventh: \(r) \(paths)")
+        r = await CloudSync.run(stuck, photos: many, log: [:], state: &t, source: source, hash: reading, now: now + 2)
+        expect(r.copied == 10 && t.failed == nil, "copied once they can be: \(r)")
+
+        // something else waits (new photos): one photo, then make way; the next run goes on
+        let busy = FakeCloud(trash: false)
+        var u = CloudState()
+        r = await CloudSync.run(busy, photos: photos, log: [:], state: &u, source: source, hash: reading, now: now, makeWay: { true })
+        expect(r == CloudSyncReport(copied: 1), "made way after one: \(r)")
+        r = await CloudSync.run(busy, photos: photos, log: [:], state: &u, source: source, hash: reading, now: now + 1)
+        expect(r == CloudSyncReport(copied: 2), "and goes on: \(r)")
+    }
+
+    /// Which files a cloud has to hold, and what becomes of those of a photo Drime lists no longer
+    static func listing() async throws {
+        let day = 86_400.0, now = 100 * day
+        let a = String(repeating: "a", count: 64), b = String(repeating: "B", count: 64)
+        let listed = [CloudPhotos.Listed(photo: "p", sha256: a, path: "Camera uploads/iPhone/1.heic", entry: "e1"),
+                      CloudPhotos.Listed(photo: "p", sha256: b, path: "Camera uploads/iPhone/1.mov", entry: "e2"),
+                      CloudPhotos.Listed(photo: "q", sha256: "3-parts", path: "Camera uploads/iPhone/2.mov", entry: "e3")]
+        let files = CloudPhotos.files(listed)
+        let main = CloudPhotos.id("p", a), motion = CloudPhotos.id("p", b.lowercased())
+        expect(files.photos.map(\.id) == [main, motion].sorted() && files.fetch[motion] == "e2" && files.unknown == ["q"], "files: \(files)")
+        expect(CloudPhotos.photo(of: motion) == "p" && CloudPhotos.photo(of: "drime-7") == "drime-7", "whose file")
+
+        // what has to be on a cloud before originals go: every file of the photo, each one checkable
+        let entries = Dictionary(listed.map { ($0.entry, $0) }, uniquingKeysWith: { a, _ in a })
+        expect(CloudPhotos.needed(["e1", "e2"], in: entries) == [main, motion], "needed: both files")
+        expect(CloudPhotos.needed(["e1", nil], in: entries) == nil && CloudPhotos.needed(["e1", "e9"], in: entries) == nil
+            && CloudPhotos.needed(["e1", "e3"], in: entries) == nil && CloudPhotos.needed([], in: entries) == nil, "needed: not checkable")
+
+        var log = DeletionLog()
+        log.add(.delete, photo: "p", at: now)
+        expect(CloudPhotos.states(log.states, for: files.photos).count == 2, "a deletion speaks of every file")
+        expect(CloudPhotos.returned(log.states, listed: ["p"], listedAt: now + 30).isEmpty
+            && CloudPhotos.returned(log.states, listed: ["p"], listedAt: now + 61) == ["p"]
+            && CloudPhotos.returned(log.states, listed: ["q"], listedAt: now + day).isEmpty, "listed again")
+
+        // one photo, copied, then deleted: Drime lists it no longer, the cloud's copy goes to the trash and ends after 30 days
+        let sha = String(repeating: "c", count: 64)
+        let one = [Photo(id: CloudPhotos.id("r", sha), sha256: sha, path: "Camera uploads/iPhone/3.jpg")]
+        let cloud = FakeCloud(trash: false)
+        await cloud.set(now: now)
+        var state = CloudState(), deleted = DeletionLog()
+        let source: @Sendable (Photo) async throws -> CloudSource = { p in
+            let u = Check.folder.appendingPathComponent(UUID().uuidString)
+            try Data(p.sha256.utf8).write(to: u)
+            return CloudSource(file: u, temporary: true)
+        }
+        func run(_ listed: [Photo], _ at: Double) async -> CloudSyncReport {
+            let states = deleted.states
+            let photos = listed + CloudPhotos.gone(state.held, proven: state.proven, listed: listed, log: states)
+            return await CloudSync.run(cloud, photos: photos, log: CloudPhotos.states(states, for: photos), state: &state, source: source, hash: reading, now: at)
+        }
+        var r = await run(one, now)
+        expect(r == CloudSyncReport(copied: 1), "copied: \(r)")
+        r = await run([], now + 1)
+        expect(r == CloudSyncReport(), "not listed and not deleted: left alone")
+        deleted.add(.delete, photo: "r", at: now + 2)
+        r = await run([], now + 3)
+        let there = await cloud.paths
+        expect(r == CloudSyncReport(trashed: 1) && !there.contains(one[0].path), "into the trash: \(r) \(there)")
+        r = await run([], now + 29 * day)
+        expect(r == CloudSyncReport(), "kept 30 days: \(r)")
+        r = await run([], now + 31 * day)
+        let n = await cloud.count
+        expect(r == CloudSyncReport(purged: 1) && n == 0 && state.held.isEmpty, "then gone: \(r) \(n)")
     }
 
     static func rules() {

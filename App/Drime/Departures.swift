@@ -90,6 +90,8 @@ enum Departures {
             ledger.record(local: l).map { Vanished(id: l, photos: i.photos, smallCopy: $0.freed, noticed: moment, record: $0, trashed: moment) }
         } }
         try await DrimeAPI.within(max(60, Double(files.count) / 10)) { try await DrimeNow.trash(files) }
+        // the other clouds of the library move their copies to the trash, too (written down before the ledger forgets the photos)
+        Clouds.shared.deleted(records.map(\.assetID) + files.map(HiddenRules.cloudID))
         // Keep the ledger intact until Drime confirms, including any newer backup made while waiting.
         for r in records where ledger.record(local: r.localID) == r { ledger.remove(local: r.localID) }
         ledger.removeCloud(files)

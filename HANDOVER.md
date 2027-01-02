@@ -1120,8 +1120,11 @@ Decided by Saurabh: nobody should have to clean up twice. The rule for both apps
 - **In the app so far only `CloudGate`**: before Free Up Space or a hide takes originals off the iPhone, it looks for `fotos-library.json` in Drime. A cloud
   in it that this version can't check (anything but Drime) keeps every original. No file: as before. **It has to be in a release before step 2's**, or older
   installs would free photos that never reached the other cloud.
-- **Step 2, first part**: `KoofrStore`, `PCloudStore` and the copy engine `CloudSync` (what a phone knows of a cloud: `CloudState`). Not used by the app yet, and
-  never tried against the real services: the owner's test accounts come later. What to check then is `docs/cloud-checks.md`; the "Cloud live check" workflow
+- **Step 2, first part**: `KoofrStore`, `PCloudStore` and the copy engine `CloudSync` (what a phone knows of a cloud: `CloudState`). Never tried against the real services: the owner's test accounts come later. What to check then is `docs/cloud-checks.md`; the "Cloud live check" workflow
   (`CloudCheck/`) does most of it. Both use Fotos' own `.fotos-trash`, not the clouds' trash.
-- **Not there yet**: the app writes neither `fotos-library.json` nor the deletion log nor the photo index, has no sign-in for these clouds, and everything still
-  runs through Drime.
+- **Step 2, second part: in the app, with no screen.** `Clouds` connects, writes `fotos-library.json` and the deletion log, copies after each backup
+  (`CloudSync`), and holds originals back (`Clouds.holding`, asked by Free Up Space and Hide) until every cloud has them. Nothing can connect a cloud yet, so
+  for the owner nothing changes but one more listing of `Camera uploads` after a backup. Which files a cloud holds: `CloudPhotos` (a file is its photo and its
+  content). New files are downloaded from Drime; reading them from the iPhone instead is still to do.
+- **Not there yet**: the screen (sign-in, per-cloud status, pause, remove, Make Main, the "disappeared" list), the photo index, use without Drime, and a test of
+  the app side in the simulator (comes with the screen). A photo another device deletes is only found here under the same photo ID: the photo index settles that.
