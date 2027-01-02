@@ -1,10 +1,42 @@
 {
 "discover": false,
-"limit": 100,
+"limit": 0,
 "test": [
 {
-"model": "embeddinggemma2-70",
-"sets": "coco"
+"model": "siglip2-b16-w8",
+"sets": "coco words xm"
+},
+{
+"model": "pe-s-w8",
+"sets": "coco words xm"
+},
+{
+"model": "siglip2-b32-w8",
+"sets": "coco words xm"
+},
+{
+"model": "tipsv1-s14-w8",
+"sets": "coco words xm"
+},
+{
+"model": "mobileclip2-s0",
+"sets": "coco words xm"
+},
+{
+"model": "mobileclip2-s2",
+"sets": "coco words xm"
+},
+{
+"model": "eva02-b16",
+"sets": "coco words xm"
+},
+{
+"model": "tinyclip-39m",
+"sets": "coco words xm"
+},
+{
+"model": "tinyclip-61m",
+"sets": "coco words xm"
 }
 ],
 "speed": []
