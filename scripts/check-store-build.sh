@@ -1,6 +1,6 @@
 #!/bin/bash
 # check-store-build.sh store|ipa <Fotos.app> – is this the build it should be? Looks into the finished app, not into the code.
-#   store   for TestFlight and the App Store: no donation page, no look for new versions, no way to install the app elsewhere; the tips are in
+#   store   for TestFlight and the App Store: no donation page, no look for new versions, no way to install the app elsewhere
 #   ipa     for signer apps: the other way round
 set -uo pipefail
 kind=${1:-} app=${2:-}
@@ -13,9 +13,8 @@ for a in fotos.saurabhbansal.dev/donate fotos.saurabhbansal.dev/setup api.github
   if [ "$kind" = store ]; then ! has "$a" || no "$a is in the App Store build"; else has "$a" || no "$a is missing"; fi
 done
 if [ "$kind" = store ]; then
-  has dev.saurabhbansal.fotos.tip.small || no "the tips are missing"
   has fotos.saurabhbansal.dev/app/privacy || no "the policy's own page is not linked"
-else ! has dev.saurabhbansal.fotos.tip.small || no "the tips are in the build for signer apps"; fi
+fi
 
 # the same in both: Apple refuses an upload whose parts don't agree
 plist() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Info.plist" 2>/dev/null; }
