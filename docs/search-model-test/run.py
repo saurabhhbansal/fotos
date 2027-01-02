@@ -86,7 +86,9 @@ def cutoff(im, tx, qs):
     def parts(h):
         out = []
         for t, q in zip(tx, qs):
-            y, n = np.zeros(len(im), bool), np.zeros(len(im), bool); y[q["yes"]] = True; n[q["no"]] = True
+            y, n = np.zeros(len(im), bool), np.zeros(len(im), bool); y[q["yes"]] = True
+            if "no" in q: n[q["no"]] = True
+            else: n = ~y                       # COCO: every photo was looked at for all 80 objects
             k = half == h
             if y[k].any() and n[k].any(): out.append((im[k] @ t, y[k], n[k]))
         return out
@@ -96,7 +98,7 @@ def cutoff(im, tx, qs):
     best = max(((np.mean([rule(*p, l, w) for p in tune]), l, w) for l in lows for w in np.linspace(1, 8, 15) * spread), key=lambda x: x[0])
     f = [rule(*p, best[1], best[2]) for p in test]
     return {"low": round(float(best[1]), 4), "window": round(float(best[2]), 4), "f1_tuned_on": round(float(best[0] * 100), 2),
-            "f1": round(float(np.mean(f) * 100), 2), "f1_each": [round(float(x * 100), 1) for x in f]}
+            "f1": round(float(np.mean(f) * 100), 2), "today": round(float(np.mean([rule(*p, .16, .07) for p in test]) * 100), 2), "f1_each": [round(float(x * 100), 1) for x in f]}
 
 
 if __name__ == "__main__":
@@ -131,7 +133,7 @@ if __name__ == "__main__":
                         ap.append(precision(im8[k] @ v, y[k]))
                     ok = [x for x in ap if x is not None]
                     r["words"][how] = {"prompt": pre, "map": round(float(np.mean(ok) * 100), 2), "each": [None if x is None else round(x * 100, 1) for x in ap]}
-                    if st == "words": r["words"][how]["cutoff"] = cutoff(im8, tx, queries)
+                    r["words"][how]["cutoff"] = cutoff(im8, tx, queries)
                     w = r["words"][how]; print(key, st, how, "mAP", w["map"], {k: v for k, v in w.get("cutoff", {}).items() if k != "f1_each"}, flush=True)
             r["minutes"] = round((time.time() - t) / 60, 1); r["photos_per_second"] = round(len(files) / ti, 2)
             print(key, st, "done", r["minutes"], "min;", r["photos_per_second"], "photos/s", flush=True)

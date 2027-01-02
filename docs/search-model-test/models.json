@@ -1,8 +1,8 @@
 {"models": [
-{"key": "mobileclip-s0", "name": "MobileCLIP-S0", "by": "Apple", "since": "2024-03", "loader": "onnx", "repo": "Xenova/mobileclip_s0", "params": [11400000, 42400000], "note": "today's model in the iPhone app"},
+{"key": "mobileclip-s0", "name": "MobileCLIP-S0", "by": "Apple", "since": "2024-03", "loader": "onnx", "repo": "Xenova/mobileclip_s0", "params": [11400000, 42400000], "note": "today's model in the iPhone app", "paper": {"coco_t2i": 40.4, "coco_i2t": 58.7}},
 {"key": "pe-t", "name": "PE-Core-T/16 384", "by": "Meta", "since": "2025-07", "loader": "openclip", "arch": "PE-Core-T-16-384", "tag": "meta", "paper": {"coco_t2i": 33.0}},
 {"key": "pe-s", "name": "PE-Core-S/16 384", "by": "Meta", "since": "2025-07", "loader": "openclip", "arch": "PE-Core-S-16-384", "tag": "meta", "paper": {"coco_t2i": 42.6}},
-{"key": "pe-b", "name": "PE-Core-B/16", "by": "Meta", "since": "2025-04", "loader": "openclip", "arch": "PE-Core-B-16", "tag": "meta", "paper": {"coco_t2i": 50.9}},
+{"key": "pe-b", "name": "PE-Core-B/16", "by": "Meta", "since": "2025-04", "loader": "openclip", "arch": "PE-Core-B-16", "tag": "meta", "paper": {"coco_t2i": 50.9, "coco_i2t": 71.0}},
 {"key": "siglip2-b32", "name": "SigLIP 2 B/32 256", "by": "Google", "since": "2025-02", "loader": "openclip", "arch": "ViT-B-32-SigLIP2-256", "tag": "webli", "paper": {"coco_t2i": 47.2, "coco_i2t": 63.7}},
 {"key": "siglip2-b16", "name": "SigLIP 2 B/16", "by": "Google", "since": "2025-02", "loader": "openclip", "arch": "ViT-B-16-SigLIP2", "tag": "webli", "paper": {"coco_t2i": 52.1, "coco_i2t": 68.9}},
 {"key": "siglip2-b16-256", "name": "SigLIP 2 B/16 256", "by": "Google", "since": "2025-02", "loader": "openclip", "arch": "ViT-B-16-SigLIP2-256", "tag": "webli", "paper": {"coco_t2i": 53.2, "coco_i2t": 69.7}},
@@ -11,14 +11,14 @@
 {"key": "tipsv1-b14", "name": "TIPS B/14", "by": "Google", "since": "2026-08", "loader": "hf_dual", "repo": "google/tipsv1-b14", "size": 448},
 {"key": "tipsv1-s14", "name": "TIPS S/14", "by": "Google", "since": "2026-08", "loader": "hf_dual", "repo": "google/tipsv1-s14", "size": 448},
 {"key": "embeddinggemma2-70", "name": "EmbeddingGemma 2, 70 parts a photo", "by": "Google", "since": "2026-10", "loader": "sentence", "repo": "google/embeddinggemma-2", "params": [167364608, 271395840], "size": 384, "detail": 70, "batch": 8, "prompt_name": "SearchQuery", "prompt": ""},
-{"key": "laion-b32", "name": "LAION ViT-B/32", "by": "LAION", "since": "2022-09", "loader": "openclip", "arch": "ViT-B-32", "tag": "laion2b_s34b_b79k", "note": "the model in Fotos for Android"},
-{"key": "laion-b16", "name": "LAION ViT-B/16", "by": "LAION", "since": "2023-01", "loader": "openclip", "arch": "ViT-B-16", "tag": "laion2b_s34b_b88k"},
-{"key": "datacomp-b32", "name": "DataComp ViT-B/32 256", "by": "LAION", "since": "2023-09", "loader": "openclip", "arch": "ViT-B-32-256", "tag": "datacomp_s34b_b86k"},
-{"key": "datacomp-b16", "name": "DataComp ViT-B/16", "by": "LAION", "since": "2023-04", "loader": "openclip", "arch": "ViT-B-16", "tag": "datacomp_xl_s13b_b90k"},
-{"key": "eva02-b16", "name": "EVA-02 CLIP B/16", "by": "BAAI", "since": "2023-04", "loader": "openclip", "arch": "EVA02-B-16", "tag": "merged2b_s8b_b131k"},
+{"key": "laion-b32", "name": "LAION ViT-B/32", "by": "LAION", "since": "2022-09", "loader": "openclip", "arch": "ViT-B-32", "tag": "laion2b_s34b_b79k", "note": "the model in Fotos for Android", "paper": {"coco_t2i": 39.3, "coco_i2t": 56.3}},
+{"key": "laion-b16", "name": "LAION ViT-B/16", "by": "LAION", "since": "2023-01", "loader": "openclip", "arch": "ViT-B-16", "tag": "laion2b_s34b_b88k", "paper": {"coco_t2i": 42.3, "coco_i2t": 59.4}},
+{"key": "datacomp-b32", "name": "DataComp ViT-B/32 256", "by": "LAION", "since": "2023-09", "loader": "openclip", "arch": "ViT-B-32-256", "tag": "datacomp_s34b_b86k", "paper": {"coco_t2i": 39.9, "coco_i2t": 57.9}},
+{"key": "datacomp-b16", "name": "DataComp ViT-B/16", "by": "LAION", "since": "2023-04", "loader": "openclip", "arch": "ViT-B-16", "tag": "datacomp_xl_s13b_b90k", "paper": {"coco_t2i": 40.2, "coco_i2t": 57.4}},
+{"key": "eva02-b16", "name": "EVA-02 CLIP B/16", "by": "BAAI", "since": "2023-04", "loader": "openclip", "arch": "EVA02-B-16", "tag": "merged2b_s8b_b131k", "paper": {"coco_t2i": 42.2, "coco_i2t": 58.7}},
 {"key": "vitamin-s", "name": "ViTamin-S LTT", "by": "ByteDance, Johns Hopkins", "since": "2024-04", "loader": "openclip", "arch": "ViTamin-S-LTT", "tag": "datacomp1b"},
 {"key": "tinyclip-39m", "name": "TinyCLIP 39M/16", "by": "Microsoft", "since": "2023-12", "loader": "hf_clip", "repo": "wkcn/TinyCLIP-ViT-39M-16-Text-19M-YFCC15M"},
 {"key": "tinyclip-61m", "name": "TinyCLIP 61M/32", "by": "Microsoft", "since": "2023-12", "loader": "hf_clip", "repo": "wkcn/TinyCLIP-ViT-61M-32-Text-29M-LAION400M"},
-{"key": "mobileclip2-s0", "name": "MobileCLIP 2 S0", "by": "Apple", "since": "2025-08", "loader": "openclip", "arch": "MobileCLIP2-S0", "tag": "dfndr2b", "note": "for comparison only"},
-{"key": "mobileclip2-s2", "name": "MobileCLIP 2 S2", "by": "Apple", "since": "2025-08", "loader": "openclip", "arch": "MobileCLIP2-S2", "tag": "dfndr2b", "note": "for comparison only"}
+{"key": "mobileclip2-s0", "name": "MobileCLIP 2 S0", "by": "Apple", "since": "2025-08", "loader": "openclip", "arch": "MobileCLIP2-S0", "tag": "dfndr2b", "note": "for comparison only", "paper": {"coco_t2i": 43.7, "coco_i2t": 62.7}},
+{"key": "mobileclip2-s2", "name": "MobileCLIP 2 S2", "by": "Apple", "since": "2025-08", "loader": "openclip", "arch": "MobileCLIP2-S2", "tag": "dfndr2b", "note": "for comparison only", "paper": {"coco_t2i": 48.8, "coco_i2t": 66.7}}
 ]}
