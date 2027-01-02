@@ -12,6 +12,8 @@ protocol CloudHTTP: Sendable {
     /// The body is the file
     func upload(_ request: URLRequest, body: URL) async throws -> (Data, Int)
     func download(_ request: URLRequest, to url: URL) async throws -> Int
+    /// The status and the address in `Location`, where an upload in parts goes on
+    func start(_ request: URLRequest) async throws -> (Int, URL?)
 }
 
 #if !os(Linux)
@@ -35,6 +37,11 @@ struct URLSessionHTTP: CloudHTTP {
         } else { try? FileManager.default.removeItem(at: file) }
         return status
     }
+    func start(_ request: URLRequest) async throws -> (Int, URL?) {
+        let (_, r) = try await reachable { try await session.data(for: request) }
+        let answer = r as? HTTPURLResponse
+        return (answer?.statusCode ?? 0, answer?.value(forHTTPHeaderField: "Location").flatMap { URL(string: $0) })
+    }
     private func reachable<T: Sendable>(_ work: () async throws -> T) async throws -> T {
         do { return try await work() } catch let e as URLError where e.code != .cancelled { throw CloudError.offline }
     }
@@ -42,6 +49,25 @@ struct URLSessionHTTP: CloudHTTP {
 #endif
 
 enum CloudRequest {
+    static func size(_ file: URL) throws -> Int64 {
+        Int64(try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+    }
+
+    /// Part of a file as a file of its own (videos don't fit in memory). The caller removes it.
+    static func part(of source: URL, from offset: Int64, length: Int) throws -> URL {
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("cloud-part-\(UUID().uuidString)")
+        _ = FileManager.default.createFile(atPath: out.path, contents: nil)
+        let to = try FileHandle(forWritingTo: out), from = try FileHandle(forReadingFrom: source)
+        defer { try? to.close(); try? from.close() }
+        try from.seek(toOffset: UInt64(offset))
+        var left = length
+        while left > 0, let chunk = try from.read(upToCount: min(left, 4 << 20)), !chunk.isEmpty {
+            try to.write(contentsOf: chunk)
+            left -= chunk.count
+        }
+        return out
+    }
+
     static func make(_ base: URL, _ path: String, _ query: [(String, String)] = [], method: String = "GET") -> URLRequest {
         var c = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty {
@@ -57,7 +83,7 @@ enum CloudRequest {
     /// A multipart body with one file, written to a file of its own (videos don't fit in memory). The caller removes it.
     static func multipart(_ source: URL, name: String, boundary: String) throws -> URL {
         let body = FileManager.default.temporaryDirectory.appendingPathComponent("cloud-body-\(UUID().uuidString)")
-        FileManager.default.createFile(atPath: body.path, contents: nil)
+        _ = FileManager.default.createFile(atPath: body.path, contents: nil)
         let out = try FileHandle(forWritingTo: body)
         defer { try? out.close() }
         let safe = name.replacingOccurrences(of: "\"", with: "'").replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")

@@ -19,7 +19,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Build the check with the app's cloud connections
-        run: swiftc -O -o cloud-live-check App/Cloud/{CloudStore,CloudHTTP,KoofrStore,PCloudStore}.swift CloudCheck/main.swift
+        run: swiftc -O -o cloud-live-check App/Cloud/{CloudStore,CloudHTTP,CloudHashes,KoofrStore,PCloudStore}.swift CloudCheck/main.swift
       - name: Run against the test accounts
         env:
           TEST_KOOFR_EMAIL: ${{ secrets.TEST_KOOFR_EMAIL }}
