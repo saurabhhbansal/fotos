@@ -1682,25 +1682,36 @@ final class DrimeLayout {
     func reserve(_ name: String, in folder: Folder, for owner: String) async throws -> String {
         let id = folder.entry.id
         try await look(into: folder.entry)
-        return names.reserve(name, in: id, for: owner, taken: Ledger.shared.names(in: id).union(looked[id]?.names ?? []))
+        while true {
+            let n = names.reserve(name, in: id, for: owner, taken: Ledger.shared.names(in: id).union(looked[id]?.names ?? []))
+            // Asked once more right before the upload: a name somebody else (Drime's own app, the web page) took since would be lost for good.
+            // Not possible now: then this photo waits.
+            if let l = looked[id], -l.at.timeIntervalSinceNow < Self.fresh { return n }
+            guard try await DrimeAPI.shared.isTaken(n, in: folder.entry) else { return n }
+            Log.note("backup: a name was taken since the folder was listed")
+            names.release(owner)
+            looked[id, default: (Set(), .distantPast, .distantPast)].names.insert(n.lowercased())
+        }
     }
     func release(_ owner: String) { names.release(owner) }
+    /// So long a folder's listing counts as just read, in seconds (0 in the self-test)
+    static var fresh = 10.0
     private var names = UploadNames()
     /// The names in a folder as Drime last said, and how long that is good for
-    private var looked: [Int64: (names: Set<String>, until: Date)] = [:]
+    private var looked: [Int64: (names: Set<String>, until: Date, at: Date)] = [:]
     private var looking: [Int64: Task<[DrimeEntry], Error>] = [:]
 
     /// Somebody may have put a file there since the last listing. Asked again after a quarter of an hour, in a very large folder less often.
     private func look(into folder: DrimeEntry) async throws {
         let id = folder.id, now = Date()
         if let l = looked[id], l.until > now { return }
-        // Many thousand names take longer than iOS gives the app in the background: then the last listing has to do
+        // Many thousand names take longer than iOS gives the app in the background: then the last listing has to do, and `reserve` asks for the one
         if !LongWork.inFrontOrGranted, Ledger.shared.names(in: id).count > 3000 { return }
         let work = looking[id] ?? Task { try await DrimeAPI.shared.children(of: folder) }
         looking[id] = work
         defer { looking[id] = nil }
         let files = try await work.value
-        looked[id] = (Self.names(files), Date().addingTimeInterval(max(900, 20 * Date().timeIntervalSince(now))))
+        looked[id] = (Self.names(files), Date().addingTimeInterval(max(900, 20 * Date().timeIntervalSince(now))), now)
     }
     private static func names(_ files: [DrimeEntry]) -> Set<String> { Set(files.map { $0.name.lowercased() }) }
 
@@ -1733,7 +1744,7 @@ final class DrimeLayout {
                 guard seen.insert(dir.entry.id).inserted else { continue }   // one chosen folder can lie in another
                 byID[dir.entry.id] = dir
                 let inside = try await DrimeAPI.shared.children(of: dir.entry)
-                looked[dir.entry.id] = (Self.names(inside), Date().addingTimeInterval(900))
+                looked[dir.entry.id] = (Self.names(inside), Date().addingTimeInterval(900), Date())
                 for e in inside {
                     if e.isFolder {
                         let key = "\(below)/\(e.name)"

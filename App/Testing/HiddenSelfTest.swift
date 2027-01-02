@@ -602,6 +602,15 @@ enum HiddenSelfTest {
         let second = ledger.record(local: b).flatMap { drime.file($0.entryID) }
         expect(drime.file(first)?.data == one, "the first one is still in Drime")
         expect(second?.data == two && second?.name == "SAME (1).JPG", "the second one has a name of its own: \(second?.name ?? "-")")
+
+        // the app knows the folder, and then Drime's own app puts a file there
+        DrimeLayout.fresh = 0
+        defer { DrimeLayout.fresh = 10 }
+        let theirs = drime.add("THIRD.JPG", Data("theirs".utf8), mime: "image/jpeg", in: drime.file(first)?.parent)
+        let c = await photo(named: "THIRD.JPG"), three = await bytes(c)
+        await backUp([c])
+        let third = ledger.record(local: c).flatMap { drime.file($0.entryID) }
+        expect(drime.file(theirs.id)?.data == theirs.data && third?.data == three && third?.name == "THIRD (1).JPG", "a name that was taken since is asked for: \(third?.name ?? "-")")
     }
 
     /// Drime says nothing about the files in a folder that was moved to the trash
