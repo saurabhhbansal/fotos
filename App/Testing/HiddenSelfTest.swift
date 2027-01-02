@@ -767,6 +767,7 @@ enum HiddenSelfTest {
             let i = id(e)
             let freed = await FreeUp.shared.remove([e].compactMap(asset))
             expect(freed == 1 && !inPhotos(e), "then it leaves: \(freed)")
+            await active(); await index.linkCopies()   // until the index says so, deleting looks for it in Photos
             let before = await koofr.paths.filter { $0.hasPrefix(CloudFiles.trashFolder) }.count
             try await Actions.delete([i])
             await clouds.copyNow()
