@@ -41,7 +41,6 @@ final class CollectionsModel {
     var days: [DayGroup] = []
     var dayCovers: [Date: String] = [:]
     var trips: [Trip] = []
-    var userName = ""
     var loaded = false
 
     /// „Aus Empfohlenen entfernen“ (REA: PXPhotoKitRemoveFromFeaturedPhotosActionPerformer) – gemerkt auf dem Gerät.
@@ -106,7 +105,6 @@ final class CollectionsModel {
         featured = picks.filter { Self.offers($0.id) }
         markers = await mk ?? []
         await folders
-        userName = (await me)?.name ?? ""
         loaded = true
         // danach einzeln prüfen (Fotos ohne KI-Merkmale fängt die Suche oben nicht)
         let bad = await SensitiveFilter.flagged(picks, account: account)
@@ -245,7 +243,7 @@ struct CollectionsView: View {
         .sheet(isPresented: $newAlbum) { NewAlbumSheet() }
         .sheet(isPresented: $createMemory) { CreateMemorySheet() }
         .sheet(isPresented: $showAccount) {
-            AccountSheet(name: model.userName) { await model.load(); await timeline.reload(); await timeline.loadAll() }
+            AccountSheet { await model.load(); await timeline.reload(); await timeline.loadAll() }
         }
         .onDisappear { if reordering { endReorder() } }
         // Recently Deleted opens with its list ready (metadata only, shown after the unlock)
@@ -373,7 +371,7 @@ struct CollectionsView: View {
             // like Photos: the avatar opens an account sheet (counts, settings, sign out), not a menu
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showAccount = true } label: {
-                    AccountAvatar(name: model.userName, size: 44).contentShape(.circle)
+                    AccountAvatar(size: 44).contentShape(.circle)
                         #if !APPSTORE
                         .overlay(alignment: .topTrailing) { UpdateMark() }
                         #endif

@@ -5,7 +5,7 @@ struct AgentRow: View {
     var body: some View {
         let n = AgentCenter.inUse ? AgentCenter.shared.requests.count : 0
         // (`.badge` stands behind the arrow here)
-        NavigationLink { AgentPage() } label: { LabeledContent("AI") { if n > 0 { Text(n.formatted()) } } }
+        NavigationLink { AgentPage() } label: { MenuLabel("AI", "sparkles", n > 0 ? n.formatted() : "") }
             .accessibilityIdentifier("account.agents")
     }
 }
