@@ -1,11 +1,29 @@
 // Checks the backup and preview decisions without a simulator:
-//   swiftc Shared/FileNames.swift App/Backup/FolderTrail.swift App/Backup/BackupRules.swift App/Backup/BackupScope.swift App/Core/PreviewPolicy.swift scripts/check-backup.swift -o /tmp/check-backup && /tmp/check-backup
+//   swiftc Shared/FileNames.swift App/Backup/FolderTrail.swift App/Drime/Departure.swift App/Backup/BackupRules.swift App/Backup/BackupScope.swift App/Core/PreviewPolicy.swift scripts/check-backup.swift -o /tmp/check-backup && /tmp/check-backup
 import Foundation
 
 @main struct Check {
     static var failures = 0
     static func expect(_ ok: Bool, _ what: String, line: Int = #line) {
         if !ok { failures += 1; print("FAILED line \(line): \(what)") }
+    }
+
+    /// A deletion that was cut off
+    static func departures() {
+        typealias I = Departure.Item
+        let a = I(photos: ["a"], records: ["a"], files: [1, 2], hidden: []), b = I(photos: ["b", "b2"], records: ["b"], files: [3], hidden: [])
+        let c = I(photos: [], records: [], files: [4], hidden: [])
+        func due(_ i: [I], removed: Bool, _ present: Set<String>) -> [Int64] {
+            Departure(id: "1", at: 1, items: i, removed: removed).due(present: present).flatMap(\.files)
+        }
+        expect(due([a, b, c], removed: true, []) == [1, 2, 3, 4], "Drime was out of reach: all of it")
+        expect(due([a, b, c], removed: false, []) == [1, 2, 3, 4], "ended before the answer was noted")
+        expect(due([a, b, c], removed: false, ["a", "b", "b2"]).isEmpty, "declined, or never answered: nothing, also not what is only in Drime")
+        expect(due([a, b, c], removed: true, ["a"]) == [3, 4], "recovered in Photos meanwhile: it keeps its files")
+        expect(due([a, b], removed: true, ["b2"]) == [1, 2], "one of its copies is there")
+        expect(due([c], removed: false, []).isEmpty, "only in Drime, and nobody answered")
+        let d = Departure(id: "1", at: 1, items: [a], removed: true)
+        expect((try? JSONDecoder().decode(Departure.self, from: JSONEncoder().encode(d))) == d, "stored and read again")
     }
 
     /// Which albums are backed up
@@ -50,11 +68,13 @@ import Foundation
         expect(H.isHidden("A", entries: [7, 11], flagged: ["drime-11"]), "another form of the photo")
         expect(H.ids("A", entries: [7, 11]) == ["A", "drime-7", "drime-11"], "every ID")
         expect(!H.isHidden("A", entries: [7, 11], flagged: Set(["A", "drime-7", "drime-11", "C"]).subtracting(H.ids("A", entries: [7, 11]))), "shown again")
-        expect(H.leftUnnoted(freed: false, present: false, snapshot: true, hidden: true, full: true), "removed, not noted")
-        expect(!H.leftUnnoted(freed: false, present: true, snapshot: true, hidden: true, full: true), "prompt declined: still in Photos")
-        expect(!H.leftUnnoted(freed: false, present: false, snapshot: true, hidden: true, full: false), "limited access: may still be there")
-        expect(!H.leftUnnoted(freed: false, present: false, snapshot: true, hidden: false, full: true), "deleted by the owner, not hidden")
-        expect(!H.leftUnnoted(freed: true, present: false, snapshot: true, hidden: true, full: true), "noted")
+        expect(H.leftUnnoted(freed: false, present: false, snapshot: true, hidden: true, leaving: false, full: true), "removed, not noted")
+        expect(!H.leftUnnoted(freed: false, present: true, snapshot: true, hidden: true, leaving: false, full: true), "prompt declined: still in Photos")
+        expect(!H.leftUnnoted(freed: false, present: false, snapshot: true, hidden: true, leaving: false, full: false), "limited access: may still be there")
+        expect(!H.leftUnnoted(freed: false, present: false, snapshot: true, hidden: false, leaving: false, full: true), "deleted by the owner, not hidden")
+        expect(H.leftUnnoted(freed: false, present: false, snapshot: true, hidden: false, leaving: true, full: true), "freed, not noted")
+        expect(!H.leftUnnoted(freed: false, present: true, snapshot: true, hidden: false, leaving: true, full: true), "free up declined")
+        expect(!H.leftUnnoted(freed: true, present: false, snapshot: true, hidden: true, leaving: false, full: true), "noted")
         expect(H.time(after: nil, now: 5) == 5 && H.time(after: 9, now: 5) > 9, "always after the change it replaces")
         expect(H.shows(file: "A-v1.jpg", ["A"]) && !H.shows(file: "AB-v1.jpg", ["A"]) && !H.shows(file: "A-v1.jpg", []), "stored picture")
 
@@ -216,6 +236,7 @@ import Foundation
     }
 
     static func main() {
+        departures()
         typealias R = BackupRules
         // what needs a backup
         func need(_ m: Double?, _ r: Double?, freed: Bool = false, copy: Bool = false, shared: Bool = false) -> R.Need {

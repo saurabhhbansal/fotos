@@ -272,11 +272,10 @@ final class AgentCenter {
             case "delete_items":
                 guard !ids.isEmpty else { done(0); return .done }
                 do { try await ImmichClient.shared.trash(ids) }
-                catch Actions.DeleteFailure.disconnected { return .open(String(localized: "Connect Drime before deleting backed-up items.")) }
-                catch Actions.DeleteFailure.unconfirmed(let removedLocal) {
-                    guard removedLocal else { return .open(String(localized: "Couldn’t confirm deletion. Check Drime Trash and try again.")) }
+                catch let e as Actions.DeleteFailure {
+                    guard e.done else { return .open(e.text) }
                     done(ids.count)
-                    return Answer(text: String(localized: "iPhone copies moved to Recently Deleted. Check Drime Trash separately."), resolved: true)
+                    return Answer(text: e.text, resolved: true)
                 } catch { return .open(String(localized: "Deletion cancelled or unavailable.")) }
                 done(ids.count)
                 return .done

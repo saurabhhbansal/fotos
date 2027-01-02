@@ -1166,3 +1166,43 @@ extension DrimeAPI {
     }
 }
 #endif
+
+#if canImport(CryptoKit)
+import CryptoKit
+
+extension DrimeAPI {
+    /// The app's own small files that it or other devices write again and again: lists, notes, parts of the analysis.
+    /// - Drime puts a file in the place of another one of its name, for good. So `old`, the copies the new one was made from, must hold nothing
+    ///   that was not read; a file of this name that is not among them must not be there.
+    /// - What is left of `old` (numbered copies) goes to the trash, with `proven` only once Drime proves that it holds the new file.
+    /// - `valid`: still the same account and folder? Asked after each step; if not, nothing else is touched and the result is nil.
+    /// - `exactly`: if Drime gave the file another name, `old` stays for those who look for this one.
+    @discardableResult
+    func replace(_ old: [Int64], with data: Data, as name: String, mime: String = "application/json", in folder: DrimeEntry, proven: Bool = true,
+                 exactly: Bool = false, valid: @Sendable () async -> Bool = { true }) async throws -> DrimeEntry? {
+        let dir = FileManager.default.temporaryDirectory, id = UUID().uuidString
+        let file = dir.appendingPathComponent("notes-\(id)"), body = dir.appendingPathComponent("notes-body-\(id)")
+        defer { try? FileManager.default.removeItem(at: file); try? FileManager.default.removeItem(at: body) }
+        try data.write(to: file, options: .atomic)
+        let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let up = Upload(file: file, name: name, size: Int64(data.count), mime: mime, parentID: folder.id, sha256: sha,
+                        lastModified: Int64(Date().timeIntervalSince1970 * 1000), workspace: folder.workspaceId ?? 0)
+        guard await valid() else { return nil }
+        let entry: DrimeEntry
+        if up.size >= Self.multipartCutoff {
+            entry = try await multipartUpload(up) { _ in }
+        } else {
+            let (d, resp) = try await upload(try directUploadRequest(up, body: body), body: body, on: session)
+            entry = try Self.uploadResult(d, resp)
+        }
+        guard await valid() else { return nil }
+        if proven {
+            guard try await verify(entry.id, sha256: sha) else { throw DrimeError.integrity }
+            guard await valid() else { return nil }
+        }
+        let stale = old.filter { $0 != entry.id }
+        if !stale.isEmpty, !exactly || entry.name == name { try? await trash(stale) }
+        return entry
+    }
+}
+#endif

@@ -7358,29 +7358,6 @@
         }
       }
     },
-    "iPhone copies moved to Recently Deleted. Check Drime Trash separately.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "variations": {
-            "device": {
-              "ipad": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "iPad copies moved to Recently Deleted. Check Drime Trash separately."
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "iPhone copies moved to Recently Deleted. Check Drime Trash separately."
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "On This iPhone": {
       "extractionState": "manual",
       "localizations": {

@@ -190,6 +190,8 @@ enum HiddenSelfTest {
             try await backAndForth()
             try await burstsAndRAWThatStay()
             try await deleteAndRecover()
+            try await deletionsCutOff()
+            await freeUpCutOff()
             try await twoPhones()
             try await afterReinstall()
             try await restoreOriginals()
@@ -1123,9 +1125,10 @@ enum HiddenSelfTest {
         await HiddenSync.sync()
         expect(manifest()?.entries.contains(form.id) == true, "the other form is on the list, too")
         await active(); try await Actions.delete([i])
+        expect(drime.file(form.id)?.trashed == true, "deleted with the photo")
         try await list()
         let left = HiddenRules.cloudID(form.id)
-        expect(!shown(left) && (index.item(left) == nil || hidden(left)), "left behind by a deletion: hidden")
+        expect(!shown(left) && (index.item(left) == nil || hidden(left)), "and not a photo of its own")
 
         // Drime holds the photo in another form only
         let b = await photo(), j = id(b), original = await bytes(b)
@@ -1238,6 +1241,67 @@ enum HiddenSelfTest {
         try await list()
         let cloud = HiddenRules.cloudID(e)
         expect(index.item(cloud) != nil && hidden(cloud) && !shown(cloud), "recovered in Drime: still hidden")
+    }
+
+    /// The photo leaves Photos, its files in Drime have to follow: offline, out of reach in between, and ended by iOS
+    static func deletionsCutOff() async throws {
+        begin("Deletions that are cut off")
+        func trashed(_ e: Int64?) -> Bool { e.flatMap { drime.file($0) }?.trashed == true }
+        func entry(_ l: String) -> Int64? { ledger.record(local: l)?.entryID }
+        let a = await photo(), i = id(a)
+        await backUp([a])
+        let e = entry(a)
+        drime.refuse = ""
+        do { try await Actions.delete([i]); expect(false, "offline: refused") }
+        catch { expect(error as? Actions.DeleteFailure == .unreachable, "offline: said so: \(error)") }
+        expect(inPhotos(a) && !trashed(e) && ledger.departures.isEmpty, "and nothing was deleted")
+        // Drime answers, and is out of reach by the time iOS has asked
+        drime.refuse = "file-entries/delete"
+        await active()
+        do { try await Actions.delete([i]); expect(false, "not finished") }
+        catch { expect(error as? Actions.DeleteFailure == .later, "said that it follows: \(error)") }
+        await index.linkCopies()
+        expect(!inPhotos(a) && !shown(i) && index.item(HiddenRules.cloudID(e ?? 0)) == nil && !trashed(e), "gone from Photos and from the library, not yet in Drime")
+        drime.refuse = nil
+        await Departures.finish()
+        expect(trashed(e) && ledger.departures.isEmpty && ledger.record(local: a) == nil, "finished later")
+
+        // the app ended right after the removal, or while iOS was asking
+        let b = await photo(), c = await photo()
+        await backUp([b, c])
+        let eb = entry(b), ec = entry(c)
+        func written(_ l: String) -> Departure {
+            Departure(id: l, at: 1, items: [.init(photos: [l], records: [l], files: [entry(l) ?? 0], hidden: [])])
+        }
+        ledger.save(written(b)); ledger.save(written(c))
+        if let x = asset(b) { await active(); try await FreeUp.deleteFromLibrary([x]) }
+        await index.linkCopies()
+        await Departures.finish()
+        expect(trashed(eb) && ledger.record(local: b) == nil, "removed, not noted: its file follows")
+        expect(!trashed(ec) && inPhotos(c) && ledger.record(local: c) != nil, "never removed: it keeps its file")
+        expect(ledger.departures.isEmpty, "nothing is left open")
+        // one of its files is gone from Drime for good: the others go all the same
+        let other = drime.add("FORM_\(count).JPG", picture(count, "form"), mime: "image/jpeg", in: ec.flatMap { drime.file($0) }?.parent)
+        if var r = ledger.record(local: c) { r.alternates = [999_999, other.id]; ledger.save(r) }
+        await index.linkCopies()
+        await active(); try await Actions.delete([id(c)])
+        expect(trashed(ec) && trashed(other.id), "all that is there goes")
+    }
+
+    static func freeUpCutOff() async {
+        begin("Free Up Space that is cut off")
+        let a = await photo(), b = await photo(), i = id(a)
+        await backUp([a, b])
+        for l in [a, b] {
+            guard let x = asset(l), var r = ledger.record(local: l) else { expect(false, "backed up"); return }
+            r.snapshot = FreeUp.snapshot(x, r); r.leaving = 1; ledger.save(r)
+        }
+        if let x = asset(a) { await active(); try? await FreeUp.deleteFromLibrary([x]) }
+        await index.linkCopies()
+        FreeUp.settle()
+        let r = ledger.record(local: a), s = ledger.record(local: b)
+        expect(r?.freed == true && r?.leaving == nil && shown(i), "removed, not noted: still in the library")
+        expect(s?.freed == false && s?.leaving == nil && s?.snapshot == nil && inPhotos(b), "never removed: as before")
     }
 
     static func twoPhones() async throws {

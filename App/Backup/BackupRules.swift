@@ -213,10 +213,10 @@ enum HiddenRules {
     /// Every ID under which the photo may be flagged: all of them are cleared by Unhide.
     static func ids(_ id: String, entries: [Int64]) -> Set<String> { Set([id] + entries.map(cloudID)) }
 
-    /// The app removed a hidden original from Photos, but ended before it noted that: the photo is not on the iPhone,
+    /// The app removed an original from Photos (Hide, or Free Up Space: `leaving`), but ended before it noted that: the photo is not on the iPhone,
     /// its record does not say "freed", and it would be shown nowhere. `full`: every photo on the iPhone is visible.
-    static func leftUnnoted(freed: Bool, present: Bool, snapshot: Bool, hidden: Bool, full: Bool) -> Bool {
-        full && hidden && snapshot && !freed && !present
+    static func leftUnnoted(freed: Bool, present: Bool, snapshot: Bool, hidden: Bool, leaving: Bool, full: Bool) -> Bool {
+        full && (hidden || leaving) && snapshot && !freed && !present
     }
 
     /// Time of a new change: now, but always after the change it replaces (the other iPhone's clock may be ahead).

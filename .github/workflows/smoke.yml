@@ -65,7 +65,7 @@ jobs:
           swiftc -parse-as-library App/Backup/RestoreRules.swift scripts/check-restore.swift -o /tmp/check-restore && /tmp/check-restore
       - name: Check backup and preview rules
         run: |
-          swiftc Shared/FileNames.swift App/Backup/FolderTrail.swift App/Backup/BackupRules.swift App/Backup/BackupScope.swift App/Core/PreviewPolicy.swift scripts/check-backup.swift -o /tmp/check-backup
+          swiftc Shared/FileNames.swift App/Backup/FolderTrail.swift App/Drime/Departure.swift App/Backup/BackupRules.swift App/Backup/BackupScope.swift App/Core/PreviewPolicy.swift scripts/check-backup.swift -o /tmp/check-backup
           /tmp/check-backup
           swiftc -parse-as-library App/Core/LogText.swift scripts/check-log.swift -o /tmp/check-log && /tmp/check-log
           swiftc -parse-as-library App/Core/ReportRules.swift App/Core/ReportSender.swift scripts/check-report.swift -o /tmp/check-report && /tmp/check-report

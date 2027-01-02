@@ -121,7 +121,7 @@ enum PhotoParts {
         var going = entries.subtracting([0])
         for r in Ledger.shared.records.values where r.localID != lid { going.subtract(r.entries) }
         guard !going.isEmpty else { return true }
-        do { try await DrimeAPI.shared.trash(going.sorted()) } catch { return false }
+        do { try await DrimeNow.trash(going.sorted()) } catch { return false }
         Ledger.shared.removeCloud(going.sorted())
         left = Array((left + going.sorted()).suffix(5000))
         return true

@@ -334,6 +334,7 @@ struct RootView: View {
                 PhotosWatch.shared.start(); BackupBadges.shared.recount()
                 HiddenSync.refresh(); AndroidNotes.shared.refresh(); Task { await PrivateHide.retryEdits(); await PhotoParts.tidy(); await resumeHiding() }
                 RestoreOriginals.shared.appeared()
+                Departures.resume()
                 AlbumSync.shared.kick()
                 BackupEngine.shared.runIfDue(); Task { await timeline.reload(); OfflineSync.shared.kick() }
             }

@@ -255,9 +255,18 @@ final class FreeUp {
         guard !going.isEmpty else { return (0, 0, offline ? 0 : seen, offline ? .offline : .done) }
         // what they take on this iPhone (motion and edit, too): can't be asked once they are gone
         let sizes = await Self.sizes(of: going)
+        // noted before the removal: if iOS ends the app right after it, the next start knows the photos still (`HiddenRules.leftUnnoted`)
+        func note(_ change: (inout BackupRecord) -> Void) {
+            Ledger.shared.together {
+                for a in going { if var r = Ledger.shared.record(local: a.localIdentifier) { change(&r); Ledger.shared.save(r) } }
+            }
+        }
+        let moment = Date().timeIntervalSince1970
+        note { $0.snapshot = snapshots[$0.localID]; $0.leaving = moment }
         do {
             try await Self.deleteFromLibrary(going)
         } catch {
+            note { $0.stayed() }
             for p in copies { try? FileManager.default.removeItem(at: p.file) }
             dropLeftovers(going)
             return (0, 0, seen, .declined)
@@ -265,17 +274,12 @@ final class FreeUp {
         // First of all: they are gone from Photos and shown from Drime now. (Ended by iOS while the copies are added,
         // the app would otherwise know nothing of these items any more; the offline sync makes missing copies later.)
         var bytes: Int64 = 0
-        Ledger.shared.together {
-            for a in going {
-                guard var r = Ledger.shared.record(local: a.localIdentifier) else { continue }
-                // Once Photos no longer owns this item, its hidden flag must survive in our catalog.
-                if a.isHidden || Ledger.shared.isHidden(r) { Ledger.shared.setHidden(r.assetID, true) }
-                r.freed = true
-                r.kept = nil
-                r.snapshot = snapshots[a.localIdentifier]
-                Ledger.shared.save(r)
-                bytes += sizes[a.localIdentifier].flatMap { $0 > 0 ? $0 : nil } ?? r.size
-            }
+        note { r in
+            // Once Photos no longer owns this item, its hidden flag must survive in our catalog.
+            if Ledger.shared.isHidden(r) { Ledger.shared.setHidden(r.assetID, true) }
+            r.snapshot = snapshots[r.localID]
+            r.left()
+            bytes += sizes[r.localID].flatMap { $0 > 0 ? $0 : nil } ?? r.size
         }
         // hidden while iOS was asking: a copy would show it in Photos
         for p in copies where Ledger.shared.record(local: p.localID).map({ Ledger.shared.isHidden($0) }) ?? true { try? FileManager.default.removeItem(at: p.file) }
@@ -292,6 +296,19 @@ final class FreeUp {
             }
         }
         return (going.count, bytes, seen, .done)
+    }
+
+    /// At the start, and when the app comes back: the app ended while iOS asked, and the photos are still there. (Those that are gone are
+    /// found out with the next look at the library.) Without this, deleting one of them in Photos later would count as freed.
+    static func settle() {
+        guard !shared.removing, PhotoAccess.full else { return }
+        let marked = Ledger.shared.records.values.filter { $0.leaving != nil && !$0.freed }.map(\.localID)
+        guard !marked.isEmpty else { return }
+        var there: [String] = []
+        PHAsset.fetchAssets(withLocalIdentifiers: marked, options: PhotoIndex.fetchOptions(hidden: true)).enumerateObjects { a, _, _ in there.append(a.localIdentifier) }
+        Ledger.shared.together {
+            for lid in there { if var r = Ledger.shared.record(local: lid) { r.stayed(); Ledger.shared.save(r) } }
+        }
     }
 
     /// Items that stay on the iPhone after all: iOS draws them from the original, a large preview would be a leftover.

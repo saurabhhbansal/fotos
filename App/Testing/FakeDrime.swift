@@ -179,6 +179,7 @@ final class FakeDrime: @unchecked Sendable {
             guard let f = files.first(where: { !$0.folder && $0.sha == sha && $0.workspace == space && (trash || !$0.trashed) }) else { return ok(["exists": false]) }
             return ok(["exists": true, "entry": f.json])
         case ("POST", "file-entries/delete"):
+            guard ids.allSatisfy({ file($0) != nil }) else { return missing }       // (strict: nobody knows if Drime takes the others)
             for id in ids { if b["deleteForever"] as? Bool == true { purge(id) } else { change(id) { $0.trashed = true } } }
             return ok(["status": "success"])
         case ("POST", "file-entries/restore"):

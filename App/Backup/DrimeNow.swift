@@ -70,6 +70,20 @@ final class DrimeNow {
         return true
     }
 
+    /// To the trash. Drime may refuse a whole list for one file it does not have any more: then the others go without it.
+    static func trash(_ files: [Int64]) async throws {
+        for start in stride(from: 0, to: files.count, by: 200) {
+            let some = Array(files[start..<min(files.count, start + 200)])
+            do { try await DrimeAPI.shared.trash(some) } catch DrimeError.http(let code, let text) where [400, 403, 404, 422].contains(code) {
+                let now = try await look()
+                var there: [Int64] = []
+                for f in some { if try await !now.isGone(f, workspace: Ledger.shared.cloud[f]?.workspace) { there.append(f) } }
+                guard there.count < some.count else { throw DrimeError.http(code, text) }
+                if !there.isEmpty { try await DrimeAPI.shared.trash(there) }
+            }
+        }
+    }
+
     private func reachable(_ parent: Int64?, in workspace: Int64) async throws -> Bool {
         while true {
             switch trail.next(from: parent) {

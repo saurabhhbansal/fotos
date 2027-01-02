@@ -2,7 +2,7 @@ import Foundation
 import Photos
 import UniformTypeIdentifiers
 
-enum SharingError: LocalizedError {
+enum SharingError: LocalizedError, Equatable {
     case notConnected, unknownAlbum, notOwner, noAddress, unknownPerson, holdsBackup, wrongFolder, listing, newerNotes, unknownPeople
     /// Turning a link off didn't work. `sure`: Drime said that it is still there. `why`: its reason, if it gave one
     case linkStillOn(sure: Bool, why: String?)
@@ -916,14 +916,9 @@ final class SharedAlbums {
 
     /// Uploads the new notes, then moves the versions they replace to the trash (exactly those that were read).
     private func write(_ m: SharedManifest, to folder: DrimeEntry, me: Int64, replacing old: [Int64]) async throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("shared-notes-\(UUID().uuidString).json")
-        defer { try? FileManager.default.removeItem(at: file) }
-        try JSONEncoder().encode(m).write(to: file, options: .atomic)
-        let e = try await send(file, name: SharedManifest.fileName(writer: me), mime: "application/json", modified: Date(), into: folder)
+        guard let e = try await api.replace(old, with: try JSONEncoder().encode(m), as: SharedManifest.fileName(writer: me), in: folder) else { return }
         notes[e.id] = m
         hasNotes.insert(folder.id)
-        let stale = old.filter { $0 != e.id }
-        if !stale.isEmpty { try? await api.trash(stale) }
     }
 
     private func reload(_ id: String) async {

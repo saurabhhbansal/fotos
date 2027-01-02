@@ -211,12 +211,9 @@ enum AssetActions {
                 try await ImmichClient.shared.trash(ids)
                 timeline.remove(ids)
                 done()
-            } catch Actions.DeleteFailure.disconnected {
-                app.toast(String(localized: "Connect Drime before deleting backed-up items."))
-            } catch Actions.DeleteFailure.unconfirmed(let removedLocal) {
-                app.toast(removedLocal
-                    ? String(localized: "iPhone copies moved to Recently Deleted. Check Drime Trash separately.")
-                    : String(localized: "Couldn’t confirm deletion. Check Drime Trash and try again."))
+            } catch let e as Actions.DeleteFailure {
+                if e.done { timeline.remove(ids); done() }
+                app.toast(e.text)
             } catch {
                 app.toast(String(localized: "Deletion cancelled or unavailable."))
             }

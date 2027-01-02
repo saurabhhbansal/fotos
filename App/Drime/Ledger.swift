@@ -86,6 +86,13 @@ struct BackupRecord: Codable, Sendable, Hashable {
     var replacedEdits: [Int64]? = nil
     /// One of its files is no longer in Drime: when Drime last said so (seconds since 1970, `GoneFromDrime`)
     var lost: Double? = nil
+    /// Free Up Space asked iOS to remove it (seconds since 1970): with `snapshot`, enough to know it again if the app is ended right after
+    var leaving: Double? = nil
+
+    /// Photos has let go of it: shown from `snapshot` and Drime from here on
+    mutating func left() { freed = true; kept = nil; leaving = nil }
+    /// It stays in Photos after all
+    mutating func stayed() { leaving = nil; snapshot = nil }
 
     /// Another edited version is in Drime now, or none any more (nil): what becomes of the one before (`BackupRules.oldEdit`).
     mutating func setEdit(_ new: (entry: Int64, hash: String, here: Bool)?, modified mod: Double, several: Bool) {
@@ -209,6 +216,8 @@ final class Ledger {
     private(set) var sizes: [String: Int64] = [:]
     /// Photos items that are compressed copies by their name, linked to a record or not
     private(set) var markedCopies: Set<String> = []
+    /// Deletions that are not finished (`Departures`)
+    private(set) var departures: [String: Departure] = [:]
     /// Changes whenever records or the cloud index change (catalog rebuilds compare it).
     private(set) var revision = 0
     /// Counts what must not be shown any more: something was hidden, deleted or left with its account. A list of the library made
@@ -235,6 +244,7 @@ final class Ledger {
             CREATE TABLE IF NOT EXISTS extra (asset_id TEXT PRIMARY KEY, value BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS name (local_id TEXT PRIMARY KEY, value BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS size (file TEXT PRIMARY KEY, value BLOB NOT NULL);
+            CREATE TABLE IF NOT EXISTS departure (id TEXT PRIMARY KEY, value BLOB NOT NULL);
             """)
         let dec = JSONDecoder()
         for (k, v) in rows("SELECT local_id, value FROM backup") {
@@ -254,6 +264,7 @@ final class Ledger {
             names[k] = n
             if StandIn.isMarked(n) { markedCopies.insert(k) }
         }
+        for (k, v) in rows("SELECT id, value FROM departure") { departures[k] = try? dec.decode(Departure.self, from: v) }
         for (k, v) in rows("SELECT file, value FROM size") { sizes[k] = String(data: v, encoding: .utf8).flatMap(Int64.init) }
     }
 
@@ -305,6 +316,26 @@ final class Ledger {
         if let s = r.standIn { standIns[s] = nil }
         delete("DELETE FROM backup WHERE local_id = ?", text: id)
         revision += 1; tookAway()
+    }
+
+    // MARK: Deletions under way
+
+    func save(_ d: Departure) {
+        departures[d.id] = d
+        write("INSERT OR REPLACE INTO departure VALUES (?, ?)", d.id, d)
+    }
+    func remove(departure id: String) {
+        guard departures.removeValue(forKey: id) != nil else { return }
+        delete("DELETE FROM departure WHERE id = ?", text: id)
+        revision += 1
+    }
+    /// The library without what was deleted and only waits for Drime
+    var shown: (records: [String: BackupRecord], cloud: [Int64: CloudItem]) {
+        let going = departures.values.filter(\.removed).flatMap(\.items)
+        guard !going.isEmpty else { return (records, cloud) }
+        let lids = Set(going.flatMap(\.records)), left = records.filter { !lids.contains($0.key) }
+        let files = Set(going.flatMap(\.files)).subtracting(left.values.flatMap(\.entries))
+        return (left, cloud.filter { !files.contains($0.key) })
     }
 
     /// All Drime entry IDs that belong to a known iPhone asset (they are not shown a second time as cloud items).
@@ -410,8 +441,8 @@ final class Ledger {
     /// hidden) stays: for an account without an Android phone it is kept nowhere else, and it counts again with the same account. Drime counts
     /// its files over all accounts, so another account has none of these IDs.
     func reset() {
-        exec("DELETE FROM backup; DELETE FROM cloud;")
-        records = [:]; byAsset = [:]; cloud = [:]; standIns = [:]; folderNames = [:]
+        exec("DELETE FROM backup; DELETE FROM cloud; DELETE FROM departure;")
+        departures = [:]; records = [:]; byAsset = [:]; cloud = [:]; standIns = [:]; folderNames = [:]
         HiddenSync.reset()   // read Drime's hidden list again
         revision += 1; tookAway()
     }

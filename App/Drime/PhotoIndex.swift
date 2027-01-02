@@ -159,7 +159,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
     func rebuild() {
         register()
         let ledger = Ledger.shared
-        let records = ledger.records, cloud = ledger.cloud, names = ledger.names
+        let (records, cloud) = ledger.shown, names = ledger.names
         let ratios = ledger.extras.compactMapValues(\.ratio)
         let favorites = ledger.extras.compactMapValues(\.favorite)
         let hidden = Set(ledger.extras.compactMap { $0.value.hidden == true ? $0.key : nil })
@@ -231,6 +231,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             ClipCheck.shared.kick()
             FileMarks.shared.kick()
             AndroidNotes.shared.libraryChanged()
+            Departures.resume()
         }
     }
 
@@ -613,10 +614,10 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             for r in records.values { claim(r) }
             // Originals back on the iPhone (Recently Deleted): no longer freed; the copy stays part of the item
             for (k, r) in records where r.freed && present.contains(k) { var x = r; x.freed = false; change(x) }
-            // Hide removed the original, but the app ended before it noted that
+            // Hide or Free Up Space removed the original, but the app ended before it noted that
             for (k, r) in records where HiddenRules.leftUnnoted(freed: r.freed, present: present.contains(k), snapshot: r.snapshot != nil,
-                                                                hidden: flagged.contains(r.assetID), full: full) {
-                var x = r; x.freed = true; change(x)
+                                                                hidden: flagged.contains(r.assetID), leaving: r.leaving != nil, full: full) {
+                var x = r; x.left(); change(x)
             }
 
             // 1. everything that can be an original; records of copies (made by earlier versions) are matched themselves
