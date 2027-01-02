@@ -15,6 +15,16 @@ final class DrimeConnection {
     /// Whose Drime it is, for the screens: they follow this one, `DrimeAccountStore` tells nobody when it changes
     private(set) var account = DrimeAccountStore.account
 
+    /// The address the screens show: of the account that is signed in, or was until Drime ended it
+    var email: String? {
+        #if DEBUG && targetEnvironment(simulator)
+        if let sample = ProcessInfo.processInfo.environment["HR_ACCOUNT_SAMPLE"] { return sample }
+        #endif
+        return connected || needsReconnect ? account?.email : nil
+    }
+    /// Connected, as far as the screens say
+    var shownAsConnected: Bool { connected || !needsReconnect && email != nil }
+
     private static let toldKey = "drime.reconnect.told"
 
     /// Once at launch, before anything talks to Drime.
@@ -67,9 +77,9 @@ final class DrimeConnection {
         var errorDescription: String? {
             switch self {
             case .otherAccount:
-                String(localized: "This is another Drime account than the one your library is backed up to, so nothing was changed. To switch accounts, disconnect Drime first (tap your picture in Collections).")
+                String(localized: "This is another Drime account than the one your library is backed up to, so nothing was changed. To switch accounts, disconnect Drime first (tap your picture in Collections, then Cloud).")
             case .unknownAccount:
-                String(localized: "Drime could not confirm that this is the account your library is backed up to, so nothing was changed. Disconnect Drime first (tap your picture in Collections), then connect again.")
+                String(localized: "Drime could not confirm that this is the account your library is backed up to, so nothing was changed. Disconnect Drime first (tap your picture in Collections, then Cloud), then connect again.")
             case .keychain: String(localized: "The sign-in could not be saved in this iPhone’s Keychain. Please try again.")
             case .missing(let scopes):
                 String(localized: "Backup needs permission to \(Self.words(scopes)). Sign in again and leave that switched on.")

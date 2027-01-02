@@ -49,7 +49,7 @@ struct FotosApp: App {
     @ViewBuilder private var start: some View {
         if app.movedAway { MovedPage { MoveArchive.stay(); app.movedAway = false } }
         else if let u = app.incoming { MoveIncoming(file: u) { app.incoming = nil }.id(u) }
-        else if app.loggedIn { RootView().id(app.signOuts) } else { LoginView() }
+        else { RootView().id(app.signOuts) }
     }
 
     var body: some Scene {
@@ -150,7 +150,6 @@ struct ViewerRequest: Identifiable {
 
 @MainActor @Observable
 final class AppModel {
-    var loggedIn = ImmichClient.shared.isLoggedIn
     /// Everything was handed to the app with the new ID
     var movedAway = MoveArchive.away
     /// The export another Fotos app has just sent (`MoveArchive`)

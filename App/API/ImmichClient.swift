@@ -23,8 +23,6 @@ final class ImmichClient: @unchecked Sendable {
     nonisolated(unsafe) static var freshAPI = false
     let decoder = JSONDecoder()
 
-    /// The app works without a Drime connection (browse and edit the iPhone library); backup needs it.
-    var isLoggedIn: Bool { true }
     var baseURL: URL? { DrimeAPI.base }
     var token: String? { DrimeAPI.shared.token }
     var authHeaders: [String: String] { token.map { ["Authorization": "Bearer \($0)"] } ?? [:] }

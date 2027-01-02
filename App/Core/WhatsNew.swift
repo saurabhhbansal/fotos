@@ -44,14 +44,13 @@ struct WhatsNew: Decodable, Identifiable {
 /// the sheet, texts from 96, 16 between them, the button 52 high and 38 above the bottom.
 struct WhatsNewSheet: View {
     let news: WhatsNew
-    var welcome = false
     @Environment(\.dismiss) private var dismiss
     @ScaledMetric(relativeTo: .title2) private var above = 78.7
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
-                Text(welcome ? "Welcome to Fotos" : "What’s New in Fotos").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text("What’s New in Fotos").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("whatsnew.title")
                 WhatsNewItems(items: news.items)
             }

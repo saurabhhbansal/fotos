@@ -50,10 +50,11 @@ struct AIConsentPage: View {
             answered(yes)
             dismiss()
         } extra: {
-            if let t = AIConsent.terms(ai.service) {
-                Link(destination: t.url) { Label(t.title, systemImage: "arrow.up.right.square") }.accessibilityIdentifier("ai.ask.terms")
-            }
-            Text("You can take this back at any time under AI Editing.").font(.footnote).foregroundStyle(.secondary)
+            Section {
+                if let t = AIConsent.terms(ai.service) {
+                    Link(destination: t.url) { Label(t.title, systemImage: "arrow.up.right.square") }.accessibilityIdentifier("ai.ask.terms")
+                }
+            } footer: { Text("You can take this back at any time under AI Editing.") }
         }
     }
 
