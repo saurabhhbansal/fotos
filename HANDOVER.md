@@ -1051,5 +1051,7 @@ Everything that can be done without a developer account. What only the owner can
   (`CloudCheck/`) does most of it. Both use Fotos' own `.fotos-trash`, not the clouds' trash.
 - **Step 3: `DropboxStore`, `OneDriveStore`, `GoogleDriveStore`**, their token renewal (`CloudAuth`) and OneDrive's checksum (`QuickXorHash`), tested against
   stand-ins only. Not used by the app: sign-in needs a client ID registered at each provider first.
+- **Step 4: `S3Store` (with `S3Signer`, checked against AWS's examples) and `USBStore`** (a folder on a drive), tested against stand-ins only, not used by
+  the app. Still to do before a drive is switched on: check its copies again after it was plugged back in, before freeing.
 - **Not there yet**: the app writes neither `fotos-library.json` nor the deletion log nor the photo index, has no sign-in for these clouds, and everything still
   runs through Drime.

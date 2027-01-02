@@ -1,6 +1,6 @@
 import Foundation
 
-// Live check of the Koofr and pCloud connections against real test accounts (docs/cloud-checks.md). Prints only yes/no and counts
+// Live check of the Koofr, pCloud and S3 connections against real test accounts (docs/cloud-checks.md). Prints only yes/no and counts
 // (public logs): no names, addresses or tokens. Writes only inside a folder of this run and removes its files at the end.
 
 var failures = 0
@@ -87,6 +87,11 @@ if let token = secret("TEST_TOKEN_PCLOUD"), let host = secret("TEST_PCLOUD_HOST"
     await run("pCloud", PCloudStore(token: token, host: host, folder: folder, http: URLSessionHTTP()))
     ran = true
 } else { print("INFO pCloud: no test account yet") }
+if let key = secret("TEST_S3_KEY_ID"), let password = secret("TEST_S3_SECRET"), let bucket = secret("TEST_S3_BUCKET"),
+   let endpoint = secret("TEST_S3_ENDPOINT").flatMap({ URL(string: $0.contains("://") ? $0 : "https://\($0)") }), let region = secret("TEST_S3_REGION") {
+    await run("S3", S3Store(endpoint: endpoint, bucket: bucket, signer: S3Signer(keyID: key, secret: password, region: region), folder: folder, http: URLSessionHTTP()))
+    ran = true
+} else { print("INFO S3: no test bucket yet") }
 try? FileManager.default.removeItem(at: temp)
 print(failures == 0 ? (ran ? "ALL CHECKS PASSED" : "NOTHING CHECKED: add the test accounts (docs/cloud-checks.md)") : "\(failures) CHECK(S) FAILED")
 exit(failures == 0 ? 0 : 1)

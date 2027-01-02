@@ -5,8 +5,9 @@ stand-ins (`scripts/check-cloud-stores.swift`). **Nothing is released or switche
 
 ## How to run the checks
 
-1. Add the test accounts' values as repository secrets. The steps are in [fotos#233](https://github.com/saurabhhbansal/fotos/issues/233), "Step 2: exact steps
-   for pCloud and Koofr": `TEST_KOOFR_EMAIL`, `TEST_KOOFR_APP_PASSWORD`, `TEST_TOKEN_PCLOUD`, `TEST_PCLOUD_HOST`.
+1. Add the test accounts' values as repository secrets. The steps are in [fotos#233](https://github.com/saurabhhbansal/fotos/issues/233): `TEST_KOOFR_EMAIL`,
+   `TEST_KOOFR_APP_PASSWORD`, `TEST_TOKEN_PCLOUD`, `TEST_PCLOUD_HOST`, and for S3 `TEST_S3_KEY_ID`, `TEST_S3_SECRET`, `TEST_S3_ENDPOINT`, `TEST_S3_REGION`,
+   `TEST_S3_BUCKET`.
 2. Run the "Cloud live check" workflow. It uploads, downloads, trashes and removes its own files and prints yes or no only.
 
 ## Koofr
@@ -51,6 +52,32 @@ No live check yet: these need a sign-in first. Each needs its app registered (a 
 - [ ] Google Drive (`drive.file`): a second device with the same sign-in sees the first one's files; `sha256Checksum` is told; the answer 308 between the
   parts of an upload arrives as it is.
 - [ ] All three: the answer when the account is full, and when the app's access was taken back.
+
+## S3-compatible storage
+
+Checked by the workflow, on one service (Backblaze B2 is the free one):
+- [ ] Requests signed by the app are accepted, also for names with accents, emoji, `&` and `+`.
+- [ ] The service refuses `If-None-Match` as the app expects (501, or it says `NotImplemented`), or keeps to it.
+- [ ] The `ETag` of an upload in one piece is the file's MD5. A 30 MB file goes up in parts and is proven by reading it back.
+- [ ] Moving into `.fotos-trash` (a copy and a removal) and removing every version.
+
+To be looked at by hand:
+- [ ] A bucket encrypted with a key of one's own (SSE-KMS or SSE-C): its `ETag` is no MD5, so every upload counts as failed. Nothing is lost or freed,
+  but it can't be used as it is.
+- [ ] The answer when a Backblaze cap or the storage is used up.
+- [ ] AWS itself, and Cloudflare R2 (it lists no versions), if either is to be named in the app.
+
+## USB drive
+
+There is no drive to test with, so this ships marked Beta (the owner's word).
+
+- [ ] Picking a folder, keeping the access after a restart and after the drive was plugged in again.
+- [ ] exFAT: names with `: ? * " < > |` (albums) are written as `%XX` and come back; `Trip` and `trip` are one folder.
+- [ ] Pulled out while a file is written: no half file under a photo's name.
+- [ ] FAT32 takes no file of 4 GB or more: say so before that fails.
+
+Before a drive is switched on for people: **after it was plugged in again, its copies are checked again before the first space is freed** (the copying
+work does not do this yet).
 
 ## Both
 
