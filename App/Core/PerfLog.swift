@@ -44,8 +44,11 @@ enum PerfLog {
         let d = UserDefaults.standard
         if d.bool(forKey: "log.front") {
             write("!!! The last run ended while the app was in front: \(d.string(forKey: "log.screen") ?? "?")")
-            CrashAsk.shared.crashed()
+            // not asked about when the app is another one since then: an update installed over the running app ends it like that
+            // (a real crash before an update is still in iOS' own report)
+            if d.string(forKey: "log.version") == version { CrashAsk.shared.crashed() }
         }
+        d.set(version, forKey: "log.version")
         d.set(false, forKey: "log.front")
         Log.also = { mark(LogText.clean($0)) }
         watch()

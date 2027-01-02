@@ -37,7 +37,8 @@ enum ProblemReport {
             #if DEBUG && targetEnvironment(simulator)
             try? Data(text.utf8).write(to: URL(fileURLWithPath: "/tmp/hr-shots/log.txt"))      // to look at after the tests
             #endif
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent("Fotos Log.txt")
+            // two names: the shortened one to send must not take the place of the whole one that About Fotos shares
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(limit == .max ? "Fotos Log.txt" : "Fotos Report.txt")
             let shared: URL? = (try? Data(text.utf8).write(to: file, options: .atomic)) == nil ? nil : file
             return Made(text: text, title: ReportRules.title(crash: crash, log: written), file: shared)
         }.value

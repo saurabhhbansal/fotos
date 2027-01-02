@@ -27,6 +27,9 @@ func check(_ ok: Bool, _ what: String) { if !ok { failed += 1; print("FAILED:", 
         check(cut.hasPrefix("HEAD\n") && cut.contains("REPORT") && cut.hasSuffix("line 2000\n"), "head, reports and the newest lines stay")
         check(cut.contains("left out)\nline "), "whole lines only")
         check(ReportRules.compose(head: "HEAD\n", reports: "", log: log, limit: 10).hasSuffix("left out)\n"), "no room for the log")
+        let many = ReportRules.compose(head: "HEAD\n", reports: log, log: log, limit: 2_000)
+        check(many.utf8.count <= 2_000 && many.contains("== Log\n") && many.components(separatedBy: "line 2000\n").count == 3,
+              "iOS' reports leave room for the log: \(many.utf8.count)")
 
         // the subject
         let crash = ["CRASH · appVersion 1.3 · signal 5 · exceptionType 6", "    libswiftCore.dylib + 0x1 (A)", "    Fotos + 0x12345", "    UIKitCore + 0x2"]

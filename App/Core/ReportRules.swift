@@ -50,9 +50,10 @@ enum ReportRules {
         return crashed > asked && now.timeIntervalSince(asked) >= pause
     }
 
-    /// The report's text. Longer than `limit` bytes, the oldest lines of the log are left out.
+    /// The report's text. Longer than `limit` bytes, the oldest lines of the log are left out, and of iOS' reports if those alone would
+    /// take more than half: the website refuses what is too long.
     static func compose(head: String, reports: String, log: String, limit: Int = .max) -> String {
-        let start = head + "\n== Reports from iOS\n" + reports + "\n== Log\n"
+        let start = head + "\n== Reports from iOS\n" + newest(reports, bytes: limit / 2) + "\n== Log\n"
         return start + newest(log, bytes: limit - start.utf8.count)
     }
 
