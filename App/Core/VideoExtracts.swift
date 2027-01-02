@@ -1,5 +1,4 @@
 import AVFoundation
-import CoreLocation
 import UIKit
 
 /// A part of a video or a Live Photo as an item of its own, with the time and place of what it comes from.
@@ -14,7 +13,7 @@ extension AssetActions {
             (camera.requestedTimeToleranceBefore, camera.requestedTimeToleranceAfter) = (.zero, .zero)     // this frame, not one near it
             let picture = try await camera.image(at: CMTime(seconds: seconds, preferredTimescale: 600)).image
             guard let data = UIImage(cgImage: picture).jpegData(compressionQuality: 0.95) else { throw EditError.render }
-            return Extract(data: data, ending: "_frame.jpg", mime: "image/jpeg")
+            return (data, "jpg", .frame)
         }
     }
 
@@ -23,22 +22,17 @@ extension AssetActions {
         let api = ImmichClient.shared
         guard let motion = a.livePhotoVideoId.flatMap({ api.videoURL($0) }) else { return }
         await extract(from: a, app: app, timeline: timeline, saved: "Saved as video", failed: "Couldn't save the video") {
-            Extract(data: try await api.data(motion), ending: "_video.mov", mime: "video/quicktime")
+            (try await api.data(motion), "mov", .video)
         }
     }
 
-    private struct Extract { let data: Data, ending: String, mime: String }
-
     private static func extract(from a: Asset, app: AppModel, timeline: TimelineStore, saved: String, failed: String,
-                                _ make: () async throws -> Extract) async {
+                                _ make: () async throws -> (data: Data, ext: String, kind: MadeItem.Kind)) async {
         app.busy = "Saving …"
         let done: Bool
         do {
-            let new = try await make(), source = try await ImmichClient.shared.asset(a.id)
-            let name = ((source.originalFileName ?? "Video") as NSString).deletingPathExtension + new.ending
-            let id = try await ImmichClient.shared.upload(new.data, filename: name, created: source.fileCreatedAt, mime: new.mime,
-                                                          place: source.exifInfo?.place.map { CLLocation(latitude: $0.latitude, longitude: $0.longitude) })
-            await PrivateHide.inherit(from: a.id, to: id)
+            let new = try await make()
+            _ = try await MadeItem.add(new.data, ext: new.ext, from: a.id, as: new.kind)
             done = true
         } catch { done = false }
         app.busy = nil

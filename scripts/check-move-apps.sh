@@ -30,7 +30,7 @@ for t in testData testScreens; do
   grep -E "^MOVE|error:" /tmp/move-$t.log || true
 done
 if [ $result != 0 ]; then
-  xcrun simctl spawn "$udid" log show --last 15m --style compact --predicate 'subsystem == "org.homeroll.drime" OR process == "Fotos"' >/tmp/move-app.log || true
+  xcrun simctl spawn "$udid" log show --last 15m --style compact --predicate 'subsystem == "org.homeroll.drime" OR process == "Fotos" OR process CONTAINS[c] "sharing" OR (process == "SpringBoard" AND eventMessage CONTAINS "dev.saurabhbansal.fotos")' >/tmp/move-app.log || true
   for f in ~/Library/Logs/DiagnosticReports/*Fotos*; do [ ! -f "$f" ] || cp "$f" /tmp/move-crash-"$(basename "$f")"; done
   exit 1
 fi

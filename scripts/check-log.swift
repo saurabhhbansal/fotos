@@ -15,6 +15,9 @@ func check(_ ok: Bool, _ what: String) { if !ok { failed += 1; print("FAILED:", 
             "/var/mobile/Containers/Data/Application/AB/Library/x.db: disk I/O error": ["Containers", "x.db"],
             "asset 9F1C2D3E-1111-2222-3333-444455556666/L0/001 failed": ["9F1C2D3E", "L0"],
             "hash 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08": ["9f86d081"],
+            "export: Passport scan Maria.pdf could not be read": ["Passport", "scan", "Maria"],
+            "/private/var/tmp/Anna in Rome 2.HEIC: no such file": ["Anna", "Rome"],
+            "upload failed – Tax 2026 (Maria Example).docx, 3 tries": ["Example"],
             "album \"Birthday Ben\" not refreshed": ["Birthday", "Ben"],
         ]
         for (text, secrets) in bad {

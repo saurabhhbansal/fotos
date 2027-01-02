@@ -1,6 +1,6 @@
 import Foundation
 
-// When a photo counts as backed up and its original may leave the phone, with several clouds (docs/devices-format.md, section 8).
+// When a photo counts as backed up and its original may leave the phone, with several clouds (docs/devices-format.md, section 10).
 // Foundation only – tested by scripts/check-clouds.swift.
 
 enum CopyRules {

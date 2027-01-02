@@ -35,7 +35,8 @@ test('its setup secret gives keys, another one does not', async () => {
 });
 
 test('readable and with its licence', () => {
-  assert.match(file, /GNU General Public License/);
+  assert.match(file, /All rights reserved/);
+  assert.doesNotMatch(file, /General Public License/);
   assert.ok(file.split('\n').length > 2000, 'not minified');
   assert.doesNotMatch(file, /\/home\/|\/tmp\/|\/Users\/|sourceMappingURL/);
 });

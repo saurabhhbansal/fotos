@@ -81,13 +81,16 @@ enum ShareService {
         current = nil
         let cancelled = work.isCancelled
         Task.detached(priority: .utility) { MediaSource.shared.trimOriginals() }
+        // a RAW photo can't be written without its place: then it stays here, and that is said
+        let raw = progress.raw, note = raw == 0 ? nil
+            : "\(raw == 1 ? "A RAW photo was" : "\(raw) RAW photos were") left out: the location or caption can’t be removed from RAW files. Choose Most Compatible to share them as JPEG."
         guard !cancelled, !files.isEmpty else {
             try? FileManager.default.removeItem(at: dir)
-            if !cancelled { app.toast(String(localized: "Could not prepare for sharing")) }
+            if !cancelled { app.toast(note ?? String(localized: "Could not prepare for sharing")) }
             return
         }
         if files.count < ids.count {
-            app.toast(String(localized: "\(ids.count - files.count) items could not be prepared"))
+            app.toast(note.map { raw == ids.count - files.count ? $0 : $0 + " \(ids.count - files.count - raw) more could not be loaded." } ?? String(localized: "\(ids.count - files.count) items could not be prepared"))
         }
         present(files.map(\.url), removing: dir, sharedIDs: files.map(\.id))
     }
@@ -153,6 +156,7 @@ enum ShareService {
             let done = Task.isCancelled ? nil : await Self.prepare(file, o)
             await Self.rewriteGate.leave()
             // Never fall back to the unfiltered original when metadata removal fails.
+            if done == nil, !Task.isCancelled, UTType(filenameExtension: ext.lowercased())?.conforms(to: .rawImage) == true { progress.raw += 1 }
             return done
         }
         return file
@@ -193,7 +197,7 @@ enum ShareService {
         let isMovie = kind.map { $0.conforms(to: .movie) || $0.conforms(to: .video) } ?? false
         let new: URL?
         if isMovie { new = await rewriteMovie(file, o) } else { new = autoreleasepool { rewritePicture(file, o) } }
-        return new.flatMap { replace(file, with: $0) }
+        return new.flatMap { $0 == file ? file : replace(file, with: $0) }
     }
 
     /// Temporary output next to the input
@@ -212,45 +216,13 @@ enum ShareService {
         do { try fm.moveItem(at: out, to: final); return final } catch { try? fm.removeItem(at: out); return nil }
     }
 
-    /// Where a caption can stand in a picture's data
-    private nonisolated static let captionFields: [(block: CFString, field: CFString)] = [
-        (kCGImagePropertyIPTCDictionary, kCGImagePropertyIPTCCaptionAbstract),
-        (kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFImageDescription),
-        (kCGImagePropertyExifDictionary, kCGImagePropertyExifUserComment)]
-
-    /// The place in words, which other apps write beside the coordinates (in IPTC; XMP's fields are read as these, too)
-    nonisolated static let placeNames: [CFString] = [
-        kCGImagePropertyIPTCCity, kCGImagePropertyIPTCSubLocation, kCGImagePropertyIPTCProvinceState,
-        kCGImagePropertyIPTCCountryPrimaryLocationName, kCGImagePropertyIPTCCountryPrimaryLocationCode,
-        kCGImagePropertyIPTCContentLocationName, kCGImagePropertyIPTCContentLocationCode]
-
-    /// Decoded and written anew with only the data that may go along. (XMP is not taken over: a place or a caption could be in it, too.)
+    /// The file itself if there is nothing in it that may not go along
     nonisolated private static func rewritePicture(_ file: URL, _ o: ShareOptions) -> URL? {
-        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil), let format = CGImageSourceGetType(source),
-              let picture = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
-        var data = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
-        if !o.location {
-            data.removeValue(forKey: kCGImagePropertyGPSDictionary)
-            if var words = data[kCGImagePropertyIPTCDictionary] as? [CFString: Any] {
-                for field in placeNames { words.removeValue(forKey: field) }
-                data[kCGImagePropertyIPTCDictionary] = words
-            }
-        }
-        if !o.captions {
-            for (block, field) in captionFields {
-                guard var fields = data[block] as? [CFString: Any] else { continue }
-                fields.removeValue(forKey: field)
-                data[block] = fields
-            }
-        }
-        data[kCGImageDestinationLossyCompressionQuality] = 0.92
-        let new = scratch(file, ext: o.compatible ? "jpg" : file.pathExtension)
-        if let target = CGImageDestinationCreateWithURL(new as CFURL, o.compatible ? UTType.jpeg.identifier as CFString : format, 1, nil) {
-            CGImageDestinationAddImage(target, picture, data as CFDictionary)
-            if CGImageDestinationFinalize(target) { return new }
-        }
-        try? FileManager.default.removeItem(at: new)
-        return nil
+        // moving pictures are known everywhere, and a JPEG would be one frame of it
+        let jpeg = o.compatible && UTType(filenameExtension: file.pathExtension.lowercased())?.conforms(to: .gif) != true
+        if !jpeg, !CleanPicture.says(file, place: !o.location, caption: !o.captions) { return file }
+        let new = scratch(file, ext: jpeg ? "jpg" : file.pathExtension)
+        return CleanPicture.write(file, to: new, place: o.location, caption: o.captions, jpeg: jpeg) ? new : nil
     }
 
     /// Only the data around the video changes, unless it has to become H.264.

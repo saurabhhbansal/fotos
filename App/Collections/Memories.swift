@@ -359,9 +359,8 @@ final class MemoryCenter {
     private func addBirthdays(skip: Set<String>, prefs: MemoryPrefs, gen: Int) async {
         guard let people = try? await ImmichClient.shared.allPeople(withHidden: false) else { return }
         let cal = Calendar.wall, now = Date()
-        let iso = DateFormatter(); iso.dateFormat = "yyyy-MM-dd"; iso.timeZone = DateParsing.utc
         for p in people where !p.name.isEmpty {
-            guard let bs = p.birthDate, let b = iso.date(from: String(bs.prefix(10))),
+            guard let bs = p.birthDate, let b = DateParsing.day(bs),
                   !prefs.deleted.contains("birthday-\(p.id)"), !prefs.lessPeople.contains(p.id) else { continue }
             let bm = cal.component(.month, from: b), bd = cal.component(.day, from: b)
             let list = ((try? await ImmichClient.shared.search(filter: ["personIds": ["any": [p.id]]], size: 1000, order: "asc")) ?? [])

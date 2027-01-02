@@ -53,7 +53,7 @@ final class FakeDrime: @unchecked Sendable {
     /// The search by hash also finds what lies in the trash
     var findsTrashed: Bool { get { lock.withLock { _findsTrashed } } set { lock.withLock { _findsTrashed = newValue } } }
 
-    /// As Drime does with an upload whose name is taken in the folder: "name (1).ext"
+    /// An upload whose name is taken in the folder becomes "name (1).ext". Off, as Drime does it: the file that was there is gone for good.
     var numbersTakenNames: Bool { get { lock.withLock { _numbersTakenNames } } set { lock.withLock { _numbersTakenNames = newValue } } }
     private var _numbersTakenNames = false
 
@@ -86,6 +86,12 @@ final class FakeDrime: @unchecked Sendable {
             all[f.id] = f
             return f
         }
+    }
+
+    private func buried(_ f: File) -> Bool {
+        var at = f.parent
+        while let p = at.flatMap({ file($0) }) { if p.trashed { return true }; at = p.parent }
+        return false
     }
 
     // MARK: HTTP
@@ -163,7 +169,7 @@ final class FakeDrime: @unchecked Sendable {
             if q["sharedOnly"] == "true" { return ok(["data": [Any](), "last_page": 1]) }     // nobody shares anything: else the app's own folder would count as somebody else's
             let list = files.filter { f in
                 if String(f.workspace) != q["workspaceId"] ?? "0" { return false }
-                if q["deletedOnly"] == "true" { return f.trashed && !f.folder }
+                if q["deletedOnly"] == "true" { return f.trashed }
                 if f.trashed { return false }
                 if let k = q["folderId"] { guard let p = f.parent, "f\(p)" == k else { return false } } else if f.parent != nil { return false }
                 if q["type"] == "folder", !f.folder { return false }
@@ -179,6 +185,7 @@ final class FakeDrime: @unchecked Sendable {
             guard let f = files.first(where: { !$0.folder && $0.sha == sha && $0.workspace == space && (trash || !$0.trashed) }) else { return ok(["exists": false]) }
             return ok(["exists": true, "entry": f.json])
         case ("POST", "file-entries/delete"):
+            guard ids.allSatisfy({ file($0) != nil }) else { return missing }       // (strict: nobody knows if Drime takes the others)
             for id in ids { if b["deleteForever"] as? Bool == true { purge(id) } else { change(id) { $0.trashed = true } } }
             return ok(["status": "success"])
         case ("POST", "file-entries/restore"):
@@ -196,8 +203,12 @@ final class FakeDrime: @unchecked Sendable {
         if parts.count == 3, parts[0] == "file-entries", let id = Int64(parts[1]) {
             guard let f = file(id) else { return missing }
             switch parts[2] {
+            // as Drime does it: a file below a deleted folder doesn't say so itself
+            case "model" where buried(f): return (403, Data("{\"message\":\"This action is unauthorized.\"}".utf8))
             case "model": return ok(["fileEntry": f.json])
-            case "metadata": return ok(["status": "success"])
+            case "metadata":
+                if let m = (b["lastModified"] as? NSNumber)?.int64Value { change(id) { $0.modified = m } }
+                return ok(["status": "success"])
             case "verify-integrity" where confirmsNothing || damaged.contains(id): return ok(["verified": false, "serverHash": "damaged"])
             case "verify-integrity": return ok(["verified": f.sha == b["sha256"] as? String, "serverHash": f.sha])
             default: break
@@ -229,6 +240,7 @@ final class FakeDrime: @unchecked Sendable {
             n += 1
             name = "\((file.name as NSString).deletingPathExtension) (\(n)).\((file.name as NSString).pathExtension)"
         }
+        if !numbersTakenNames, let old = files.first(where: { $0.name == name && $0.parent == parent && $0.workspace == workspace && !$0.trashed && !$0.folder }) { purge(old.id) }
         return add(name, file.data, mime: file.mime, in: parent, modified: fields["lastModified"].flatMap { Int64($0) }, workspace: workspace)
     }
 }

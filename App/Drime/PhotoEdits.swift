@@ -88,19 +88,41 @@ enum PhotoEdits {
         }
     }
 
-    /// Writes a still edit.
-    static func save(_ a: PHAsset, _ input: Input, state: EditState, jpeg: Data) async throws {
+    /// An edit whose files are written. Only the change in Photos is missing, for which iOS asks: once for all in one `commit`.
+    struct Ready: @unchecked Sendable {
+        let id: String
+        let asset: PHAsset
+        let output: PHContentEditingOutput
+        /// The picture as Photos made it, if Photos does not take the better one
+        var plain: URL?
+        func drop() { if let plain { try? FileManager.default.removeItem(at: plain) } }
+    }
+
+    static func commit(_ all: [Ready]) async throws {
+        defer { for r in all { r.drop() } }
+        func change() async throws {
+            try await PHPhotoLibrary.shared().performChanges { for r in all { PHAssetChangeRequest(for: r.asset).contentEditingOutput = r.output } }
+        }
+        do { try await change() } catch {
+            guard !declined(error), all.contains(where: { $0.plain != nil }) else { throw error }
+            for r in all { if let p = r.plain { try Data(contentsOf: p).write(to: r.output.renderedContentURL, options: .atomic) } }
+            try await change()
+        }
+    }
+
+    /// A still edit
+    static func photo(_ a: PHAsset, id: String, _ input: Input, state: EditState, jpeg: Data) throws -> Ready {
         let output = PHContentEditingOutput(contentEditingInput: input.input)
         output.adjustmentData = PHAdjustmentData(formatIdentifier: format, formatVersion: state.hasPatches ? patchedVersion : version,
                                                  data: try JSONEncoder().encode(state))
         try jpeg.write(to: output.renderedContentURL, options: .atomic)
-        try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest(for: a).contentEditingOutput = output }
+        return Ready(id: id, asset: a, output: output)
     }
 
-    /// Writes a Live Photo edit: every frame of the motion gets the same look, so it stays a Live Photo.
+    /// A Live Photo edit: every frame of the motion gets the same look, so it stays a Live Photo.
     /// `key`: another picture for the still one (a frame of the motion, chosen as key photo).
     /// `still`: gets the still picture as Photos made it and may return a better one (HDR). If Photos doesn't take that, its own is saved.
-    static func saveLive(_ a: PHAsset, _ input: Input, state: EditState, key: CIImage? = nil, still: @escaping @Sendable (Data) -> Data? = { _ in nil }, render: @escaping @Sendable (CIImage) -> CIImage) async throws {
+    static func live(_ a: PHAsset, id: String, _ input: Input, state: EditState, key: CIImage? = nil, still: @escaping @Sendable (Data) -> Data? = { _ in nil }, render: @escaping @Sendable (CIImage) -> CIImage) async throws -> Ready {
         guard let ctx = PHLivePhotoEditingContext(livePhotoEditingInput: input.input) else { throw APIError.badURL }
         ctx.frameProcessor = { frame, _ in
             guard frame.type == .photo, let key else { return render(frame.image) }
@@ -121,26 +143,24 @@ enum PhotoEdits {
             }
         }
         let url = output.renderedContentURL
-        if let made = try? Data(contentsOf: url), let better = await EditWork.run({ still(made) }), (try? better.write(to: url, options: .atomic)) != nil {
-            do {
-                try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest(for: a).contentEditingOutput = output }
-                return
-            } catch {
-                if declined(error) { throw error }
-                try made.write(to: url, options: .atomic)
-            }
+        var ready = Ready(id: id, asset: a, output: output)
+        if let made = try? Data(contentsOf: url), let better = await EditWork.run({ still(made) }) {
+            let plain = FileManager.default.temporaryDirectory.appendingPathComponent("plain-\(UUID().uuidString)")
+            try made.write(to: plain)
+            ready.plain = plain
+            do { try better.write(to: url, options: .atomic) } catch { ready.drop(); throw error }
         }
-        try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest(for: a).contentEditingOutput = output }
+        return ready
     }
 
-    /// Writes an edited video (`movie` must be a .mov file).
-    static func saveVideo(_ a: PHAsset, _ input: Input, state: EditState, movie: URL) async throws {
+    /// An edited video (`movie` must be a .mov file)
+    static func video(_ a: PHAsset, id: String, _ input: Input, state: EditState, movie: URL) throws -> Ready {
         let output = PHContentEditingOutput(contentEditingInput: input.input)
         output.adjustmentData = PHAdjustmentData(formatIdentifier: videoFormat, formatVersion: videoVersion,
                                                  data: try JSONEncoder().encode(state))
         try? FileManager.default.removeItem(at: output.renderedContentURL)
         try FileManager.default.copyItem(at: movie, to: output.renderedContentURL)
-        try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest(for: a).contentEditingOutput = output }
+        return Ready(id: id, asset: a, output: output)
     }
 
     /// "Don't Allow" in iOS' own question is an answer, not a failure.

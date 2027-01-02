@@ -175,6 +175,14 @@ struct DeviceList: Equatable, Sendable {
         return "\(wanted) (\(n))"
     }
 
+    /// What a device is called: what its owner named it, else the name of its folder in "Camera uploads" (`path`, which
+    /// Drime's app may have made, "iPhone 17 Pro"), so that the two don't read as two things. iOS itself only says "iPhone".
+    static func name(given: String?, path: String, fallback: String) -> String {
+        if let given { return given }
+        let parts = path.split(separator: "/").map(String.init)
+        return parts.count == 2 && parts[0] == LocationRules.standard ? parts[1] : fallback
+    }
+
     /// Updated from a version that took the only folder there was: does the folder this device has stored count as its own?
     /// `sent`: its own backup put something there. A folder with the name of the other kind of device never does: an iPad had taken over
     /// the iPhone's folder.

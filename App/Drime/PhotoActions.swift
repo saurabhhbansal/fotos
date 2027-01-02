@@ -256,11 +256,9 @@ enum Actions {
         let items = ids.compactMap { PhotoIndex.shared.ownItem($0) }
         let local = items.compactMap(\.localID)
         let assets = PHAsset.fetchAssets(withLocalIdentifiers: local, options: PhotoIndex.fetchOptions(hidden: true))
-        var date: Date?
-        if let s = f["dateTimeOriginal"] as? String {
-            let iso = ISO8601DateFormatter()
-            date = iso.date(from: s) ?? DateParsing.wallClock(s).map { $0.addingTimeInterval(-TimeInterval(TimeZone.current.secondsFromGMT(for: $0))) }
-        }
+        let said = f["dateTimeOriginal"] as? String
+        let exact = said.flatMap { ISO8601DateFormatter().date(from: $0) }, clock = exact == nil ? said.flatMap(DateParsing.wallClock) : nil
+        let date = exact ?? clock.map { $0.addingTimeInterval(-TimeInterval(TimeZone.current.secondsFromGMT(for: $0))) }
         // several items at once: each keeps its distance to the others
         let shift = (f["dateTimeRelative"] as? Int).flatMap { $0 == 0 ? nil : TimeInterval($0) * 60 }
         var location: CLLocation?? = nil
@@ -289,6 +287,12 @@ enum Actions {
                     if let location { r.location = location }
                 }
             }
+        }
+        if said != nil || shift != nil || location != nil {
+            try await adjust(items.filter { !$0.isLocal }, date: { it in
+                // (a freed one keeps the zone it was taken in, others are shown in the one of this device)
+                exact ?? clock.map { c in if case .freed = it.source { c.addingTimeInterval(-TimeInterval(it.offset)) } else { c.addingTimeInterval(-TimeInterval(TimeZone.current.secondsFromGMT(for: c))) } } ?? shift.map { it.taken.addingTimeInterval($0) }
+            }, place: location)
         }
         var touched = false
         for it in items where !it.isLocal {
@@ -319,84 +323,69 @@ enum Actions {
         } else if touched { PhotoIndex.shared.rebuildSoon(after: 0.2) }
     }
 
-    /// Like iCloud Photos: removed from the iPhone (Photos asks; "Recently Deleted" keeps it 30 days) and the Drime
-    /// copy moves to the Drime trash (restorable there).
     enum DeleteFailure: Error {
         case disconnected
-        case unconfirmed(removedLocal: Bool)
+        /// Drime doesn't answer: nothing was deleted
+        case unreachable
+        /// Gone from Photos; the files in Drime follow as soon as it can be reached (`Departures`)
+        case later
+        /// Only in Drime, and it did not say that it took them
+        case unconfirmed
+
+        /// The person's part is done
+        var done: Bool { self == .later }
+        var text: String {
+            switch self {
+            case .disconnected: String(localized: "Connect Drime before deleting backed-up items.")
+            case .unreachable: String(localized: "Drime can’t be reached. Nothing was deleted.")
+            case .later: String(localized: "Moved to Recently Deleted. The copies in Drime follow as soon as it can be reached.")
+            case .unconfirmed: String(localized: "Couldn’t confirm deletion. Check Drime Trash and try again.")
+            }
+        }
     }
 
+    /// Like iCloud Photos: removed from the iPhone (Photos asks; "Recently Deleted" keeps it 30 days) and the Drime
+    /// copy moves to the Drime trash (restorable there).
     static func delete(_ ids: [String]) async throws {
+        try await PhotoIndex.shared.withoutLooking { try await remove(ids) }
+    }
+
+    private static func remove(_ ids: [String]) async throws {
         if ids.contains(where: { PhotoIndex.shared.isShared($0) }) { throw LocalServer.Failure.readOnly }
         let items = ids.compactMap { PhotoIndex.shared.ownItem($0) }
         guard items.count == ids.count else { throw LocalServer.Failure.notFound }
-        let local = items.compactMap(\.localID)
-        var entries: [Int64] = []
-        var records: [BackupRecord] = []
-        func take(_ r: BackupRecord) {
-            entries += [r.entryID] + [r.liveEntryID, r.editedEntryID].compactMap { $0 } + (r.replacedEdits ?? []) + r.hideEntries
-            records.append(r)
+        let parts = try items.map(departing)
+        if !Departures.free(parts).isEmpty {
+            guard DrimeAPI.shared.isConnected else { throw DeleteFailure.disconnected }
+            // Asked before anything leaves the iPhone. (The session waits for a connection for hours and says nothing.)
+            do { _ = try await DrimeAPI.within(8) { try await DrimeAPI.shared.me() } } catch { throw DeleteFailure.unreachable }
         }
-        for it in items {
-            // what the library shows as this one item goes with it (it would come back as an item of its own)
-            entries += it.copyEntries
-            // (a record only recognised by name and time stays: its original in Drime is not proven to be the same)
-            for r in it.twins.compactMap({ Ledger.shared.record(local: $0) }) where r.entryID == it.entryID || StandIn.isMarked(r.name) { take(r) }
-            switch it.source {
-            case .local(let lid), .freed(let lid):
-                if let r = Ledger.shared.record(local: lid) { take(r) }
-                else if !it.isLocal { throw LocalServer.Failure.notFound }
-            case .cloud(let e):
-                entries.append(e)
-                if let pair = it.liveHash,
-                   let v = Ledger.shared.cloud.values.first(where: { $0.hash == pair }) { entries.append(v.entryID) }
-            }
-        }
-        // Duplicates in Photos share one file in Drime: it stays as long as another item needs it.
-        let going = Set(records.map(\.localID))
-        var needed = Set<Int64>()
-        for r in Ledger.shared.records.values where !going.contains(r.localID) && (r.freed || PhotoIndex.shared.id(forLocal: r.localID) != nil) {
-            needed.formUnion(r.entries)
-        }
-        entries = Array(Set(entries).subtracting(needed)).sorted()
-        guard entries.isEmpty || DrimeAPI.shared.isConnected else { throw DeleteFailure.disconnected }
-        // The system prompt comes first. Cancelling must leave the cloud copy untouched.
         // freed items take their compressed copy in Photos with them (one iOS prompt for all)
-        let standIns = items.compactMap(\.standIn) + items.flatMap(\.copies)
-        if !local.isEmpty || !standIns.isEmpty {
-            let assets = PHAsset.fetchAssets(withLocalIdentifiers: local, options: PhotoIndex.fetchOptions(hidden: true))
-            guard assets.count == local.count else { throw LocalServer.Failure.notFound }
-            let copies = PHAsset.fetchAssets(withLocalIdentifiers: standIns, options: PhotoIndex.fetchOptions(hidden: true))
-            try await PHPhotoLibrary.shared().performChanges {
-                if assets.count > 0 { PHAssetChangeRequest.deleteAssets(assets) }
-                if copies.count > 0 { PHAssetChangeRequest.deleteAssets(copies) }
-            }
-            Ledger.shared.tookAway()
+        let local = items.compactMap(\.localID), copies = items.compactMap(\.standIn) + items.flatMap(\.copies)
+        var assets: [PHAsset] = [], found = Set<String>()
+        PHAsset.fetchAssets(withLocalIdentifiers: local + copies, options: PhotoIndex.fetchOptions(hidden: true)).enumerateObjects { a, _, _ in
+            if found.insert(a.localIdentifier).inserted { assets.append(a) }
         }
-        guard !entries.isEmpty || !records.isEmpty else { return }
-        // Recovered in Drime, a hidden photo comes back as a file of its own there, and its other forms stay behind as
-        // such: still hidden. (Not the files a duplicate in the library needs: that one is not hidden.)
-        let hidden = items.filter { $0.asset.isHidden }
-        if !hidden.isEmpty {
-            let kept = Set(needed.map(HiddenRules.cloudID))
-            for id in Set(hidden.flatMap { PrivateHide.knownIDs(of: $0) }).subtracting(kept) where id.hasPrefix("drime-") {
-                Ledger.shared.setHidden(id, true)
-            }
-            HiddenSync.changed()
+        guard found.isSuperset(of: local) else { throw LocalServer.Failure.notFound }
+        try await Departures.carryOut(parts, remove: assets)
+    }
+
+    /// Everything that goes with one item of the library: what the library shows as this one item would come back as an item of its own.
+    private static func departing(_ it: CatalogItem) throws -> Departure.Item {
+        let ledger = Ledger.shared
+        // (a record only recognised by name and time stays: its original in Drime is not proven to be the same)
+        var records = it.twins.compactMap { ledger.record(local: $0) }.filter { $0.entryID == it.entryID || StandIn.isMarked($0.name) }
+        var files = it.copyEntries
+        switch it.source {
+        case .local(let lid), .freed(let lid):
+            if let r = ledger.record(local: lid) { records.append(r) } else if !it.isLocal { throw LocalServer.Failure.notFound }
+        case .cloud(let e):
+            files.append(e)
+            if let pair = it.liveHash, let v = ledger.cloud.values.first(where: { $0.hash == pair }) { files.append(v.entryID) }
         }
-        do {
-            if !entries.isEmpty { try await DrimeAPI.shared.trash(entries) }
-        } catch {
-            throw DeleteFailure.unconfirmed(removedLocal: !local.isEmpty)
-        }
-        // Keep the ledger intact until Drime confirms, including any newer backup made while waiting.
-        for record in records where Ledger.shared.record(local: record.localID) == record {
-            Ledger.shared.remove(local: record.localID)
-        }
-        Ledger.shared.removeCloud(entries)
-        // the other clouds of the library move their copies to the trash, too
-        Clouds.shared.deleted(records.map(\.assetID) + items.map(\.asset.id))
-        PhotoIndex.shared.rebuildSoon(after: 0.2)
+        files += records.flatMap(\.entries)
+        return Departure.Item(photos: [it.localID, it.standIn].compactMap { $0 } + it.copies, records: records.map(\.localID), files: files,
+                              hidden: it.asset.isHidden ? PrivateHide.knownIDs(of: it).sorted() : [])
     }
 
     /// "Revert to Original" (Photos keeps the original under every edit).
@@ -423,11 +412,13 @@ enum Actions {
     }
 
     /// New photo/video in the iPhone's library (edits saved as a copy, video frames, the share extension).
-    static func add(file: URL, video: Bool, created: Date?, location: CLLocation?, favorite: Bool = false) async throws -> String {
+    static func add(file: URL, video: Bool, created: Date?, location: CLLocation?, favorite: Bool = false, name: String? = nil) async throws -> String {
         var placeholder: String?
         try await PHPhotoLibrary.shared().performChanges {
             let r = PHAssetCreationRequest.forAsset()
-            r.addResource(with: video ? .video : .photo, fileURL: file, options: nil)
+            let o = PHAssetResourceCreationOptions()
+            o.originalFilename = name       // (nil: the file's own)
+            r.addResource(with: video ? .video : .photo, fileURL: file, options: o)
             r.creationDate = created
             r.location = location
             r.isFavorite = favorite

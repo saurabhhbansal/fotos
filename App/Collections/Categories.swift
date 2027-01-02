@@ -606,18 +606,18 @@ struct DuplicatesScreen: View {
         let keep = g.suggestedKeepAssetIds?.isEmpty == false ? g.suggestedKeepAssetIds! : [first.id]
         app.busy = String(localized: "Merging …")
         defer { app.busy = nil }
-        do {
-            try await ImmichClient.shared.resolveDuplicate(g, keep: keep)
+        func merged() {
             groups?.removeAll { $0.id == g.id }
             timeline.remove(g.assets.map(\.id).filter { !keep.contains($0) })
+        }
+        do {
+            try await ImmichClient.shared.resolveDuplicate(g, keep: keep)
+            merged()
         } catch where PhotoEdits.declined(error) {
             // "Don't Allow": the group stays
-        } catch Actions.DeleteFailure.disconnected {
-            app.toast(String(localized: "Connect Drime before deleting backed-up items."))
-        } catch Actions.DeleteFailure.unconfirmed(let removedLocal) {
-            app.toast(removedLocal
-                ? String(localized: "iPhone copies moved to Recently Deleted. Check Drime Trash separately.")
-                : String(localized: "Couldn’t confirm deletion. Check Drime Trash and try again."))
+        } catch let e as Actions.DeleteFailure {
+            if e.done { merged() }
+            app.toast(e.text)
         } catch {
             app.toast(error is Duplicates.Failure ? error.localizedDescription : String(localized: "Deletion cancelled or unavailable."))
         }

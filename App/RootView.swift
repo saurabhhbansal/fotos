@@ -7,7 +7,9 @@ struct RootView: View {
     @State private var sampleClips = false
     @State private var sampleSpace = false
     #endif
-    @State private var backupConsent = false
+    /// The first start's questions, while they are open
+    @State private var setup: Setup?
+    private struct Setup: Identifiable { let id = UUID(); let welcome: WhatsNew? }
     @State private var moveArrived = false
     @State private var askPeople = false
     @State private var news: WhatsNew?
@@ -19,6 +21,7 @@ struct RootView: View {
 
     @State private var optimize = OptimizeStorage.shared
     @State private var albumSync = AlbumSync.shared
+    @State private var gallery = GalleryDeletions.shared
     /// Behind Collections and the sidebar
     @State private var model = CollectionsModel()
     @Environment(\.horizontalSizeClass) private var widthClass
@@ -104,7 +107,7 @@ struct RootView: View {
 
     /// No other page is open or about to be
     private var nothingOpen: Bool {
-        phase == .active && app.viewer == nil && app.memory == nil && app.sheet == nil && !app.showSettings && news == nil && !backupConsent
+        phase == .active && app.viewer == nil && app.memory == nil && app.sheet == nil && !app.showSettings && news == nil && setup == nil
             && !askPeople && !moveArrived && !optimize.reviewing && albumSync.reviewing == nil
     }
 
@@ -190,9 +193,8 @@ struct RootView: View {
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .actionSheets($app.sheet)
         .sheet(isPresented: $app.showSettings) { SettingsView() }
-        .sheet(item: $news, onDismiss: { if BackupEngine.shared.needsConsent { backupConsent = true } else { askAboutPeople() } }) {
-            WhatsNewSheet(news: $0, welcome: BackupEngine.shared.needsConsent)
-        }
+        .sheet(item: $news, onDismiss: { askAboutPeople() }) { WhatsNewSheet(news: $0) }
+        .sheet(item: $setup, onDismiss: { askAboutPeople() }) { OnboardingView(welcome: $0.welcome) }
         #if DEBUG && targetEnvironment(simulator)
         .sheet(isPresented: $sampleAlbum) { NewSharedAlbumSheet() }
         .sheet(isPresented: $sampleTalk) {
@@ -206,15 +208,24 @@ struct RootView: View {
             }
         }
         #endif
-        .sheet(isPresented: Binding(get: { backupConsent }, set: { if !$0 { backupConsent = false } }), onDismiss: { askAboutPeople() }) { BackupConsentView() }
-        .sheet(isPresented: $moveArrived, onDismiss: { if BackupEngine.shared.needsConsent { backupConsent = true } else { askAboutPeople() } }) { MoveArrivedPage() }
+        .sheet(isPresented: $moveArrived, onDismiss: { if BackupEngine.shared.needsConsent { setup = Setup(welcome: nil) } else { askAboutPeople() } }) { MoveArrivedPage() }
         .sheet(isPresented: $askPeople) { FaceConsentPage() }
+        // many at once: an accident, or iCloud Photos was switched off
+        .alert("Delete \(gallery.asking.count.formatted()) Photos in Drime, Too?", isPresented: Binding(get: { gallery.many && !gallery.asked && nothingOpen }, set: { if !$0 { gallery.asked = true } })) {
+            let ids = gallery.asking
+            Button("Move to Drime’s Trash", role: .destructive) { Task { await gallery.delete(ids) } }
+            Button("Keep in Drime") { gallery.keep(ids) }
+            Button("Decide Later", role: .cancel) { }
+        } message: { Text("They were deleted in Photos. In Drime’s trash you can still restore them.") }
         .task {
             PhotoIndex.shared.start()
             await timeline.showCached()
             if MoveArchive.arrived { moveArrived = true }
             // nothing else is open yet, unless a widget or a notification led here: then the next start shows it
-            if !moveArrived, app.viewer == nil, app.memory == nil, app.sheet == nil { news = WhatsNew.afterUpdate(newHere: BackupEngine.shared.needsConsent) }
+            if !moveArrived, app.viewer == nil, app.memory == nil, app.sheet == nil {
+                let newHere = BackupEngine.shared.needsConsent, page = WhatsNew.afterUpdate(newHere: newHere)
+                if newHere { setup = Setup(welcome: page) } else { news = page }
+            }
             Task { await ImmichClient.shared.prepareVideo() }
             var reloaded = false
             if let me = try? await ImmichClient.shared.me() {
@@ -259,7 +270,7 @@ struct RootView: View {
             if ProcessInfo.processInfo.environment["FOTOS_BACKUP_NOW"] != nil, BackupEngine.shared.needsConsent { BackupEngine.shared.consent(true) }
             #endif
             // one page at a time: after the news, and after the one about the move, this comes when they are closed
-            if news == nil, !moveArrived { if BackupEngine.shared.needsConsent { backupConsent = true } else { askAboutPeople() } }
+            if news == nil, setup == nil, !moveArrived { if BackupEngine.shared.needsConsent { setup = Setup(welcome: nil) } else { askAboutPeople() } }
             #if !APPSTORE
             UpdateCheck.shared.check()
             #endif
@@ -290,6 +301,7 @@ struct RootView: View {
         }
         // Photos or Drime changed (new photo, edit, backup, freed items) → the timeline picks up what differs
         .onChange(of: index.version) {
+            app.trimSelection()
             AlbumSync.shared.kick()
             AgentCenter.libraryChanged()
             VisionIndexer.shared.kick()   // also without a Drime account
@@ -334,6 +346,7 @@ struct RootView: View {
                 PhotosWatch.shared.start(); BackupBadges.shared.recount()
                 HiddenSync.refresh(); AndroidNotes.shared.refresh(); Task { await PrivateHide.retryEdits(); await PhotoParts.tidy(); await resumeHiding() }
                 RestoreOriginals.shared.appeared()
+                Departures.resume()
                 AlbumSync.shared.kick()
                 BackupEngine.shared.runIfDue(); Task { await timeline.reload(); OfflineSync.shared.kick() }
             }
@@ -413,6 +426,9 @@ struct RootView: View {
     private func open(_ url: URL) {
             // "homeroll": widgets and search results made by an older version
             guard ["fotos", "homeroll"].contains(url.scheme) else { return }
+            app.leavingEditor { go(to: url) }
+    }
+    private func go(to url: URL) {
             // status widget and Live Activity
             if url.host == "backup" { app.viewer = nil; app.showSearch = false; app.tab = .library; app.showBackup = true; return }
             guard let id = url.pathComponents.dropFirst().first else { return }
@@ -468,6 +484,10 @@ struct BusyBadge: View {
                 Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                     .lineLimit(1).minimumScaleFactor(0.75)
                 LoadingIndicator().tint(.white)
+                if let stop = app.stop {
+                    Button("Cancel", action: stop).font(.subheadline).foregroundStyle(.white).buttonStyle(.plain).padding(.vertical, 4).padding(.horizontal, 16).contentShape(.rect)
+                        .accessibilityIdentifier("busy.cancel")
+                }
             }
             .padding(.horizontal, 24).padding(.vertical, 12)
             .glassEffect(.regular.tint(.black.opacity(0.45)), in: .capsule)   // auf hellen Fotos lesbar

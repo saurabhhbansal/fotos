@@ -1,5 +1,6 @@
 // Fotos agents: the server for AI assistants, in the user's own Cloudflare account.
-// Free software under the GNU General Public License, version 3 only, without any warranty: https://www.gnu.org/licenses/gpl-3.0
+// Copyright © 2026 Saurabh Bansal. All rights reserved. You may run it in your own Cloudflare account, for your own use with Fotos:
+// https://github.com/saurabhhbansal/fotos/blob/main/LICENSE
 // Source: https://github.com/saurabhhbansal/fotos/tree/main/worker
 // Made by worker/scripts/app-bundle.mjs from worker/src. Do not edit it here.
 // about: {"build":"fda1f81ef9d2","compatibility_date":"2026-12-01","migrations":[{"tag":"v1","new_sqlite_classes":["Connection"]}],"sources":"f3825ec690d1c88d"}

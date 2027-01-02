@@ -67,11 +67,134 @@ struct NotBackedUpPage: View {
     }
 }
 
+/// Photos whose backup was deleted in Drime (`GoneFromDrime`). Sent again only when the owner says so. Pushed from Backup.
+struct DeletedInDrimePage: View {
+    @State private var gone = GoneFromDrime.shared
+    @State private var engine = BackupEngine.shared
+    private static let shown = 100
+
+    var body: some View {
+        let here = gone.here, freed = gone.freed, waits = engine.blocked || !engine.connected
+        List {
+            if here.isEmpty, freed.isEmpty {
+                ContentUnavailableView("Nothing Missing", systemImage: "checkmark.icloud", description: Text("Everything that was backed up is still in Drime."))
+                    .listRowBackground(Color.clear)
+            }
+            if !here.isEmpty {
+                Section {
+                    ForEach(here.prefix(Self.shown), id: \.self) { lid in
+                        PendingRow(localID: lid, name: "", reason: gone.sending.contains(lid) ? "Waiting to be uploaded" : "Only on this iPhone", detail: nil, action: "Back Up Again",
+                                   retry: gone.sending.contains(lid) || waits ? nil : { Task { await gone.backUpAgain([lid]) } })
+                    }
+                    if here.count > Self.shown { more(here.count - Self.shown) }
+                } footer: {
+                    Text("These were backed up and then deleted in Drime. They are only on this iPhone now and are not sent again by themselves.")
+                }
+            }
+            if !freed.isEmpty {
+                Section {
+                    ForEach(freed.prefix(Self.shown), id: \.self) { lid in
+                        PendingRow(localID: lid, name: "", reason: "Original deleted in Drime", detail: nil, retry: nil)
+                    }
+                    if freed.count > Self.shown { more(freed.count - Self.shown) }
+                } header: { Text("Removed from This iPhone") } footer: {
+                    Text("The originals of these left this iPhone to free up space and were deleted in Drime since. As long as they are in Drime’s trash, you can restore them in Recently Deleted.")
+                }
+            }
+        }
+        .navigationTitle("Deleted in Drime")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Back Up All Again") { Task { await gone.backUpAgain(here) } }
+                    .disabled(here.isEmpty || waits || !gone.sending.isEmpty)
+                    .accessibilityIdentifier("gone.all")
+            }
+        }
+        .onAppear { gone.recount() }
+    }
+
+    private func more(_ n: Int) -> some View {
+        Text("and \(n.formatted()) more").font(.footnote).foregroundStyle(.secondary)
+    }
+}
+
+/// Backed-up photos that are gone from Apple's Photos, where the owner decides what becomes of their files in Drime (`GalleryDeletions`)
+struct DeletedInPhotosPage: View {
+    @State private var gallery = GalleryDeletions.shared
+    @State private var confirm = false
+    @State private var busy = false
+    @State private var error: String?
+    private static let shown = 100
+
+    var body: some View {
+        List {
+            if gallery.open.isEmpty {
+                ContentUnavailableView("Nothing to Decide", systemImage: "checkmark.circle", description: Text("Every backed-up photo is still in Photos, or its files have gone to Drime’s trash."))
+                    .listRowBackground(Color.clear)
+            }
+            section(gallery.asking, "Deleted in Photos", "You deleted these in Photos. They are still in Drime.")
+            section(gallery.missing, "Not Found in Photos", "Fotos can’t tell why these are gone from Photos. They may have been deleted before Fotos kept track of it. They are still in Drime.")
+            if !gallery.open.isEmpty, !gallery.silent.isEmpty {
+                Section {
+                    ForEach(gallery.silent, id: \.id) { d in
+                        HStack {
+                            Text(verbatim: d.name)
+                            Spacer()
+                            Button("No Longer Used") { run { try await gallery.unused(d.id) } }.disabled(busy)
+                        }
+                    }
+                } header: { Text("Other Devices") } footer: {
+                    Text("These devices have an earlier version of Fotos, which doesn’t say which photos it still needs in Drime. Until they are updated, Fotos asks before photos go to the trash. Mark the ones you no longer use.")
+                }
+            }
+            if let error { Text(error).font(.footnote).foregroundStyle(.red) }
+        }
+        .navigationTitle("No Longer in Photos")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .bottomBar) {
+                Button("Keep in Drime") { gallery.keep(gallery.open) }
+                    .accessibilityIdentifier("gallery.keep")
+                Spacer()
+                Button("Move to Trash", role: .destructive) { confirm = true }
+                    .accessibilityIdentifier("gallery.trash")
+                    .confirmationDialog("Move \(gallery.open.count.formatted()) to Drime’s trash?", isPresented: $confirm, titleVisibility: .visible) {
+                        Button("Move to Trash", role: .destructive) { run { await gallery.delete(gallery.open) } }
+                    } message: {
+                        Text(gallery.silent.isEmpty ? "You can restore them in Recently Deleted." : "You can restore them in Recently Deleted. If another device freed up space, its originals may be among them.")
+                    }
+            }
+        }
+        .toolbar(gallery.open.isEmpty ? .hidden : .visible, for: .bottomBar)
+        .task { await gallery.refresh() }
+        .disabled(busy)
+    }
+
+    @ViewBuilder private func section(_ ids: [String], _ title: LocalizedStringKey, _ note: LocalizedStringKey) -> some View {
+        if !ids.isEmpty {
+            Section {
+                ForEach(ids.prefix(Self.shown), id: \.self) { PendingRow(localID: $0, name: "", reason: "Only in Drime", detail: nil, retry: nil) }
+                if ids.count > Self.shown { Text("and \((ids.count - Self.shown).formatted()) more").font(.footnote).foregroundStyle(.secondary) }
+            } header: { Text(title) } footer: { Text(note) }
+        }
+    }
+
+    private func run(_ work: @escaping () async throws -> Void) {
+        busy = true; error = nil
+        Task {
+            do { try await work() } catch { self.error = error.localizedDescription }
+            busy = false
+        }
+    }
+}
+
 private struct PendingRow: View {
     let localID: String
     let name: String
     let reason: String
     let detail: String?
+    var action = "Retry"
     let retry: (() -> Void)?
 
     /// (hidden in this app: the ledger knows at once, the index only after its next build)
@@ -86,7 +209,7 @@ private struct PendingRow: View {
             Group {
                 // this page is not behind Face ID: hidden photos are listed without their picture and name
                 if hidden { Color(.tertiarySystemFill).overlay { Image(systemName: "eye.slash").foregroundStyle(.secondary) } }
-                else if let id = PhotoIndex.shared.id(forLocal: localID) { AssetThumb(id: id) } else { Color(.tertiarySystemFill) }
+                else if let id = PhotoIndex.shared.id(forLocal: localID) ?? Ledger.shared.record(local: localID)?.assetID { AssetThumb(id: id) } else { Color(.tertiarySystemFill) }
             }
             .frame(width: 52, height: 52)
             .clipShape(.rect(cornerRadius: 8))
@@ -98,7 +221,7 @@ private struct PendingRow: View {
             }
             Spacer(minLength: 0)
             if let retry {
-                Button("Retry", action: retry).buttonStyle(.bordered).controlSize(.small)
+                Button(action, action: retry).buttonStyle(.bordered).controlSize(.small)
             }
         }
     }

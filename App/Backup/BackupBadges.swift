@@ -64,7 +64,7 @@ final class BackupBadges {
         let start = Date.now - Self.recent
         return PhotoIndex.shared.items.values.reduce(into: [:]) { found, item in
             guard item.taken >= start, let local = item.localID, !engine.leftOut.contains(local),
-                  Ledger.shared.record(local: local) == nil else { return }
+                  Ledger.shared.record(local: local).map({ $0.lost != nil }) ?? true else { return }
             found[item.asset.id] = .waiting
         }
     }

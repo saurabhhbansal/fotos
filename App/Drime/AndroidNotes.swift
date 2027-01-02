@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import Photos
 import UIKit
@@ -210,29 +211,10 @@ final class AndroidNotes {
     /// Uploads the file anew. The copies it was made from go to the Drime trash only once Drime proves it holds the new one, never one that
     /// could not be read or was written meanwhile.
     private func write(in root: DrimeEntry, replacing old: [Int64]) async throws {
-        let dir = FileManager.default.temporaryDirectory, id = UUID().uuidString
-        let file = dir.appendingPathComponent("notes-\(id).json"), body = dir.appendingPathComponent("notes-body-\(id)")
-        defer { try? FileManager.default.removeItem(at: file); try? FileManager.default.removeItem(at: body) }
         let now = notes, at = epoch, api = DrimeAPI.shared, session = api.accountSession
-        try await Task.detached(priority: .utility) { try now.data().write(to: file, options: .atomic) }.value
-        guard at == epoch, api.accountSession == session else { return }
-        let (sha, size) = try BackupEngine.sha256(of: file)
-        let u = DrimeAPI.Upload(file: file, name: LibraryNotes.name, size: size, mime: "application/json", parentID: root.id, sha256: sha,
-                                lastModified: Int64(Date().timeIntervalSince1970 * 1000), workspace: root.workspaceId ?? 0)
-        let entry: DrimeEntry
-        if size >= DrimeAPI.multipartCutoff {
-            entry = try await api.multipartUpload(u) { _ in }
-        } else {
-            let r = try api.directUploadRequest(u, body: body)
-            let (d, resp) = try await api.upload(r, body: body, on: api.session)
-            entry = try DrimeAPI.uploadResult(d, resp)
-        }
-        guard at == epoch, api.accountSession == session else { return }
-        guard try await api.verify(entry.id, sha256: sha) else { throw DrimeError.integrity }
-        guard at == epoch, api.accountSession == session else { return }
+        let data = try await Task.detached(priority: .utility) { try now.data() }.value
         // under another name older versions for Android don't find it: then they need the copies there were
-        guard entry.name == LibraryNotes.name else { return }
-        try? await api.trash(old.filter { $0 != entry.id })
+        try await api.replace(old, with: data, as: LibraryNotes.name, in: root, exactly: true) { await AndroidNotes.shared.epoch == at && api.accountSession == session }
     }
 
     // MARK: Which files are which photo
@@ -468,6 +450,24 @@ final class AndroidNotes {
     /// A duplicate, or the one of several that stays, gets the albums of the others.
     func passOn(from others: [String], to item: String) {
         for a in albums where !a.members.contains(item) && others.contains(where: { a.members.contains($0) }) { try? add([item], to: a.id) }
+    }
+
+    /// Date and place were corrected here, for photos that are only in Drime. Android shows what is noted rather than what Drime says, so an
+    /// older note must not win.
+    func moved(_ photos: [(item: CatalogItem, taken: Date?, place: CLLocation??)]) {
+        guard loaded, notes.writable, !notes.isEmpty else { return }
+        let same = notes.byContent(), now = Date().timeIntervalSince1970, records = Ledger.shared.records, cloud = Ledger.shared.cloud
+        edits += 1
+        for p in photos where !p.item.asset.isHidden {
+            guard let f = Self.files(p.item, records, cloud) else { continue }
+            if let t = p.taken {
+                let iso = ISO8601DateFormatter()
+                iso.timeZone = TimeZone(secondsFromGMT: p.item.offset) ?? .current
+                notes.say("taken", .string(iso.string(from: t)), f, same, now: now)
+            }
+            if let place = p.place { notes.say("place", place.map { .array([.double($0.coordinate.latitude), .double($0.coordinate.longitude)]) } ?? .null, f, same, now: now) }
+        }
+        save(); syncSoon()
     }
 
     // MARK: Albums of Apple's Photos
