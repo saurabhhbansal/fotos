@@ -101,7 +101,8 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
     @ObservationIgnored private var job: Task<Void, Never>?
     @ObservationIgnored private var pending: Task<Void, Never>?
     /// How many deletions are under way, and whether a look at the library waits for them
-    @ObservationIgnored private var holds = 0, held = false
+    @ObservationIgnored private var holds = 0
+    @ObservationIgnored private var held = false
     @ObservationIgnored private var observing = false
     @ObservationIgnored private var builtLedger = -1
     /// `Ledger.takenAway` when the finished build was begun
