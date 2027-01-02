@@ -118,6 +118,7 @@ enum MoveArchive {
     }
     static func stay() {
         UserDefaults.standard.removeObject(forKey: awayKey)
+        GalleryDeletions.shared.startAfresh()       // what the other app removed meanwhile is no deletion of the owner's
         rest(false)
         DrimeConnection.shared.refresh()
         BackupEngine.shared.schedule(); VisionIndexer.shared.schedule()

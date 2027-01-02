@@ -13,6 +13,8 @@ final class GalleryDeletions {
     /// No longer in Photos, and nobody can say why: deleted before the app followed this, for example. Only by a tap.
     private(set) var missing: [String] = []
     var open: [String] { asking + missing }
+    /// The owner said that they go, and Drime hasn't taken them yet
+    private(set) var waiting = 0
     /// So many at once that the app asks by itself
     private(set) var many = false
     /// Asked in this run of the app
@@ -55,7 +57,7 @@ final class GalleryDeletions {
 
     // MARK: What Photos says
 
-    private struct News: Sendable { let deleted: Set<String>; let token: Data? }
+    private struct News: Sendable { let deleted: Set<String>; var back: Set<String> = []; let token: Data? }
 
     /// Reads Photos' history since the last time. Without full access, and when Photos can't tell any more, it starts afresh: nothing counts.
     func read() async {
@@ -70,6 +72,7 @@ final class GalleryDeletions {
         // (the app is asking iOS right now: who removed them is known as soon as that is over)
         guard Self.removals == 0 else { return }
         let ledger = Ledger.shared, own = Self.own
+        for var v in ledger.vanished.values where v.back != true && !news.back.isDisjoint(with: v.photos) { v.back = true; ledger.save(v) }
         let deleted = news.deleted.subtracting(own)
         let busy = Set(ledger.departures.values.flatMap(\.items).flatMap(\.records)), now = Date().timeIntervalSince1970
         if !deleted.isEmpty {
@@ -95,12 +98,16 @@ final class GalleryDeletions {
         let afresh = News(deleted: [], token: pack(library.currentChangeToken))
         guard let last, let token = try? NSKeyedUnarchiver.unarchivedObject(ofClass: PHPersistentChangeToken.self, from: last) else { return afresh }
         do {
-            var deleted = Set<String>(), end = token
+            var deleted = Set<String>(), back = Set<String>(), end = token
             for change in try library.fetchPersistentChanges(since: token) {
-                deleted.formUnion(try change.changeDetails(for: .asset).deletedLocalIdentifiers)
+                let d = try change.changeDetails(for: .asset)
+                // (in this order: recovered, or the same one put in again)
+                deleted.formUnion(d.deletedLocalIdentifiers); back.subtract(d.deletedLocalIdentifiers)
+                let new = d.insertedLocalIdentifiers.subtracting(d.deletedLocalIdentifiers)
+                deleted.subtract(new); back.formUnion(new)
                 end = change.changeToken
             }
-            return News(deleted: deleted, token: pack(end))
+            return News(deleted: deleted, back: back, token: pack(end))
         } catch {
             Log.note("gallery: Photos has no history from then on (\((error as NSError).code))")
             return afresh
@@ -129,6 +136,7 @@ final class GalleryDeletions {
             try await recover()
             try await settle()
             try await tell()
+            freedBefore()
         } catch { Log.note("gallery: later – \((error as NSError).code)") }
         recount()
     }
@@ -137,23 +145,23 @@ final class GalleryDeletions {
     private func recover() async throws {
         let ledger = Ledger.shared, all = ledger.vanished.values, now = Date().timeIntervalSince1970
         guard !all.isEmpty else { return }
-        let there = Self.present(all.flatMap(\.photos))
+        let there = Self.present(all.flatMap(\.photos)), leaving = Set(ledger.departures.values.flatMap(\.items).flatMap(\.records))
         var trash: [DrimeEntry]?
         for v in all {
-            guard !there.isDisjoint(with: v.photos) else {
+            guard !there.isDisjoint(with: v.photos) || v.back == true && !leaving.contains(v.id) else {
                 if let t = v.trashed, now - t > GalleryRules.kept { ledger.remove(vanished: v.id) }
                 continue
             }
             guard v.trashed != nil, var r = v.record else { ledger.remove(vanished: v.id); continue }
-            // backed up again already
-            if ledger.record(local: r.localID) == nil {
+            // not if it was backed up again already. (The same record is still there: Drime's answer never arrived, and they may be in the trash.)
+            let known = ledger.record(local: r.localID)
+            if known == nil || known?.entries == r.entries {
                 if trash == nil { trash = try await DrimeAPI.shared.inTrash() }
                 let files = (trash ?? []).filter { r.entries.contains($0.id) }
                 if !files.isEmpty { try await DrimeAPI.shared.restoreWithFreeNames(files) }
                 let back = Set(files.map(\.id))
                 let complete = try await DrimeNow.look().stillHolds(r.backedUp)
-                guard ledger.record(local: r.localID) == nil else { ledger.remove(vanished: v.id); continue }
-                if complete || r.freed {
+                if ledger.record(local: r.localID) == nil, complete || r.freed {
                     if !complete { r.lost = now }
                     if !r.freed { r.verified = false; r.proven = nil }
                     ledger.save(r)
@@ -178,7 +186,7 @@ final class GalleryDeletions {
         let others = GalleryRules.others(said.devices, lists: said.lists, me: me)
         let known = !said.incomplete && GalleryRules.allKnown(others, lists: said.lists)
         silent = Self.silent(others, said.lists)
-        let heard = GalleryRules.heard(said.devices, lists: said.lists, me: me)
+        let heard = GalleryRules.heard(said.devices, lists: said.lists, me: me), own = said.lists.reduce(into: Set<Int64>()) { if $1.device == me { $0.formUnion($1.freed) } }
         let alone = Set(others.map(\.id)), folders = Devices.shared.folders
         func foreign(_ e: Int64) -> Bool { ledger.cloud[e].flatMap { folders.foreign($0.folder) }.map(alone.contains) ?? false }
         // a folder nobody has claimed may be that of a phone with an earlier version
@@ -192,12 +200,11 @@ final class GalleryDeletions {
         for v in due {
             guard let r = ledger.record(local: v.id) else { continue }
             switch GalleryRules.verdict(Set(r.entries), smallCopy: v.smallCopy, twin: !v.smallCopy && v.approved != true && twins.contains(Self.key(r, ledger.cloud[r.entryID])),
-                                        heard: heard, now: now) {
+                                        heard: heard, own: own, now: now) {
             case .wait: continue
             case .trash: going.append(v)
             case .freedElsewhere:
-                // shown from its file, as only in Drime
-                ledger.remove(local: v.id); ledger.remove(vanished: v.id); changed = true
+                inDrimeOnly([v.id]); changed = true
             }
         }
         let free = going.filter { $0.approved != true }
@@ -233,10 +240,37 @@ final class GalleryDeletions {
         "\(CatalogRules.stem(r.nameInPhotos ?? r.name))|\(Int((r.snapshot?.date ?? c?.captured ?? .distantPast).timeIntervalSince1970))"
     }
 
+    /// What an installation before this one freed, or the other Fotos app on this iPhone, while this one still has it as a photo in Photos
+    private func freedBefore() {
+        let ledger = Ledger.shared, index = PhotoIndex.shared
+        guard let freed = earlier?.freed, !freed.isEmpty, Self.seesAll() else { return }
+        let gone = ledger.records.values.filter { !$0.freed && $0.leaving == nil && index.id(forLocal: $0.localID) == nil && !freed.isDisjoint(with: $0.entries) }.map(\.localID)
+        let some = Set(gone).subtracting(Self.present(gone)).subtracting(ledger.gone)
+        guard !some.isEmpty else { return }
+        Log.note("gallery: \(some.count) photos were freed before, or by the other app")
+        inDrimeOnly(some.sorted())
+        index.ledgerChanged()
+    }
+
+    /// Shown from their files, as only in Drime. Hidden ones stay hidden.
+    private func inDrimeOnly(_ ids: [String]) {
+        let ledger = Ledger.shared
+        let files = Set(ids.compactMap { ledger.record(local: $0) }.filter { ledger.isHidden($0) }.flatMap(\.entries))
+        // (not those a duplicate in the library needs: that one is not hidden)
+        let hidden = files.subtracting(files.isEmpty ? [] : Departures.needed(without: ids)).map(HiddenRules.cloudID)
+        ledger.together {
+            for id in hidden { ledger.setHidden(id, true) }
+            for id in ids { ledger.remove(local: id); ledger.remove(vanished: id) }
+        }
+        if !hidden.isEmpty { HiddenSync.changed() }
+    }
+
     // MARK: The owner's word
 
     private func recount() {
         let ledger = Ledger.shared, index = PhotoIndex.shared
+        let held = ledger.vanished.values.filter { $0.approved == true && $0.trashed == nil }.count + ledger.departures.values.filter(\.removed).flatMap(\.items).count
+        if waiting != held { waiting = held }
         guard PhotoAccess.full, index.ready else { return }
         asking = asking.filter { ledger.vanished[$0]?.trashed == nil && ledger.vanished[$0] != nil }
         if asking.isEmpty { many = false }
@@ -278,17 +312,15 @@ final class GalleryDeletions {
         }
         asking.removeAll(where: ids.contains)
         await look()
+        recount()
     }
     /// They stay, and are shown as only in Drime.
     func keep(_ ids: [String]) {
         let ledger = Ledger.shared
-        ledger.together {
-            for id in ids {
-                // (a freed one stays what it is, and gets a small copy again)
-                if ledger.record(local: id)?.freed == false { ledger.remove(local: id) }
-                ledger.remove(vanished: id)
-            }
-        }
+        // (a freed one stays what it is, and gets a small copy again)
+        let freed = ids.filter { ledger.record(local: $0)?.freed == true }
+        for id in freed { ledger.remove(vanished: id) }
+        inDrimeOnly(ids.filter { !freed.contains($0) })
         asking.removeAll(where: ids.contains)
         PhotoIndex.shared.rebuildSoon(after: 0.2)
         recount()
@@ -315,12 +347,15 @@ final class GalleryDeletions {
         guard let id = Devices.shared.id else { return nil }
         let ledger = Ledger.shared, index = PhotoIndex.shared, folders = Devices.shared.folders, seesAll = Self.seesAll()
         var l = written ?? RelianceList(device: id)
-        let known = Set(ledger.records.values.flatMap(\.entries) + ledger.vanished.values.flatMap { $0.record?.entries ?? [] })
-        l.freed = GalleryRules.carried(earlier?.freed ?? [], known: known).union(leaving.flatMap(\.entries))
+        // (a photo that isn't given may have been freed by the other app)
+        let known = Set(ledger.records.values.filter { $0.freed || index.id(forLocal: $0.localID) != nil }.flatMap(\.entries) + ledger.vanished.values.flatMap { $0.record?.entries ?? [] })
+        earlier?.freed = GalleryRules.carried(earlier?.freed ?? [], known: known)
+        l.freed = (earlier?.freed ?? []).union(leaving.flatMap(\.entries))
+        let gone = ledger.gone
         var uses = Set<Int64>()
-        for r in ledger.records.values where ledger.vanished[r.localID] == nil {
+        for r in ledger.records.values where !gone.contains(r.localID) {
             if r.freed || r.leaving != nil { l.freed.formUnion(r.entries) }
-            else if !seesAll || index.id(forLocal: r.localID) != nil {
+            else {
                 uses.formUnion(r.entries.filter { e in ledger.cloud[e].map { folders.place($0.folder)?.mine != true } ?? true })
             }
         }
@@ -371,6 +406,12 @@ final class GalleryDeletions {
         try await write(l)
         silent.removeAll { $0.id == device }; gathered = .distantPast
         await look()
+    }
+
+    /// Nothing counts that happened in Photos until now: the other Fotos app was the one in use.
+    func startAfresh() {
+        written = nil; earlier = nil; gathered = .distantPast; compared = (-1, .distantPast)
+        for k in [Key.history, Key.own] { UserDefaults.standard.removeObject(forKey: k) }
     }
 
     /// Disconnected, or another library

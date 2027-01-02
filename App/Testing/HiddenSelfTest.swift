@@ -1664,6 +1664,71 @@ enum HiddenSelfTest {
         await until { trashed(eh) }
         expect(trashed(eh) && own()?.unused[other] != nil, "no longer used: it has no say")
 
+        // Two photos share one file, and iOS doesn't give one of them: as in Apple's locked Hidden album. (Here the app took it away.)
+        let q = await photo(), twin = await photo()
+        await backUp([q])
+        let eq = entry(q)
+        if var r = ledger.record(local: q), let x = asset(twin) {
+            r.localID = twin; r.assetID = id(twin); ledger.save(r)
+            await active(); try await FreeUp.deleteFromLibrary([x])
+        } else { expect(false, "backed up") }
+        try await deleteInPhotos([q])
+        await until { ledger.record(local: q) == nil }
+        expect(ledger.record(local: q) == nil && !trashed(eq) && ledger.record(local: twin) != nil, "a photo that isn't given keeps the file it shares")
+        if var r = ledger.record(local: twin) { r.alternates = [theirs.id]; ledger.save(r) }
+        try await gallery.announce([])
+        expect(own()?.uses.contains(theirs.id) == true, "and stays in use for the other devices")
+        await until { gallery.missing.contains(twin) }
+        expect(gallery.missing.contains(twin) && !gallery.asking.contains(twin), "listed as not found, apart from the deleted ones")
+        gallery.keep([twin])
+
+        // the other Fotos app on this iPhone hid it, and this one is used again
+        let s = await photo()
+        await backUp([s])
+        let es = entry(s) ?? 0
+        for x in lists() where x.name != RelianceList.name(other) { drime.purge(x.id) }
+        var theOther = RelianceList(device: Devices.shared.id ?? ""); theOther.freed = [es]; theOther.at = Date().timeIntervalSince1970
+        gallery.startAfresh(); await gallery.read()
+        drime.add(RelianceList.name(theOther.device), (try? theOther.data()) ?? Data(), mime: "application/json", in: camera())
+        try await deleteInPhotos([s])
+        await until { ledger.record(local: s) == nil }
+        await index.linkCopies()
+        expect(ledger.record(local: s) == nil && !trashed(es) && shown(HiddenRules.cloudID(es)), "freed by the other app on this iPhone: stays, as only in Drime")
+        try await gallery.announce([])
+        expect(own()?.freed.contains(es) == true, "and stays said")
+
+        // hidden in Fotos, deleted in Photos, kept in Drime: still hidden
+        GalleryDeletions.byItself = { false }
+        let u = await photo(), iu = id(u)
+        await backUp([u])
+        let eu = entry(u) ?? 0
+        ledger.setHidden(iu, true)
+        try await deleteInPhotos([u])
+        await until { gallery.asking.contains(u) }
+        gallery.keep([u])
+        await index.linkCopies()
+        expect(ledger.record(local: u) == nil && ledger.extra(HiddenRules.cloudID(eu)).hidden == true && !shown(HiddenRules.cloudID(eu)), "kept in Drime: a hidden one stays hidden")
+        GalleryDeletions.byItself = { true }
+
+        // Drime's answer is lost, and the photo is recovered before Drime could be asked again
+        let w = await photo()
+        await backUp([w])
+        let ew = entry(w)
+        drime.loses = "file-entries/delete"
+        try await deleteInPhotos([w])
+        await until { trashed(ew) }
+        expect(trashed(ew) && ledger.record(local: w) != nil && gallery.waiting > 0, "moved to the trash, but the app doesn't know")
+        drime.refuse = ""       // not reached again until the photo is back
+        drime.loses = nil
+        let again = await photo()
+        if var v = ledger.vanished[w] { v.photos = [again]; ledger.save(v) } else { expect(false, "noted before Drime was asked") }
+        for d in ledger.departures.values { var d = d; for i in d.items.indices where d.items[i].records == [w] { d.items[i].photos = [again] }; ledger.save(d) }
+        drime.refuse = nil
+        await Departures.finish()
+        await until { ledger.vanished[w] == nil }
+        expect(!trashed(ew) && entry(w) == ew && ledger.departures.isEmpty, "its file is out of the trash again")
+        ledger.remove(local: w)
+
         for x in lists() { drime.purge(x.id) }
         gallery.forget()
     }

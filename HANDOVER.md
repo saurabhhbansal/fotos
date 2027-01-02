@@ -1091,6 +1091,10 @@ Decided by Saurabh: nobody should have to clean up twice. The rule for both apps
   Else, or when many go at once, the Backup page lists them under "No Longer in Photos". `RootView` asks once when there are many.
 - Free Up Space and hiding write this device's list **before** the originals go (`announce`); without Drime nothing is removed then.
 - A row in `vanished` with `trashed` keeps the record for 60 days: recovered in Photos, its files come back from Drime's trash.
+- **Not given is not deleted** (#306): while Apple's Hidden album is locked, no app gets its photos. `Ledger.gone` holds what is known to have left; every other record counts for
+  `uses` and `Departures.needed`. The page lists the unknown ones apart, each list with its own buttons.
+- **Two apps on one iPhone** (#307): `MoveArchive.stay` starts afresh, and what this device's own list calls `freed` is never taken for a deletion (`freedBefore`).
+- `Vanished` is written before Drime is asked (#309): with a lost answer, a recovered photo still gets its files back.
 - **Checks**: `check-devices.swift` (lists and rules), `HiddenSelfTest.galleryDeletions`. Not tried: a real recovery in Photos (the test stands in for it), iCloud Photos with two real
   devices, and Photos forgetting its history.
 

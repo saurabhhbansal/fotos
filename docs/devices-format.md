@@ -305,6 +305,10 @@ good, and only when the app is sure that a person deleted it.
 - A photo that is gone without that proof (deleted before the update, moved to a locked folder or a computer) is collected and offered with one
   tap (Android doesn't offer what vanished before the update). Nothing happens by itself.
 - With the backup switched off the app asks as well.
+- **Not visible is not deleted.** iOS gives no app the photos in Apple's Hidden album while it is locked. A photo that is merely not found stays in
+  `uses`, and keeps files it shares with another photo. Offered with one tap it is apart from the ones known to be deleted, and the app says so.
+- Two Fotos apps on one iPhone (the old and the new app ID) have the same device ID. The one the owner goes back to starts afresh, and what this
+  device's own list calls `freed` while the app still takes it for a photo on the iPhone was removed by the other one: never a deletion.
 - What is deleted in the app itself leaves the gallery, too: that is settled. Restored from Drime's trash, it is not deleted again.
 - The small copy of a freed photo counts like the photo.
 - If a photo of the same name and capture time is on the phone and not known to the backup yet, the app waits until it is.

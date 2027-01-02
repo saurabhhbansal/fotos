@@ -628,10 +628,10 @@ final class DrimeAPI: @unchecked Sendable {
     func trash(_ ids: [Int64]) async throws {
         guard !ids.isEmpty else { return }
         struct Response: Decodable { let status: String }
+        defer { lock.withLock { _trashings += 1 } }     // also when the answer is lost: they may be in it
         let response: Response = try await json("file-entries/delete", method: "POST",
                                                 body: ["entryIds": ids, "deleteForever": false])
         guard response.status == "success" else { throw DrimeError.invalidResponse }
-        lock.withLock { _trashings += 1 }
     }
     /// How often this app put something into the trash: what it held before says nothing any more.
     var trashings: Int { lock.withLock { _trashings } }
