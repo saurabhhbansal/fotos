@@ -1,23 +1,29 @@
 # The price in the App Store
 
-Fotos is sold once in the App Store: no tips, no donations, no subscriptions and no in-app purchases (owner, 2 January 2027). The aim is to cover what it costs to publish the app, not
-to earn from it. Apple's rules were read on 1 and 2 January 2027; read them again before submitting. Nothing here is legal advice.
+Fotos is sold once in the App Store: no tips, no donations, no subscriptions and no in-app purchases. The price is **4.99 US$** (or 5.00, if App Store Connect offers it). The owner
+may change it, or start free (all decided on 2 January 2027). The aim is to cover what it costs to publish the app, not to earn from it. The build for signer apps stays free and keeps
+its donation button. Apple's rules were read on 1 and 2 January 2027; read them again before submitting. Nothing here is legal advice.
 
 ## Paid download, not an unlock inside the app
 
-Proposed, and what the rest of these pages assume: a price on the app itself (App Store Connect, Pricing and Availability).
+The price is on the app itself (App Store Connect, Pricing and Availability).
 
 - Nothing to build: no StoreKit, no locked features, nothing to restore.
-- The other way, a free app with one in-app purchase, would allow a free trial. It needs a purchase page, a restore button, a check at every start and its own review.
-- There is no trial and no free edition in the App Store this way: Apple takes no demos or trial versions there (guideline 2.2).
-- If it is ever changed to an unlock, those who already paid keep everything (`AppTransaction.originalAppVersion`; in TestFlight it always says 1.0).
+- There is no trial and no free edition beside it: Apple takes no demos or trial versions in the App Store (guideline 2.2).
+- If it is ever changed to an unlock inside the app, those who already paid can be recognised (`AppTransaction.originalAppVersion`; in TestFlight it always says 1.0).
+
+## Starting free
+
+- The price can be changed at any time, without a new version. Who got the app free [keeps it and its updates](https://developer.apple.com/forums/thread/687999); only new people pay.
+- The Paid Apps Agreement, bank and tax details are needed only before a price is set.
+- The store pages and the website's texts are written so that they stay true while the price is zero.
 
 ## What only the owner can do
 
-- [ ] Sign the **Paid Apps Agreement** and enter bank and tax details. Without it the app can't be sold.
-- [ ] Enrol in the [Small Business Program](https://developer.apple.com/app-store/small-business-program/): Apple then keeps 15% instead of the standard share.
-- [ ] Choose the price. The membership is 99 US$ a year. At 2.99 US$ about 2.50 US$ arrive per copy before taxes, so about 40 to 50 new buyers a year cover it. Buyers pay once, the
-      membership is paid every year.
+- [ ] Before setting a price: sign the **Paid Apps Agreement** and enter bank and tax details.
+- [ ] Before setting a price: enrol in the [Small Business Program](https://developer.apple.com/app-store/small-business-program/), so that Apple keeps 15% instead of the standard share.
+- [ ] Set the price. At 4.99 US$ about 4.24 US$ arrive per copy before taxes, so about 25 to 30 new buyers a year cover the membership of 99 US$. Buyers pay once, the membership is paid
+      every year.
 - [ ] Keep Apple's standard licence agreement (don't upload an own one). The Terms of Use on the website apply beside it.
 - [ ] Decide the trader status for the EU. Apple counts a paid app as one sign of a trader, and also says that a hobbyist who doesn't mean to commercialise it may not be one. A
       trader's address (a P.O. box with proof is possible), phone number and mail address are shown on the app's page in the EU.
@@ -26,10 +32,10 @@ Proposed, and what the rest of these pages assume: a price on the app itself (Ap
 ## Good to know
 
 - **TestFlight stays free.** Apple doesn't allow asking anything for it (guideline 2.2).
-- **Whoever installed the app with a signer app pays too** after moving to the App Store version. Promo codes give single people a free download.
+- **Whoever installed the app with a signer app pays like anybody else** when moving to the App Store version. Promo codes give single people a free download.
 - **Refunds are Apple's**, at [reportaproblem.apple.com](https://reportaproblem.apple.com). The developer can't give them.
 - No price in the app's name, subtitle, screenshots or previews (guideline 2.3.7). The app and its texts must not lead to a donation page.
-- The website and README say "Free". That is about the version for signer apps. They need other words if that version ever stops being free.
+- The website and README say "Free". That stays true for the version for signer apps; what they say about the App Store changes once the app is there (#280).
 
 ## Google Play
 
@@ -48,8 +54,7 @@ everything here was under the GPL. That copy is fine: the GPL-3.0 may be combine
 
 Proposed: leave the server (`worker/` and `Resources/agent-server.js`) under the GPL-3.0 and say so in `LICENSE` and the READMEs. Nothing changes until the owner has decided.
 
-## To settle before the app is sold
+## Before the app goes to the App Store
 
-**The licence of the sentence search model.** `scripts/clip-model.sh` takes Apple's Core ML version of MobileCLIP-S0, labelled `apple-ascl` on Hugging Face. The link behind that label
-no longer leads to a text, and Apple's page for the original weights now shows a licence for [research only](https://huggingface.co/apple/MobileCLIP-S0/blob/main/LICENSE), which rules
-out use in a commercial product. Either get Apple's word that the Core ML version may be sold, or use a model with a clear licence, or leave sentence search out of the store build.
+**Replace the sentence search model** (#282, the owner does it). Apple's page for the weights of MobileCLIP-S0 shows a licence for
+[research only](https://huggingface.co/apple/MobileCLIP-S0/blob/main/LICENSE). This holds for a free app too.

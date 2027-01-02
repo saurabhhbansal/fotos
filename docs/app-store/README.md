@@ -7,7 +7,7 @@ What is prepared, and what only the owner can do. Nothing here publishes anythin
 | [upload.md](upload.md) | From the developer account to a build in TestFlight, step by step |
 | [encryption.md](encryption.md) | The answer about encryption, and why |
 | [privacy.md](privacy.md) | The answers under App Privacy, the same as in `PrivacyInfo.xcprivacy` and the privacy policy |
-| [price.md](price.md) | The one price in the App Store, and what to settle before selling |
+| [price.md](price.md) | The one price in the App Store, and what it takes |
 | [review.md](review.md) | Notes for the reviewer, demo accounts, texts for testers |
 | [listing.md](listing.md) | The entry in the App Store, age questions, screenshots |
 
@@ -17,7 +17,7 @@ What is prepared, and what only the owner can do. Nothing here publishes anythin
 |---|---|---|
 | Swift condition | none | `APPSTORE` (`FOTOS_STORE` in `project.yml`) |
 | Look for a new version | yes, at GitHub | not compiled in |
-| Support and price | free, Support opens the website | paid once in the App Store ([price.md](price.md)), no donations and no tips |
+| Support and price | free, Support opens the website | one price in the App Store, or free at the start ([price.md](price.md)); no donations and no tips |
 | Link to the source code in About | yes | no |
 | Privacy policy | the page on the website | the same text on a plain page, `/app/privacy/` |
 | App ID | `org.homeroll.drime` (`--new-id`: the new one) | `dev.saurabhbansal.fotos` |
@@ -34,7 +34,7 @@ For TestFlight alone the name, trader status and price can wait: [upload.md](upl
 - [x] Confirm the answer about encryption (encryption.md; confirmed on 31 December 2026)
 - [ ] Make the two demo accounts at Drime, and get Drime's approval in writing (review.md)
 - [ ] Declare the trader status for the EU, choose countries (listing.md)
-- [ ] Sign the Paid Apps Agreement, set the price, and settle the licence of the sentence search model (price.md)
+- [ ] Replace the sentence search model (#282). Before a price is set, sign the Paid Apps Agreement (price.md)
 - [ ] Put the pages `/app/privacy/` and `/app/support/` online before the first review, together with the next version (pull requests 2 and 3 in fotos-website)
 - [ ] Confirm the name in the App Store, at most 30 characters (draft in listing.md), and reserve it in App Store Connect
 - [ ] Put the TestFlight link into `AppInfo.newApp`, so that the last IPA offers the move

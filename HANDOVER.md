@@ -978,7 +978,7 @@ Everything that can be done without a developer account. What only the owner can
   `scripts/check-store-build.sh` looks into both finished apps. `scripts/compile.sh store` compiles it in every full test.
 - **Upload** (`.github/workflows/store.yml`, `scripts/store-build.sh`): an archive without a signature, signed by Apple when it is exported, checked, then sent. Needs four secrets and the
   word "upload".
-- **One price in the App Store, no tips and no donations** (owner, 2 January 2027): `docs/app-store/price.md`. A finished tip page with StoreKit was taken out again; it is in the history
+- **One price in the App Store (4.99 US$, may start free), no tips and no donations** (owner, 2 January 2027): `docs/app-store/price.md`. A finished tip page with StoreKit was taken out again; it is in the history
   (`git log -- App/Collections/TipPage.swift`). The build for signer apps stays free and keeps its Support button.
 - **Encryption**: `ITSAppUsesNonExemptEncryption` is `false`, for the reasons in `docs/app-store/encryption.md`.
 - **Delete Drime Account** (`DeleteAccountPage`) says what is lost and opens Drime's page. Drime has no call for it that an app may use.
