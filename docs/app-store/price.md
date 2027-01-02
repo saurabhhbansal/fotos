@@ -50,8 +50,9 @@ Versions up to 1.2 stay under the GPL-3.0.
 
 The server for AI assistants (`worker/` and `Resources/agent-server.js`) is reserved like the app (owner, 2 January 2027). Copies published with a GPL-3.0 notice stay under it.
 
-**Open: Fotos for Android.** It ships a copy of the server taken on 26 December 2026, under the GPL-3.0, which may be combined with its AGPL-3.0 (section 13). That copy stays fine.
-Later versions are not to be copied there until the owner has decided how: whatever ships inside an AGPL app can be reused by anybody who gets the app.
+**Fotos for Android** ships a copy of the server under the GPL-3.0, which may be combined with its AGPL-3.0 (section 13). It may take the version of 1 January 2027
+(commit `cd8141e`, the last published with the GPL notice; owner, 2 January 2027). Anything newer is a new decision: whatever ships inside an AGPL app can be reused by anybody who
+gets the app.
 
 ## Before the app goes to the App Store
 
