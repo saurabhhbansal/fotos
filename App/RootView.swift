@@ -106,7 +106,7 @@ struct RootView: View {
 
     /// No other page is open or about to be
     private var nothingOpen: Bool {
-        phase == .active && app.viewer == nil && app.memory == nil && app.sheet == nil && !app.showSettings && news == nil && !backupConsent
+        phase == .active && app.viewer == nil && app.memory == nil && app.sheet == nil && !app.showSettings && news == nil && setup == nil
             && !askPeople && !moveArrived && !optimize.reviewing && albumSync.reviewing == nil
     }
 
