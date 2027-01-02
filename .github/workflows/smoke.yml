@@ -63,6 +63,7 @@ jobs:
           swiftc -parse-as-library App/Sharing/SharedManifest.swift App/Sharing/AlbumTalkRules.swift scripts/check-album-talk.swift -o /tmp/check-album-talk && /tmp/check-album-talk
           swiftc -parse-as-library App/Sharing/AlbumPostRules.swift scripts/check-album-post.swift -o /tmp/check-album-post && /tmp/check-album-post
           swiftc -parse-as-library App/Backup/RestoreRules.swift scripts/check-restore.swift -o /tmp/check-restore && /tmp/check-restore
+          swiftc -parse-as-library App/Library/GridDiff.swift scripts/check-grid.swift -o /tmp/check-grid && /tmp/check-grid
       - name: Check backup and preview rules
         run: |
           swiftc App/Backup/BackupRules.swift App/Backup/BackupScope.swift App/Core/PreviewPolicy.swift scripts/check-backup.swift -o /tmp/check-backup

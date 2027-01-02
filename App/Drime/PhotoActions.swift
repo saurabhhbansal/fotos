@@ -327,6 +327,10 @@ enum Actions {
     }
 
     static func delete(_ ids: [String]) async throws {
+        try await PhotoIndex.shared.withoutLooking { try await remove(ids) }
+    }
+
+    private static func remove(_ ids: [String]) async throws {
         if ids.contains(where: { PhotoIndex.shared.isShared($0) }) { throw LocalServer.Failure.readOnly }
         let items = ids.compactMap { PhotoIndex.shared.ownItem($0) }
         guard items.count == ids.count else { throw LocalServer.Failure.notFound }
