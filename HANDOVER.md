@@ -274,17 +274,29 @@ Albums shared between people who use this app, with Drime's own accounts and per
   CI invites anybody. **Not yet tried with two real accounts**: invitation mail, a member adding (copy or upload),
   the `users`/`permissions` fields of a listed folder (undocumented; the app says so when they are missing).
 
-## The menu under the profile picture (1.0)
+## The menu under the profile picture
 
-Under the name the Drime address with a small button that refreshes the library. If there is a newer version, a notice (`UpdateBanner`). Then
-one row per subject, every setting in exactly one place: **Backup** (`BackupPage`: switch, when, background, notifications,
-what holds it back, Recent Activity) · **Storage** (`StoragePage`: Drime bar, clips, Optimize, Free Up, previews) ·
-**Search & People** (`SearchAnalysisPage`) · **AI** (`AgentPage`: assistants, what they may do, photo editing) · view options ·
-**About Fotos** (`AboutPage`: icon and version, Support and GitHub as glass buttons, What's New, Share Log, developer) · **Disconnect Drime…**, always last
-("Disconnect and Erase Previews" is the former Sign Out). Shared albums are managed in Albums only. The status line of the Library opens
-`BackupView`, the same `BackupPage` in a sheet. What needs explaining has an ⓘ: texts in `InfoTopic.points` (short points, never
-paragraphs), rows with `InfoToggle` / `InfoLabel`. A new setting gets its place in one of these pages and, if its name is not enough, an ⓘ.
-Sections below that say "Backup & Offline" mean these pages.
+Under the picture the name and the Drime address with a small button that refreshes the library. If there is a newer version, a notice
+(`UpdateBanner`). Then three cards, every setting in exactly one place:
+- what the app does with the library: **Backup** (`BackupPage`: switch, when, background, notifications, what holds it back, Recent
+  Activity) · **Storage** (`StoragePage`: Drime bar, clips, Optimize, Free Up, previews) · **Search & People** (`SearchAnalysisPage`) ·
+  **AI** (`AgentPage`: assistants, what they may do, photo editing);
+- how it is set up: **Cloud** (`CloudsPage` → `DrimeAccountPage`: sign in again, Disconnect Drime, Delete Drime Account; "Disconnect
+  and Erase Previews" is the former Sign Out) · **View Options** · **Restore Originals** · Import / Move to the New App;
+- **About Fotos** (`AboutPage`: icon and version, Support and GitHub as glass buttons, What's New, Share Log, developer), always last.
+
+Shared albums are managed in Albums only. The status line of the Library opens `BackupView`, the same `BackupPage` in a sheet. What
+needs explaining has an ⓘ: texts in `InfoTopic.points` (short points, never paragraphs), rows with `InfoToggle` / `InfoLabel`. A new
+setting gets its place in one of these pages and, if its name is not enough, an ⓘ. Sections below that say "Backup & Offline" mean these pages.
+
+## Pages seen once, and the first start
+
+- **`SetupPage`** (`App/Core/SetupPage.swift`) is the look of every page that is seen once or rarely: picture, title and a sentence, rows
+  in the settings' cards, answers at the bottom (`AnswerButton`). Questions use `ConsentPage`, which is built on it.
+- **First start** (`OnboardingView`): Welcome → Choose Your Cloud (`CloudList`; connect one on its own page, come back, Next) → the question
+  about the backup (`BackupConsentView`). "Not Now" stays: Apple wants the app usable without an account.
+- **Clouds** (`CloudProvider`, order as in fotos#233): only Drime can be connected, the others are greyed out. The App Store build lists only
+  what works (guideline 2.1). Logos come from `CloudLogo-<name>` in the asset catalog; no Microsoft logo without a licence.
 
 ## Backup & Offline (items 13, 15, 16, 26, 29)
 

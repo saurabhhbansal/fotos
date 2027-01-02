@@ -133,7 +133,14 @@ final class WorkTests: XCTestCase {
         sleep(1); shot("35-welcome"); app.swipeUp(); sleep(1); shot("35-welcome-end")
         go.tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label ==[c] 'Not Now'")).firstMatch.waitForExistence(timeout: 12), "the backup asks after it")
-        sleep(1); shot("36-backup-asks")
+        sleep(1); shot("36-clouds")
+        let next = app.buttons["clouds.next"]
+        XCTAssertFalse(next.isEnabled, "nothing is connected yet")
+        XCTAssertFalse(app.buttons["cloud.pCloud"].isEnabled, "the others are greyed out")
+        app.buttons["cloud.drime"].tap()
+        XCTAssertTrue(app.staticTexts["connect.title"].waitForExistence(timeout: 10)); sleep(1); shot("36-connect-drime")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(next.waitForExistence(timeout: 10), "back at the list of clouds")
     }
 
     /// Before the first face is looked for: one page, nothing ticked, two answers. No leaves an offer, yes can be taken back.
@@ -227,11 +234,18 @@ final class WorkTests: XCTestCase {
         XCTAssertEqual(mail.frame.midX, app.frame.midX, accuracy: 3, "the address stands in the middle")
         XCTAssertEqual(mail.frame.midY, again.frame.midY, accuracy: 3)
         sleep(1); shot("38-menu"); again.tap()
-        let about = any["account.about"].firstMatch, end = app.buttons["drime.disconnect"]
+        let about = any["account.about"].firstMatch, cloud = any["account.cloud"].firstMatch
         for _ in 0..<4 where !(about.exists && about.isHittable) { app.swipeUp() }
-        XCTAssertTrue(about.isHittable && end.exists); sleep(1); shot("39-menu-end")
-        XCTAssertGreaterThan(about.frame.minY, end.frame.maxY, "About Fotos comes last")
-        about.tap()
+        XCTAssertTrue(about.isHittable && cloud.exists); sleep(1); shot("39-menu-end")
+        XCTAssertGreaterThan(about.frame.minY, cloud.frame.maxY, "About Fotos comes last")
+        cloud.tap()
+        XCTAssertTrue(any["cloud.drime"].firstMatch.waitForExistence(timeout: 10)); sleep(1); shot("39-cloud")
+        any["cloud.drime"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["drime.disconnect"].waitForExistence(timeout: 10), "disconnecting is beside the connection")
+        sleep(1); shot("39-drime")
+        app.navigationBars["Drime"].buttons.element(boundBy: 0).tap()
+        app.navigationBars["Cloud"].buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(about.waitForExistence(timeout: 10)); about.tap()
         XCTAssertTrue(any["account.log"].firstMatch.waitForExistence(timeout: 20), "the log is ready")
         for id in ["settings.support", "about.star", "about.author", "about.privacy", "account.news"] { XCTAssertTrue(any[id].firstMatch.exists, id) }
         XCTAssertTrue(any["settings.support"].firstMatch.isHittable && any["about.star"].firstMatch.isHittable, "both can be tapped")

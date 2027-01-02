@@ -32,10 +32,18 @@ final class StoreTests: XCTestCase {
 
         let delete = any["drime.delete"].firstMatch, about = any["account.about"].firstMatch
         XCTAssertTrue(app.buttons["account.refresh"].waitForExistence(timeout: 15))
-        for _ in 0..<4 where !(about.exists && about.isHittable) { app.swipeUp() }
-        delete.tap()
+        let cloud = any["account.cloud"].firstMatch
+        for _ in 0..<4 where !(cloud.exists && cloud.isHittable) { app.swipeUp() }
+        cloud.tap()
+        XCTAssertTrue(any["cloud.drime"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(any["cloud.pCloud"].exists, "the store sees only what works")
+        any["cloud.drime"].firstMatch.tap()
+        XCTAssertTrue(delete.waitForExistence(timeout: 10)); delete.tap()
         XCTAssertTrue(app.buttons["delete.continue"].waitForExistence(timeout: 10), "the way to delete the account at Drime"); sleep(1); shot("store-1-delete")
         app.navigationBars["Delete Drime Account"].buttons.element(boundBy: 0).tap()
+        app.navigationBars["Drime"].buttons.element(boundBy: 0).tap()
+        app.navigationBars["Cloud"].buttons.element(boundBy: 0).tap()
+        for _ in 0..<4 where !(about.exists && about.isHittable) { app.swipeUp() }
         XCTAssertTrue(about.waitForExistence(timeout: 10)); about.tap()
 
         XCTAssertTrue(any["account.log"].firstMatch.waitForExistence(timeout: 30))

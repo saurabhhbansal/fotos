@@ -7,7 +7,9 @@ struct RootView: View {
     @State private var sampleClips = false
     @State private var sampleSpace = false
     #endif
-    @State private var backupConsent = false
+    /// The first start's questions, while they are open
+    @State private var setup: Setup?
+    private struct Setup: Identifiable { let id = UUID(); let welcome: WhatsNew? }
     @State private var moveArrived = false
     @State private var askPeople = false
     @State private var news: WhatsNew?
@@ -183,9 +185,8 @@ struct RootView: View {
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .actionSheets($app.sheet)
         .sheet(isPresented: $app.showSettings) { SettingsView() }
-        .sheet(item: $news, onDismiss: { if BackupEngine.shared.needsConsent { backupConsent = true } else { askAboutPeople() } }) {
-            WhatsNewSheet(news: $0, welcome: BackupEngine.shared.needsConsent)
-        }
+        .sheet(item: $news, onDismiss: { askAboutPeople() }) { WhatsNewSheet(news: $0) }
+        .sheet(item: $setup, onDismiss: { askAboutPeople() }) { OnboardingView(welcome: $0.welcome) }
         #if DEBUG && targetEnvironment(simulator)
         .sheet(isPresented: $sampleAlbum) { NewSharedAlbumSheet() }
         .sheet(isPresented: $sampleTalk) {
@@ -199,15 +200,17 @@ struct RootView: View {
             }
         }
         #endif
-        .sheet(isPresented: Binding(get: { backupConsent }, set: { if !$0 { backupConsent = false } }), onDismiss: { askAboutPeople() }) { BackupConsentView() }
-        .sheet(isPresented: $moveArrived, onDismiss: { if BackupEngine.shared.needsConsent { backupConsent = true } else { askAboutPeople() } }) { MoveArrivedPage() }
+        .sheet(isPresented: $moveArrived, onDismiss: { if BackupEngine.shared.needsConsent { setup = Setup(welcome: nil) } else { askAboutPeople() } }) { MoveArrivedPage() }
         .sheet(isPresented: $askPeople) { FaceConsentPage() }
         .task {
             PhotoIndex.shared.start()
             await timeline.showCached()
             if MoveArchive.arrived { moveArrived = true }
             // nothing else is open yet, unless a widget or a notification led here: then the next start shows it
-            if !moveArrived, app.viewer == nil, app.memory == nil, app.sheet == nil { news = WhatsNew.afterUpdate(newHere: BackupEngine.shared.needsConsent) }
+            if !moveArrived, app.viewer == nil, app.memory == nil, app.sheet == nil {
+                let newHere = BackupEngine.shared.needsConsent, page = WhatsNew.afterUpdate(newHere: newHere)
+                if newHere { setup = Setup(welcome: page) } else { news = page }
+            }
             Task { await ImmichClient.shared.prepareVideo() }
             var reloaded = false
             if let me = try? await ImmichClient.shared.me() {
@@ -252,7 +255,7 @@ struct RootView: View {
             if ProcessInfo.processInfo.environment["FOTOS_BACKUP_NOW"] != nil, BackupEngine.shared.needsConsent { BackupEngine.shared.consent(true) }
             #endif
             // one page at a time: after the news, and after the one about the move, this comes when they are closed
-            if news == nil, !moveArrived { if BackupEngine.shared.needsConsent { backupConsent = true } else { askAboutPeople() } }
+            if news == nil, setup == nil, !moveArrived { if BackupEngine.shared.needsConsent { setup = Setup(welcome: nil) } else { askAboutPeople() } }
             #if !APPSTORE
             UpdateCheck.shared.check()
             #endif

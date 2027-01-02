@@ -192,6 +192,11 @@ final class SmokeTests: XCTestCase {
         #endif
         sleep(2)
         shot("1-setup")
+        if tapFirst([app.buttons["cloud.drime"]], timeout: 5) {
+            XCTAssertTrue(app.staticTexts["connect.title"].waitForExistence(timeout: 5), "A cloud is connected on a page of its own")
+            sleep(1); shot("1-connect")
+            _ = tapFirst([app.navigationBars.buttons["BackButton"], app.navigationBars.buttons.element(boundBy: 0)], timeout: 3); sleep(1)
+        } else { XCTFail("The first start offers the clouds") }
         _ = tapFirst([app.buttons["Not now"], app.buttons["Not Now"]], timeout: 10)
         sleep(5)
         if app.staticTexts["No Photos Yet"].exists {
@@ -596,6 +601,17 @@ final class SmokeTests: XCTestCase {
                 sleep(1)
             }
             back()   // from AI
+            // how it is set up, below: the cloud and what the grid shows
+            for (row, page) in [("account.cloud", "10-cloud"), ("account.view", "10-view-options")] {
+                let e = any[row].firstMatch
+                for _ in 0..<4 where !(e.exists && e.isHittable && e.frame.maxY < app.frame.maxY - 60) { app.swipeUp(); sleep(1) }
+                XCTAssertTrue(tapFirst([e], timeout: 3), row)
+                sleep(1); shot(page)
+                if row == "account.cloud", tapFirst([any["cloud.drime"].firstMatch], timeout: 3) {
+                    sleep(1); shot("10-drime"); back()
+                }
+                back()
+            }
             // Restore Originals: the choices, and the notice that has to be accepted
             let restore = any["account.restore"].firstMatch
             // a row that only looks out at the lower edge lies under iOS' own line: a tap there goes nowhere
@@ -1211,5 +1227,25 @@ final class SmokeTests: XCTestCase {
         // this page's own bar: the first button of all bars is the "…" of Collections behind the sheet
         XCTAssertTrue(tapFirst([app.navigationBars["Free Up Space"].buttons.firstMatch]))
         XCTAssertTrue(review.waitForExistence(timeout: 8), "Storage must still be there")
+        firstStartPages(app)
+    }
+
+    /// The pages that are seen once: what the app does, the clouds, the question about the backup and the one about faces
+    @MainActor
+    private func firstStartPages(_ app: XCUIApplication) {
+        app.terminate()
+        app.launchArguments = ["-backup.consented", "NO", "-whatsnew.seen", "0"]
+        app.launchEnvironment = ["HR_WHATS_NEW": "1", "HR_ACCOUNT_SAMPLE": "you@example.com", "DRIME_OAUTH_CLIENT_ID": "smoke-test"]
+        app.launch()
+        XCTAssertTrue(app.buttons["whatsnew.continue"].waitForExistence(timeout: 40)); sleep(2); shot("18-welcome")
+        app.buttons["whatsnew.continue"].tap()
+        XCTAssertTrue(app.buttons["clouds.next"].waitForExistence(timeout: 10)); sleep(1); shot("18-clouds-connected")
+        app.buttons["clouds.next"].tap()
+        XCTAssertTrue(app.staticTexts["consent.title"].waitForExistence(timeout: 10)); sleep(1); shot("18-backup")
+        app.terminate()
+        app.launchArguments = ["-backup.consented", "YES", "-whatsnew.seen", "99.0"]
+        app.launchEnvironment = ["HR_ASK_PEOPLE": "new"]
+        app.launch()
+        if app.buttons["people.ask.yes"].waitForExistence(timeout: 40) { sleep(1); shot("18-people") }
     }
 }

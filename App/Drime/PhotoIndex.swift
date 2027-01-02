@@ -100,6 +100,8 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
 
     @ObservationIgnored private var job: Task<Void, Never>?
     @ObservationIgnored private var pending: Task<Void, Never>?
+    /// How many deletions are under way, and whether a look at the library waits for them
+    @ObservationIgnored private var holds = 0, held = false
     @ObservationIgnored private var observing = false
     @ObservationIgnored private var builtLedger = -1
     /// `Ledger.takenAway` when the finished build was begun
@@ -146,8 +148,19 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         pending = Task { @MainActor in
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
-            self.rebuild()
+            if self.holds > 0 { self.held = true } else { self.rebuild() }
         }
+    }
+
+    /// A deletion takes two steps, Photos and then Drime. A look at the library between them would show the file in Drime as a
+    /// photo of its own for a moment, so the look that Photos' notice asks for waits until both are done.
+    func withoutLooking<T>(_ work: () async throws -> T) async rethrows -> T {
+        holds += 1
+        defer {
+            holds -= 1
+            if holds == 0, held { held = false; rebuildSoon(after: 0.2) }
+        }
+        return try await work()
     }
 
     /// Ledger changed (backup, free up, Drime listing) – only rebuild when something visible could differ.
