@@ -404,11 +404,13 @@ enum Actions {
     }
 
     /// New photo/video in the iPhone's library (edits saved as a copy, video frames, the share extension).
-    static func add(file: URL, video: Bool, created: Date?, location: CLLocation?, favorite: Bool = false) async throws -> String {
+    static func add(file: URL, video: Bool, created: Date?, location: CLLocation?, favorite: Bool = false, name: String? = nil) async throws -> String {
         var placeholder: String?
         try await PHPhotoLibrary.shared().performChanges {
             let r = PHAssetCreationRequest.forAsset()
-            r.addResource(with: video ? .video : .photo, fileURL: file, options: nil)
+            let o = PHAssetResourceCreationOptions()
+            o.originalFilename = name       // (nil: the file's own)
+            r.addResource(with: video ? .video : .photo, fileURL: file, options: o)
             r.creationDate = created
             r.location = location
             r.isFavorite = favorite

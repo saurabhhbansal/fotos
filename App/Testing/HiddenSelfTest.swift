@@ -382,7 +382,7 @@ enum HiddenSelfTest {
         var s = EditState(); s.values[.exposure] = 0.2
         let r = EditRenderer(), look = s, shine = HDRShine(map: HDRShine.picture([1, 0, 1, 0], 2, 2), peak: 3)
         do {
-            try await PhotoEdits.saveLive(a, input, state: s, still: { r.liveStill($0, base, look, disparity: nil, original: data, shine: shine) }) { r.apply($0, look) }
+            try await PhotoEdits.commit([try await PhotoEdits.live(a, id: a.localIdentifier, input, state: s, still: { r.liveStill($0, base, look, disparity: nil, original: data, shine: shine) }) { r.apply($0, look) }])
         } catch { expect(false, "saved: \((error as NSError).domain) \((error as NSError).code)"); return }
         guard let now = asset(lid) else { expect(false, "still there"); return }
         let res = PHAssetResource.assetResources(for: now)
@@ -710,7 +710,7 @@ enum HiddenSelfTest {
             if ours {
                 var s = EditState(); s.values[.exposure] = 0.1 + Double(text.count) / 100
                 guard let input = await PhotoEdits.input(x) else { return nil }
-                do { try await PhotoEdits.save(x, input, state: s, jpeg: picture(count, text)) } catch { return nil }
+                do { try await PhotoEdits.commit([try PhotoEdits.photo(x, id: text, input, state: s, jpeg: picture(count, text))]) } catch { return nil }
             } else if !(await edit(x, picture(count, text))) { return nil }
             await backUp([a])
             return ledger.record(local: a)?.editedEntryID

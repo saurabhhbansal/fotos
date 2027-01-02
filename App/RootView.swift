@@ -422,6 +422,9 @@ struct RootView: View {
     private func open(_ url: URL) {
             // "homeroll": widgets and search results made by an older version
             guard ["fotos", "homeroll"].contains(url.scheme) else { return }
+            app.leavingEditor { go(to: url) }
+    }
+    private func go(to url: URL) {
             // status widget and Live Activity
             if url.host == "backup" { app.viewer = nil; app.showSearch = false; app.tab = .library; app.showBackup = true; return }
             guard let id = url.pathComponents.dropFirst().first else { return }
@@ -477,6 +480,10 @@ struct BusyBadge: View {
                 Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                     .lineLimit(1).minimumScaleFactor(0.75)
                 LoadingIndicator().tint(.white)
+                if let stop = app.stop {
+                    Button("Cancel", action: stop).font(.subheadline).foregroundStyle(.white).buttonStyle(.plain).padding(.vertical, 4).padding(.horizontal, 16).contentShape(.rect)
+                        .accessibilityIdentifier("busy.cancel")
+                }
             }
             .padding(.horizontal, 24).padding(.vertical, 12)
             .glassEffect(.regular.tint(.black.opacity(0.45)), in: .capsule)   // auf hellen Fotos lesbar

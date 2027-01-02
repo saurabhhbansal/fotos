@@ -99,12 +99,10 @@ struct AssetDTO: Decodable {
     let thumbhash: String?           // ändert sich, sobald der Server neue Vorschauen gerechnet hat
     let width: Double?               // nach Bearbeitung (Zuschnitt/Drehung) aktuell, EXIF nicht
     let height: Double?
-    let stack: StackDTO?
     let visibility: String?          // timeline | archive
     let isTrashed: Bool?
     let people: [PersonDTO]?         // erkannte Personen auf dem Foto (GET /assets/{id})
     let updatedAt: String?           // bei Gelöschtem ≈ Zeitpunkt des Löschens (eigenes Feld gibt die API nicht her)
-    struct StackDTO: Decodable { let id: String; let primaryAssetId: String?; let assetCount: Int? }
 
     struct ExifDTO: Decodable {
         let city: String?

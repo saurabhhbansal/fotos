@@ -89,25 +89,21 @@ enum AssetActions {
     /// deshalb wird das Foto neu gespeichert (gleiche Metadaten, andere Bytes).
     static func duplicate(_ assets: [Asset], app: AppModel, timeline: TimelineStore) async {
         let api = ImmichClient.shared
+        let photos = assets.filter(\.isImage)
+        guard !photos.isEmpty else { app.toast(String(localized: "Videos können nicht dupliziert werden")); return }
         var n = 0
-        for (i, a) in assets.enumerated() where a.isImage {
-            app.busy = String(localized: "Wird dupliziert … \(i + 1) von \(assets.count)")
-            guard let url = api.originalURL(a.id, edited: true), let data = try? await api.data(url),
-                  let dto = try? await api.asset(a.id), let copy = reencode(data) else { continue }
-            let name = ((dto.originalFileName ?? "IMG") as NSString).deletingPathExtension + "_kopie.jpg"
-            if let id = try? await api.upload(copy, filename: name, created: dto.fileCreatedAt) {
-                try? await api.raw("assets/copy", method: "PUT",
-                                   body: api.json(["sourceId": a.id, "targetId": id, "albums": true, "favorite": true] as [String: Any]))
-                await PrivateHide.inherit(from: a.id, to: id)
-                n += 1
+        await app.stoppable {
+            for (i, a) in photos.enumerated() where !Task.isCancelled {
+                app.busy = String(localized: "Wird dupliziert … \(i + 1) von \(photos.count)")
+                guard let url = api.originalURL(a.id, edited: true), let data = try? await api.data(url), let copy = await EditWork.run({ reencode(data) }), !Task.isCancelled else { continue }
+                if (try? await MadeItem.add(copy, from: a.id, as: .copy)) != nil { n += 1 }
             }
         }
-        app.busy = nil
-        app.toast(n == 0 ? String(localized: "Videos können nicht dupliziert werden") : String(localized: "\(n) dupliziert"))
+        app.toast(n == 0 ? "Couldn’t duplicate" : String(localized: "\(n) dupliziert"))
         await timeline.reload()
     }
 
-    private static func reencode(_ data: Data) -> Data? {
+    nonisolated private static func reencode(_ data: Data) -> Data? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil),
               let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
         var props = (CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]) ?? [:]

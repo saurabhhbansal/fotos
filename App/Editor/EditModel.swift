@@ -34,22 +34,46 @@ enum EditClipboard {
         s.autoValues = c.auto ? autoValues : [:]
     }
 
-    /// Einsetzen auf mehrere Fotos: jedes wird wie im Editor gerechnet und als bearbeitete Fassung gestapelt.
+    /// Pastes on several photos: each is calculated as in the editor. iOS asks once for up to 50 of them.
     @MainActor
     static func paste(on assets: [Asset], app: AppModel, timeline: TimelineStore) async {
         guard let clip = current else { return }
         let photos = assets.filter(\.isImage)
-        var done = 0
-        for (i, a) in photos.enumerated() {
-            app.busy = photos.count == 1 ? String(localized: "Bearbeitungen werden eingesetzt …") : String(localized: "Bearbeitungen einsetzen … \(i + 1) von \(photos.count)")
-            let session = EditSession(asset: a)
-            defer { session.close() }
-            await session.load(show: false)
-            guard session.error == nil, session.base != nil else { continue }
-            EditClipboard.apply(clip, to: &session.state, autoValues: clip.auto ? await session.suggestAuto() : [:])
-            if (try? await session.save()) != nil { done += 1 }
+        var done = 0, declined = false
+        var waiting: [PhotoEdits.Ready] = []
+        func write(_ some: [PhotoEdits.Ready]) async throws {
+            try await PhotoEdits.commit(some)
+            done += some.count
+            await EditSession.saved(some.map(\.id))
         }
-        app.busy = nil
+        func write() async {
+            let some = waiting
+            waiting = []
+            guard !some.isEmpty else { return }
+            do { try await write(some) } catch {
+                declined = PhotoEdits.declined(error)
+                // one of them can't be changed: the others by themselves
+                for r in some where some.count > 1 && !declined { do { try await write([r]) } catch { declined = PhotoEdits.declined(error) } }
+            }
+        }
+        await app.stoppable {
+            for (i, a) in photos.enumerated() where !Task.isCancelled && !declined {
+                app.busy = photos.count == 1 ? String(localized: "Bearbeitungen werden eingesetzt …") : String(localized: "Bearbeitungen einsetzen … \(i + 1) von \(photos.count)")
+                let session = EditSession(asset: a)
+                defer { session.close() }
+                await session.load(show: false)
+                guard session.error == nil, session.base != nil else { continue }
+                EditClipboard.apply(clip, to: &session.state, autoValues: clip.auto ? await session.suggestAuto() : [:])
+                switch try? await session.prepared() {
+                case .ready(let r): waiting.append(r)
+                case .saved: done += 1
+                case nil: continue
+                }
+                if waiting.count == 50 { await write() }
+            }
+            if !Task.isCancelled { await write() }
+        }
+        for r in waiting { r.drop() }
         await timeline.reload()
         app.toast(done == 0 ? String(localized: "Bearbeitungen konnten nicht eingesetzt werden")
                   : done == 1 ? String(localized: "Bearbeitungen eingesetzt") : String(localized: "Bearbeitungen auf \(done) Fotos eingesetzt"))
@@ -136,9 +160,6 @@ final class EditSession {
 
     /// Drime-only items: edits are saved as a new item
     private(set) var savesCopy = false
-    @ObservationIgnored private var originalID: String
-    @ObservationIgnored private var isCopy = false
-    @ObservationIgnored private var stackID: String?
     private var hadEdits = false
     /// On this iPhone: Photos' own editing input (original + our earlier settings)
     @ObservationIgnored private var photoInput: PhotoEdits.Input?
@@ -146,14 +167,16 @@ final class EditSession {
     @ObservationIgnored private let alive = Alive("EditSession")
 
     init(asset: Asset) {
-        self.asset = asset; originalID = asset.id
+        self.asset = asset
         // there at once: the photo flies from the viewer to its place in the editor
         preview = ImageCache.shared.get("\(asset.id)-preview") ?? ImageCache.shared.placeholder(asset.id)
         video = asset.isVideo ? EditVideo() : nil
     }
 
-    var canRestore: Bool { isCopy || hadEdits }
+    var canRestore: Bool { hadEdits }
     var changed: Bool { state != initial }
+    /// Something would be lost if the editor closed now
+    var hasWork: Bool { saving || cleaning || changed || !marks.isEmpty }
 
     // MARK: Load
 
@@ -201,14 +224,7 @@ final class EditSession {
         }
         // Drime-only items and local photos without a usable editing input are edited as copies.
         savesCopy = true
-        let api = ImmichClient.shared
-        if media.item(asset.id)?.isLocal == false,
-           let meta = await api.metadata(asset.id, key: "fotos.edit"), let orig = meta["originalId"] as? String {
-            originalID = orig; isCopy = true
-            if let saved = EditState(noted: meta) { state = saved }
-            stackID = (try? await api.asset(asset.id))?.stack?.id
-        }
-        guard let image = await PhotoEdits.currentPreview(originalID) else { return fail(String(localized: "Bild konnte nicht geladen werden")) }
+        guard let image = await PhotoEdits.currentPreview(asset.id) else { return fail(String(localized: "Bild konnte nicht geladen werden")) }
         base = image; photoBase = image
     }
 
@@ -285,17 +301,20 @@ final class EditSession {
         if let url = photoInput?.url {
             return try Data(contentsOf: url, options: .mappedIfSafe)      // only mapped: read while rendering
         }
-        return try await MediaSource.shared.originalData(originalID, edited: true)
+        return try await MediaSource.shared.originalData(asset.id, edited: true)
     }
 
     /// Files made only for this editor (what a killed app leaves behind is swept at the next launch, see TempFiles)
     @ObservationIgnored private var temporary: [URL] = []
     @ObservationIgnored private var closed = false
-    /// The editor is gone from the screen.
+    /// The editor is gone from the screen. What a save under way still reads stays until that is over.
     func close() {
         closed = true
         video?.stop()
         ready = false
+        if !saving { cleanUp() }
+    }
+    private func cleanUp() {
         for f in temporary { try? FileManager.default.removeItem(at: f) }
         temporary = []; liveFile = nil
         AIPatchStore.delete(made.subtracting(kept)); made = []
@@ -770,7 +789,6 @@ final class EditSession {
         if let ink { n.markup = ink.data; n.markupCanvas = ink.canvas; n.markupFrame = n.currentMarkupFrame }
         state = n
     }
-    private func keepPatches() { kept = Set((state.patches ?? []).map(\.id)) }
 
     @ObservationIgnored private var portraitRests = false
     /// Another picture of the Live Photo: AI edits belonged to the one before.
@@ -840,50 +858,73 @@ final class EditSession {
 
     // MARK: Sichern
 
-    /// Gibt das Objekt zurück, das danach angezeigt werden soll.
-    func save() async throws -> Asset {
-        saving = true; defer { saving = false }
+    /// What saving came to: everything but the change in Photos, or it is saved already (as a copy, or nothing was left to change).
+    enum Prepared { case ready(PhotoEdits.Ready), saved(Asset) }
+    /// How much of a video is made; nil = nothing that can be stopped
+    private(set) var making: Double?
+
+    private func whileSaving<T>(_ work: () async throws -> T) async throws -> T {
+        saving = true
         let time = BackgroundTime.begin("save edit")        // the app may be left while it writes
-        defer { time.end() }
+        defer {
+            saving = false; making = nil
+            time.end()
+            if closed { cleanUp() }
+        }
         await settled()
-        guard let input = photoInput else { return try await saveCopy() }
+        return try await work()
+    }
+
+    /// Returns what is to be shown afterwards.
+    func save() async throws -> Asset {
+        try await whileSaving {
+            switch try await prepare() {
+            case .saved(let a): return a
+            case .ready(let r):
+                try Task.checkCancellation()
+                try await PhotoEdits.commit([r])
+                kept = Set((state.patches ?? []).map(\.id))
+                await Self.saved([asset.id])
+                return edited(id: asset.id)
+            }
+        }
+    }
+    /// For several photos with one question (`EditClipboard.paste`)
+    func prepared() async throws -> Prepared { try await whileSaving { try await prepare() } }
+
+    private func prepare() async throws -> Prepared {
+        guard let input = photoInput else { return .saved(try await saveCopy()) }
         guard let a = MediaSource.shared.phAsset(asset.id) else { throw LocalServer.Failure.notFound }
         if state.isIdentity {
             // Our own settings, all taken back: the photo as it was. An edit made in Apple's Photos (or one whose AI picture
             // is missing here) is what `base` shows: nothing was changed about it, so it stays.
-            if hadEdits, input.state != nil { return try await restore() }
-            return asset
+            return .saved(hadEdits && input.state != nil ? try await restore() : asset)
         }
-        if let video {
-            let movie = try await exportVideo(video)
-            defer { try? FileManager.default.removeItem(at: movie) }
-            try await PhotoEdits.saveVideo(a, input, state: state, movie: movie)
-        } else {
-            try await savePhoto(a, input)
-            keepPatches()
-        }
-        try? await ImmichClient.shared.tag([asset.id], with: "Kategorie/Bearbeitet")
-        ImageCache.shared.bump(asset.id)
-        return edited(id: asset.id)
+        guard let video else { return .ready(try await photo(a, input)) }
+        let movie = try await exportVideo(video, video.source)
+        defer { try? FileManager.default.removeItem(at: movie) }
+        return .ready(try PhotoEdits.video(a, id: asset.id, input, state: state, movie: movie))
+    }
+    static func saved(_ ids: [String]) async {
+        try? await ImmichClient.shared.tag(ids, with: "Kategorie/Bearbeitet")
+        for id in ids { ImageCache.shared.bump(id) }
     }
 
     /// „Als Duplikat sichern“ – neue, eigenständige Datei; das Original bleibt unverändert.
-    func saveAsDuplicate() async throws -> Asset {
-        saving = true; defer { saving = false }
-        await settled()
-        return try await saveCopy()
-    }
+    func saveAsDuplicate() async throws -> Asset { try await whileSaving { try await saveCopy() } }
 
     private func saveCopy() async throws -> Asset {
-        if let video { return try await saveVideoCopy(video) }
-        let api = ImmichClient.shared
-        let jpeg = try await finalJPEG()
-        let orig = try await api.asset(originalID)
-        let name = ((orig.originalFileName ?? "IMG") as NSString).deletingPathExtension + "_kopie.jpg"
-        let id = try await api.upload(jpeg, filename: name, created: orig.fileCreatedAt)
-        try? await api.tag([id], with: "Kategorie/Bearbeitet")
-        await PrivateHide.inherit(from: asset.id, to: id)
-        return try await api.asset(id).asset
+        let id: String
+        if let video {
+            let movie = try await copiedVideo(video)
+            defer { try? FileManager.default.removeItem(at: movie) }
+            try Task.checkCancellation()
+            id = try await MadeItem.add(movie, video: true, from: asset.id, as: .copy)
+        } else {
+            id = try await MadeItem.add(try await finalJPEG(), from: asset.id, as: .copy)
+        }
+        try? await ImmichClient.shared.tag([id], with: "Kategorie/Bearbeitet")
+        return video == nil ? try await ImmichClient.shared.asset(id).asset : edited(id: id)
     }
 
     /// The saved item as the viewer shows it until the library is read again.
@@ -922,39 +963,27 @@ final class EditSession {
         return (full, data)
     }
 
-    /// Saves into Photos: same item, new rendition; Live Photos keep their motion.
-    private func savePhoto(_ a: PHAsset, _ input: PhotoEdits.Input) async throws {
+    /// For Photos: same item, new rendition; Live Photos keep their motion.
+    private func photo(_ a: PHAsset, _ input: PhotoEdits.Input) async throws -> PhotoEdits.Ready {
         let s = state, r = renderer
         // an AI edit is one picture, it can't be made for every frame of the motion
-        if a.mediaSubtypes.contains(.photoLive) && s.liveOff != true && !s.hasPatches {
-            if s.hasPortrait && disparity == nil { throw EditError.render }
-            let maps = s.hasPortrait ? disparity : nil
-            // with another key photo it stays a Live Photo: that frame takes the place of the still picture
-            let full = try await fullPicture(s)
-            try await PhotoEdits.saveLive(a, input, state: s, key: s.keyFrame == nil ? nil : full.image,
-                                          still: { r.liveStill($0, full.image, s, disparity: maps, original: full.data) }) { r.apply($0, s, disparity: maps) }
-        } else {
-            try await PhotoEdits.save(a, input, state: s, jpeg: try await finalJPEG())
+        guard a.mediaSubtypes.contains(.photoLive) && s.liveOff != true && !s.hasPatches else {
+            return try PhotoEdits.photo(a, id: asset.id, input, state: s, jpeg: try await finalJPEG())
         }
+        if s.hasPortrait && disparity == nil { throw EditError.render }
+        let maps = s.hasPortrait ? disparity : nil
+        // with another key photo it stays a Live Photo: that frame takes the place of the still picture
+        let full = try await fullPicture(s)
+        return try await PhotoEdits.live(a, id: asset.id, input, state: s, key: s.keyFrame == nil ? nil : full.image,
+                                         still: { r.liveStill($0, full.image, s, disparity: maps, original: full.data) }) { r.apply($0, s, disparity: maps) }
     }
 
     /// „Original wiederherstellen“
     func restore() async throws -> Asset {
-        if isCopy {
-            let original = try await ImmichClient.shared.asset(originalID).asset
-            try await dropCopy()
-            return original
-        }
         guard let a = MediaSource.shared.phAsset(asset.id) else { throw LocalServer.Failure.notFound }
         try await PhotoEdits.revert(a)
         ImageCache.shared.bump(asset.id)
         return asset
-    }
-
-    private func dropCopy() async throws {
-        let api = ImmichClient.shared
-        if let stackID { _ = try? await api.raw("stacks/\(stackID)", method: "DELETE") }
-        try await api.trash([asset.id])
     }
 
     // MARK: Video
@@ -969,26 +998,25 @@ final class EditSession {
     /// "Save Video Frame as Photo": the frame under the playhead in full size, as it looks now
     func saveFrame() async throws {
         guard let video, let img = await video.frame(full: true) else { throw EditError.render }
-        saving = true; defer { saving = false }
-        await settled()
-        var s = state; s.video = nil
-        let look = s, r = renderer
-        guard let jpeg = await EditWork.run({ r.jpeg(r.apply(img, look), originalData: Data()) }) else { throw EditError.render }
-        let api = ImmichClient.shared, orig = try await api.asset(asset.id)
-        let name = ((orig.originalFileName ?? "VIDEO") as NSString).deletingPathExtension + "_frame.jpg"
-        let id = try await api.upload(jpeg, filename: name, created: orig.fileCreatedAt)
-        await PrivateHide.inherit(from: asset.id, to: id)
+        try await whileSaving {
+            var s = state; s.video = nil
+            let look = s, r = renderer
+            guard let jpeg = await EditWork.run({ r.jpeg(r.apply(img, look), originalData: Data()) }) else { throw EditError.render }
+            _ = try await MadeItem.add(jpeg, from: asset.id, as: .frame)
+        }
     }
 
-    private func exportVideo(_ v: EditVideo) async throws -> URL {
-        guard let source = v.source else { throw EditError.render }
-        return try await v.export(source, state, renderer)
+    private func exportVideo(_ v: EditVideo, _ source: AVAsset?) async throws -> URL {
+        guard let source else { throw EditError.render }
+        making = 0
+        defer { making = nil }
+        return try await v.export(source, state, renderer) { [weak self] p in if self?.making != nil { self?.making = p } }
     }
 
-    /// Drime-only videos: the original is fetched, the edited version becomes a new video next to it.
-    private func saveVideoCopy(_ v: EditVideo) async throws -> Asset {
-        let api = ImmichClient.shared
-        let dto = try await api.asset(asset.id)
+    /// The edited version as a file of its own. A video that is only in Drime is fetched for it.
+    private func copiedVideo(_ v: EditVideo) async throws -> URL {
+        making = 0
+        defer { making = nil }
         let file = try await MediaSource.shared.namedOriginal(asset.id, edited: true)
         defer { if file.temporary { try? FileManager.default.removeItem(at: file.url) } }
         // AVFoundation goes by the file name extension, the cached original may have none
@@ -996,33 +1024,6 @@ final class EditSession {
         let src = FileManager.default.temporaryDirectory.appendingPathComponent("original-edit-\(UUID().uuidString).\(ext.isEmpty ? "mov" : ext)")
         try FileManager.default.copyItem(at: file.url, to: src)
         defer { try? FileManager.default.removeItem(at: src) }
-        let out = try await v.export(photoInput?.state == nil ? AVURLAsset(url: src) : v.source ?? AVURLAsset(url: src), state, renderer)
-        defer { try? FileManager.default.removeItem(at: out) }
-        let name = ((dto.originalFileName ?? "VIDEO") as NSString).deletingPathExtension + "_edited.mov"
-        let sum = try await EditWork.run { Result { try EditVideo.sha1(out) } }.get()
-        let iso = ISO8601DateFormatter().string(from: Date())
-        let r = try await api.uploadAsset(file: out, filename: name, uti: "com.apple.quicktime-movie",
-                                          fields: ["fileCreatedAt": dto.fileCreatedAt, "fileModifiedAt": iso, "filename": name,
-                                                   "deviceAssetId": "fotos-trim-\(UUID().uuidString)", "deviceId": "fotos-app"],
-                                          checksum: sum, expensive: true)
-        _ = try? await api.raw("assets/copy", method: "PUT",
-                               body: api.json(["sourceId": asset.id, "targetId": r.id, "albums": true, "favorite": true] as [String: Any]))
-        try? await api.createStack([r.id, asset.id])
-        try? await api.tag([r.id], with: "Kategorie/Bearbeitet")
-        await PrivateHide.inherit(from: asset.id, to: r.id)
-        return edited(id: r.id)
-    }
-}
-
-extension EditState {
-    /// From what the app noted with a photo it saved as an edited copy (key "fotos.edit")
-    init?(noted: [String: Any]) {
-        guard let text = noted["state"] as? String, let state = try? JSONDecoder().decode(EditState.self, from: Data(text.utf8)) else { return nil }
-        self = state
-    }
-
-    /// The settings an item was edited with, as far as they are known
-    static func saved(for id: String) async -> EditState? {
-        await ImmichClient.shared.metadata(id, key: "fotos.edit").flatMap(EditState.init(noted:))
+        return try await exportVideo(v, photoInput?.state == nil ? AVURLAsset(url: src) : v.source ?? AVURLAsset(url: src))
     }
 }

@@ -45,10 +45,7 @@ struct EditorStage: View {
             }
             if let e = session.error {
                 ContentUnavailableView(e, systemImage: "exclamationmark.triangle")
-            } else if session.saving {
-                VStack(spacing: 10) { LoadingIndicator().tint(.primary); Text(String(localized: "Wird gesichert …")).font(.headline) }
-                    .padding(24).glassEffect(.regular, in: .rect(cornerRadius: 22))
-            } else if !session.ready {
+            } else if !session.ready, !session.saving {
                 LoadingIndicator().tint(.primary)
             }
         }

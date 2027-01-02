@@ -39,8 +39,10 @@ struct FotosApp: App {
     private func searchAsked() {
         guard let q = SearchPhotosIntent.waiting else { return }
         SearchPhotosIntent.waiting = nil
-        app.pendingQuery = q
-        app.viewer = nil; app.showSearch = true
+        app.leavingEditor {
+            app.pendingQuery = q
+            app.viewer = nil; app.showSearch = true
+        }
     }
 
     @ViewBuilder private var start: some View {
@@ -164,6 +166,7 @@ final class AppModel {
         busy = nil; toastText = nil
         revealID = nil; scrollTarget = nil
         zoomID = ""; tileFrame = nil
+        stayInEditor()
         editorScheme = nil; pendingQuery = nil; pendingRoute = nil
         tab = .library; side = nil
     }
@@ -223,6 +226,23 @@ final class AppModel {
     var viewer: ViewerRequest?
     /// The open editor's light or dark; nil = no editor, the viewer is dark
     var editorScheme: ColorScheme?
+    @ObservationIgnored weak var editing: EditSession?
+    /// Something wants to close the editor while it has unsaved changes: it asks, or saves to the end first.
+    private(set) var leaveAsked = false
+    @ObservationIgnored private var afterEditing: (() -> Void)?
+    /// For everything that closes the viewer from outside: at once, or after the editor was left
+    func leavingEditor(_ go: @escaping () -> Void) {
+        guard let editing, editing.hasWork else { go(); return }
+        afterEditing = go; leaveAsked = true
+    }
+    func stayInEditor() { afterEditing = nil; leaveAsked = false }
+    func editorClosed(_ session: EditSession) {
+        guard editing === session || editing == nil else { return }
+        let go = afterEditing
+        editing = nil
+        stayInEditor()
+        go?()
+    }
     /// Rückblick, der gerade abgespielt wird (Vollbild)
     var memory: Memory?
     /// Ziel für „springe zu“ zwischen Jahre → Monate → Alle (timeBucket-ID).
@@ -271,6 +291,15 @@ final class AppModel {
 
     /// Kurze Statusanzeige (z. B. „Wird vorbereitet …“ beim Teilen).
     var busy: String?
+    /// Set while the work behind `busy` can be stopped: then there is a Cancel button
+    private(set) var stop: (() -> Void)?
+    /// Work that shows `busy` and can be stopped; it looks at `Task.isCancelled`. One at a time has the button.
+    func stoppable(_ work: @escaping @MainActor () async -> Void) async {
+        let task = Task { await work() }
+        stop = { [weak self] in task.cancel(); self?.stop = nil }
+        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        stop = nil; busy = nil
+    }
     /// Bogen aus Menüs (Album, Datum, Ort, Diashow)
     var sheet: ActionSheet?
     /// „Ausgeblendet“ / „Zuletzt gelöscht“ entsperrt (bis die App in den Hintergrund geht)
