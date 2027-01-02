@@ -511,6 +511,9 @@ Numbers, licences and limits: `docs/people-quality.md`. Photos' own People canno
   `MCPCore`, `Cloudflare`, `AgentConsent` – Foundation only, checked on Linux by `scripts/check-mcp.swift` (its file list is in `smoke.yml`; add new files there).
 - **App side**: `AgentCenter` (switches `agents.*`, sync, proposals, links), `AgentAdapter` (library), `AgentDrive` (folder `AI Assistants/`),
   `AgentOriginals` (files behind download links), `AgentWorker`, pages `AgentPage`, `AgentWorkerPage`, `AgentActivity`. State in `Application Support/Drime/agent/`.
+- **Several phones, one server** (docs/mcp-format.md, 8b; agreed with Fotos for Android: change it there first): `AgentPhones` (join code,
+  writer file), `AgentPhonesPage`. Only the phone named in `agent-writer-v1.json` writes the list or takes changes. Never send `DELETE /api/connection`
+  or clear the folder on a phone whose key is refused or that shares the server and only leaves.
 - **Never weaken**: no tool deletes; hidden, deleted and shared-album items do not exist for agents, also behind an old link; `AgentLibraryAdapter.exists`
   is the one check for that. Without "Share Locations" the app hands out no file with a place in it; when in doubt it refuses.
 - Every way to narrow what is shared calls `endLinks()` and an urgent export. A new switch has to do the same.
@@ -992,7 +995,8 @@ Everything that can be done without a developer account. What only the owner can
   `scripts/check-store-build.sh` looks into both finished apps. `scripts/compile.sh store` compiles it in every full test.
 - **Upload** (`.github/workflows/store.yml`, `scripts/store-build.sh`): an archive without a signature, signed by Apple when it is exported, checked, then sent. Needs four secrets and the
   word "upload".
-- **Tips** (`TipPage`, StoreKit 2): consumables that unlock nothing, only in the App Store build. `UITests/StoreTests` buys them from Xcode's own store.
+- **One price in the App Store (4.99 US$, may start free), no tips and no donations** (owner, 2 January 2027): `docs/app-store/price.md`. A finished tip page with StoreKit was taken out again; it is in the history
+  (`git log -- App/Collections/TipPage.swift`). The build for signer apps stays free and keeps its Support button.
 - **Encryption**: `ITSAppUsesNonExemptEncryption` is `false`, for the reasons in `docs/app-store/encryption.md`.
 - **Delete Drime Account** (`DeleteAccountPage`) says what is lost and opens Drime's page. Drime has no call for it that an app may use.
 - **Privacy**: `docs/app-store/privacy.md`, the manifest and the policy say the same. The iPhone's free space is no longer in the list for assistants.
@@ -1000,7 +1004,8 @@ Everything that can be done without a developer account. What only the owner can
 - **Moving from the old app**: replaced on the same day, see the section about the new app ID.
 - **Screenshots** (`.github/workflows/screenshots.yml`): by hand. Name (Fotos), icon and look stay as they are (owner, 31 December 2026).
 - **Checks**: `StoreTests`. Not tried: a real upload, TestFlight, a real iPhone.
-- **Licence** (owner, 31 December 2026): all rights reserved, for this app only (`LICENSE`, README, About Fotos, `worker/`). Versions up to 1.2 stay under the GPL-3.0. Don't take in code under
+- **Licence** (owner, 31 December 2026): all rights reserved, for this app only (`LICENSE`, README, About Fotos, `worker/`, the notice in `Resources/agent-server.js`). Versions up to 1.2 stay under the GPL-3.0, as do copies of the server
+  that carried that notice (until 2 January 2027). Fotos for Android may take `agent-server.js` as of `cd8141e`, nothing newer without the owner's word (`docs/app-store/price.md`). Don't take in code under
   the GPL or AGPL, also not from Fotos for Android, and take in code by others only with their written OK. The MIT notice of HomeRoll stays in `LICENSE` and in the acknowledgements.
 
 ## 31 Dec 2026: an edit that is no longer used leaves Drime (#247)
