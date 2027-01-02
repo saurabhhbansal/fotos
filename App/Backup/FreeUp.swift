@@ -116,8 +116,8 @@ final class FreeUp {
                 if try await Self.holds(r, now: now, listed: listed) { return await shown() }
             }
             if now != nil || !r.verified || !BackupRules.proven(files, by: r.proven) {
-                // (the proof first: that Drime has the file says nothing about the folder it lies in)
-                guard let proofs = try await Self.verify(a, r, hiding: now != nil), try await now?.stillHolds(files) ?? true else {
+                // (that Drime has the bytes says nothing about the folder the file lies in)
+                guard try await now?.stillHolds(files) ?? true, let proofs = try await Self.verify(a, r, hiding: now != nil) else {
                     Self.unproven(r)
                     watch.failed(lid, .missing)
                     return .missing

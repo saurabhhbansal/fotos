@@ -324,8 +324,9 @@ Only the device itself writes its file. Unknown fields are written back.
 
 1. One hour has passed since the deletion was noticed, and the photo is still gone.
 2. The lists of all other devices in `fotos-devices.json` were read just now. One without a list (an older version), or whose list can't be read: nothing
-   happens by itself, the app offers it with one tap. Devices in `unused` are left out.
-3. Files that lie in another device's folder stay: that device decides.
+   happens by itself, the app offers it with one tap. Devices in `unused`, and those another device `replaces`, are left out.
+3. Files that lie in another device's folder stay: that device decides. Nobody is left to decide about the folder of a device in `unused`: its
+   files are treated like those of no device.
 4. An original that is in another device's `freed` was not deleted but freed there: it is shown as only in Drime. If it is the small copy that was
    deleted, the app waits until the other device has noticed it too.
 5. A file in another device's `uses` waits until it is gone from there. A list older than 30 days no longer counts for this, but its `freed` always does.

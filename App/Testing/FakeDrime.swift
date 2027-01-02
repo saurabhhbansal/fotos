@@ -88,6 +88,12 @@ final class FakeDrime: @unchecked Sendable {
         }
     }
 
+    private func buried(_ f: File) -> Bool {
+        var at = f.parent
+        while let p = at.flatMap({ file($0) }) { if p.trashed { return true }; at = p.parent }
+        return false
+    }
+
     // MARK: HTTP
 
     private func receive(_ c: NWConnection, _ so: Data) {
@@ -197,6 +203,8 @@ final class FakeDrime: @unchecked Sendable {
         if parts.count == 3, parts[0] == "file-entries", let id = Int64(parts[1]) {
             guard let f = file(id) else { return missing }
             switch parts[2] {
+            // as Drime does it: a file below a deleted folder doesn't say so itself
+            case "model" where buried(f): return (403, Data("{\"message\":\"This action is unauthorized.\"}".utf8))
             case "model": return ok(["fileEntry": f.json])
             case "metadata": return ok(["status": "success"])
             case "verify-integrity" where confirmsNothing || damaged.contains(id): return ok(["verified": false, "serverHash": "damaged"])

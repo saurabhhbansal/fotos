@@ -39,13 +39,14 @@ final class DrimeNow {
         return try await reachable(e.parentId, in: space)
     }
 
-    /// The file, if it is there. nil: gone, or in the trash.
+    /// The file, if it is there. nil: gone, or in the trash. (For a file somewhere in a deleted folder Drime answers 403, and neither the file nor
+    /// the folders in between say that they are in the trash: live check, 2 January 2027.)
     func file(_ id: Int64) async throws -> DrimeEntry? {
         guard !trashed.contains(id) else { return nil }
         do {
             let e = try await DrimeAPI.shared.entry(id, workspace: Ledger.shared.cloud[id]?.workspace ?? 0)
             return try await holds(e) ? e : nil
-        } catch DrimeError.http(404, _) { return nil }
+        } catch let e where DrimeAPI.closed(e) { return nil }
     }
 
     /// Drime doesn't have this file any more, or only in the trash. Throws if it does not say so clearly.
@@ -54,7 +55,7 @@ final class DrimeNow {
         if trashed.contains(id) { return true }
         let spaces = workspace.map { [$0] } ?? [0] + DrimeAPI.shared.workspaces.filter { $0 != 0 }
         for s in spaces {
-            do { return try await !holds(try await DrimeAPI.shared.entry(id, workspace: s)) } catch DrimeError.http(404, _) {}
+            do { return try await !holds(try await DrimeAPI.shared.entry(id, workspace: s)) } catch let e where DrimeAPI.closed(e) {}
         }
         return true
     }
