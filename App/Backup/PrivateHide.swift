@@ -510,6 +510,17 @@ enum PrivateHide {
             report.waiting += originals.count + copies.count; report.stopped = true
             return (report, count.late)
         }
+        // on a cloud this version can't check: backed up and hidden in the app, but nothing leaves Photos
+        switch await CloudGate.mayRemove() {
+        case nil:
+            report.waiting += originals.count + copies.count; report.stopped = true
+            return (report, count.late)
+        case false?:
+            for k in originals.map(\.localIdentifier) + copies.map(\.record.assetID) { watch.note(k, .clouds); watch.copy(k, to: (owners[k] ?? []).map(key)) }
+            report.waiting += originals.count + copies.count
+            return (report, count.late)
+        case true?: break
+        }
         func held(_ r: BackupRecord?) -> Bool {
             r.map { BackupRules.stillInDrime([$0.entryID, $0.liveEntryID, $0.editedEntryID] + ($0.files ?? []).map(\.entry), trashed: now) } ?? false
         }

@@ -1,4 +1,4 @@
-# Several devices, one Drime account: the shared files
+# Several devices, one Drime account, and more clouds: the shared files
 
 Fotos for iPhone and Fotos for Android read and write the same files in Drime. This page is the agreement between both apps
 (iPhone [#207](https://github.com/saurabhhbansal/fotos/issues/207), Android [#39](https://github.com/saurabhhbansal/fotos-android/issues/39)).
@@ -249,3 +249,108 @@ What people say about photos in the app. Fotos for Android made this file, so it
 
 - Nothing more for the albums of Apple's Photos: they are albums like its own. `apple` has to stay in the entry.
 - Expect leaves from an iPhone: also `description` with the value `null`, and whole seconds in a time.
+
+## 8. More than one cloud
+
+Fotos can keep a library on several clouds and drives ([fotos#233](https://github.com/saurabhhbansal/fotos/issues/233)). Sections 1 to 7 stay as they are:
+**Drime's files are not changed**, and they go on naming photos by Drime's own file IDs. What is not tied to Drime is in the new files below. The rules are
+in `App/Cloud/`, tested by `scripts/check-clouds.swift`.
+
+### On every cloud
+
+- The paths are those of Drime: `Camera uploads/<device>/…` for photos, the shared files in `Camera uploads`. On a cloud other than Drime they start in
+  Fotos' own folder there, and nothing outside it is read or touched.
+- **A photo's file is never replaced.** It is created under a free name (`IMG_0001 (1).JPG`), also where the cloud would overwrite by itself, as Drime does
+  with a name that is taken. A copy counts once the
+  cloud has proven its SHA-256, by its own checksum or by reading the file back.
+- A device changes only its own files. To know the whole, read every reachable cloud, combine, and write your own files to all of them. The lists of the
+  main cloud are never copied over those of another.
+- **Trash:** where a cloud's own trash can list, restore and delete single files and keeps them 30 days, it is used. Elsewhere a deleted file is moved to
+  `.fotos-trash/<seconds since 1970 of the delete>/<path>`, and back to `<path>` to restore it (under a free name if that one is taken).
+  The 30 days count for each copy from the day it went into the trash.
+- Thumbnails: `Fotos/thumbs/<first two of the SHA-256>/<sha256>.jpg`, removed with the last copy of their photo.
+
+### `Camera uploads/fotos-library.json`
+
+Which library this is and where it is. It is **made when a second cloud is connected**: a library without it is on Drime only.
+
+```json
+{
+  "version": 1,
+  "libraryId": "5f0c…",
+  "createdAt": 1798650000.0,
+  "clouds": [
+    { "cloudId": "9a1e…", "kind": "drime", "addedAt": 1798650000.0, "changedAt": 1798650000.0 },
+    { "cloudId": "c44b…", "kind": "pCloud", "addedAt": 1798650000.0, "changedAt": 1798650000.0 },
+    { "cloudId": "77d0…", "kind": "usb", "device": "0b7c…", "addedAt": 1798650000.0, "changedAt": 1798650000.0 }
+  ],
+  "main": { "cloudId": "9a1e…", "changedAt": 1798650000.0 }
+}
+```
+
+- `libraryId`, `cloudId`: UUIDs in small letters. `kind`: `drime`, `pCloud`, `koofr`, `oneDrive`, `dropbox`, `googleDrive`, `s3`, `usb`.
+- `device`: only that device uses this cloud (a USB drive). All others have nothing to do with it.
+- A cloud that was removed keeps its entry, with `removedAt`. Its files stay where they are.
+- What counts as a copy and how to write: as in section 2 (`fotos-library (<n>).json` too). In Drime the new file takes the old one's place, so of two
+  devices writing at once one is lost: a device keeps the list it last knew, combines it with what it reads, and writes again when something is missing there.
+  Combining: per `cloudId` the entry with the later `changedAt`, `main` the later one, `libraryId` the one with the earlier `createdAt`. Unknown fields
+  are kept.
+- **Every app from this version on reads it right before it takes originals off the phone** (Free Up Space, and hidden photos leaving the gallery).
+  If it names a cloud that this app can't check, or `version` is above 1, or a copy can't be understood: **free nothing and finish no hide**, and say so.
+  Backing up and hiding inside the app go on. Versions from before this page can't be changed.
+
+### `Camera uploads/fotos-deletions-<deviceId>.json`
+
+What was deleted, restored and added again, so that a cloud that was away is not mistaken for one that lost files, and deleted photos don't come back.
+
+```json
+{ "version": 1, "entries": [ { "photo": "<photo ID>", "action": "delete", "at": 1798650000.0 } ] }
+```
+
+- `action`: `delete` (into the trash), `restore` (out of it, and also: the same photo was added again), `purge` (gone for good).
+- Each device keeps one file with its own actions, adds to it and never drops an entry. For each photo the later `at` counts; at the same time `restore`
+  before `delete` before `purge`. An entry of an unknown action is kept and counts as `restore`: nothing is removed because of it.
+- A file that is missing on a cloud and not deleted by this log **disappeared**: the other copies are kept, and the owner decides to restore or delete.
+
+### `Camera uploads/fotos-index-<deviceId>-<number>.deflate`
+
+What Drime or the phone knows about each photo, so that any cloud can stand alone. Parts as in section 4 (`base`, numbered, put together after 20).
+It is written once a second cloud is connected.
+
+```json
+{
+  "version": 1, "device": "0b7c…", "part": 1, "base": true,
+  "photos": {
+    "<photo ID>": {
+      "sha256": "<sha256>", "path": "Camera uploads/iPhone/IMG_0001.HEIC", "size": 1234, "taken": 1798650000.0, "offset": 19800,
+      "latitude": 0.0, "longitude": 0.0, "live": "<path of the motion>", "edited": "<path of the edit>",
+      "favorite": [true, 1798650000.0], "description": ["At the lake", 1798650000.0], "hidden": [false, 1798650000.0],
+      "albums": { "<album ID>": [true, 1798650000.0] }
+    }
+  },
+  "albums": { "<album ID>": { "name": ["Trip", 1798650000.0] } }
+}
+```
+
+- **Photo ID:** a text that never changes, not a cloud's file number. A photo keeps the ID the app already uses for it (a UUID, or `drime-<number>` for one
+  that is only in Drime). Another device that has the same content under another ID matches it by SHA-256. The same content can be two photos.
+- An entry stays after its photo was deleted: a cloud that was away still has to move its copy to the trash.
+- Values written as `[value, time]` and the album entries combine as in section 7. For the other fields the later part of the latest writer counts.
+  Unknown fields are kept.
+
+### Freeing space with several clouds
+
+- Backed up: on **none**, on **some** or on **all** of the library's clouds.
+- Originals leave the phone only when every cloud has a proven copy. A cloud that has been full, signed out or unreachable for **3 days** is paused and no
+  longer waited for, and it is filled again when it is back. Never without at least one proven copy.
+- Waited for however long it takes: a cloud this phone never signed in to, and a drive set up on this phone (it must be plugged in).
+- A cloud that suddenly misses much (at least 20 files and a fifth of what it held) or has another `libraryId` is **broken**, not a deletion: nothing is
+  deleted or offered for deletion because of it.
+
+### A cloud that already holds a library
+
+- The same `libraryId`: ask once, then use it. Each device keeps its own folder.
+- **Almost this device's:** a folder with this `deviceId`; or one of the same kind of device (iPhone, iPad, Android), whose device has not used it for
+  30 days, and of which at least half of the smaller side is the same content as on this device (with fewer than 20 photos to compare: no). Offer to merge, never without a yes.
+  Merging is noted in `replaces` and `earlierFolders`, and moves, renames and deletes nothing.
+- Anything else is a **different** library: never merged. This library gets a folder of its own beside it, and the other is not shown, changed or deleted.
