@@ -1074,9 +1074,6 @@ enum HiddenSelfTest {
 
     static func crowd(_ n: Int) async {
         begin("Making \(n) photos")
-        // a second try finds the photos of the first one still in the simulator: these get other names and pictures
-        count = UserDefaults.standard.integer(forKey: "test.crowd")
-        UserDefaults.standard.set(count + n, forKey: "test.crowd")
         PrivateHide.batch = 100
         var lids: [String] = []
         for i in 0..<n { lids.append(await photo()); if i % 25 == 24 { begin("Making \(n) photos, \(i + 1)") } }
