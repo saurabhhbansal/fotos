@@ -19,6 +19,17 @@ enum CheckGrid {
         check(diff(list("abcd"), list("dcba")) == nil, "sorted anew")
         check(diff(list("abcd"), list("acbd")) == nil, "two changed places")
 
+        // one id twice: whatever is said must add up, or the grid crashes
+        check(diff(list("xb"), list("cxx")) == nil, "one id twice, one more than the numbers say")
+        check(diff(list("axxb"), list("axb")) == GridDiff(removed: [2], inserted: []), "one of the two gone")
+        var random = SystemRandomNumberGenerator(), wrong = 0
+        for _ in 0..<20_000 {
+            let a = (0..<Int.random(in: 0...6, using: &random)).map { _ in String(Int.random(in: 0...5, using: &random)) }
+            let b = (0..<Int.random(in: 0...6, using: &random)).map { _ in String(Int.random(in: 0...5, using: &random)) }
+            if let d = diff(a, b), a.count - d.removed.count + d.inserted.count != b.count { wrong += 1 }
+        }
+        check(wrong == 0, "\(wrong) changes of random lists don't add up")
+
         let many = (0..<2_000).map(String.init)
         check(diff(many, Array(many.dropFirst(GridDiff.most + 1))) == nil, "too much at once")
         check(diff(many, many.map { $0 + "x" }) == nil, "another list")
