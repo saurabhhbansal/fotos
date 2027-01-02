@@ -143,7 +143,7 @@ enum InfoTopic: String, CaseIterable, Identifiable {
         case .log: [
             Point("waveform.path.ecg", "The app notes on this iPhone what it does and what goes wrong."),
             Point("eye.slash", "No photos, names, places or passwords are in it."),
-            Point("paperplane", "Something doesn’t work? Share it to hello@saurabhbansal.dev with a line about what happened.")]
+            Point("paperplane", "Something doesn’t work? Report a Problem sends it to the developer, once you tap Send.")]
         }
     }
 }

@@ -42,7 +42,13 @@ enum PerfLog {
         write("=== Start \(Date().formatted(.dateTime.day().month().hour().minute().locale(Locale(identifier: "en_GB")))) · \(model) · iOS \(UIDevice.current.systemVersion) · App \(version) ===")
         // still in front when it ended: nobody closes an app like that. Crashed, or ended by iOS (too much memory, not answering)
         let d = UserDefaults.standard
-        if d.bool(forKey: "log.front") { write("!!! The last run ended while the app was in front: \(d.string(forKey: "log.screen") ?? "?")") }
+        if d.bool(forKey: "log.front") {
+            write("!!! The last run ended while the app was in front: \(d.string(forKey: "log.screen") ?? "?")")
+            // not asked about when the app is another one since then: an update installed over the running app ends it like that
+            // (a real crash before an update is still in iOS' own report)
+            if d.string(forKey: "log.version") == version { CrashAsk.shared.crashed() }
+        }
+        d.set(version, forKey: "log.version")
         d.set(false, forKey: "log.front")
         Log.also = { mark(LogText.clean($0)) }
         watch()
@@ -100,6 +106,8 @@ enum PerfLog {
         func on(_ name: Notification.Name, _ work: @escaping () -> Void) { c.addObserver(forName: name, object: nil, queue: .main) { _ in work() } }
         on(UIApplication.didBecomeActiveNotification) { d.set(true, forKey: "log.front"); mark("in front · \(memory) MB") }
         on(UIApplication.willEnterForegroundNotification) { if away { away = false; back.signal() } }
+        // in the app switcher, or under a question of iOS: swiping the app away there is no crash
+        on(UIApplication.willResignActiveNotification) { d.set(false, forKey: "log.front") }
         on(UIApplication.didEnterBackgroundNotification) { away = restsAway; d.set(false, forKey: "log.front"); mark("in the background · \(memory) MB") }
         on(UIApplication.willTerminateNotification) { d.set(false, forKey: "log.front") }
         on(UIApplication.didReceiveMemoryWarningNotification) { mark("MEMORY LOW · \(memory) MB") }
