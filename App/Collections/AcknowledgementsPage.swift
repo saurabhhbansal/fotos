@@ -29,7 +29,10 @@ struct AcknowledgementsPage: View {
                         }
                     }
                 }
-            } footer: { Text("Fotos uses the work of these projects. Thank you.") }
+            } footer: {
+                // Koofr asks for a link where its logo is used
+                Text("Fotos uses the work of these projects. Thank you. The names and logos of cloud services belong to their companies, Koofr’s among them: [koofr.eu](https://koofr.eu).")
+            }
         }
         .listStyle(.insetGrouped)
         .navigationTitle("Acknowledgements").navigationBarTitleDisplayMode(.inline)

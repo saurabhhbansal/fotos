@@ -37,8 +37,9 @@ enum AgentQuestion: String, Identifiable {
 
     @MainActor func page(_ answer: @escaping (Bool) -> Void) -> some View {
         ConsentPage(icon: icon, title: title, points: points, id: "agents.ask", answer: answer) {
-            Text(self == .library ? "You can take this back at any time: turn the connection off." : "You can turn this off at any time under What They May Do.")
-                .font(.footnote).foregroundStyle(.secondary)
+            Section {} footer: {
+                Text(self == .library ? "You can take this back at any time: turn the connection off." : "You can turn this off at any time under What They May Do.")
+            }
         }
     }
 }
