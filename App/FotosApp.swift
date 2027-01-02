@@ -313,7 +313,7 @@ final class AppModel {
     var toastText: String?
     func toast(_ t: String) {
         withAnimation(.snappy) { toastText = t }
-        Task { try? await Task.sleep(for: .seconds(1.8)); withAnimation(.snappy) { if toastText == t { toastText = nil } } }
+        Task { try? await Task.sleep(for: .seconds(max(1.8, Double(t.count) / 18))); withAnimation(.snappy) { if toastText == t { toastText = nil } } }
     }
     func goToNewest() {
         scrollTarget = nil

@@ -161,15 +161,6 @@ final class AgentOriginals {
         let isJPEG = UTType(filenameExtension: file.pathExtension.lowercased())?.conforms(to: .jpeg) == true
         if jpeg, !isJPEG { return checked(await ShareService.prepare(file, ShareOptions(location: place, compatible: true)), place) }
         if place || !hasPlace(file) { return file }
-        // the same picture data, only the description changes
-        let copy = file.deletingLastPathComponent().appendingPathComponent("copy.\(file.pathExtension)")
-        if let s = CGImageSourceCreateWithURL(file as CFURL, nil), let type = CGImageSourceGetType(s),
-           let d = CGImageDestinationCreateWithURL(copy as CFURL, type, CGImageSourceGetCount(s), nil),
-           CGImageDestinationCopyImageSource(d, s, [kCGImageMetadataShouldExcludeGPS: true] as CFDictionary, nil), !hasPlace(copy) {
-            try? FileManager.default.removeItem(at: file)
-            return copy
-        }
-        try? FileManager.default.removeItem(at: copy)
         return checked(await ShareService.prepare(file, ShareOptions(location: false)), false)
     }
 
@@ -178,19 +169,7 @@ final class AgentOriginals {
         return f
     }
 
-    /// Unreadable counts as yes: it is not handed out then.
-    nonisolated private static func hasPlace(_ f: URL) -> Bool {
-        guard let s = CGImageSourceCreateWithURL(f as CFURL, nil), CGImageSourceGetCount(s) > 0 else { return true }
-        for i in 0..<CGImageSourceGetCount(s) {
-            let p = CGImageSourceCopyPropertiesAtIndex(s, i, nil) as? [CFString: Any]
-            if let g = p?[kCGImagePropertyGPSDictionary] as? [CFString: Any], g[kCGImagePropertyGPSLatitude] != nil || g[kCGImagePropertyGPSLongitude] != nil { return true }
-            if let words = p?[kCGImagePropertyIPTCDictionary] as? [CFString: Any], ShareService.placeNames.contains(where: { words[$0] != nil }) { return true }
-            if let m = CGImageSourceCopyMetadataAtIndex(s, i, nil),
-               CGImageMetadataCopyTagWithPath(m, nil, "exif:GPSLatitude" as CFString) != nil ||
-               CGImageMetadataCopyTagWithPath(m, nil, "exif:GPSLongitude" as CFString) != nil { return true }
-        }
-        return false
-    }
+    nonisolated private static func hasPlace(_ f: URL) -> Bool { CleanPicture.says(f, place: true, caption: false) }
 
     nonisolated private static func video(_ file: URL, place: Bool) async -> URL? {
         if place { return file }

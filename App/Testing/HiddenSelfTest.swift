@@ -199,6 +199,7 @@ enum HiddenSelfTest {
             try await severalDevices()
             try await galleryDeletions()
             try await correctedDates()
+            await cleanPictures()
             try await androidNotes()
             try await moving()
         } catch { expect(false, "stopped: \(error.localizedDescription)") }
@@ -1614,6 +1615,53 @@ enum HiddenSelfTest {
         await index.linkCopies()
         expect(index.item(i).map { abs($0.taken.timeIntervalSince(was) - 3600) < 1 } == true, "and nothing changed")
         ledger.remove(local: a); drime.purge(r.entryID); drime.purge(c.id)
+    }
+
+    /// Shared without the place and the caption (#300)
+    static func cleanPictures() async {
+        begin("Shared without the place")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("clean-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func make(_ name: String, _ type: UTType, frames: Int = 1) -> URL {
+            let f = dir.appendingPathComponent(name)
+            guard let d = CGImageDestinationCreateWithURL(f as CFURL, type.identifier as CFString, frames, nil) else { return f }
+            for n in 0..<frames {
+                guard let i = UIImage(data: picture(900 + n))?.cgImage else { continue }
+                CGImageDestinationAddImage(d, i, [kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 48.1, kCGImagePropertyGPSLatitudeRef: "N", kCGImagePropertyGPSLongitude: 11.5, kCGImagePropertyGPSLongitudeRef: "E"],
+                                                  kCGImagePropertyIPTCDictionary: [kCGImagePropertyIPTCCaptionAbstract: "At the lake", kCGImagePropertyIPTCCity: "Munich"],
+                                                  kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFModel: "Camera"],
+                                                  kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.2]] as CFDictionary)
+            }
+            CGImageDestinationFinalize(d)
+            return f
+        }
+        func frames(_ u: URL?) -> Int { u.flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }.map(CGImageSourceGetCount) ?? 0 }
+        func model(_ u: URL?) -> String? {
+            let p = u.flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
+            return (p?[kCGImagePropertyTIFFDictionary] as? [CFString: Any])?[kCGImagePropertyTIFFModel] as? String
+        }
+        for (name, type) in [("a.jpg", UTType.jpeg), ("b.heic", .heic), ("c.png", .png)] {
+            let f = make(name, type)
+            expect(CleanPicture.says(f, place: true, caption: false) && CleanPicture.says(f, place: false, caption: true), "\(name): says both")
+            var o = ShareOptions(); o.location = false
+            let g = await ShareService.prepare(f, o)
+            expect(g.map { !CleanPicture.says($0, place: true, caption: false) && CleanPicture.says($0, place: false, caption: true) } == true, "\(name): only the place is gone")
+            if name != "c.png" { expect(model(g) == "Camera", "\(name): the camera is still said") }
+            o.captions = false
+            var h: URL?
+            if let g { h = await ShareService.prepare(g, o) }
+            expect(h.map { !CleanPicture.says($0, place: true, caption: true) } == true, "\(name): now the caption, too")
+        }
+        let gif = make("d.gif", .gif, frames: 3)
+        var o = ShareOptions(); o.location = false; o.captions = false; o.compatible = true
+        let out = await ShareService.prepare(gif, o)
+        expect(frames(out) == 3 && out?.pathExtension == "gif", "a GIF still moves: \(frames(out)) frames")
+        let odd = dir.appendingPathComponent("e.dng")
+        try? Data("no picture".utf8).write(to: odd)
+        o.compatible = false
+        let none = await ShareService.prepare(odd, o)
+        expect(none == nil, "what can't be read does not go out")
     }
 
     /// What Fotos for Android keeps in "fotos-android.json", and what this iPhone says there

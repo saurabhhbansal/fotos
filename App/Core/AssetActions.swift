@@ -80,22 +80,33 @@ enum AssetActions {
         let api = ImmichClient.shared
         let photos = assets.filter(\.isImage)
         guard !photos.isEmpty else { app.toast(String(localized: "Videos lassen sich nicht drucken")); return }
-        var images: [UIImage] = []
-        for (i, a) in photos.enumerated() {
-            app.busy = photos.count == 1 ? String(localized: "Wird vorbereitet …") : String(localized: "Wird vorbereitet … \(i + 1) von \(photos.count)")
-            guard let url = api.thumbnailURL(a.id, .fullsize), let d = try? await api.data(url),
-                  let img = UIImage(data: d) else { continue }
-            images.append(img)
+        // as files: many large pictures at once would not fit into memory
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("print-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var files: [URL] = [], stopped = false
+        await app.stoppable {
+            for (i, a) in photos.enumerated() where !Task.isCancelled {
+                app.busy = photos.count == 1 ? String(localized: "Wird vorbereitet …") : String(localized: "Wird vorbereitet … \(i + 1) von \(photos.count)")
+                guard let url = api.thumbnailURL(a.id, .fullsize), let d = try? await api.data(url) else { continue }
+                let f = dir.appendingPathComponent("\(i).jpg")
+                let ok = await EditWork.run { ((d.starts(with: [0xFF, 0xD8]) ? d : UIImage(data: d)?.jpegData(compressionQuality: 0.95)).flatMap { try? $0.write(to: f) }) != nil }
+                if ok { files.append(f) }
+            }
+            stopped = Task.isCancelled
         }
-        app.busy = nil
-        guard !images.isEmpty else { app.toast(String(localized: "Foto konnte nicht geladen werden")); return }
+        guard !stopped, !files.isEmpty else {
+            try? FileManager.default.removeItem(at: dir)
+            if !stopped { app.toast(String(localized: "Foto konnte nicht geladen werden")) }
+            return
+        }
+        if files.count < photos.count { app.toast(String(localized: "\(photos.count - files.count) items could not be prepared")) }
         let pc = UIPrintInteractionController.shared
         let info = UIPrintInfo.printInfo()
         info.outputType = .photo
-        info.jobName = images.count == 1 ? "Photo" : "\(images.count) Photos"
+        info.jobName = files.count == 1 ? "Photo" : "\(files.count) Photos"
         pc.printInfo = info
-        pc.printingItems = images
-        pc.present(animated: true)
+        pc.printingItems = files
+        pc.present(animated: true) { _, _, _ in try? FileManager.default.removeItem(at: dir) }
     }
 
     /// „Duplizieren“ – echte zweite Datei. Der Server erkennt gleiche Dateien an der Prüfsumme,
