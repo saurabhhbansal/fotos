@@ -66,6 +66,7 @@ enum PhotoStorage {
 /// does with the library, how it is set up, and the app itself. Every setting has exactly one place, and an ⓘ where its name
 /// doesn't say enough.
 struct AccountSheet: View {
+    @AppStorage(AccountPhoto.key) private var photo = Data()
     /// Reloads Collections and the timeline
     let refresh: () async -> Void
     @Environment(AppModel.self) private var app
@@ -171,7 +172,7 @@ struct AccountSheet: View {
                         UserDefaults.standard.set(jpg, forKey: AccountPhoto.key)
                     }
                 }
-            if !(UserDefaults.standard.data(forKey: AccountPhoto.key) ?? Data()).isEmpty {
+            if !photo.isEmpty {
                 Button(String(localized: "Remove Photo"), role: .destructive) { UserDefaults.standard.removeObject(forKey: AccountPhoto.key) }
                     .font(.footnote).padding(.top, 6)
             }

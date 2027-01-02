@@ -1,5 +1,5 @@
 // Where backups go in Drime (App/Drime/BackupLocation.swift).
-// swiftc -parse-as-library App/Drime/BackupLocation.swift scripts/check-location.swift -o /tmp/check-location && /tmp/check-location
+// swiftc -parse-as-library Shared/FileNames.swift App/Drime/BackupLocation.swift scripts/check-location.swift -o /tmp/check-location && /tmp/check-location
 import Foundation
 
 @main enum CheckLocation {

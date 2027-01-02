@@ -1,6 +1,6 @@
 import Foundation
 
-// Is the library found on a cloud this one? (docs/devices-format.md, section 8; fotos#233, answer 45)
+// Is the library found on a cloud this one? (docs/devices-format.md, section 10; fotos#233, answer 45)
 // Foundation only – tested by scripts/check-clouds.swift.
 
 enum LibraryMatch {

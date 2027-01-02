@@ -1,6 +1,6 @@
 import Foundation
 
-// swiftc -parse-as-library App/Drime/BackupLocation.swift App/Drime/DeviceList.swift App/Cloud/{SharedLibrary,DeletionLog,CloudStore,CloudPlan,CloudSync,CloudPhotos,CopyRules,LibraryMatch}.swift scripts/check-clouds.swift -o /tmp/check-clouds && /tmp/check-clouds
+// swiftc -parse-as-library Shared/FileNames.swift App/Drime/BackupLocation.swift App/Drime/DeviceList.swift App/Cloud/{SharedLibrary,DeletionLog,CloudStore,CloudPlan,CloudSync,CloudPhotos,CopyRules,LibraryMatch}.swift scripts/check-clouds.swift -o /tmp/check-clouds && /tmp/check-clouds
 
 nonisolated(unsafe) var failed = 0
 func expect(_ ok: Bool, _ what: String) { if !ok { failed += 1; print("FAILED: \(what)") } }

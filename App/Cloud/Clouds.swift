@@ -73,7 +73,8 @@ final class Clouds {
         let there = try await Self.list(on: store)
         if let known = there?.clouds.first(where: { $0.kind == kind && !$0.removed }) { c.id = known.id }
         guard let root = try await DrimeLayout.shared.findRoot() else { throw CloudError.notFound }
-        var library = try await drimeList(in: root).list
+        let found = try await drimeList(in: root)
+        var library = found.list
         library.add(list)
         if let there { library.add(there) }
         if library.id == nil { library.add(SharedLibrary(id: UUID().uuidString.lowercased(), now: now)) }
@@ -87,7 +88,7 @@ final class Clouds {
         write(try JSONEncoder().encode(joining), to: joiningFile)
         // the cloud first: what only Drime names and no phone can check would hold originals for good
         try await Self.put(library, on: store)
-        try await writeList(library, in: root)
+        try await writeList(library, replacing: found.read, in: root)
         Keychain.set(secret, for: Self.secretKey(c.id))
         connections.removeAll { $0.id == c.id }
         connections.append(c)
@@ -99,10 +100,11 @@ final class Clouds {
     /// Its files stay where they are.
     func remove(_ id: String, now: Double = Date().timeIntervalSince1970) async throws {
         guard let root = try await DrimeLayout.shared.findRoot() else { throw CloudError.notFound }
-        var library = try await drimeList(in: root).list
+        let found = try await drimeList(in: root)
+        var library = found.list
         library.add(list)
         if var c = library.clouds.first(where: { $0.id == id }) { c.remove(now: now); library.add(c) }
-        try await writeList(library, in: root)
+        try await writeList(library, replacing: found.read, in: root)
         drop(id)
     }
 
@@ -141,7 +143,7 @@ final class Clouds {
                 // what this phone knows and another device's writing lost is put back
                 var library = found.list
                 library.add(list)
-                if library != found.list { try await writeList(library, in: root) } else { save(library) }
+                if library != found.list { try await writeList(library, replacing: found.read, in: root) } else { save(library) }
             }
             guard shared else { return }
             let files = CloudPhotos.files(listed())
@@ -296,18 +298,19 @@ final class Clouds {
         else { try? FileManager.default.removeItem(at: listFile) }
     }
 
-    /// The lists of clouds in Drime, combined. `unread`: a copy could not be understood.
-    private func drimeList(in root: DrimeEntry) async throws -> (list: SharedLibrary, unread: Bool) {
-        var out = SharedLibrary(), unread = false
+    /// The lists of clouds in Drime, combined. `unread`: a copy could not be understood. `read`: the copies that are in `list`.
+    private func drimeList(in root: DrimeEntry) async throws -> (list: SharedLibrary, unread: Bool, read: [Int64]) {
+        var out = SharedLibrary(), unread = false, read: [Int64] = []
         for f in try await DrimeAPI.shared.children(of: root) where !f.isFolder && SharedLibrary.matches(f.name) {
             do {
-                if let l = SharedLibrary.read(try await DrimeAPI.shared.data(f.hash)) { out.add(l) } else { unread = true }
+                if let l = SharedLibrary.read(try await DrimeAPI.shared.data(f.hash)) { out.add(l); read.append(f.id) } else { unread = true }
             } catch DrimeError.http(404, _) {}
         }
-        return (out, unread)
+        return (out, unread, read)
     }
-    private func writeList(_ library: SharedLibrary, in root: DrimeEntry) async throws {
-        try await Self.write(try library.data(), named: SharedLibrary.name, in: root, matching: SharedLibrary.matches)
+    /// `old`: the copies `library` was made from. Only they are replaced.
+    private func writeList(_ library: SharedLibrary, replacing old: [Int64], in root: DrimeEntry) async throws {
+        try await Self.write(try library.data(), named: SharedLibrary.name, replacing: old, in: root)
         save(library)
     }
 
@@ -321,32 +324,31 @@ final class Clouds {
         }
         return out
     }
-    private func publish(_ log: DeletionLog, in root: DrimeEntry) async throws {
-        guard !log.entries.isEmpty, let d = try? log.data(), let device = Devices.shared.id else { return }
+    /// This device's deletions in Drime. What stands there already stays in it: after a reinstall the phone knows less than its file.
+    private func publish(_ own: DeletionLog, in root: DrimeEntry) async throws {
+        guard !own.entries.isEmpty, let d = try? own.data(), let device = Devices.shared.id else { return }
         let sent = dir.appendingPathComponent("deletions-sent.json")
         guard (try? Data(contentsOf: sent)) != d else { return }
         let name = DeletionLog.name(of: device)
-        try await Self.write(d, named: name, in: root) { $0.lowercased() == name.lowercased() }
-        write(d, to: sent)
+        var log = own, old: [Int64] = []
+        for f in try await DrimeAPI.shared.children(of: root) where !f.isFolder && FileNames.isCopy(f.name.lowercased(), of: name.lowercased()) {
+            do {
+                if let l = DeletionLog.read(try await DrimeAPI.shared.data(f.hash)) { log.add(l); old.append(f.id) }
+            } catch DrimeError.http(404, _) {}
+        }
+        let data = try log.data()
+        try await Self.write(data, named: name, replacing: old, in: root)
+        var now = ownLog()   // (something may have been deleted while Drime was written)
+        now.add(log)
+        save(now)
+        write(data, to: sent)
     }
 
-    /// A shared file of Drime: the new one takes the place of the old one of its name. Numbered copies go once it is proven.
-    private static func write(_ data: Data, named name: String, in root: DrimeEntry, matching: (String) -> Bool) async throws {
-        let api = DrimeAPI.shared, tmp = FileManager.default.temporaryDirectory
-        let file = tmp.appendingPathComponent("cloud-shared-\(UUID().uuidString)"), body = tmp.appendingPathComponent("cloud-shared-body-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: file); try? FileManager.default.removeItem(at: body) }
-        try data.write(to: file, options: .atomic)
-        let (sha, size) = try BackupEngine.sha256(of: file), session = api.accountSession
-        let old = try await api.children(of: root).filter { !$0.isFolder && matching($0.name) }.map(\.id)
-        let u = DrimeAPI.Upload(file: file, name: name, size: size, mime: "application/json", parentID: root.id, sha256: sha,
-                                lastModified: Int64(Date().timeIntervalSince1970 * 1000), workspace: root.workspaceId ?? 0)
-        var r = try api.directUploadRequest(u, body: body)
-        r.httpBody = try Data(contentsOf: body)
-        let (d, resp) = try await api.send(r, retries: 1)
-        guard api.accountSession == session else { throw CancellationError() }
-        let entry = try DrimeAPI.uploadResult(d, resp)
-        guard try await api.verify(entry.id, sha256: sha) else { throw DrimeError.integrity }
-        try? await api.trash(old.filter { $0 != entry.id })
+    /// A shared file of Drime: the new one takes the place of the old one of its name, and numbered copies go once it is proven. A file of
+    /// that name that was not read keeps it (`DrimeAPI.replace`).
+    private static func write(_ data: Data, named name: String, replacing old: [Int64], in root: DrimeEntry) async throws {
+        let api = DrimeAPI.shared, session = api.accountSession
+        guard try await api.replace(old, with: data, as: name, in: root, valid: { api.accountSession == session }) != nil else { throw CancellationError() }
     }
 
     // MARK: Files on a cloud

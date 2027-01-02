@@ -12,6 +12,7 @@ The app bundles that file; the Worker, whose folder is copied alone into the use
 - [6 Changes](#6-changes)
 - [7 Drime access for B](#7-drime-access-for-b)
 - [8 HTTP API of the Worker](#8-http-api-of-the-worker)
+- [8b Several phones, one server](#8b-several-phones-one-server)
 - [9 Privacy: what may be said](#9-privacy-what-may-be-said)
 - [10 Open questions](#10-open-questions)
 
@@ -196,6 +197,7 @@ Durable Object). The store alone stays useless.
 ## 5 Files in Drime
 
 Only for B. The app writes them into the **agent folder**, the server reads them. Only the app writes, except in `agent-changes/`.
+With several phones only one of them writes and applies changes at a time (section 8b).
 
 ```
 <agent folder>/                                     section 7
@@ -206,6 +208,7 @@ Only for B. The app writes them into the **agent folder**, the server reads them
   agent-files-v1-<shard>-<sum>.json.deflate         stored originals of the items, only while originals are shared
   agent-duplicates-v1-<sum>.json.deflate
   agent-results-v1.json                             what became of changes (plain JSON)
+  agent-writer-v1.json                              which phone writes (plain JSON, section 8b)
   agent-pictures/  <item id>.<version>.bin          small JPEGs, one file each
   agent-changes/   chg_….json                       written by the server, section 6
 ```
@@ -350,7 +353,7 @@ An album made by `create_album` can be used under its `new-…` ID in later chan
 
 ### 6.3 How the app applies them
 
-When it opens, every few minutes while open, and in background refreshes:
+Only the phone that writes the list (section 8b). When it opens, every few minutes while open, and in background refreshes:
 
 1. Lists `agent-changes/`, reads new files in the order of their entry IDs.
 2. A file that is too large, not JSON, of another version, without a valid ID, or empty is **rejected** as a whole. An unknown or invalid operation is rejected alone; the others count.
@@ -410,7 +413,9 @@ the addresses of Drime are fixed in the Worker.
 **2. A token by hand.** The user makes a token just for this: **Restricted, Files: Write, everything else No Access**. It reaches all files in the user's Drime, and the app says so. It goes from the
 app to the user's Worker once (`/api/connect`) and is not kept on the iPhone.
 
-Agent folder: `Fotos/AI Assistants/` (`HomeRoll Drime/AI Assistants/` where the app's folder is from before 1.0), made by the app. It lies outside "Camera uploads" (backup, storage totals and the hidden list never see it) and beside `Shared/`.
+Agent folder: `Fotos/AI Assistants/` (`HomeRoll Drime/AI Assistants/` where the app's folder is from before 1.0), made by the app that makes the
+connection. Fotos for Android names its folder `AI Assistants (Android)`. A connection keeps the folder it was made with: a phone that joins it, takes over
+or allows the server again uses that folder, whatever its name. It lies outside "Camera uploads" (backup, storage totals and the hidden list never see it) and beside `Shared/`.
 The Worker writes only into `agent-changes/` in that folder.
 
 **Storage in the Worker.** The access key is `hrk_<id>_<secret>` (id 16, secret 43 characters base64url, both random).
@@ -427,7 +432,8 @@ then revokes the server's sign-in at Drime (best effort; `revoked` says whether 
 
 JSON, HTTPS only. Errors: `{ "error": { "code": "wrong_secret", "message": "One English sentence." } }` with 400, 401, 403, 404, 409, 429 or 5xx.
 Two keys: the **access key** for MCP clients and the **manage key** only the app has, so a leaked MCP key cannot disconnect or rebind anything.
-"both keys" = `Authorization: Bearer <access key>` and `Homeroll-Manage-Key: <manage key>`. One deployment holds one connection.
+"both keys" = `Authorization: Bearer <access key>` and `Homeroll-Manage-Key: <manage key>`. One deployment holds one connection. Several phones of one
+Drime account may use it (section 8b).
 
 | Call | Auth | |
 |---|---|---|
@@ -446,7 +452,8 @@ Two keys: the **access key** for MCP clients and the **manage key** only the app
 The app shows both, first address + key, then the address with the key in it, labelled "Treat this address like a password", with "New Key" (`rotate`) next to them. The Worker never logs the path of
 `/mcp/…` and `/f/…` and answers with `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
 
-The app talks to the Worker only over HTTPS, follows no redirect to another host, and before it sends the setup secret and the token it shows the host name and asks.
+The app talks to the Worker only over HTTPS, follows no redirect to another host, and before it sends the setup secret, the token or the keys of a code it shows
+the host name and asks.
 
 ## 8a The app makes the Worker itself
 
@@ -467,9 +474,66 @@ Only a Worker with the tag, in the account and at the address the app remembers,
 (uploaded; polls `/api/info` for about ten minutes until `setup_id` is this upload's, then swaps the setup secret for the keys; needs no access to Cloudflare) → `drime` (needs "Allow" at Drime, or a Drime token).
 The setup secret and the keys are in the Keychain meanwhile. The connection (`agents.link`) exists only after `/api/connect` worked.
 
+A server that is there already and may be another phone's is not set up anew without a question that says so and points to the code (section 8b).
+
 **Update** keeps `SETUP_SECRET` (`{type: "inherit"}`, `bindings_inherit=strict`) and the Durable Object, so keys and connection stay.
 
 **Remove Server** first tells the Worker to disconnect, so that it can revoke its sign-in at Drime, and then deletes it.
+
+## 8b Several phones, one server
+
+All phones of one Drime account can use one server: one address, one access key, one list. The server does not know about phones and needs no change.
+
+**Joining.** A second phone must not run `POST /api/setup`: that ends the connection the first one uses. It takes the keys over with a code that a
+connected phone shows and the owner copies across:
+
+```
+fotos-join-1:<base64url, no padding, of UTF-8 JSON>
+{ "url": "https://…/mcp", "access": "hrk_…", "manage": "hrm_…", "folder": 123, "account": "<Cloudflare account ID>" }
+```
+
+`folder` is the agent folder's Drime entry ID. `account` is left out for a server made by hand; with it, the joined phone can update or remove the server
+too. Readers ignore white space inside the code (messengers wrap long lines) and unknown fields. The code holds both keys, so it is a password: it is
+never stored in Drime, never logged, and the app says so where it shows it. Before a phone shows a code, `agent-writer-v1.json` exists.
+
+The joining phone, in this order: shows the host name and asks; `GET /api/info` answers as this service; `GET /api/status` takes the access key and says
+`connected` (`wrong_key`: the code is old); `folder` is a folder of its own Drime account, directly in the app's folder (never one somebody else shared);
+`agent-writer-v1.json` is there. Then it stores the keys, sets `shared` in that file and changes nothing else. It neither calls `setup` nor `connect`.
+
+**One phone writes.** Two phones hold two different libraries, and a change names items of the library its list was made from. So one phone writes the
+list, the results and the pictures, and reads and removes change files. Which one is in `agent-writer-v1.json` in the agent folder:
+
+```jsonc
+{ "format": "homeroll-agent-writer", "version": 1,
+  "writer": "<deviceId of devices-format.md>",   // left out: no phone writes
+  "name": "iPhone 17 Pro",                        // of the writer; left out with it
+  "platform": "ios",                              // "ios" or "android"; left out with it
+  "since": 1798858000,                            // Unix seconds, UTC: when the writer took over; left out if it always was this one
+  "shared": true }                                // a second phone has joined
+```
+
+The current file is the one with the highest entry ID whose name starts with `agent-writer-v1`; who writes a new one moves the ones it read to the trash.
+A phone that cannot read the file (no network, unknown `version` above 1) writes nothing and reads no changes; for a higher version it says that the app
+needs an update.
+
+- A phone writes only while the file names it. It looks before every round, and again before it clears away old files.
+- Who makes a server, sets one up anew or connects one by hand names itself, with `since` now and without `shared`.
+- A connection made before this rule has no file. Its phone names itself (no `since`), but only after the server took its key.
+- Another phone takes over **only when the owner asks for it there**. It names itself with `since` now, keeps `shared`, and writes its list and results
+  right away. A change with a `base` before `since` was made looking at another phone's list: it is rejected ("The list now comes from another phone. Ask again.").
+- A phone that stops writing (another one is named, or its key is refused) withdraws the proposals from the queue that still wait for the owner, without
+  applying anything (`cancelled`): the assistant could never be told what became of them. Proposals made through the phone's own server (way A) stay.
+- What the assistant may see and do is then what the switches of the writing phone say.
+- Hidden or deleted on a phone that does not write: the writing phone takes it out of its list when it next runs and knows of it.
+
+**Leaving.** Where `shared` is set (or the writer is another phone), the app offers two things. *Remove from this phone*: the phone forgets the keys; if it
+was the writer, it first moves the lists and pictures to the trash and writes the file without a writer. The server and the other phones keep their
+connection. *Disconnect all phones*: `DELETE /api/connection` as before, then the lists, pictures and the writer file go to the trash. Signing out of Drime
+on a phone with a shared server only removes it from that phone.
+
+**A refused key.** `wrong_key` means that the connection is no longer this phone's: another phone set the server up anew, made a new key, or disconnected.
+The phone says so, writes nothing, reads no changes, and removing it there only forgets the keys. It can join again with a new code. Who makes a new key
+or removes the server is told first that the other phones are affected.
 
 ## 9 Privacy: what may be said
 

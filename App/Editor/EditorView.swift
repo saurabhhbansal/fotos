@@ -43,6 +43,8 @@ struct EditorView: View {
     @State private var safe = EdgeInsets()
     @State private var back: UIImage?
     @State private var copyNote = false
+    @State private var confirmLeave = false
+    @State private var saving: Task<Void, Never>?
     /// shown in place by the viewer, see EditorHome
     @Environment(\.editorHome) private var home
     @Environment(\.verticalSizeClass) private var height
@@ -105,12 +107,28 @@ struct EditorView: View {
         }
         .statusBarHidden()
         .allowsHitTesting(!session.saving && open)
+        .overlay {
+            if session.saving {
+                VStack(spacing: 10) {
+                    LoadingIndicator().tint(.primary)
+                    Text(session.making.map { $0 > 0 ? "Saving … \(Int($0 * 100)) %" : "Saving …" } ?? "Saving …").font(.headline).monospacedDigit()
+                    if session.making != nil { Button("Cancel") { saving?.cancel() }.accessibilityIdentifier("editor.saving.cancel") }
+                }
+                .padding(24).glassEffect(.regular, in: .rect(cornerRadius: 22))
+            }
+        }
         .animation(.easeInOut(duration: 0.2), value: scrubbing)
         .dynamicTypeSize(...DynamicTypeSize.xLarge)     // like the system's own bars
         .preferredColorScheme(look.scheme)
-        .onAppear { app.editorScheme = look.scheme }
+        .onAppear { app.editorScheme = look.scheme; app.editing = session }
         .onChange(of: look) { _, l in app.editorScheme = l.scheme }
-        .onDisappear { app.editorScheme = nil }
+        .onDisappear { app.editorScheme = nil; app.editorClosed(session) }
+        // a link, a widget or Siri wants to go somewhere else
+        .onChange(of: app.leaveAsked) { _, asked in if asked, !session.saving { confirmLeave = true } }
+        .alert("Discard Your Changes?", isPresented: $confirmLeave) {
+            Button("Discard Changes", role: .destructive) { leave() }
+            Button("Keep Editing", role: .cancel) { app.stayInEditor() }
+        } message: { Text("They would be lost, because something else is to be opened.") }
         .task {
             await session.load()
             if session.state.hasStyle { showsStyles = true }
@@ -280,15 +298,18 @@ struct EditorView: View {
 
     /// Save or revert, then back to the viewer. A "Don't Allow" in iOS' question leaves everything as it is.
     private func finish(_ work: @escaping () async throws -> Asset) {
-        Task {
+        saving = Task {
             do {
                 let result = try await work()
                 Haptics.success()
                 leave(result)
-            } catch {
-                if !PhotoEdits.declined(error) { Haptics.error(); saveError = error.localizedDescription }
-            }
+            } catch { failed(error) }
         }
+    }
+    /// The editor stays open, and so does what is in it.
+    private func failed(_ error: Error) {
+        app.stayInEditor()
+        if !PhotoEdits.declined(error), !Task.isCancelled { Haptics.error(); saveError = error.localizedDescription }
     }
 
     // MARK: Kopf
@@ -603,15 +624,16 @@ struct EditorView: View {
         Task {
             do { try await session.saveFrame(); Haptics.success(); app.toast("Video frame saved as photo") }
             catch { app.toast("Couldn't save the video frame") }
+            if app.leaveAsked, session.hasWork { confirmLeave = true } else if app.leaveAsked { leave() }
         }
     }
     private func saveDuplicate() {
-        Task {
+        saving = Task {
             do {
                 _ = try await session.saveAsDuplicate()
                 app.toast(String(localized: "Als Duplikat gesichert"))
                 leave()
-            } catch { if !PhotoEdits.declined(error) { saveError = error.localizedDescription } }
+            } catch { failed(error) }
         }
     }
     private func setRedEye(_ on: Bool) {

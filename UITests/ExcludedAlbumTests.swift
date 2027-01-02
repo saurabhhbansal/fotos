@@ -39,7 +39,10 @@ extension WorkTests {
             XCTAssertTrue(tap([app.tabBars.buttons["Collections"], app.buttons["Collections"]]))
             if app.buttons["album.more"].waitForExistence(timeout: 3) { return }
             XCTAssertTrue(tap([app.buttons["section.albums"]]))
-            XCTAssertTrue(tap([app.buttons.matching(NSPredicate(format: "identifier == 'album.tile' AND label CONTAINS 'Receipts'")).firstMatch]))
+            let tile = app.buttons.matching(NSPredicate(format: "identifier == 'album.tile' AND label CONTAINS 'Receipts'")).firstMatch
+            // (below the albums that other tests have left)
+            if tile.waitForExistence(timeout: 10) { for _ in 0..<4 where !tile.isHittable { app.swipeUp(); sleep(1) } }
+            XCTAssertTrue(tap([tile]))
             XCTAssertTrue(app.buttons["album.more"].waitForExistence(timeout: 10))
         }
         func toggle() {

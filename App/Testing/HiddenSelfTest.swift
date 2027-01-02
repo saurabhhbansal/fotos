@@ -1,8 +1,10 @@
 #if DEBUG && targetEnvironment(simulator)
+import ImageIO
 import Photos
 import SQLite3
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// Hiding, unhiding, freeing and the shared hidden list with the real photo library of a simulator and a Drime of its own
 /// (`FakeDrime`). Started by `SyncedHiddenTests`, which also answers the questions of iOS ("Delete", "Don't Allow").
@@ -20,6 +22,12 @@ enum HiddenSelfTest {
     nonisolated static func begin() {
         guard active else { return }
         try? FileManager.default.removeItem(atPath: result)
+        // a second try gets another Drime: nothing may be left of what the first one settled with its own
+        let d = UserDefaults.standard
+        if d.integer(forKey: "test.photos") > 0 {
+            let old = ["backup.", "hidden.", "gallery.", "devices."], kept = ["devices.id", "devices.inKeychain"]
+            for k in d.dictionaryRepresentation().keys where old.contains(where: k.hasPrefix) && !kept.contains(k) { d.removeObject(forKey: k) }
+        }
         do { try drime.start() } catch { Log.note("fake drime: \(error)") }
         DrimeAPI.shared.useToken("test")
         DrimeAPI.shared.isSharedCopy = nil
@@ -69,7 +77,7 @@ enum HiddenSelfTest {
     static func inPhotos(_ lid: String) -> Bool { asset(lid) != nil }
 
     /// A new photo in the simulator's library, known to the app. Returns its localIdentifier.
-    static func photo() async -> String {
+    static func photo(named name: String? = nil) async -> String {
         await active()
         count += 1
         let data = picture(count), n = count
@@ -78,7 +86,7 @@ enum HiddenSelfTest {
             try await PHPhotoLibrary.shared().performChanges {
                 let r = PHAssetCreationRequest.forAsset()
                 let o = PHAssetResourceCreationOptions()
-                o.originalFilename = "HIDE_\(n).JPG"
+                o.originalFilename = name ?? "HIDE_\(n).JPG"
                 r.addResource(with: .photo, data: data, options: o)
                 r.creationDate = Date(timeIntervalSince1970: 1_500_000_000 + Double(n) * 86_400)
                 box.lid = r.placeholderForCreatedAsset?.localIdentifier
@@ -150,6 +158,9 @@ enum HiddenSelfTest {
 
     static func run() async {
         guard passed.isEmpty, failed.isEmpty else { return }
+        // a second try finds the photos of the first one still in the simulator: these get other names, days and pictures
+        count = UserDefaults.standard.integer(forKey: "test.photos")
+        UserDefaults.standard.set(count + 500, forKey: "test.photos")
         _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
         BackupEngine.browses = false
         BackupEngine.shared.consent(false)   // nothing is sent but what the test asks for
@@ -174,6 +185,9 @@ enum HiddenSelfTest {
             await hdrLive()
             await autoThenDone()
             await missingInDrime()
+            try await sameNames()
+            try await folderInTrash()
+            try await deletedInDrime()
             await unreachable()
             await interrupted()
             await unhideWithEdit()
@@ -187,11 +201,16 @@ enum HiddenSelfTest {
             try await backAndForth()
             try await burstsAndRAWThatStay()
             try await deleteAndRecover()
+            try await deletionsCutOff()
+            await freeUpCutOff()
             try await twoPhones()
             try await afterReinstall()
             try await restoreOriginals()
             try await otherFolder()
             try await severalDevices()
+            try await galleryDeletions()
+            try await correctedDates()
+            await cleanPictures()
             try await androidNotes()
             try await moving()
         } catch { expect(false, "stopped: \(error.localizedDescription)") }
@@ -376,7 +395,7 @@ enum HiddenSelfTest {
         var s = EditState(); s.values[.exposure] = 0.2
         let r = EditRenderer(), look = s, shine = HDRShine(map: HDRShine.picture([1, 0, 1, 0], 2, 2), peak: 3)
         do {
-            try await PhotoEdits.saveLive(a, input, state: s, still: { r.liveStill($0, base, look, disparity: nil, original: data, shine: shine) }) { r.apply($0, look) }
+            try await PhotoEdits.commit([try await PhotoEdits.live(a, id: a.localIdentifier, input, state: s, still: { r.liveStill($0, base, look, disparity: nil, original: data, shine: shine) }) { r.apply($0, look) }])
         } catch { expect(false, "saved: \((error as NSError).domain) \((error as NSError).code)"); return }
         guard let now = asset(lid) else { expect(false, "still there"); return }
         let res = PHAssetResource.assetResources(for: now)
@@ -542,13 +561,10 @@ enum HiddenSelfTest {
         guard let old = ledger.record(local: b) else { expect(false, "backed up"); return }
         drime.change(old.entryID) { $0.trashed = true }
         drime.findsTrashed = true
-        let w = await hide([j])
-        expect(w.removed == 0 && w.waiting == 1 && inPhotos(b), "not removed while Drime only has it in the trash: \(w)")
-        expect(hidden(j), "hidden here")
+        let s = await hide([j])
         drime.findsTrashed = false
-        let s = await finishPending()
         let file = ledger.record(asset: j).flatMap { drime.file($0.entryID) }
-        expect(s.removed == 1 && file?.trashed == false && file?.data == two, "sent again, then removed: \(s)")
+        expect(s.removed == 1 && hidden(j) && file?.trashed == false && file?.data == two, "sent again although Drime finds the one in the trash, then removed: \(s)")
 
         begin("Damaged in Drime since the backup")
         let c = await photo(), k = id(c), three = await bytes(c)
@@ -570,6 +586,70 @@ enum HiddenSelfTest {
         drime.confirmsNothing = false
         let f = await finishPending()
         expect(f.removed == 1 && !inPhotos(e), "removed once Drime confirms it: \(f)")
+    }
+
+    /// Drime puts a file in the place of another one of its name
+    static func sameNames() async throws {
+        begin("Two photos of one name")
+        let a = await photo(named: "SAME.JPG"), b = await photo(named: "SAME.JPG"), one = await bytes(a), two = await bytes(b)
+        await backUp([a])
+        guard let first = ledger.record(local: a)?.entryID else { expect(false, "backed up"); return }
+        // after a start, with a listing from before the first one was sent
+        ledger.removeCloud([first])
+        DrimeLayout.shared.reset()
+        try await DrimeLayout.shared.prepare()
+        await backUp([b])
+        let second = ledger.record(local: b).flatMap { drime.file($0.entryID) }
+        expect(drime.file(first)?.data == one, "the first one is still in Drime")
+        expect(second?.data == two && second?.name == "SAME (1).JPG", "the second one has a name of its own: \(second?.name ?? "-")")
+    }
+
+    /// Drime says nothing about the files in a folder that was moved to the trash
+    static func folderInTrash() async throws {
+        begin("The folder is in Drime's trash")
+        let a = await photo(), b = await photo(), i = id(a)
+        await backUp([a, b])
+        if let x = asset(b) { let ok = await FreeUp.shared.prepare(x, storePreviews: false); expect(ok, "proven in Drime") }
+        guard let folder = ledger.record(local: a).flatMap({ drime.file($0.entryID)?.parent }) else { expect(false, "backed up"); return }
+        drime.change(folder) { $0.trashed = true }
+        if let x = asset(b) { let n = await FreeUp.shared.remove([x]); expect(n == 0 && inPhotos(b), "nothing is freed: \(n)") }
+        let r = await hide([i])
+        expect(r.removed == 0 && r.waiting == 1 && inPhotos(a), "nothing hidden leaves Photos: \(r)")
+        drime.change(folder) { $0.trashed = false }
+        let s = await finishPending()
+        expect(s.removed == 1 && !inPhotos(a), "it does once the folder is back: \(s)")
+    }
+
+    static func deletedInDrime() async throws {
+        begin("Deleted in Drime")
+        let gone = GoneFromDrime.shared
+        func listed() async throws { try await look(); await gone.checking?.value }
+        func entry(_ l: String) -> Int64 { ledger.record(local: l)?.entryID ?? 0 }
+        let a = await photo(), b = await photo(), c = await photo(), d = await photo(), all = [a, b, c, d]
+        await backUp(all)
+        try await listed()
+        expect(all.allSatisfy { !gone.here.contains($0) }, "nothing is missing")
+        let was = all.map(entry)
+        drime.purge(was[0])
+        drime.change(was[1]) { $0.trashed = true }
+        // the third lies there twice, and the one the backup knew is removed
+        let twin = drime.file(was[2]).map { drime.add("TWIN.JPG", $0.data, mime: $0.mime, in: $0.parent) }
+        drime.purge(was[2])
+        // the fourth was moved out of the backup's folders
+        let other = drime.add("Somewhere Else", Data(), mime: "", in: nil, folder: true)
+        drime.change(was[3]) { $0.parent = other.id }
+        let sent = drime.files.count
+        try await listed()
+        expect(gone.here.contains(a) && gone.here.contains(b), "both are listed")
+        expect(!gone.here.contains(c) && entry(c) == twin?.id, "found again by its content")
+        expect(!gone.here.contains(d) && entry(d) == was[3], "elsewhere in Drime is not gone")
+        expect(drime.files.count == sent, "nothing is sent by itself")
+        drime.change(was[1]) { $0.trashed = false }
+        try await listed()
+        expect(!gone.here.contains(b) && ledger.record(local: b)?.lost == nil, "recovered in Drime: no longer listed")
+        await active(); await gone.backUpAgain([a])
+        let again = await bytes(a), file = drime.file(entry(a))
+        expect(!gone.here.contains(a) && file?.data == again && file?.trashed == false, "sent again when asked to")
     }
 
     static func unreachable() async {
@@ -643,7 +723,7 @@ enum HiddenSelfTest {
             if ours {
                 var s = EditState(); s.values[.exposure] = 0.1 + Double(text.count) / 100
                 guard let input = await PhotoEdits.input(x) else { return nil }
-                do { try await PhotoEdits.save(x, input, state: s, jpeg: picture(count, text)) } catch { return nil }
+                do { try await PhotoEdits.commit([try PhotoEdits.photo(x, id: text, input, state: s, jpeg: picture(count, text))]) } catch { return nil }
             } else if !(await edit(x, picture(count, text))) { return nil }
             await backUp([a])
             return ledger.record(local: a)?.editedEntryID
@@ -1115,9 +1195,10 @@ enum HiddenSelfTest {
         await HiddenSync.sync()
         expect(manifest()?.entries.contains(form.id) == true, "the other form is on the list, too")
         await active(); try await Actions.delete([i])
+        expect(drime.file(form.id)?.trashed == true, "deleted with the photo")
         try await list()
         let left = HiddenRules.cloudID(form.id)
-        expect(!shown(left) && (index.item(left) == nil || hidden(left)), "left behind by a deletion: hidden")
+        expect(!shown(left) && (index.item(left) == nil || hidden(left)), "and not a photo of its own")
 
         // Drime holds the photo in another form only
         let b = await photo(), j = id(b), original = await bytes(b)
@@ -1141,6 +1222,7 @@ enum HiddenSelfTest {
         if let r = ledger.record(local: d) {
             drime.change(r.entryID) { $0.trashed = true }
             drime.findsTrashed = true
+            DrimeNow.last = nil      // some time ago, on another device
             ledger.remove(local: d); ledger.removeCloud([r.entryID])
             await backUp([d])
             let now = ledger.record(local: d).flatMap { drime.file($0.entryID) }
@@ -1230,6 +1312,69 @@ enum HiddenSelfTest {
         try await list()
         let cloud = HiddenRules.cloudID(e)
         expect(index.item(cloud) != nil && hidden(cloud) && !shown(cloud), "recovered in Drime: still hidden")
+    }
+
+    /// The photo leaves Photos, its files in Drime have to follow: offline, out of reach in between, and ended by iOS
+    static func deletionsCutOff() async throws {
+        begin("Deletions that are cut off")
+        func trashed(_ e: Int64?) -> Bool { e.flatMap { drime.file($0) }?.trashed == true }
+        func entry(_ l: String) -> Int64? { ledger.record(local: l)?.entryID }
+        let a = await photo(), i = id(a)
+        await backUp([a])
+        let e = entry(a)
+        drime.refuse = ""
+        do { try await Actions.delete([i]); expect(false, "offline: refused") }
+        catch { expect(error as? Actions.DeleteFailure == .unreachable, "offline: said so: \(error)") }
+        expect(inPhotos(a) && !trashed(e) && ledger.departures.isEmpty, "and nothing was deleted")
+        // Drime answers, and is out of reach by the time iOS has asked
+        drime.refuse = "file-entries/delete"
+        await active()
+        do { try await Actions.delete([i]); expect(false, "not finished") }
+        catch { expect(error as? Actions.DeleteFailure == .later, "said that it follows: \(error)") }
+        await index.linkCopies()
+        expect(!inPhotos(a) && !shown(i) && index.item(HiddenRules.cloudID(e ?? 0)) == nil && !trashed(e), "gone from Photos and from the library, not yet in Drime")
+        drime.refuse = nil
+        await Departures.finish()
+        expect(trashed(e) && ledger.departures.isEmpty && ledger.record(local: a) == nil, "finished later")
+
+        // the app ended right after the removal, or while iOS was asking
+        let b = await photo(), c = await photo()
+        await backUp([b, c])
+        let eb = entry(b), ec = entry(c)
+        // (written down only now: the app that runs here takes what iOS isn't asking about for never removed)
+        let notes = [(b, eb), (c, ec)].map { l, e in Departure(id: l, at: 1, items: [.init(photos: [l], records: [l], files: [e ?? 0], hidden: [])]) }
+        if let x = asset(b) { await active(); try await FreeUp.deleteFromLibrary([x]) }
+        for n in notes { ledger.save(n) }
+        await index.linkCopies()
+        await Departures.finish()
+        expect(trashed(eb) && ledger.record(local: b) == nil, "removed, not noted: its file follows")
+        expect(!trashed(ec) && inPhotos(c) && ledger.record(local: c) != nil, "never removed: it keeps its file")
+        expect(ledger.departures.isEmpty, "nothing is left open")
+        // one of its files is gone from Drime for good: the others go all the same
+        let other = drime.add("FORM_\(count).JPG", picture(count, "form"), mime: "image/jpeg", in: ec.flatMap { drime.file($0) }?.parent)
+        if var r = ledger.record(local: c) { r.alternates = [999_999, other.id]; ledger.save(r) }
+        await index.linkCopies()
+        await active(); try await Actions.delete([id(c)])
+        expect(trashed(ec) && trashed(other.id), "all that is there goes")
+    }
+
+    static func freeUpCutOff() async {
+        begin("Free Up Space that is cut off")
+        let a = await photo(), b = await photo(), i = id(a)
+        await backUp([a, b])
+        var noted: [(lid: String, snapshot: ItemSnapshot)] = []
+        for l in [a, b] {
+            guard let x = asset(l), let r = ledger.record(local: l) else { expect(false, "backed up"); return }
+            noted.append((l, FreeUp.snapshot(x, r)))
+        }
+        if let x = asset(a) { await active(); try? await FreeUp.deleteFromLibrary([x]) }
+        // (only now: the app that runs here takes what iOS isn't asking about for never removed)
+        for n in noted { if var r = ledger.record(local: n.lid) { r.snapshot = n.snapshot; r.leaving = 1; ledger.save(r) } }
+        await index.linkCopies()
+        FreeUp.settle()
+        let r = ledger.record(local: a), s = ledger.record(local: b)
+        expect(r?.freed == true && r?.leaving == nil && shown(i), "removed, not noted: still in the library")
+        expect(s?.freed == false && s?.leaving == nil && s?.snapshot == nil && inPhotos(b), "never removed: as before")
     }
 
     static func twoPhones() async throws {
@@ -1386,6 +1531,260 @@ enum HiddenSelfTest {
         place.forget(); devices.forget()
     }
 
+    /// Deleted in Apple's Photos: to Drime's trash as well, unless another device still needs it or can't say so
+    static func galleryDeletions() async throws {
+        begin("Deleted in Photos")
+        let gallery = GalleryDeletions.shared, other = "0-other"
+        func trashed(_ e: Int64?) -> Bool { e.flatMap { drime.file($0) }?.trashed == true }
+        func entry(_ l: String) -> Int64? { ledger.record(local: l)?.entryID }
+        func lists() -> [FakeDrime.File] { drime.files.filter { RelianceList.matches($0.name) && !$0.trashed } }
+        func own() -> RelianceList? { lists().compactMap { RelianceList.read($0.data) }.last { $0.device == Devices.shared.id } }
+        func says(freed: Set<Int64> = [], uses: Set<Int64> = []) {
+            for f in lists() where f.name == RelianceList.name(other) { drime.purge(f.id) }
+            var l = RelianceList(device: other)
+            l.freed = freed; l.uses = uses; l.at = Date().timeIntervalSince1970
+            drime.add(RelianceList.name(other), (try? l.data()) ?? Data(), mime: "application/json", in: camera())
+        }
+        /// (the app looks by itself at the same time: then this one returns at once)
+        func until(_ done: () -> Bool) async {
+            for _ in 0..<30 { await gallery.look(); if done() { return }; try? await Task.sleep(for: .milliseconds(200)) }
+        }
+        /// The way Photos does it, not the app
+        func deleteInPhotos(_ lids: [String]) async throws {
+            await active()
+            let list = lids.compactMap(asset) as NSArray
+            try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.deleteAssets(list) }
+            for _ in 0..<20 where lids.contains(where: inPhotos) { try? await Task.sleep(for: .milliseconds(200)) }
+            await index.linkCopies()
+        }
+        await reinstall()
+        try await list()
+        await gallery.read()
+        let byItself = GalleryDeletions.byItself
+        defer { GalleryDeletions.pause = GalleryRules.pause; GalleryDeletions.byItself = byItself }
+        GalleryDeletions.byItself = { true }
+
+        // another device of this library says nothing yet
+        let a = await photo(), i = id(a)
+        await backUp([a])
+        let e = entry(a)
+        expect(e != nil && Devices.shared.others.contains { $0.id == other }, "two devices in this library")
+        try await deleteInPhotos([a])
+        expect(ledger.vanished[a] != nil && !shown(i) && !shown(HiddenRules.cloudID(e ?? 0)), "noticed, and out of the library")
+        await until { true }
+        expect(!trashed(e) && gallery.asking.isEmpty, "nothing happens in the first hour")
+        GalleryDeletions.pause = 0
+        await until { !gallery.asking.isEmpty }
+        expect(gallery.asking == [a] && !gallery.many && gallery.silent.map(\.id) == [other] && !trashed(e), "an older version on the other device: asked")
+        says()
+        await until { trashed(e) }
+        expect(trashed(e) && ledger.record(local: a) == nil && gallery.asking.isEmpty, "the other one doesn't need it: into the trash")
+
+        // recovered (a new photo stands for the one that came back: a test can't recover in Photos)
+        let back = await photo()
+        if var v = ledger.vanished[a] { v.photos = [back]; ledger.save(v) } else { expect(false, "noted for a recovery") }
+        await until { ledger.vanished[a] == nil }
+        expect(!trashed(e) && entry(a) == e, "its file is back")
+        // that record has no photo, and nobody knows why
+        await index.linkCopies(); await until { !gallery.missing.isEmpty }
+        expect(gallery.missing.contains(a) && !trashed(e), "gone without a proof: only offered")
+        gallery.keep([a])
+        try await look()
+        expect(ledger.record(local: a) == nil && !trashed(e) && shown(HiddenRules.cloudID(e ?? 0)), "kept: shown as only in Drime")
+
+        // removed by the app
+        let b = await photo()
+        await backUp([b])
+        let eb = entry(b)
+        if let x = asset(b) { await active(); try await FreeUp.deleteFromLibrary([x]) }
+        await index.linkCopies(); await until { gallery.missing.contains(b) }
+        expect(ledger.vanished[b] == nil && !trashed(eb), "the app's own removal is no deletion")
+        await gallery.delete([b]); await until { trashed(eb) }
+        expect(trashed(eb), "with the owner's word it goes")
+
+        // freed on the other device; needed there
+        let c = await photo(), d = await photo()
+        await backUp([c, d])
+        let ec = entry(c), ed = entry(d)
+        says(freed: [ec ?? 0], uses: [ed ?? 0])
+        try await deleteInPhotos([c, d])
+        await until { ledger.record(local: c) == nil }
+        await index.linkCopies()
+        expect(!trashed(ec) && ledger.vanished[c] == nil && shown(HiddenRules.cloudID(ec ?? 0)), "freed there: stays, as only in Drime")
+        expect(!trashed(ed) && ledger.vanished[d] != nil, "needed there: waits")
+        says()
+        await until { trashed(ed) }
+        expect(trashed(ed), "no longer needed: goes")
+
+        // one of its files lies in the other device's folder
+        let f = await photo()
+        await backUp([f])
+        let ef = entry(f), place = Devices.shared.others.first { $0.id == other }?.folderID
+        let theirs = drime.add("THEIRS_\(count).JPG", picture(count, "theirs"), mime: "image/jpeg", in: place)
+        try await look()
+        if var r = ledger.record(local: f) { r.alternates = (r.alternates ?? []) + [theirs.id]; ledger.save(r) }
+        try await deleteInPhotos([f])
+        await until { trashed(ef) }
+        expect(place != nil && trashed(ef) && !trashed(theirs.id), "the file in the other device's folder stays")
+
+        // the small copy of a freed photo
+        let g = await photo(), small = await photo()
+        await backUp([g])
+        let eg = entry(g)
+        if let x = asset(g), var r = ledger.record(local: g) {
+            r.snapshot = FreeUp.snapshot(x, r); r.freed = true; r.standIn = small; ledger.save(r)
+            await active(); try await FreeUp.deleteFromLibrary([x])
+        } else { expect(false, "backed up") }
+        await until { own()?.freed.contains(eg ?? 0) == true }
+        expect(own()?.freed.contains(eg ?? 0) == true, "the other devices know that it is freed")
+        try await deleteInPhotos([small])
+        expect(ledger.vanished[g]?.smallCopy == true, "its small copy counts like the photo")
+        await until { trashed(eg) }
+        expect(trashed(eg) && ledger.record(local: g) == nil, "and its original goes")
+
+        // with the backup off nothing goes by itself
+        says()
+        GalleryDeletions.byItself = { false }
+        let o = await photo()
+        await backUp([o])
+        let eo = entry(o)
+        try await deleteInPhotos([o])
+        await until { !gallery.asking.isEmpty }
+        expect(gallery.asking == [o] && !gallery.many && !trashed(eo), "backup off: asked")
+        GalleryDeletions.byItself = { true }
+        await until { trashed(eo) }
+        expect(trashed(eo), "on again: it goes")
+
+        // deleted in the app, and brought back from Drime's trash: never taken for a deletion in Photos
+        let p = await photo()
+        await backUp([p])
+        let ep = entry(p)
+        await active(); try await Actions.delete([id(p)])
+        await index.linkCopies()
+        expect(trashed(ep), "deleted in the app")
+        drime.change(ep ?? 0) { $0.trashed = false }
+        try await look()
+        await until { false }
+        // (it stays noted for a while: recovered in Photos, it would get its file back)
+        expect(!trashed(ep) && ledger.vanished[p].map { $0.trashed != nil } ?? true && !gallery.open.contains(p), "brought back: stays")
+
+        // what this device freed before it was installed again stays said
+        for x in lists() where x.name != RelianceList.name(other) { drime.purge(x.id) }
+        var was = RelianceList(device: Devices.shared.id ?? ""); was.freed = [987_654]; was.at = 1
+        drime.add(RelianceList.name(was.device), (try? was.data()) ?? Data(), mime: "application/json", in: camera())
+        gallery.forget(); await gallery.read()
+        await until { (own()?.at ?? 0) > 1 }
+        expect(own()?.freed.contains(987_654) == true && (own()?.at ?? 0) > 1, "what an earlier installation freed stays in the list")
+
+        // the owner says that the other device is not used any more
+        for x in lists() where x.name == RelianceList.name(other) { drime.purge(x.id) }
+        let h = await photo()
+        await backUp([h])
+        let eh = entry(h)
+        try await deleteInPhotos([h])
+        await until { !gallery.asking.isEmpty }
+        expect(gallery.asking == [h] && !trashed(eh), "asked again")
+        try await gallery.unused(other)
+        await until { trashed(eh) }
+        expect(trashed(eh) && own()?.unused[other] != nil, "no longer used: it has no say")
+
+        for x in lists() { drime.purge(x.id) }
+        gallery.forget()
+    }
+
+    /// Date and place of a freed photo and of one that is only in Drime (#297)
+    static func correctedDates() async throws {
+        begin("Date and place in Drime")
+        let a = await photo(), i = id(a), small = await photo()
+        await backUp([a])
+        guard let x = asset(a), var r = ledger.record(local: a), let was = x.creationDate else { return expect(false, "backed up") }
+        r.snapshot = FreeUp.snapshot(x, r); r.freed = true; r.standIn = small; ledger.save(r)
+        await active(); try await FreeUp.deleteFromLibrary([x])
+        let c = drime.add("ONLY_\(count).JPG", picture(count, "only"), mime: "image/jpeg", in: drime.file(r.entryID)?.parent, modified: 1_400_000_000_000)
+        try await look()
+        let ci = HiddenRules.cloudID(c.id)
+        guard let before = index.item(ci)?.taken, index.item(i)?.isLocal == false else { return expect(false, "both are in the library") }
+        try await Actions.update([i, ci], ["dateTimeRelative": 60])
+        await index.linkCopies()
+        expect(index.item(i).map { abs($0.taken.timeIntervalSince(was) - 3600) < 1 } == true && index.item(ci).map { abs($0.taken.timeIntervalSince(before) - 3600) < 1 } == true, "an hour later, both")
+        expect(asset(small)?.creationDate.map { abs($0.timeIntervalSince(was) - 3600) < 1 } == true, "the small copy in Photos, too")
+        try await Actions.update([i, ci], ["latitude": 48.1, "longitude": 11.5])
+        try await look()
+        expect([i, ci].allSatisfy { index.item($0)?.latitude == 48.1 && index.item($0)?.longitude == 11.5 }, "a place for both")
+        expect(index.item(ci).map { abs($0.taken.timeIntervalSince(before) - 3600) < 1 } == true, "Drime lists the new date")
+        try await Actions.update([i, ci], ["latitude": 0.0, "longitude": 0.0])
+        await index.linkCopies()
+        expect([i, ci].allSatisfy { index.item($0)?.latitude == nil }, "and none again")
+        drime.refuse = ""
+        do { try await Actions.update([i, ci], ["dateTimeRelative": 60]); expect(false, "offline: refused") } catch { expect((error as? Actions.NotAdjusted)?.count == 2, "offline: said so: \(error)") }
+        drime.refuse = nil
+        await index.linkCopies()
+        expect(index.item(i).map { abs($0.taken.timeIntervalSince(was) - 3600) < 1 } == true, "and nothing changed")
+        ledger.remove(local: a); drime.purge(r.entryID); drime.purge(c.id)
+    }
+
+    /// Shared without the place and the caption (#300)
+    static func cleanPictures() async {
+        begin("Shared without the place")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("clean-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func make(_ name: String, _ type: UTType, frames: Int = 1) -> URL {
+            let f = dir.appendingPathComponent(name)
+            guard let d = CGImageDestinationCreateWithURL(f as CFURL, type.identifier as CFString, frames, nil) else { return f }
+            for n in 0..<frames {
+                guard let i = UIImage(data: picture(900 + n))?.cgImage else { continue }
+                CGImageDestinationAddImage(d, i, [kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 48.1, kCGImagePropertyGPSLatitudeRef: "N", kCGImagePropertyGPSLongitude: 11.5, kCGImagePropertyGPSLongitudeRef: "E"],
+                                                  kCGImagePropertyIPTCDictionary: [kCGImagePropertyIPTCCaptionAbstract: "At the lake", kCGImagePropertyIPTCCity: "Munich"],
+                                                  kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFModel: "Camera"],
+                                                  kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.2]] as CFDictionary)
+            }
+            CGImageDestinationFinalize(d)
+            return f
+        }
+        func frames(_ u: URL?) -> Int { u.flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }.map(CGImageSourceGetCount) ?? 0 }
+        func model(_ u: URL?) -> String? {
+            let p = u.flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
+            return (p?[kCGImagePropertyTIFFDictionary] as? [CFString: Any])?[kCGImagePropertyTIFFModel] as? String
+        }
+        /// Which blocks and tags of a file say it
+        func captions(_ u: URL?) -> [String] {
+            guard let s = u.flatMap({ CGImageSourceCreateWithURL($0 as CFURL, nil) }) else { return ["no file"] }
+            var out: [String] = []
+            for (block, v) in CGImageSourceCopyPropertiesAtIndex(s, 0, nil) as? [String: Any] ?? [:] {
+                for (field, x) in v as? [String: Any] ?? [:] where "\(x)".contains("At the lake") { out.append("\(block) \(field)") }
+            }
+            if let m = CGImageSourceCopyMetadataAtIndex(s, 0, nil) {
+                CGImageMetadataEnumerateTagsUsingBlock(m, nil, nil) { path, tag in
+                    if let x = CGImageMetadataTagCopyValue(tag), "\(x)".contains("At the lake") { out.append(path as String) }
+                    return true
+                }
+            }
+            return out.sorted()
+        }
+        for (name, type) in [("a.jpg", UTType.jpeg), ("b.heic", .heic), ("c.png", .png)] {
+            let f = make(name, type)
+            expect(CleanPicture.says(f, place: true, caption: false) && CleanPicture.says(f, place: false, caption: true), "\(name): says both")
+            var o = ShareOptions(); o.location = false
+            let g = await ShareService.prepare(f, o)
+            expect(g.map { !CleanPicture.says($0, place: true, caption: false) && CleanPicture.says($0, place: false, caption: true) } == true, "\(name): only the place is gone")
+            if name != "c.png" { expect(model(g) == "Camera", "\(name): the camera is still said") }
+            o.captions = false
+            var h: URL?
+            if let g { h = await ShareService.prepare(g, o) }
+            expect(h.map { !CleanPicture.says($0, place: true, caption: true) } == true, "\(name): now the caption, too – it stands in \(captions(g)) and \(captions(h))")
+        }
+        let gif = make("d.gif", .gif, frames: 3)
+        var o = ShareOptions(); o.location = false; o.captions = false; o.compatible = true
+        let out = await ShareService.prepare(gif, o)
+        expect(frames(out) == 3 && out?.pathExtension == "gif", "a GIF still moves: \(frames(out)) frames")
+        let odd = dir.appendingPathComponent("e.dng")
+        try? Data("no picture".utf8).write(to: odd)
+        o.compatible = false
+        let none = await ShareService.prepare(odd, o)
+        expect(none == nil, "what can't be read does not go out")
+    }
+
     /// What Fotos for Android keeps in "fotos-android.json", and what this iPhone says there
     static func androidNotes() async throws {
         begin("Favorites, captions and albums of Android")
@@ -1433,14 +1832,16 @@ enum HiddenSelfTest {
         expect(about("favorite", ea) == .bool(false) && asset(a)?.isFavorite == false, "taken away here, also there")
 
         // the other phone writes at the same time, and one copy is damaged
+        // (Drime holds one file of a name: the damaged one has the real one, the other phone's got a number)
         var n = said()
+        for f in files() { drime.purge(f.id) }
         let later = Date().timeIntervalSince1970 + 50
         n.say("favorite", .bool(true), .init(main: ea), [:], now: later); n.say("description", .null, .init(main: ea), [:], now: later)
-        _ = give(try n.data())
+        drime.add("fotos-android (1).json", try n.data(), mime: "application/json", in: camera())
         let bad = give(Data("{\"version\": 1, \"pho".utf8))
         await notes.sync()
         expect(asset(a)?.isFavorite == true && ledger.extra(ia).caption == nil, "changed there again")
-        expect(files().count == 2 && drime.file(bad.id)?.trashed == false, "one file, and the damaged one where it was")
+        expect(files().count == 2 && drime.file(bad.id)?.trashed == false, "one file, and the damaged one where it was: \(files().map(\.name))")
         drime.purge(bad.id)
 
         begin("Album of Android, changed here")
@@ -1464,6 +1865,7 @@ enum HiddenSelfTest {
         expect(trips() == nil && !ExcludedAlbums.shared.ids.contains(trip.id) && shown(ia) && shown(ic), "the album is gone, its photos stay")
 
         begin("Albums of Apple's Photos on Android")
+        let old = Set(try await api.albums().map(\.id))      // (of a first try)
         guard let ec = ledger.record(local: c)?.entryID, let made = try? await Albums.create("Berlin", assets: [ia, ib]) else { return expect(false, "an album in Photos") }
         func berlin() -> [LibraryNotes.Album] { said().albums.filter { $0.name.hasPrefix("Berlin") } }
         func inIt() -> Set<String> {
@@ -1482,7 +1884,7 @@ enum HiddenSelfTest {
         await index.linkCopies()
         await notes.sync()
         expect(inIt() == [a, c], "taken out and put in there, so in Photos: \(inIt().count)")
-        let named = try await api.albums().filter { $0.albumName.hasPrefix("Berlin") }
+        let named = try await api.albums().filter { $0.albumName.hasPrefix("Berlin") && !old.contains($0.id) }
         expect(named.count == 1 && named.first?.albumName == "Berlin 2026" && named.first?.id == made.id, "renamed, and not there twice")
         expect(Set(try await api.albumAssets(made.id).map(\.id)) == [ia, ic, cloud], "with the photo that is only in Drime")
         try await api.removeFromAlbum(made.id, [cloud])

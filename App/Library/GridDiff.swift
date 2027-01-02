@@ -22,6 +22,9 @@ struct GridDiff: Equatable {
         let was = Set(before.map { id(old[$0]) }), now = Set(after.map { id(new[$0]) })
         let removed = before.filter { !now.contains(id(old[$0])) }, inserted = after.filter { !was.contains(id(new[$0])) }
         guard removed.count + inserted.count <= most else { return nil }
+        // one id twice in a list (a photo in two months while only one was reloaded): the numbers don't add up, and a grid
+        // told to change by them would crash
+        guard old.count - removed.count + inserted.count == new.count else { return nil }
         // what stays must keep its order, or this is a list sorted anew
         var kept = after.filter { was.contains(id(new[$0])) }.makeIterator()
         for i in before where now.contains(id(old[i])) {

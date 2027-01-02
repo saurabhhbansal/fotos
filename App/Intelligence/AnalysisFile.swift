@@ -136,26 +136,8 @@ enum AnalysisFile {
     /// `proven`: only once Drime has confirmed that it holds the new one.
     @discardableResult
     static func upload(_ packed: Data, as name: String = fileName, to folder: DrimeEntry, replacing old: [DrimeEntry], proven: Bool = false) async throws -> DrimeEntry {
-        let api = DrimeAPI.shared
-        let dir = FileManager.default.temporaryDirectory
-        let file = dir.appendingPathComponent("analysis-\(UUID().uuidString)")
-        let body = dir.appendingPathComponent("analysis-body-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: file); try? FileManager.default.removeItem(at: body) }
-        try packed.write(to: file)
-        let sha = SHA256.hash(data: packed).map { String(format: "%02x", $0) }.joined()
-        let up = DrimeAPI.Upload(file: file, name: name, size: Int64(packed.count), mime: "application/octet-stream",
-                                 parentID: folder.id, sha256: sha, lastModified: Int64(Date().timeIntervalSince1970 * 1000), workspace: folder.workspaceId ?? 0)
-        let entry: DrimeEntry
-        if up.size >= DrimeAPI.multipartCutoff {
-            entry = try await api.multipartUpload(up) { _ in }
-        } else {
-            let req = try api.directUploadRequest(up, body: body)
-            let (d, resp) = try await api.upload(req, body: body, on: .shared)
-            entry = try DrimeAPI.uploadResult(d, resp)
-        }
-        if proven, try await !api.verify(entry.id, sha256: sha) { throw DrimeError.integrity }
-        let stale = old.filter { $0.id != entry.id }
-        if !stale.isEmpty { try? await api.trash(stale.map(\.id)) }
+        guard let entry = try await DrimeAPI.shared.replace(old.map(\.id), with: packed, as: name, mime: "application/octet-stream", in: folder, proven: proven)
+        else { throw CancellationError() }
         return entry
     }
 }
