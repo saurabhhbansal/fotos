@@ -824,6 +824,43 @@ enum HiddenSelfTest {
         expect(after.removed == 1 && !inPhotos(e), "leaves once the cloud is gone from the list: \(after)")
     }
 
+    /// The library is copied to a second cloud (`Clouds`), a stand-in here: an original stays until that has it, too.
+    static func secondCloud() async {
+        guard let root = drime.files.first(where: { $0.folder && $0.name == "Camera uploads" }) else { expect(false, "Camera uploads"); return }
+        let koofr = FakeCloudStore(), clouds = Clouds.shared
+        clouds.standIn = { _ in koofr }
+        defer { clouds.forget(); clouds.standIn = nil }
+        do {
+            try await clouds.connect(kind: "koofr", account: "test", secret: "test")
+            let listed = drime.files.filter { SharedLibrary.matches($0.name) && $0.parent == root.id && !$0.trashed }
+            expect(listed.count == 1 && listed.first.flatMap { SharedLibrary.read($0.data) }?.clouds.count == 2, "the list of clouds in Drime")
+            let e = await photo()
+            await backUp([e])
+            if let a = asset(e) { let ok = await FreeUp.shared.prepare(a, storePreviews: false); expect(ok, "proven in Drime") }
+            let early = await FreeUp.shared.remove([e].compactMap(asset))
+            expect(early == 0 && inPhotos(e), "stays until the other cloud has it: \(early)")
+            try await look()
+            await clouds.copyNow()
+            let c = clouds.connection("koofr")
+            let there = await koofr.paths.count
+            expect(c?.trouble == nil && (c?.held ?? 0) > 0 && there > 0, "copied: \(c?.held ?? -1) of \(c?.files ?? -1), \(c?.trouble ?? "no trouble")")
+            let i = id(e)
+            let freed = await FreeUp.shared.remove([e].compactMap(asset))
+            expect(freed == 1 && !inPhotos(e), "then it leaves: \(freed)")
+            await active(); await index.linkCopies()   // until the index says so, deleting looks for it in Photos
+            let before = await koofr.paths.filter { $0.hasPrefix(CloudFiles.trashFolder) }.count
+            try await Actions.delete([i])
+            await clouds.copyNow()
+            let after = await koofr.paths.filter { $0.hasPrefix(CloudFiles.trashFolder) }.count
+            expect(before == 0 && after == 1, "deleted in the app, in that cloud's trash: \(after)")
+            try await clouds.remove(clouds.connection("koofr")?.id ?? "")
+            expect(clouds.connections.isEmpty, "removed")
+        } catch {
+            expect(false, "second cloud: \(error)")
+        }
+        for f in drime.files where !f.folder && (SharedLibrary.matches(f.name) || DeletionLog.matches(f.name)) { drime.purge(f.id) }
+    }
+
     static func freeUp() async {
         begin("Free Up Space")
         let a = await photo(), b = await photo(), c = await photo(), d = await photo()
@@ -859,6 +896,7 @@ enum HiddenSelfTest {
         expect(all == 3 && FreeUp.shared.left.isEmpty && many.allSatisfy { !inPhotos($0) }, "in two parts: \(all)")
         expect(many.allSatisfy { ledger.record(local: $0)?.standIn != nil }, "each with its compressed copy")
         await freedBefore()
+        await secondCloud()
     }
 
     /// Originals of freed photos back in Photos, to work with them there: every kind, nothing twice, nothing lost

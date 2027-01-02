@@ -1126,5 +1126,7 @@ Decided by Saurabh: nobody should have to clean up twice. The rule for both apps
   (`CloudSync`), and holds originals back (`Clouds.holding`, asked by Free Up Space and Hide) until every cloud has them. Nothing can connect a cloud yet, so
   for the owner nothing changes but one more listing of `Camera uploads` after a backup. Which files a cloud holds: `CloudPhotos` (a file is its photo and its
   content). New files are downloaded from Drime; reading them from the iPhone instead is still to do.
-- **Not there yet**: the screen (sign-in, per-cloud status, pause, remove, Make Main, the "disappeared" list), the photo index, use without Drime, and a test of
-  the app side in the simulator (comes with the screen). A photo another device deletes is only found here under the same photo ID: the photo index settles that.
+- **Step 2, third part: the screen, switched off.** With `Clouds.offered` (a debug build started with `-clouds.screen YES`) the Cloud page lets Koofr be
+  connected (`CopyCloudPage`): status, "Copy Now", remove. The app side is tested in the simulator against `FakeCloudStore` (`HiddenSelfTest.secondCloud`).
+- **Not there yet**: pCloud's sign-in (its app has to be registered first), pause, Make Main, the list of disappeared files to decide on, the photo index, use
+  without Drime. A photo another device deletes is only found here under the same photo ID: the photo index settles that.

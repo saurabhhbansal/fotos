@@ -5,13 +5,24 @@ struct CloudsPage: View {
     /// Closes the whole sheet (after disconnecting)
     let done: () -> Void
     @State private var opened: CloudProvider?
+    @State private var drime = DrimeConnection.shared
+    @State private var clouds = Clouds.shared
+
+    /// Copies come on top of Drime, so only with it connected. One that is connected can always be opened.
+    private var also: Set<CloudProvider> {
+        var out = Set(clouds.connections.compactMap { CloudProvider(rawValue: $0.kind) })
+        if Clouds.offered && drime.shownAsConnected { out.insert(.koofr) }
+        return out
+    }
 
     var body: some View {
-        List { CloudList { opened = $0 } }
+        List { CloudList(also: also) { opened = $0 } }
             .listStyle(.insetGrouped)
             .navigationTitle("Cloud")
             .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(item: $opened) { _ in DrimeAccountPage(done: done) }
+            .navigationDestination(item: $opened) { provider in
+                if provider == .drime { DrimeAccountPage(done: done) } else { CopyCloudPage(provider: provider) }
+            }
     }
 }
 
