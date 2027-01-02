@@ -349,8 +349,9 @@ final class GalleryDeletions {
         var l = written ?? RelianceList(device: id)
         // (a photo that isn't given may have been freed by the other app)
         let known = Set(ledger.records.values.filter { $0.freed || index.id(forLocal: $0.localID) != nil }.flatMap(\.entries) + ledger.vanished.values.flatMap { $0.record?.entries ?? [] })
-        earlier?.freed = GalleryRules.carried(earlier?.freed ?? [], known: known)
-        l.freed = (earlier?.freed ?? []).union(leaving.flatMap(\.entries))
+        let carried = GalleryRules.carried(earlier?.freed ?? [], known: known)
+        earlier?.freed = carried
+        l.freed = carried.union(leaving.flatMap(\.entries))
         let gone = ledger.gone
         var uses = Set<Int64>()
         for r in ledger.records.values where !gone.contains(r.localID) {
