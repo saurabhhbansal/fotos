@@ -514,6 +514,7 @@ struct LargeVideosScreen: View {
         .navigationTitle(String(localized: "Große Videos"))
         .navigationBarTitleDisplayMode(.inline)
         .background(Color.page)
+        .onChange(of: PhotoIndex.shared.version) { videos = videos?.filter { PhotoIndex.shared.shows($0.0.id) } }
         .task {
             // Immich sortiert nicht nach Größe → alle Videos mit Dateigröße holen (in Seiten), hier sortieren
             let all = (try? await ImmichClient.shared.search(filter: ["type": ["eq": "VIDEO"]], size: 50_000)) ?? []

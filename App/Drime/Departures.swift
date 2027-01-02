@@ -64,14 +64,10 @@ enum Departures {
     static func free(_ items: [Departure.Item]) -> [Int64] {
         Set(items.flatMap(\.files)).subtracting(needed(without: items.flatMap(\.records))).subtracting([0]).sorted()
     }
-    /// What the photos other than these records need in Drime
+    /// What the photos other than these records need in Drime. One that iOS doesn't give counts: it may be in Apple's locked Hidden album.
     static func needed(without records: [String]) -> Set<Int64> {
-        let going = Set(records)
-        var needed = Set<Int64>()
-        for r in Ledger.shared.records.values where !going.contains(r.localID) && (r.freed || PhotoIndex.shared.id(forLocal: r.localID) != nil) {
-            needed.formUnion(r.entries)
-        }
-        return needed
+        let going = Ledger.shared.gone.union(records)
+        return Ledger.shared.records.values.reduce(into: []) { if !going.contains($1.localID) { $0.formUnion($1.entries) } }
     }
 
     private static func tellDrime(_ items: [Departure.Item]) async throws {
@@ -84,16 +80,16 @@ enum Departures {
             for id in hidden { ledger.setHidden(id, true) }
             HiddenSync.changed()
         }
-        // recovered in Photos, they get their files back (`GalleryDeletions.recover`)
+        // Recovered in Photos, they get their files back (`GalleryDeletions.recover`). Noted before Drime is asked: its answer may never arrive.
         let moment = Date().timeIntervalSince1970
         let kept = items.flatMap { i in i.photos.isEmpty ? [] : i.records.compactMap { l in
             ledger.record(local: l).map { Vanished(id: l, photos: i.photos, smallCopy: $0.freed, noticed: moment, record: $0, trashed: moment) }
         } }
+        ledger.together { for v in kept { ledger.save(v) } }
         try await DrimeAPI.within(max(60, Double(files.count) / 10)) { try await DrimeNow.trash(files) }
         // Keep the ledger intact until Drime confirms, including any newer backup made while waiting.
         for r in records where ledger.record(local: r.localID) == r { ledger.remove(local: r.localID) }
         ledger.removeCloud(files)
-        ledger.together { for v in kept { ledger.save(v) } }
         PhotoIndex.shared.rebuildSoon(after: 0.2)
     }
 

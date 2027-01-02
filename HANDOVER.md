@@ -1091,6 +1091,10 @@ Decided by Saurabh: nobody should have to clean up twice. The rule for both apps
   Else, or when many go at once, the Backup page lists them under "No Longer in Photos". `RootView` asks once when there are many.
 - Free Up Space and hiding write this device's list **before** the originals go (`announce`); without Drime nothing is removed then.
 - A row in `vanished` with `trashed` keeps the record for 60 days: recovered in Photos, its files come back from Drime's trash.
+- **Not given is not deleted** (#306): while Apple's Hidden album is locked, no app gets its photos. `Ledger.gone` holds what is known to have left; every other record counts for
+  `uses` and `Departures.needed`. The page lists the unknown ones apart, each list with its own buttons.
+- **Two apps on one iPhone** (#307): `MoveArchive.stay` starts afresh, and what this device's own list calls `freed` is never taken for a deletion (`freedBefore`).
+- `Vanished` is written before Drime is asked (#309): with a lost answer, a recovered photo still gets its files back.
 - **Checks**: `check-devices.swift` (lists and rules), `HiddenSelfTest.galleryDeletions`. Not tried: a real recovery in Photos (the test stands in for it), iCloud Photos with two real
   devices, and Photos forgetting its history.
 
@@ -1109,6 +1113,19 @@ Decided by Saurabh: nobody should have to clean up twice. The rule for both apps
 - **The log** (`LogText`) swallows whole file names with spaces. Days of birth are read the same in every calendar (`DateParsing.day`, `.here`).
 - **Checks**: `check-catalog.swift` (names), `check-log.swift`, `HiddenSelfTest.correctedDates`, `.cleanPictures`. Not tried on a device: real HDR, portrait and RAW photos through the share
   sheet, AirPrint, a memory video with many pictures.
+
+## 2 Jan 2027: bug hunt, round 2 (#304, #308, #310, #311, #312; #306, #307, #309 are above)
+
+- **What a page shows follows the library**: `PhotoIndex.shows`/`current` say what may still be shown, `version` and `.peopleChanged` when to look again (map, search, Large Videos,
+  people). `SpotlightIndex` sends only differences, and takes away what is hidden or deleted.
+- **Names in Drime** (#310): an upload to a taken name erases the file for good. `DrimeLayout.reserve` asks Drime for the name right before the upload, unless the folder was listed less
+  than 10 seconds ago. Pictures of Shared Albums carry a part of their checksum in the name.
+- **Duplicate** copies the file as it is (HDR, transparency, animation, motion). A few bytes at its end make it a file of its own (`MadeItem.ownFile`), else the backup takes it for the first one.
+- **Leaving the editor**: what lies open over it (Markup, a tool's page) says through `EditSession.unfinished` that something would be lost.
+- **First start**: no backup can be started while Drime couldn't say which libraries and devices there are (`BackupConsentView.unknown`).
+- **Memory music** is started again after a call, an alarm or a change of headphones (`MemoryMusic.wake`). Not tried: needs a real phone.
+- **Comments**: an answer that was asked for before the newest one is not shown (`AlbumTalk.settled`).
+- **Checks**: `HiddenSelfTest.duplicated`, `.sameNames`, `.galleryDeletions`; the live check asks Drime for a taken name.
 
 ## 2 Jan 2027: more than one cloud, step 1 (groundwork, fotos#233)
 

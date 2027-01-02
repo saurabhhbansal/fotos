@@ -78,6 +78,9 @@ final class CollectionsModel {
         if let s = try? await ImmichClient.shared.sharedAlbums() { sharedAlbums = s }
     }
 
+    /// The places on the map, after the library has changed
+    func reloadMarkers() async { if let m = try? await ImmichClient.shared.mapMarkers(), m != markers { markers = m } }
+
     func load() async {
         let c = ImmichClient.shared
         async let m = try? c.memories()

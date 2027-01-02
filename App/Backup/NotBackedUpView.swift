@@ -122,19 +122,28 @@ struct DeletedInDrimePage: View {
 /// Backed-up photos that are gone from Apple's Photos, where the owner decides what becomes of their files in Drime (`GalleryDeletions`)
 struct DeletedInPhotosPage: View {
     @State private var gallery = GalleryDeletions.shared
-    @State private var confirm = false
+    @State private var confirm: Kind?
     @State private var busy = false
     @State private var error: String?
     private static let shown = 100
+    /// Each has buttons of its own: of the ones iOS doesn't show, some may still be there.
+    private enum Kind { case deleted, notFound }
+    private func ids(_ k: Kind) -> [String] { k == .deleted ? gallery.asking : gallery.missing }
 
     var body: some View {
         List {
             if gallery.open.isEmpty {
-                ContentUnavailableView("Nothing to Decide", systemImage: "checkmark.circle", description: Text("Every backed-up photo is still in Photos, or its files have gone to Drime’s trash."))
+                ContentUnavailableView("Nothing to Decide", systemImage: "checkmark.circle", description: gallery.waiting > 0 ? Text("Nothing else is missing in Photos.")
+                                       : Text("Every backed-up photo is still in Photos, or its files have gone to Drime’s trash."))
                     .listRowBackground(Color.clear)
             }
-            section(gallery.asking, "Deleted in Photos", "You deleted these in Photos. They are still in Drime.")
-            section(gallery.missing, "Not Found in Photos", "Fotos can’t tell why these are gone from Photos. They may have been deleted before Fotos kept track of it. They are still in Drime.")
+            if gallery.waiting > 0 {
+                Section {
+                    Label("Waiting to go to Drime’s trash: \(gallery.waiting.formatted())", systemImage: "clock").accessibilityIdentifier("gallery.waiting")
+                } footer: { Text("They follow when Drime can be reached and no other device needs them any more.") }
+            }
+            section(.deleted, "Deleted in Photos", "You deleted these in Photos. They are still in Drime.")
+            section(.notFound, "Not Found in Photos", "These may have been deleted before Fotos kept track of it. Photos in Apple’s Hidden album are listed here as well, because iOS doesn’t show them to apps while the album is locked. They are still in Drime, and the ones you keep are shown in Fotos.")
             if !gallery.open.isEmpty, !gallery.silent.isEmpty {
                 Section {
                     ForEach(gallery.silent, id: \.id) { d in
@@ -152,32 +161,32 @@ struct DeletedInPhotosPage: View {
         }
         .navigationTitle("No Longer in Photos")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItemGroup(placement: .bottomBar) {
-                Button("Keep in Drime") { gallery.keep(gallery.open) }
-                    .accessibilityIdentifier("gallery.keep")
-                Spacer()
-                Button("Move to Trash", role: .destructive) { confirm = true }
-                    .accessibilityIdentifier("gallery.trash")
-                    .confirmationDialog("Move \(gallery.open.count.formatted()) to Drime’s trash?", isPresented: $confirm, titleVisibility: .visible) {
-                        Button("Move to Trash", role: .destructive) { run { await gallery.delete(gallery.open) } }
-                    } message: {
-                        Text(gallery.silent.isEmpty ? "You can restore them in Recently Deleted." : "You can restore them in Recently Deleted. If another device freed up space, its originals may be among them.")
-                    }
-            }
-        }
-        .toolbar(gallery.open.isEmpty ? .hidden : .visible, for: .bottomBar)
         .task { await gallery.refresh() }
         .disabled(busy)
     }
 
-    @ViewBuilder private func section(_ ids: [String], _ title: LocalizedStringKey, _ note: LocalizedStringKey) -> some View {
+    @ViewBuilder private func section(_ kind: Kind, _ title: LocalizedStringKey, _ note: LocalizedStringKey) -> some View {
+        let ids = self.ids(kind), name = kind == .deleted ? "deleted" : "missing"
         if !ids.isEmpty {
             Section {
+                Button("Keep in Drime") { gallery.keep(ids) }
+                    .accessibilityIdentifier("gallery.keep.\(name)")
+                Button("Move to Trash", role: .destructive) { confirm = kind }
+                    .accessibilityIdentifier("gallery.trash.\(name)")
+                    .confirmationDialog("Move \(ids.count.formatted()) to Drime’s trash?", isPresented: Binding(get: { confirm == kind }, set: { if !$0, confirm == kind { confirm = nil } }), titleVisibility: .visible) {
+                        Button("Move to Trash", role: .destructive) { run { await gallery.delete(ids) } }
+                    } message: { Text(warning(kind)) }
                 ForEach(ids.prefix(Self.shown), id: \.self) { PendingRow(localID: $0, name: "", reason: "Only in Drime", detail: nil, retry: nil) }
                 if ids.count > Self.shown { Text("and \((ids.count - Self.shown).formatted()) more").font(.footnote).foregroundStyle(.secondary) }
             } header: { Text(title) } footer: { Text(note) }
         }
+    }
+
+    private func warning(_ kind: Kind) -> String {
+        var s = [String(localized: "You can restore them in Recently Deleted.")]
+        if kind == .notFound { s.append(String(localized: "Photos in Apple’s Hidden album may be among them, and would have no backup then.")) }
+        if !gallery.silent.isEmpty { s.append(String(localized: "If another device freed up space, its originals may be among them.")) }
+        return s.joined(separator: " ")
     }
 
     private func run(_ work: @escaping () async throws -> Void) {

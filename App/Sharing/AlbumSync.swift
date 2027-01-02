@@ -625,7 +625,7 @@ final class AlbumSync {
             let video = asset.mediaType == .video
             guard let main = pick(video ? [.fullSizeVideo, .video] : [.fullSizePhoto, .photo, .alternatePhoto]) else { throw BackupEngine.BackupError.noOriginal }
             let name = pick(video ? [.video] : [.photo])?.originalFilename ?? main.originalFilename
-            let still = try await put(main, asset, name: name, folder)
+            let still = try await put(main, asset, name: name, folder, marked: true)
             var motion: Put?
             if !video, let m = pick([.fullSizePairedVideo, .pairedVideo]) {
                 let ext = (m.originalFilename as NSString).pathExtension
@@ -660,7 +660,7 @@ final class AlbumSync {
     private struct Put { let entry: DrimeEntry; let sha: String; let size: Int64; let contentID: String? }
 
     /// Out of iCloud into a temporary file, to Drime, and gone from the iPhone.
-    private func put(_ res: PHAssetResource, _ asset: PHAsset, name: String, _ folder: Folder) async throws -> Put {
+    private func put(_ res: PHAssetResource, _ asset: PHAsset, name: String, _ folder: Folder, marked: Bool = false) async throws -> Put {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("original-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: file) }
         try await BackupEngine.export(res, to: file, network: true)
@@ -676,7 +676,10 @@ final class AlbumSync {
         if let ext = type?.preferredFilenameExtension, UTType(filenameExtension: (name as NSString).pathExtension) != type {
             wanted = (name as NSString).deletingPathExtension + "." + ext
         }
-        wanted = folder.name(BackupRules.uploadName(wanted, ext: type?.preferredFilenameExtension, fallback: "IMG_\(sha.prefix(8))"))
+        wanted = BackupRules.uploadName(wanted, ext: type?.preferredFilenameExtension, fallback: "IMG_\(sha.prefix(8))")
+        // Another device may send its photos into this folder at the same time: no two pictures can have one name. (The motion of a Live Photo is
+        // called like its picture.)
+        wanted = folder.name(marked ? FileNames.own(wanted, sha: sha) : wanted)
         let taken = asset.creationDate ?? Date()
         let e = try await SharedAlbums.shared.send(file, name: wanted, mime: type?.preferredMIMEType ?? "application/octet-stream", modified: taken,
                                                    into: folder.entry, known: (sha, size))

@@ -12,12 +12,40 @@ enum MadeItem {
         var joins: Bool { self == .copy }
     }
 
+    /// A photo once more, as it looks now: the same picture with its HDR, transparency, depth or animation, and the motion of a Live Photo.
+    @discardableResult
+    static func duplicate(_ a: Asset) async throws -> String {
+        let source = try await MediaSource.shared.namedOriginal(a.id, edited: true)
+        defer { if source.temporary { try? FileManager.default.removeItem(at: source.url) } }
+        let motion: URL?
+        if let m = a.livePhotoVideoId {
+            motion = await MediaSource.shared.liveFile(m)
+            guard motion != nil else { throw DrimeError.invalidResponse }       // not a still without a word
+        } else { motion = nil }
+        try Task.checkCancellation()
+        let ext = (source.name as NSString).pathExtension
+        let f = FileManager.default.temporaryDirectory.appendingPathComponent("new-\(UUID().uuidString).\(ext.isEmpty ? source.url.pathExtension : ext)")
+        defer { try? FileManager.default.removeItem(at: f) }
+        try await EditWork.run { Result { try ownFile(of: source.url, at: f) } }.get()
+        return try await add(f, motion: motion, from: a.id, as: .copy)
+    }
+    /// The backup knows files by their bytes and would take the copy for the photo itself (the two could not be freed, hidden or deleted on their own).
+    /// So it gets a few of its own at the end: a "free" box, which HEIC files may hold anywhere, and which other formats don't read any more.
+    nonisolated static func ownFile(of source: URL, at f: URL) throws {
+        try FileManager.default.copyItem(at: source, to: f)
+        let h = try FileHandle(forWritingTo: f)
+        defer { try? h.close() }
+        try h.seekToEnd()
+        let own = withUnsafeBytes(of: UUID().uuid) { Data($0) }
+        try h.write(contentsOf: Data([0, 0, 0, UInt8(8 + own.count)]) + Data("free".utf8) + own)
+    }
+
     /// Returns the new item's ID.
-    static func add(_ file: URL, video: Bool = false, from id: String, as kind: Kind) async throws -> String {
+    static func add(_ file: URL, motion: URL? = nil, video: Bool = false, from id: String, as kind: Kind) async throws -> String {
         let index = PhotoIndex.shared, api = ImmichClient.shared
         guard let source = index.anyItem(id) else { throw LocalServer.Failure.notFound }
         let dto = try await api.asset(id)
-        let new = try await Actions.add(file: file, video: video, created: source.taken, location: dto.exifInfo?.place.map { CLLocation(latitude: $0.latitude, longitude: $0.longitude) },
+        let new = try await Actions.add(file: file, motion: motion, video: video, created: source.taken, location: dto.exifInfo?.place.map { CLLocation(latitude: $0.latitude, longitude: $0.longitude) },
                                         name: name(after: dto.originalFileName, kind, ext: file.pathExtension))
         index.rebuild()
         await index.settled()

@@ -8,9 +8,9 @@ import Vision
 struct Memory: Identifiable, Hashable, Codable {
     let id: String
     var title: String
-    let subtitle: String
-    let assets: [Asset]          // bereits kuratiert, chronologisch
-    let key: Asset
+    private(set) var subtitle: String
+    private(set) var assets: [Asset]          // bereits kuratiert, chronologisch
+    var key: Asset
     let date: Date
     var custom = false
     /// Worum es geht – für „… weniger zeigen“ (REA: PXPhotoKitFeatureLessActionPerformer)
@@ -22,14 +22,14 @@ struct Memory: Identifiable, Hashable, Codable {
     func with(_ photos: [Asset]) -> Memory {
         guard let first = photos.first else { return self }
         let picture = photos.contains(key) ? key : MemoryEngine.keyPhoto(photos) ?? first
-        return Memory(id: id, title: title, subtitle: MemoryEngine.range(photos), assets: photos, key: picture, date: date,
-                      custom: custom, place: place, personID: personID, personName: personName)
+        var copy = showing(photos, picture: picture)
+        copy.subtitle = MemoryEngine.range(photos)
+        return copy
     }
     /// The same memory in everything but its photos and its picture
     func showing(_ photos: [Asset], picture: Asset) -> Memory {
-        var copy = Memory(id: id, title: title, subtitle: subtitle, assets: photos, key: picture, date: date)
-        copy.custom = custom
-        (copy.place, copy.personID, copy.personName) = (place, personID, personName)
+        var copy = self
+        (copy.assets, copy.key) = (photos, picture)
         return copy
     }
 }
@@ -406,9 +406,7 @@ final class MemoryCenter {
     func setKey(_ assetID: String, for memoryID: String) {
         var p = MemoryPrefs.shared; p.keys[memoryID] = assetID; MemoryPrefs.shared = p
         guard let i = items.firstIndex(where: { $0.id == memoryID }), let a = items[i].assets.first(where: { $0.id == assetID }) else { return }
-        let m = items[i]
-        items[i] = Memory(id: m.id, title: m.title, subtitle: m.subtitle, assets: m.assets, key: a, date: m.date,
-                          custom: m.custom, place: m.place, personID: m.personID, personName: m.personName)
+        items[i].key = a
     }
 
     /// What the owner changed about a memory, on top of what was built: photos added, their own order. Changes nothing the second time.
@@ -447,9 +445,7 @@ final class MemoryCenter {
         let m = items[i]
         let rest = m.assets.filter { $0.id != assetID }
         if rest.count < 3 { items.remove(at: i); return }
-        let key = m.key.id == assetID ? (MemoryEngine.keyPhoto(rest) ?? rest[0]) : m.key
-        items[i] = Memory(id: m.id, title: m.title, subtitle: MemoryEngine.range(rest), assets: rest, key: key, date: m.date,
-                          custom: m.custom, place: m.place, personID: m.personID, personName: m.personName)
+        items[i] = m.with(rest)
     }
 
     func update(_ change: (inout MemoryPrefs) -> Void) {
@@ -707,12 +703,12 @@ final class MemoryMusic: @unchecked Sendable {
     private let engine = AVAudioEngine()
     private var node: AVAudioSourceNode?
     private let synth = Synth()
+    private var watching: [NSObjectProtocol] = []
 
     func play(_ mood: MemoryMood) {
         stop()
         guard mood != .none else { return }
-        try? AVAudioSession.sharedInstance().setCategory(.playback, options: [.mixWithOthers])
-        try? AVAudioSession.sharedInstance().setActive(true)
+        session()
         let sr = engine.outputNode.outputFormat(forBus: 0).sampleRate
         synth.configure(mood, sampleRate: sr > 0 ? sr : 44100)
         guard let fmt = AVAudioFormat(standardFormatWithSampleRate: synth.sr, channels: 2) else { return }
@@ -725,10 +721,30 @@ final class MemoryMusic: @unchecked Sendable {
         engine.connect(n, to: engine.mainMixerNode, format: fmt)
         engine.mainMixerNode.outputVolume = 0.9
         try? engine.start()
+        // iOS stops the sound for a call or an alarm, and when headphones come or go. Nothing starts it again by itself.
+        let c = NotificationCenter.default
+        watching = [
+            c.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] n in
+                if n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.ended.rawValue { self?.wake() }
+            },
+            c.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in self?.wake() },
+        ]
+    }
+    private func session() {
+        try? AVAudioSession.sharedInstance().setCategory(.playback, options: [.mixWithOthers])
+        try? AVAudioSession.sharedInstance().setActive(true)
+    }
+    /// The sound goes on if it should play and doesn't
+    private func wake() {
+        guard node != nil, !synth.paused, !engine.isRunning else { return }
+        session()
+        try? engine.start()
     }
     func pause() { synth.paused = true }
-    func resume() { synth.paused = false }
+    func resume() { synth.paused = false; wake() }
     func stop() {
+        for w in watching { NotificationCenter.default.removeObserver(w) }
+        watching = []
         engine.stop()
         if let node { engine.detach(node) }
         node = nil

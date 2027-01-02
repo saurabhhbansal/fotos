@@ -121,10 +121,14 @@ final class ImmichClient: @unchecked Sendable {
     }
     func updatePerson(_ id: String, _ fields: [String: Any]) async throws {
         try await raw("people/\(id)", method: "PUT", body: json(fields))
+        await Self.peopleChanged()
     }
     func mergePeople(into id: String, _ others: [String]) async throws {
         try await raw("people/\(id)/merge", method: "POST", body: json(["ids": others]))
+        await Self.peopleChanged()
     }
+    /// Every list of people follows
+    @MainActor private static func peopleChanged() { NotificationCenter.default.post(name: .peopleChanged, object: nil) }
     func cities() async throws -> [AssetDTO] { try await request("search/cities") }
     func me() async throws -> UserDTO { try await request("users/me") }
 

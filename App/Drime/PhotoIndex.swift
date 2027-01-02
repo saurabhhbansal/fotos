@@ -361,6 +361,10 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
     func id(forLocal lid: String) -> String? { byLocal[lid] }
     /// Library item or, failing that, an item of a shared album (screens that show one photo or one album).
     func anyItem(_ id: String) -> CatalogItem? { ownItem(id) ?? sharedItems[id] }
+    /// There, and not hidden
+    func shows(_ id: String) -> Bool { anyItem(id)?.asset.isHidden == false }
+    /// A list a page has loaded, as the library is now (`version`): deleted and hidden photos are gone from it, favorites and edits follow.
+    func current(_ list: [Asset]) -> [Asset] { list.compactMap { anyItem($0.id)?.asset }.filter { !$0.isHidden } }
     /// In an iCloud Shared Album (read-only: PhotoKit cannot change or delete it).
     func isShared(_ id: String) -> Bool { items[id] == nil && sharedItems[id] != nil }
     func sharedAlbum(_ id: String) -> SharedAlbum? { sharedAlbums.first { $0.id == id } }

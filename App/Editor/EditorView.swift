@@ -90,7 +90,7 @@ struct EditorView: View {
         }
         .overlay {
             if let m = markup {
-                MarkupEditor(image: m.image, drawing: m.drawing, canvas: m.canvas) { result in
+                MarkupEditor(image: m.image, drawing: m.drawing, canvas: m.canvas, session: session) { result in
                     if let result {
                         var s = session.state
                         s.markup = result.data; s.markupCanvas = result.data == nil ? nil : result.size

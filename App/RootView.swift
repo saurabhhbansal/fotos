@@ -151,7 +151,8 @@ struct RootView: View {
             // iPhones have no sidebar, however wide they are held
             app.sidebar = w == .regular && UIDevice.current.userInterfaceIdiom == .pad
             // the page of the sidebar goes on in Collections when the window becomes narrow
-            if !app.sidebar, let key = app.side { app.pendingRoute = sideItem(key)?.route }
+            // (`pendingRoute` leaves the sidebar's page; one that is no longer there has nothing to go on with)
+            if !app.sidebar, let key = app.side { if let r = sideItem(key)?.route { app.pendingRoute = r } else { app.side = nil } }
         }
         .modifier(BarsAtSide { app.barsAtSide = $0 })
         .modifier(CollectionsFeed(model: model, on: app.sidebar))

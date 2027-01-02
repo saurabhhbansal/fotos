@@ -8,6 +8,7 @@ struct MarkupEditor: View {
     let image: UIImage
     let drawing: Data?
     let canvas: CGSize?
+    let session: EditSession
     /// nil = nothing changes
     let done: ((data: Data?, size: CGSize)?) -> Void
     @State private var model = MarkupModel()
@@ -55,7 +56,8 @@ struct MarkupEditor: View {
         .foregroundStyle(.white)
         .background(Color.black.ignoresSafeArea())
         .environment(\.colorScheme, .dark)
-        .onDisappear { model.close() }
+        .onAppear { session.unfinished = { [weak model] in model?.changed ?? false } }
+        .onDisappear { session.unfinished = { false }; model.close() }
     }
 
     private func button(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {

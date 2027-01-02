@@ -36,6 +36,9 @@ final class FakeDrime: @unchecked Sendable {
     var refuse: String? { get { lock.withLock { _refuse } } set { lock.withLock { _refuse = newValue } } }
     /// A call whose path contains this never gets an answer
     var silent: String? { get { lock.withLock { _silent } } set { lock.withLock { _silent = newValue } } }
+    /// A call whose path contains this is carried out, but its answer is lost on the way
+    var loses: String? { get { lock.withLock { _loses } } set { lock.withLock { _loses = newValue } } }
+    private var _loses: String?
     /// Files Drime can't check in time (several GB): 504
     var tooLarge: Set<Int64> { get { lock.withLock { _tooLarge } } set { lock.withLock { _tooLarge = newValue } } }
     private var _tooLarge = Set<Int64>()
@@ -118,6 +121,7 @@ final class FakeDrime: @unchecked Sendable {
                     if first.count > 1, !range.isEmpty, range != "bytes=0-1" { self.lock.withLock { self._asked["piece of \(first[1].split(separator: "/").last ?? "")", default: 0] += 1 } }
                     if let s = self.silent, first.count > 1, first[1].contains(s) { self.note("\(first[1]) → no answer"); self.drain(c); return }
                     var more = "", (status, data) = first.count > 1 ? self.answer(first[0], first[1], type, Data(body.prefix(length))) : (400, Data())
+                    if let s = self.loses, first.count > 1, first[1].contains(s) { (status, data) = (502, Data()) }
                     // the first bytes of a file, with its checksum
                     if let part = self.tagged, status == 200, range == "bytes=0-1", first[1].contains("file-entries/download/"), data.count > 1 {
                         var sum = StoredSum(part: part); sum.add(data)

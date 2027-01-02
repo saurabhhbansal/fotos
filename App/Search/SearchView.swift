@@ -58,6 +58,8 @@ struct SearchView: View {
     @State private var countries: [String] = []
     @State private var places = PlaceCompleter()
     @State private var markers: [MapMarkerDTO] = []
+    /// The library they were loaded from (`PhotoIndex.version`)
+    @State private var markersOf: Int?
     @State private var model = CollectionsModel()
     @State private var tab = 0                  // 0 = Fotos, 1 = Sammlungen
     @State private var selecting = false
@@ -133,8 +135,17 @@ struct SearchView: View {
             cities = await c ?? []
             people = (await p ?? []).filter { !$0.name.isEmpty }
             countries = await co ?? []
-            markers = (try? await ImmichClient.shared.mapMarkers()) ?? []
+            await loadMarkers()
             await m
+        }
+        // deleted or hidden meanwhile, also in the viewer: gone from the results too
+        .onChange(of: PhotoIndex.shared.version) {
+            let index = PhotoIndex.shared
+            result.photos = index.current(result.photos); result.text = index.current(result.text)
+            cities.removeAll { !index.shows($0.id) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .peopleChanged)) { _ in
+            Task { if let p = try? await ImmichClient.shared.people() { people = p.filter { !$0.name.isEmpty } } }
         }
         // Siri or a shortcut brought a word along: also when Search had been opened before, and without waiting for the lists above
         .onChange(of: app.pendingQuery, initial: true) { _, q in
@@ -598,6 +609,12 @@ struct SearchView: View {
 
     // MARK: Suchlogik
 
+    private func loadMarkers() async {
+        let now = PhotoIndex.shared.version
+        guard markersOf != now, let m = try? await ImmichClient.shared.mapMarkers() else { return }
+        markers = m; markersOf = now
+    }
+
     private func run() async {
         let k = key
         searching = true
@@ -608,7 +625,7 @@ struct SearchView: View {
         var r = await plan.execute(smart: trimmed.count >= 3 || plan.freeText.count >= 3)
         // Kartenort: nur Fotos im Umkreis (Immich-Suche kennt keinen Umkreis → über die Kartenpunkte)
         for case .area(_, let lat, let lon, let km) in tokens {
-            if markers.isEmpty { markers = (try? await ImmichClient.shared.mapMarkers()) ?? [] }   // still on their way
+            await loadMarkers()
             let near = Set(markers.filter { PlaceCompleter.distanceKm(lat, lon, $0.lat, $0.lon) <= km }.map(\.id))
             if plan.filter.isEmpty && plan.freeText.isEmpty && tokens.count == 1 {
                 await timeline.loadAll()

@@ -81,6 +81,12 @@ struct CollectionsFeed: ViewModifier {
 
     private struct Turn: Equatable { let on: Bool, version: Int }
 
+    /// In the iPhone's own search
+    private func findable() {
+        guard model.loaded else { return }
+        SpotlightIndex.update(albums: model.albums, people: model.people, memories: memories.items, account: app.userID)
+    }
+
     func body(content: Content) -> some View {
         content
             .task(id: on) {
@@ -91,7 +97,7 @@ struct CollectionsFeed: ViewModifier {
                 if !model.loaded { await model.load() }
                 await timeline.loadAll()
                 await memories.rebuild(timeline: timeline, server: model.memories)
-                SpotlightIndex.update(albums: model.albums, people: model.people, memories: memories.items, account: app.userID)
+                findable()
                 AlbumFolders.shared.use(app.userID)
                 SmartAlbums.shared.use(app.userID)
             }
@@ -104,7 +110,7 @@ struct CollectionsFeed: ViewModifier {
                     await model.load()
                     await timeline.loadAll()
                     await memories.rebuild(timeline: timeline, server: model.memories)
-                    SpotlightIndex.update(albums: model.albums, people: model.people, memories: memories.items, account: app.userID)
+                    findable()
                 }
             }
             .task(id: Turn(on: on, version: timeline.version)) { if on { await model.rebuildDerived(timeline) } }
@@ -113,7 +119,13 @@ struct CollectionsFeed: ViewModifier {
                 guard on else { return }
                 model.featured.removeAll { !CollectionsModel.offers($0.id) }
                 memories.removeUnavailable()
-                Task { await model.reloadAlbums() }
+                Task { await model.reloadAlbums(); findable() }
+            }
+            // (a change seldom comes alone, and a large library has many places)
+            .task(id: Turn(on: on, version: PhotoIndex.shared.version)) {
+                guard on, model.loaded else { return }
+                try? await Task.sleep(for: .seconds(1))
+                if !Task.isCancelled { await model.reloadMarkers() }
             }
             .onChange(of: timeline.totalCount) {
                 if on { Task { await memories.rebuild(timeline: timeline, server: model.memories) } }
@@ -124,11 +136,11 @@ struct CollectionsFeed: ViewModifier {
                 Task { await memories.rebuild(timeline: timeline, server: model.memories) }
             }
             .onReceive(NotificationCenter.default.publisher(for: .albumsChanged)) { _ in
-                if on { Task { await model.reloadAlbums() } }
+                if on { Task { await model.reloadAlbums(); findable() } }
             }
             // people found by the on-device analysis show up while the app is open
             .onReceive(NotificationCenter.default.publisher(for: .peopleChanged)) { _ in
-                if on { Task { await model.reloadPeople() }; FilledCategories.shared.refresh() }
+                if on { Task { await model.reloadPeople(); findable() }; FilledCategories.shared.refresh() }
             }
             .onReceive(NotificationCenter.default.publisher(for: .notFeaturedChanged)) { _ in
                 guard on else { return }

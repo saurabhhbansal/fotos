@@ -76,7 +76,7 @@ final class FaceConsent {
         ContactNaming.shared.forgetFaces()
         ContactLinks.forgetAll()
         for p in people { PersonThumbs.forget(p); ImageCache.shared.bumpPerson(p) }
-        AgentCenter.peopleErased()
+        AgentCenter.peopleErased(); SpotlightIndex.forgetPeople()
         VisionIndexer.shared.peopleErased()
         NotificationCenter.default.post(name: .peopleChanged, object: nil)
         Log.note("people: everything deleted on this iPhone")

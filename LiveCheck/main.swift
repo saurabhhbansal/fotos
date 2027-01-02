@@ -432,6 +432,16 @@ do {
             _ = try await URLSession.shared.upload(for: put, fromFile: sf)
             try await tell("upload to the storage", stored1, try await api.register(ref, size: Int64(sd.count), sha256: sha(sd)), in: room)
 
+            // the backup asks for a name right before it sends a file (#310)
+            _ = try await direct("IMG 0001 (2).jpg", in: room)
+            for _ in 0..<3 { _ = try await direct("other-\(UUID().uuidString.prefix(6)).jpg", in: room) }
+            let asked = Date(), taken1 = try await api.isTaken("IMG 0001 (2).jpg", in: room), taken2 = try await api.isTaken("img 0001 (2).JPG", in: room)
+            check("a name taken a moment ago is found by asking for it", taken1 && taken2, "as written \(taken1), other letters \(taken2)")
+            let free1 = try await !api.isTaken("IMG 0001 (3).jpg", in: room), free2 = try await !api.isTaken("IMG 0001.jpg", in: room)
+            check("a free name is free", free1 && free2)
+            let some = try await api.children(of: room, query: "IMG 0001 (2)"), all = try await api.children(of: room).count
+            print("INFO asked for a name in \(String(format: "%.1f", Date().timeIntervalSince(asked) / 2)) s, \(some.count) of \(all) files answered")
+
             let source = try await api.createFolder("Source", in: folder), original = try await direct("copy.jpg", in: source), copy1 = try await direct("copy.jpg", in: room)
             if let made = try await api.duplicate([original.id], into: room.id).first { try await tell("copy into a folder", copy1, made, in: room) }
             else { print("INFO copy into a folder, name taken: no copy was made") }

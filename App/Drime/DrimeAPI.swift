@@ -534,6 +534,12 @@ final class DrimeAPI: @unchecked Sendable {
         return out.values.sorted { $0.id < $1.id }
     }
 
+    /// Is there a file (or folder) of this name right now? Drime searches by name, so a folder with many thousand files is no long list.
+    func isTaken(_ name: String, in folder: DrimeEntry) async throws -> Bool {
+        let n = name.lowercased()
+        return try await children(of: folder, query: (name as NSString).deletingPathExtension).contains { $0.name.lowercased() == n }
+    }
+
     func createFolder(_ name: String, in parent: DrimeEntry?, workspace: Int64? = nil) async throws -> DrimeEntry {
         let space = workspace ?? parent?.workspaceId ?? 0
         struct R: Decodable { let folder: DrimeEntry }
@@ -628,10 +634,10 @@ final class DrimeAPI: @unchecked Sendable {
     func trash(_ ids: [Int64]) async throws {
         guard !ids.isEmpty else { return }
         struct Response: Decodable { let status: String }
+        defer { lock.withLock { _trashings += 1 } }     // also when the answer is lost: they may be in it
         let response: Response = try await json("file-entries/delete", method: "POST",
                                                 body: ["entryIds": ids, "deleteForever": false])
         guard response.status == "success" else { throw DrimeError.invalidResponse }
-        lock.withLock { _trashings += 1 }
     }
     /// How often this app put something into the trash: what it held before says nothing any more.
     var trashings: Int { lock.withLock { _trashings } }

@@ -176,7 +176,9 @@ final class EditSession {
     var canRestore: Bool { hadEdits }
     var changed: Bool { state != initial }
     /// Something would be lost if the editor closed now
-    var hasWork: Bool { saving || cleaning || changed || !marks.isEmpty }
+    var hasWork: Bool { saving || cleaning || changed || !marks.isEmpty || unfinished() }
+    /// What lies open over the editor (the drawing in Markup, a tool's page) holds something that isn't part of the photo yet
+    @ObservationIgnored var unfinished: @MainActor () -> Bool = { false }
 
     // MARK: Load
 

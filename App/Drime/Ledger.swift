@@ -197,6 +197,8 @@ struct Vanished: Codable, Equatable, Sendable {
     var trashed: Double? = nil
     /// The owner said that the files in Drime are to go
     var approved: Bool? = nil
+    /// Photos' history has it again. Needed for one that was recovered into the locked Hidden album, which no app can see.
+    var back: Bool? = nil
 }
 
 /// Things the app stores per item that Photos has no field for (captions, learned aspect ratio).
@@ -361,11 +363,16 @@ final class Ledger {
         delete("DELETE FROM vanished WHERE local_id = ?", text: id)
         revision += 1
     }
+    /// Records whose photos are known to have left Photos and only wait for Drime: deleted by the app, or in Photos. Any other photo that iOS
+    /// doesn't give may still be there: in the locked Hidden album, for example.
+    var gone: Set<String> {
+        Set(departures.values.filter(\.removed).flatMap(\.items).flatMap(\.records) + vanished.values.filter { $0.trashed == nil }.map(\.id))
+    }
     /// The library without what was deleted and only waits for Drime
     var shown: (records: [String: BackupRecord], cloud: [Int64: CloudItem]) {
         let going = departures.values.filter(\.removed).flatMap(\.items), waiting = vanished.values.filter { $0.trashed == nil }.map(\.id)
         guard !going.isEmpty || !waiting.isEmpty else { return (records, cloud) }
-        let lids = Set(going.flatMap(\.records) + waiting), left = records.filter { !lids.contains($0.key) }
+        let lids = gone, left = records.filter { !lids.contains($0.key) }
         let files = Set(going.flatMap(\.files) + waiting.flatMap { records[$0]?.entries ?? [] }).subtracting(left.values.flatMap(\.entries))
         return (left, cloud.filter { !files.contains($0.key) })
     }

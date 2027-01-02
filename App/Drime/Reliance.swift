@@ -77,15 +77,21 @@ enum GalleryRules {
     }
 
     /// `smallCopy`: it was freed here before, and the small copy in Photos was deleted. `twin`: a photo of its name and time is on the iPhone,
-    /// and the backup doesn't know it yet.
-    static func verdict(_ files: Set<Int64>, smallCopy: Bool, twin: Bool, heard said: [RelianceList], now: Double) -> Verdict {
+    /// and the backup doesn't know it yet. `own`: what this device's own list in Drime calls freed. The other Fotos app on this iPhone writes it
+    /// as well, and what that one removed looks like a deletion here.
+    static func verdict(_ files: Set<Int64>, smallCopy: Bool, twin: Bool, heard said: [RelianceList], own: Set<Int64> = [], now: Double) -> Verdict {
         if twin { return .wait }
+        if !smallCopy, !own.isDisjoint(with: files) { return .freedElsewhere }
         if said.contains(where: { !$0.freed.isDisjoint(with: files) }) { return smallCopy ? .wait : .freedElsewhere }
         return said.contains { now - $0.at < 30 * 86_400 && !$0.uses.isDisjoint(with: files) } ? .wait : .trash
     }
 
-    /// What an installation before this one said it freed, and this one knows nothing about yet: it stays said (docs/devices-format.md, 9).
+    /// What an installation before this one (or the other Fotos app) said it freed, and this one knows nothing about yet: it stays said
+    /// (docs/devices-format.md, 9). `known`: files of photos that are on the device, or freed here as well.
     static func carried(_ earlier: Set<Int64>, known: Set<Int64>) -> Set<Int64> { earlier.subtracting(known) }
+
+    /// A device that can't see all its photos takes nothing out of `uses`: one it can't see may still be there (docs/devices-format.md, 9).
+    static func uses(_ now: Set<Int64>, before: Set<Int64>, seesAll: Bool) -> Set<Int64> { seesAll ? now : now.union(before) }
 
     /// So many at once are rather an accident, or iCloud Photos was switched off: the app asks first.
     static func asks(_ going: Int, of backedUp: Int) -> Bool { going > 100 || (going >= 10 && going * 4 > backedUp) }

@@ -49,7 +49,11 @@ func expect(_ ok: Bool, _ what: String) { if !ok { failed += 1; print("FAILED: \
         expect(GalleryRules.heard(all, lists: [gone], me: "a").isEmpty && GalleryRules.heard(list(device("a"), b2), lists: [l], me: "a").isEmpty
                && GalleryRules.heard(all, lists: [l], me: "b").isEmpty, "the list of a device nobody uses, of one that was replaced, and one's own")
         expect(GalleryRules.heard(list(device("a")), lists: [l], me: "a") == [l], "a device that is missing in the list of devices still counts")
+        expect(GalleryRules.verdict([8], smallCopy: false, twin: false, heard: [], own: [8], now: 300) == .freedElsewhere
+               && GalleryRules.verdict([8], smallCopy: true, twin: false, heard: [], own: [8], now: 300) == .trash, "freed by the other app on this iPhone")
         expect(GalleryRules.carried([1, 2, 3], known: [2]) == [1, 3], "what an earlier installation freed stays said")
+        expect(GalleryRules.uses([1], before: [1, 2], seesAll: true) == [1] && GalleryRules.uses([1, 3], before: [1, 2], seesAll: false) == [1, 2, 3],
+               "nothing is taken out while not all photos can be seen")
         expect(!GalleryRules.asks(9, of: 9) && GalleryRules.asks(10, of: 39) && !GalleryRules.asks(10, of: 40) && !GalleryRules.asks(100, of: 9999) && GalleryRules.asks(101, of: 99999), "how many are many")
     }
     static func list(_ l: DeviceEntry...) -> DeviceList { var d = DeviceList(); l.forEach { d.add($0) }; return d }
