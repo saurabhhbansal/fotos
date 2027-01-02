@@ -6737,7 +6737,7 @@
         }
       }
     },
-    "Nothing is deleted from this iPhone. You can change this any time in Backup.": {
+    "Nothing is deleted from this iPhone. A photo you delete in Photos later goes to Drime’s trash, too. You can change this any time in Backup.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -6752,7 +6752,7 @@
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Nothing is deleted from this iPhone. You can change this any time in Backup."
+                  "value": "Nothing is deleted from this iPhone. A photo you delete in Photos later goes to Drime’s trash, too. You can change this any time in Backup."
                 }
               }
             }

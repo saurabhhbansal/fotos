@@ -246,6 +246,8 @@ final class FreeUp {
         do {
             let now = try await DrimeNow.look()
             for a in going { if let r = Ledger.shared.record(local: a.localIdentifier), try await now.stillHolds(r.backedUp) { kept.insert(r.localID) } }
+            // the other devices must know it before they see that the originals are gone
+            try await GalleryDeletions.shared.announce(kept.compactMap { Ledger.shared.record(local: $0) })
         } catch { kept = []; offline = true }
         going.removeAll { !kept.contains($0.localIdentifier) }
         let leaving = Set(going.map(\.localIdentifier))
@@ -535,8 +537,14 @@ final class FreeUp {
 
     /// Photos runs the change block on its own queue – hence without MainActor isolation.
     nonisolated static func deleteFromLibrary(_ assets: [PHAsset]) async throws {
-        let list = assets as NSArray
-        try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.deleteAssets(list) }
+        // noted first: it is no deletion of the owner's (`GalleryDeletions`)
+        let list = assets as NSArray, lids = assets.map(\.localIdentifier)
+        await GalleryDeletions.mine(lids)
+        do { try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.deleteAssets(list) } } catch {
+            await GalleryDeletions.finished(lids, removed: false)
+            throw error
+        }
+        await GalleryDeletions.finished(lids, removed: true)
     }
 
     nonisolated static func known(_ bytes: Int64) -> Int64? { bytes > 0 ? bytes : nil }

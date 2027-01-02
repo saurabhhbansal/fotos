@@ -197,6 +197,7 @@ enum HiddenSelfTest {
             try await restoreOriginals()
             try await otherFolder()
             try await severalDevices()
+            try await galleryDeletions()
             try await androidNotes()
             try await moving()
         } catch { expect(false, "stopped: \(error.localizedDescription)") }
@@ -1456,6 +1457,131 @@ enum HiddenSelfTest {
         try await look()
         expect(!ledger.cloud.isEmpty && !ledger.cloud.values.contains { $0.workspace == 8 }, "and the other way round")
         place.forget(); devices.forget()
+    }
+
+    /// Deleted in Apple's Photos: to Drime's trash as well, unless another device still needs it or can't say so
+    static func galleryDeletions() async throws {
+        begin("Deleted in Photos")
+        let gallery = GalleryDeletions.shared, other = "0-other"
+        func trashed(_ e: Int64?) -> Bool { e.flatMap { drime.file($0) }?.trashed == true }
+        func entry(_ l: String) -> Int64? { ledger.record(local: l)?.entryID }
+        func lists() -> [FakeDrime.File] { drime.files.filter { RelianceList.matches($0.name) && !$0.trashed } }
+        func own() -> RelianceList? { lists().compactMap { RelianceList.read($0.data) }.last { $0.device == Devices.shared.id } }
+        func says(freed: Set<Int64> = [], uses: Set<Int64> = []) {
+            for f in lists() where f.name == RelianceList.name(other) { drime.purge(f.id) }
+            var l = RelianceList(device: other)
+            l.freed = freed; l.uses = uses; l.at = Date().timeIntervalSince1970
+            drime.add(RelianceList.name(other), (try? l.data()) ?? Data(), mime: "application/json", in: camera())
+        }
+        /// (the app looks by itself at the same time: then this one returns at once)
+        func until(_ done: () -> Bool) async {
+            for _ in 0..<30 { await gallery.look(); if done() { return }; try? await Task.sleep(for: .milliseconds(200)) }
+        }
+        /// The way Photos does it, not the app
+        func deleteInPhotos(_ lids: [String]) async throws {
+            await active()
+            let list = lids.compactMap(asset) as NSArray
+            try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.deleteAssets(list) }
+            for _ in 0..<20 where lids.contains(where: inPhotos) { try? await Task.sleep(for: .milliseconds(200)) }
+            await index.linkCopies()
+        }
+        await reinstall()
+        try await list()
+        await gallery.read()
+        defer { GalleryDeletions.pause = GalleryRules.pause }
+
+        // another device of this library says nothing yet
+        let a = await photo(), i = id(a)
+        await backUp([a])
+        let e = entry(a)
+        expect(e != nil && Devices.shared.others.contains { $0.id == other }, "two devices in this library")
+        try await deleteInPhotos([a])
+        expect(ledger.vanished[a] != nil && !shown(i) && !shown(HiddenRules.cloudID(e ?? 0)), "noticed, and out of the library")
+        await until { true }
+        expect(!trashed(e) && gallery.asking.isEmpty, "nothing happens in the first hour")
+        GalleryDeletions.pause = 0
+        await until { !gallery.asking.isEmpty }
+        expect(gallery.asking == [a] && !gallery.many && gallery.silent.map(\.id) == [other] && !trashed(e), "an older version on the other device: asked")
+        says()
+        await until { trashed(e) }
+        expect(trashed(e) && ledger.record(local: a) == nil && gallery.asking.isEmpty, "the other one doesn't need it: into the trash")
+
+        // recovered (a new photo stands for the one that came back: a test can't recover in Photos)
+        let back = await photo()
+        if var v = ledger.vanished[a] { v.photos = [back]; ledger.save(v) } else { expect(false, "noted for a recovery") }
+        await until { ledger.vanished[a] == nil }
+        expect(!trashed(e) && entry(a) == e, "its file is back")
+        // that record has no photo, and nobody knows why
+        await index.linkCopies(); await until { !gallery.missing.isEmpty }
+        expect(gallery.missing.contains(a) && !trashed(e), "gone without a proof: only offered")
+        gallery.keep([a])
+        try await look()
+        expect(ledger.record(local: a) == nil && !trashed(e) && shown(HiddenRules.cloudID(e ?? 0)), "kept: shown as only in Drime")
+
+        // removed by the app
+        let b = await photo()
+        await backUp([b])
+        let eb = entry(b)
+        if let x = asset(b) { await active(); try await FreeUp.deleteFromLibrary([x]) }
+        await index.linkCopies(); await until { gallery.missing.contains(b) }
+        expect(ledger.vanished[b] == nil && !trashed(eb), "the app's own removal is no deletion")
+        await gallery.delete([b]); await until { trashed(eb) }
+        expect(trashed(eb), "with the owner's word it goes")
+
+        // freed on the other device; needed there
+        let c = await photo(), d = await photo()
+        await backUp([c, d])
+        let ec = entry(c), ed = entry(d)
+        says(freed: [ec ?? 0], uses: [ed ?? 0])
+        try await deleteInPhotos([c, d])
+        await until { ledger.record(local: c) == nil }
+        await index.linkCopies()
+        expect(!trashed(ec) && ledger.vanished[c] == nil && shown(HiddenRules.cloudID(ec ?? 0)), "freed there: stays, as only in Drime")
+        expect(!trashed(ed) && ledger.vanished[d] != nil, "needed there: waits")
+        says()
+        await until { trashed(ed) }
+        expect(trashed(ed), "no longer needed: goes")
+
+        // one of its files lies in the other device's folder
+        let f = await photo()
+        await backUp([f])
+        let ef = entry(f), place = Devices.shared.others.first { $0.id == other }?.folderID
+        let theirs = drime.add("THEIRS_\(count).JPG", picture(count, "theirs"), mime: "image/jpeg", in: place)
+        try await look()
+        if var r = ledger.record(local: f) { r.alternates = (r.alternates ?? []) + [theirs.id]; ledger.save(r) }
+        try await deleteInPhotos([f])
+        await until { trashed(ef) }
+        expect(place != nil && trashed(ef) && !trashed(theirs.id), "the file in the other device's folder stays")
+
+        // the small copy of a freed photo
+        let g = await photo(), small = await photo()
+        await backUp([g])
+        let eg = entry(g)
+        if let x = asset(g), var r = ledger.record(local: g) {
+            r.snapshot = FreeUp.snapshot(x, r); r.freed = true; r.standIn = small; ledger.save(r)
+            await active(); try await FreeUp.deleteFromLibrary([x])
+        } else { expect(false, "backed up") }
+        await until { own()?.freed.contains(eg ?? 0) == true }
+        expect(own()?.freed.contains(eg ?? 0) == true, "the other devices know that it is freed")
+        try await deleteInPhotos([small])
+        expect(ledger.vanished[g]?.smallCopy == true, "its small copy counts like the photo")
+        await until { trashed(eg) }
+        expect(trashed(eg) && ledger.record(local: g) == nil, "and its original goes")
+
+        // the owner says that the other device is not used any more
+        for x in lists() where x.name == RelianceList.name(other) { drime.purge(x.id) }
+        let h = await photo()
+        await backUp([h])
+        let eh = entry(h)
+        try await deleteInPhotos([h])
+        await until { !gallery.asking.isEmpty }
+        expect(gallery.asking == [h] && !trashed(eh), "asked again")
+        try await gallery.unused(other)
+        await until { trashed(eh) }
+        expect(trashed(eh) && own()?.unused[other] != nil, "no longer used: it has no say")
+
+        for x in lists() { drime.purge(x.id) }
+        gallery.forget()
     }
 
     /// What Fotos for Android keeps in "fotos-android.json", and what this iPhone says there

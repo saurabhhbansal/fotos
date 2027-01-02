@@ -555,6 +555,11 @@ enum PrivateHide {
         let frames = originals.flatMap { wholes[$0.localIdentifier]?.others ?? [] }
         // other iPhones must not take the frames and the RAW for photos of their own
         if originals.contains(where: { ledger.record(local: $0.localIdentifier)?.files != nil }) { HiddenSync.changed() }
+        // and none of these for deleted
+        do { try await GalleryDeletions.shared.announce(originals.compactMap { ledger.record(local: $0.localIdentifier) }) } catch {
+            report.waiting += originals.count + copies.count; report.stopped = true
+            return (report, count.late)
+        }
         // one prompt from iOS for all of them
         do {
             try await FreeUp.deleteFromLibrary(originals + frames + copies.map(\.copy) + extra)

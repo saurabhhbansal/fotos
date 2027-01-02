@@ -11,7 +11,7 @@ enum Departures {
     /// At the start, when the app comes back and after each look at the library: what an end of the app or a lost connection has left open
     static func resume() {
         FreeUp.settle()
-        if !Ledger.shared.departures.isEmpty { Task { await finish() } }
+        Task { await finish(); await GalleryDeletions.shared.look() }
     }
 
     /// Everything the app has started to delete and not finished. Until then it is shown nowhere.
@@ -57,10 +57,11 @@ enum Departures {
 
     /// Duplicates in Photos share one file in Drime: it stays as long as another item needs it.
     static func free(_ items: [Departure.Item]) -> [Int64] {
-        Set(items.flatMap(\.files)).subtracting(needed(without: items)).subtracting([0]).sorted()
+        Set(items.flatMap(\.files)).subtracting(needed(without: items.flatMap(\.records))).subtracting([0]).sorted()
     }
-    private static func needed(without items: [Departure.Item]) -> Set<Int64> {
-        let going = Set(items.flatMap(\.records))
+    /// What the photos other than these records need in Drime
+    static func needed(without records: [String]) -> Set<Int64> {
+        let going = Set(records)
         var needed = Set<Int64>()
         for r in Ledger.shared.records.values where !going.contains(r.localID) && (r.freed || PhotoIndex.shared.id(forLocal: r.localID) != nil) {
             needed.formUnion(r.entries)
@@ -73,15 +74,21 @@ enum Departures {
         let records = items.flatMap(\.records).compactMap { ledger.record(local: $0) }
         // Recovered in Drime, a hidden photo comes back as a file of its own there, and what was only taken for the same photo stays behind as
         // such: still hidden. (Not the files a duplicate in the library needs: that one is not hidden.)
-        let hidden = Set(items.flatMap(\.hidden)).subtracting(needed(without: items).map(HiddenRules.cloudID)).filter { $0.hasPrefix("drime-") }
+        let hidden = Set(items.flatMap(\.hidden)).subtracting(needed(without: items.flatMap(\.records)).map(HiddenRules.cloudID)).filter { $0.hasPrefix("drime-") }
         if !hidden.isEmpty {
             for id in hidden { ledger.setHidden(id, true) }
             HiddenSync.changed()
         }
+        // recovered in Photos, they get their files back (`GalleryDeletions.recover`)
+        let moment = Date().timeIntervalSince1970
+        let kept = items.flatMap { i in i.photos.isEmpty ? [] : i.records.compactMap { l in
+            ledger.record(local: l).map { Vanished(id: l, photos: i.photos, smallCopy: $0.freed, noticed: moment, record: $0, trashed: moment) }
+        } }
         try await DrimeAPI.within(max(60, Double(files.count) / 10)) { try await DrimeNow.trash(files) }
         // Keep the ledger intact until Drime confirms, including any newer backup made while waiting.
         for r in records where ledger.record(local: r.localID) == r { ledger.remove(local: r.localID) }
         ledger.removeCloud(files)
+        ledger.together { for v in kept { ledger.save(v) } }
         PhotoIndex.shared.rebuildSoon(after: 0.2)
     }
 

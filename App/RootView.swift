@@ -19,6 +19,7 @@ struct RootView: View {
 
     @State private var optimize = OptimizeStorage.shared
     @State private var albumSync = AlbumSync.shared
+    @State private var gallery = GalleryDeletions.shared
     /// Behind Collections and the sidebar
     @State private var model = CollectionsModel()
     @Environment(\.horizontalSizeClass) private var widthClass
@@ -209,6 +210,13 @@ struct RootView: View {
         .sheet(isPresented: Binding(get: { backupConsent }, set: { if !$0 { backupConsent = false } }), onDismiss: { askAboutPeople() }) { BackupConsentView() }
         .sheet(isPresented: $moveArrived, onDismiss: { if BackupEngine.shared.needsConsent { backupConsent = true } else { askAboutPeople() } }) { MoveArrivedPage() }
         .sheet(isPresented: $askPeople) { FaceConsentPage() }
+        // many at once: an accident, or iCloud Photos was switched off
+        .alert("Delete \(gallery.asking.count.formatted()) Photos in Drime, Too?", isPresented: Binding(get: { gallery.many && !gallery.asked && nothingOpen }, set: { if !$0 { gallery.asked = true } })) {
+            let ids = gallery.asking
+            Button("Move to Drime’s Trash", role: .destructive) { Task { await gallery.delete(ids) } }
+            Button("Keep in Drime") { gallery.keep(ids) }
+            Button("Decide Later", role: .cancel) { }
+        } message: { Text("They were deleted in Photos. In Drime’s trash you can still restore them.") }
         .task {
             PhotoIndex.shared.start()
             await timeline.showCached()

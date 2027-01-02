@@ -42,6 +42,7 @@ final class BackupPlace {
         // a folder's name from another library or account says nothing here; this device's own is found by its entry (`Devices`)
         if other { BackupEngine.shared.deviceFolder = "" }
         DrimeLayout.shared.reset(); Devices.shared.forget()
+        if other { GalleryDeletions.shared.forget() }
         Log.note("backup: the library is in \(library == 0 ? "the personal space" : "a workspace")")
     }
     /// Disconnected, or the settings came to another device: asked again with the next connection. The folders stay known.

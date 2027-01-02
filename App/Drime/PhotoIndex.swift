@@ -182,6 +182,8 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
                 Self.build(canRead: canRead, full: full, records: records, cloud: cloud, names: names,
                            ratios: ratios, favorites: favorites, hidden: hidden, motion: motion, excluded: excluded, noted: noted, marks: marks)
             }.value
+            // what the owner deleted in Photos, before a record forgets the small copy that is gone
+            await GalleryDeletions.shared.read()
             #if DEBUG && targetEnvironment(simulator)
             if AlbumSync.shared.isSample {
                 let some = built.items.values.filter { $0.localID != nil && !$0.asset.isHidden }.sorted { ($0.taken, $0.asset.id) < ($1.taken, $1.asset.id) }.prefix(6)

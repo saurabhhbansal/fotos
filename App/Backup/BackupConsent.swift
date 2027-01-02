@@ -64,7 +64,7 @@ struct BackupConsentView: View {
                 } else if let a = DrimeConnection.shared.account {
                     Label(a.email, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                 }
-                Text(String(localized: "Nothing is deleted from this iPhone. You can change this any time in Backup."))
+                Text(String(localized: "Nothing is deleted from this iPhone. A photo you delete in Photos later goes to Drime’s trash, too. You can change this any time in Backup."))
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 if looking, connected { LoadingIndicator() }
                 if let problem {

@@ -473,6 +473,7 @@ private struct BackupHeader: View {
     @State private var engine = BackupEngine.shared
     @State private var issues = BackupIssues.shared
     @State private var gone = GoneFromDrime.shared
+    @State private var gallery = GalleryDeletions.shared
     @State private var connectivity = Connectivity.shared
     @State private var rate = RateMeter()
     /// Battery and Low Power Mode are not observable: read again when they change, and now and then.
@@ -515,6 +516,10 @@ private struct BackupHeader: View {
             if connected, !gone.here.isEmpty || !gone.freed.isEmpty {
                 NavigationLink { DeletedInDrimePage() } label: { LabeledContent("Deleted in Drime", value: (gone.here.count + gone.freed.count).formatted()) }
                     .accessibilityIdentifier("backup.gone")
+            }
+            if connected, !gallery.open.isEmpty {
+                NavigationLink { DeletedInPhotosPage() } label: { LabeledContent("No Longer in Photos", value: gallery.open.count.formatted()) }
+                    .accessibilityIdentifier("backup.gallery")
             }
         }
     }

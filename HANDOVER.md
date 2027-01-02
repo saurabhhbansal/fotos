@@ -1064,3 +1064,16 @@ Everything that can be done without a developer account. What only the owner can
   (`AlbumSyncRules.merged`); notes of a newer version are never written over.
 - **The app's own small files** in Drime (lists, notes, analysis) are all replaced by `DrimeAPI.replace`.
 - **Checks**: `check-backup.swift` (departures), `check-album-sync.swift` (two devices), `HiddenSelfTest.deletionsCutOff`, `.freeUpCutOff`. Two devices with one shared album were not tried.
+
+## 2 Jan 2027: a photo deleted in Apple's Photos goes to Drime's trash, too (#295)
+
+Decided by Saurabh: nobody should have to clean up twice. The rule for both apps is in `docs/devices-format.md`, section 9. **The next release's What's New has to say it.**
+
+- `GalleryDeletions` reads Photos' history of changes (`gallery.history`, before each new list of the library is taken over) and notes what was deleted in the ledger table `vanished`.
+  `FreeUp.deleteFromLibrary` is the only place where the app removes photos: it notes its own removals first (`gallery.own`). Settings with `gallery.` don't move to another app ID.
+- An hour later, when every other device has said what it needs (`RelianceList`, `fotos-relied-<device>.json`, `GalleryRules`), the files go through `Departures`, like a deletion in the app.
+  Else, or when many go at once, the Backup page lists them under "No Longer in Photos". `RootView` asks once when there are many.
+- Free Up Space and hiding write this device's list **before** the originals go (`announce`); without Drime nothing is removed then.
+- A row in `vanished` with `trashed` keeps the record for 60 days: recovered in Photos, its files come back from Drime's trash.
+- **Checks**: `check-devices.swift` (lists and rules), `HiddenSelfTest.galleryDeletions`. Not tried: a real recovery in Photos (the test stands in for it), iCloud Photos with two real
+  devices, and Photos forgetting its history.
