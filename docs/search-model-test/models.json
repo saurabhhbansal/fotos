@@ -10,7 +10,7 @@
 {"key": "tipsv2-b14-224", "name": "TIPSv2 B/14 at 224", "by": "Google", "since": "2026-04", "loader": "hf_dual", "repo": "google/tipsv2-b14", "size": 224},
 {"key": "tipsv1-b14", "name": "TIPS B/14", "by": "Google", "since": "2026-08", "loader": "hf_dual", "repo": "google/tipsv1-b14", "size": 448},
 {"key": "tipsv1-s14", "name": "TIPS S/14", "by": "Google", "since": "2026-08", "loader": "hf_dual", "repo": "google/tipsv1-s14", "size": 448},
-{"key": "embeddinggemma2", "name": "EmbeddingGemma 2", "by": "Google", "since": "2026-10", "loader": "sentence", "repo": "google/embeddinggemma-2", "params": [170000000, 270000000], "size": 768, "prompt_name": "SearchQuery", "prompt": "a photo of "},
+{"key": "embeddinggemma2-70", "name": "EmbeddingGemma 2, 70 parts a photo", "by": "Google", "since": "2026-10", "loader": "sentence", "repo": "google/embeddinggemma-2", "params": [167364608, 271395840], "size": 384, "detail": 70, "batch": 8, "prompt_name": "SearchQuery", "prompt": ""},
 {"key": "laion-b32", "name": "LAION ViT-B/32", "by": "LAION", "since": "2022-09", "loader": "openclip", "arch": "ViT-B-32", "tag": "laion2b_s34b_b79k", "note": "the model in Fotos for Android"},
 {"key": "laion-b16", "name": "LAION ViT-B/16", "by": "LAION", "since": "2023-01", "loader": "openclip", "arch": "ViT-B-16", "tag": "laion2b_s34b_b88k"},
 {"key": "datacomp-b32", "name": "DataComp ViT-B/32 256", "by": "LAION", "since": "2023-09", "loader": "openclip", "arch": "ViT-B-32-256", "tag": "datacomp_s34b_b86k"},

@@ -1,78 +1,10 @@
 {
 "discover": false,
-"limit": 0,
+"limit": 100,
 "test": [
 {
-"model": "mobileclip-s0",
-"sets": "coco words xm"
-},
-{
-"model": "pe-s",
-"sets": "coco words xm"
-},
-{
-"model": "siglip2-b32",
-"sets": "coco words xm"
-},
-{
-"model": "siglip2-b16",
-"sets": "coco words xm"
-},
-{
-"model": "siglip2-b16-256",
-"sets": "coco words xm"
-},
-{
-"model": "pe-b",
-"sets": "coco words xm"
-},
-{
-"model": "tipsv1-s14",
-"sets": "coco words xm"
-},
-{
-"model": "tipsv2-b14-224",
-"sets": "coco words xm"
-},
-{
-"model": "laion-b32",
-"sets": "coco words xm"
-},
-{
-"model": "pe-t",
-"sets": "coco words xm"
-},
-{
-"model": "tipsv2-b14",
-"sets": "coco xm"
-},
-{
-"model": "tipsv2-b14",
-"sets": "words"
-},
-{
-"model": "tipsv1-b14",
-"sets": "coco xm"
-},
-{
-"model": "tipsv1-b14",
-"sets": "words"
-},
-{
-"model": "datacomp-b32",
-"sets": "coco words xm"
-},
-{
-"model": "datacomp-b16",
-"sets": "coco words xm"
-},
-{
-"model": "laion-b16",
-"sets": "coco words xm"
-},
-{
-"model": "vitamin-s",
-"sets": "coco words xm"
+"model": "embeddinggemma2-70",
+"sets": "coco"
 }
 ],
 "speed": []

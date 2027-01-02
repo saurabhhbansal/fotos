@@ -73,8 +73,8 @@ def sentence(m):
     """EmbeddingGemma 2, one model for pictures and sentences"""
     from sentence_transformers import SentenceTransformer
     model = SentenceTransformer(m["repo"], device="cpu", config_kwargs={"audio_config": None}, model_kwargs={"dtype": torch.float32})
-    print("prompts", model.prompts, flush=True)
-    parts = {n: count(c) for n, c in model[0].named_modules() if n.count(".") <= 3 and any(True for _ in c.parameters())}
+    if m.get("detail"): model[0].processor.image_processor.max_soft_tokens = m["detail"]
+    parts = {n: count(c) for n, c in model[0].named_modules() if n.count(".") <= 1 and any(True for _ in c.parameters())}
     print("parts", parts, flush=True)
     def image(x): return model.encode(x, convert_to_tensor=True, normalize_embeddings=True, batch_size=m.get("batch", 4))
     def text(s): return model.encode(s, prompt_name=m["prompt_name"], convert_to_tensor=True, normalize_embeddings=True, batch_size=32)
