@@ -10,37 +10,18 @@ struct ConsentPage<Extra: View>: View {
     /// Start of the identifiers: `<id>.yes`, `<id>.no`
     let id: String
     let answer: (Bool) -> Void
+    /// Rows of their own below the points
     @ViewBuilder var extra: Extra
-    @ScaledMetric(relativeTo: .headline) private var column = 40.0
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                Image(systemName: icon).font(.system(size: 44)).foregroundStyle(.tint).accessibilityHidden(true)
-                Text(verbatim: L(title)).font(.title2.bold()).accessibilityAddTraits(.isHeader).accessibilityIdentifier("\(id).title")
-                ForEach(points, id: \.self) { p in
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: UIDevice.current.userInterfaceIdiom == .pad ? p.symbol.replacing("iphone", with: "ipad") : p.symbol)
-                            .font(.title3).foregroundStyle(.tint).frame(width: column).accessibilityHidden(true)
-                        Text(verbatim: L(p.text)).font(.body).fixedSize(horizontal: false, vertical: true)
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-                extra
+        SetupPage(art: .symbol(icon), title: L(title), titleID: "\(id).title") {
+            Section {
+                ForEach(points, id: \.self) { PointRow(symbol: $0.symbol, text: L($0.text)) }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 30).padding(.top, 40).padding(.bottom, 24)
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .safeAreaBar(edge: .bottom) {
-            VStack(spacing: 10) {
-                Button { answer(true) } label: { Text(verbatim: L(yes)).font(.headline).frame(maxWidth: .infinity, minHeight: 38) }
-                    .buttonStyle(.glassProminent).accessibilityIdentifier("\(id).yes")
-                Button { answer(false) } label: { Text(verbatim: L(no)).font(.headline).frame(maxWidth: .infinity, minHeight: 38) }
-                    .buttonStyle(.glass).accessibilityIdentifier("\(id).no")
-            }
-            .buttonBorderShape(.capsule)
-            .padding(.horizontal, 30).padding(.bottom, 4)
+            extra
+        } answers: {
+            AnswerButton(title: L(yes)) { answer(true) }.accessibilityIdentifier("\(id).yes")
+            AnswerButton(title: L(no), prominent: false) { answer(false) }.accessibilityIdentifier("\(id).no")
         }
         .presentationDetents([.large])
         .interactiveDismissDisabled()

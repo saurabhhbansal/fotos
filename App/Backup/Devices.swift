@@ -17,8 +17,13 @@ final class Devices {
     private(set) var list = DeviceList()
     /// Folders in "Camera uploads" no device has claimed: made by Drime's app, an older version or by hand
     private(set) var loose: [String] = []
+    /// What the owner called this device, if they did
+    private var given: String?
     /// What people see. Changing it renames no folder.
-    private(set) var name: String
+    var name: String {
+        let path = BackupPlace.shared.chosen?.path ?? "\(LocationRules.standard)/\(BackupEngine.shared.deviceFolder)"
+        return DeviceList.name(given: given, path: path, fallback: DrimeLayout.defaultDeviceName)
+    }
 
     @ObservationIgnored private var met = Date.distantPast
     @ObservationIgnored private var claiming: Task<Void, Error>?
@@ -28,7 +33,7 @@ final class Devices {
 
     private init() {
         let d = UserDefaults.standard
-        name = d.string(forKey: Key.name) ?? DrimeLayout.defaultDeviceName
+        given = d.string(forKey: Key.name)
         if let l = d.data(forKey: Key.list).flatMap(DeviceList.read) { list = l }
         loose = d.stringArray(forKey: Key.loose) ?? []
     }
@@ -55,7 +60,7 @@ final class Devices {
             BackupEngine.shared.startOver()
             list = DeviceList(); loose = []
             for k in [Key.list, Key.loose, Key.scope, Key.settled, Key.name] { d.removeObject(forKey: k) }
-            name = DrimeLayout.defaultDeviceName
+            given = nil
         }
         let new = UUID().uuidString.lowercased()
         d.set(new, forKey: Key.id); Self.store(new)
@@ -116,8 +121,8 @@ final class Devices {
     func rename(_ text: String) {
         let n = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !n.isEmpty, n != name else { return }
-        name = String(n.prefix(60))
-        UserDefaults.standard.set(name, forKey: Key.name)
+        given = String(n.prefix(60))
+        UserDefaults.standard.set(given, forKey: Key.name)
         if var me = mine { me.name = name; change(me) }
         met = .distantPast
         Task { try? await tell() }
@@ -307,7 +312,7 @@ final class Devices {
         let engine = BackupEngine.shared, chosen = BackupPlace.shared.chosen, d = UserDefaults.standard
         let now = Date().timeIntervalSince1970, before = list[id]
         var me = before ?? fresh(id)
-        me.name = name; me.model = Self.model
+        me.model = Self.model
         func path(_ f: DrimeEntry) -> String { "\(LocationRules.standard)/\(f.name)" }
         if me.hasFolder, let o = list.owner(of: me), o.id != id {
             me.leaveFolder()
@@ -340,6 +345,7 @@ final class Devices {
                 }
             }
         }
+        me.name = name      // last: it may follow the folder just settled
         if now - me.lastSeen > 86_400 { me.lastSeen = now }
         if me != before { change(me) }
         if let f = me.folderPath?.split(separator: "/").last, me.hasFolder { loose.removeAll { $0 == String(f) } }

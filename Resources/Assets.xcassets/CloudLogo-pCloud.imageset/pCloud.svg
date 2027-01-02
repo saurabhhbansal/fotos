@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="4 2 112 112">
+  <path fill="#17BED0" d="M8 70a22 22 0 1 0 44 0a22 22 0 1 0 -44 0Z"/>
+  <path fill="#17BED0" d="M30 54a30 30 0 1 0 60 0a30 30 0 1 0 -60 0Z"/>
+  <path fill="#17BED0" d="M68 70a22 22 0 1 0 44 0a22 22 0 1 0 -44 0Z"/>
+  <path fill="#17BED0" d="M30 70H90V92H30Z"/>
+  <path fill="#FFFFFF" fill-rule="evenodd" d="M47 44H63A14 14 0 0 1 63 72H57V83H47ZM57 53V63H63A5 5 0 0 0 63 53Z"/>
+</svg>
