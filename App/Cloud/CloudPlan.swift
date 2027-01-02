@@ -21,6 +21,12 @@ enum CloudPlan {
         case purge(photo: String, CloudFile)
         /// Gone from this cloud, and not by Fotos: the other copies stay, the owner decides
         case disappeared(photo: String)
+
+        var photo: String {
+            switch self {
+            case .copy(let p), .trash(let p, _), .restore(let p, _), .purge(let p, _), .disappeared(let p): p
+            }
+        }
     }
     struct Result: Equatable, Sendable {
         var actions: [Action] = []

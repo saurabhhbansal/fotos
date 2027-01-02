@@ -11,6 +11,8 @@ struct CloudState: Equatable, Sendable, Codable {
     var proven: [String: FileDigest] = [:]
     /// Gone from this cloud outside Fotos, waiting for the owner to decide
     var disappeared: [String] = []
+    /// Photos that could not be copied (or moved) the last time: they come after the others
+    var failed: [String]? = nil
 }
 
 /// The original bytes of a photo: from this phone, or downloaded from another cloud
@@ -30,13 +32,14 @@ struct CloudSyncReport: Equatable, Sendable {
 }
 
 enum CloudSync {
-    /// Photos failing one after another before a run is given up
+    /// Photos failing one after another before a run is given up (those that failed before are tried last)
     static let patience = 10
     private static let saveEvery = 25
 
     static func run(_ store: any CloudStore, photos: [CloudPlan.Photo], log: [String: DeletionLog.State], state: inout CloudState,
                     source: @Sendable (CloudPlan.Photo) async throws -> CloudSource, hash: FileHasher, now: Double,
-                    save: @Sendable (CloudState) async -> Void = { _ in }) async -> CloudSyncReport {
+                    save: @Sendable (CloudState) async -> Void = { _ in },
+                    makeWay: @Sendable () async -> Bool = { false }) async -> CloudSyncReport {
         var report = CloudSyncReport()
         let listed: [CloudFile], binned: [CloudTrashed]
         do {
@@ -62,9 +65,15 @@ enum CloudSync {
         }
         // Files that are already some photo's: a second photo with the same content gets its own
         var claimed = Set(files.filter { Set(plan.found.values).contains($0.file.path) }.map(\.file.id))
-        var missing: [String] = [], inRow = 0, done = 0
-        for action in plan.actions {
+        var missing: [String] = [], inRow = 0, done = 0, begun = false, cut = false
+        var failed = Set(state.failed ?? [])
+        // what failed before comes last: it must not stop the others every time
+        let actions = plan.actions.filter { !failed.contains($0.photo) } + plan.actions.filter { failed.contains($0.photo) }
+        for action in actions {
             if Task.isCancelled { break }
+            // something else is waiting (new photos to back up): stop here, after at least one photo
+            if begun, await makeWay() { cut = true; break }
+            begun = true
             do {
                 switch action {
                 case .copy(let id):
@@ -96,16 +105,20 @@ enum CloudSync {
                     continue
                 }
                 inRow = 0; done += 1
+                failed.remove(action.photo)
                 if done % saveEvery == 0 { await save(state) }
             } catch let e as CloudError where e == .offline || e == .signedOut || e == .full {
+                if e == .full { failed.insert(action.photo) }     // a smaller one may still fit
                 report.stopped = e
                 break
             } catch {
                 report.failed += 1; inRow += 1
+                failed.insert(action.photo)
                 if inRow >= patience { report.stopped = error as? CloudError ?? .offline; break }
             }
         }
-        if report.stopped == nil, !Task.isCancelled { state.disappeared = missing.sorted() }
+        if report.stopped == nil, !Task.isCancelled, !cut { state.disappeared = missing.sorted() }
+        state.failed = failed.isEmpty ? nil : failed.sorted()
         await save(state)
         return report
     }

@@ -46,6 +46,17 @@ enum CloudPhotos {
         return out
     }
 
+    /// The files that have to be on a cloud before a photo's originals may go: their IDs, found by Drime's hashes of them.
+    /// nil: one of them can't be checked (not in the listing, or without a checksum).
+    static func needed(_ entries: [String?], in listed: [String: Listed]) -> [String]? {
+        var out: [String] = []
+        for e in entries {
+            guard let e, let l = listed[e], let sha = sha256(l.sha256) else { return nil }
+            out.append(id(l.photo, sha))
+        }
+        return out.isEmpty ? nil : out
+    }
+
     /// The log speaks of photos, a cloud of files.
     static func states(_ log: [String: DeletionLog.State], for photos: [CloudPlan.Photo]) -> [String: DeletionLog.State] {
         Dictionary(photos.compactMap { p in log[photo(of: p.id)].map { (p.id, $0) } }, uniquingKeysWith: { a, _ in a })

@@ -45,6 +45,8 @@ final class Clouds {
     private var connectionsFile: URL { dir.appendingPathComponent("connections.json") }
     private var logFile: URL { dir.appendingPathComponent("deletions.json") }
     private var listFile: URL { dir.appendingPathComponent("library.json") }
+    /// The IDs of clouds being connected: a second try after a failed one must not make a second cloud
+    private var joiningFile: URL { dir.appendingPathComponent("joining.json") }
     private func stateFile(_ id: String) -> URL { dir.appendingPathComponent("state-\(id).json") }
     private static func secretKey(_ id: String) -> String { "cloud-\(id)" }
     private static let listPath = "\(LocationRules.standard)/\(SharedLibrary.name)"
@@ -62,7 +64,9 @@ final class Clouds {
 
     /// `secret`: Koofr's app password, or pCloud's token. Other devices are told before the first copy is made.
     func connect(kind: String, account: String, secret: String, now: Double = Date().timeIntervalSince1970) async throws {
-        var c = Connection(id: UUID().uuidString.lowercased(), kind: kind, account: account)
+        let key = "\(kind)|\(account)"
+        var joining = (try? Data(contentsOf: joiningFile)).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
+        var c = Connection(id: joining[key] ?? UUID().uuidString.lowercased(), kind: kind, account: account)
         guard let store = store(c, secret: secret) else { throw CloudError.signedOut }
         _ = try await store.files()     // the sign-in works
         // the same cloud, connected on another device: its ID is in the list there
@@ -79,12 +83,17 @@ final class Clouds {
             if library.main == nil { library.setMain(drime, now: now) }
         }
         library.add(SharedLibrary.Cloud(id: c.id, kind: kind, now: now))
-        try await writeList(library, in: root)
+        joining[key] = c.id
+        write(try JSONEncoder().encode(joining), to: joiningFile)
+        // the cloud first: what only Drime names and no phone can check would hold originals for good
         try await Self.put(library, on: store)
+        try await writeList(library, in: root)
         Keychain.set(secret, for: Self.secretKey(c.id))
         connections.removeAll { $0.id == c.id }
         connections.append(c)
         saveConnections()
+        joining[key] = nil
+        write((try? JSONEncoder().encode(joining)) ?? Data(), to: joiningFile)
     }
 
     /// Its files stay where they are.
@@ -118,7 +127,7 @@ final class Clouds {
     }
 
     /// After a backup. `listedAt`: when Drime was listed last.
-    func sync(listedAt: Double) async {
+    func sync(listedAt: Double, makeWay: @Sendable () async -> Bool = { false }) async {
         guard !running, DrimeAPI.shared.isConnected else { return }
         running = true
         defer { running = false }
@@ -145,13 +154,13 @@ final class Clouds {
             save(own)
             log.add(own)
             try await publish(own, in: root)
-            for c in connections where !Task.isCancelled { await run(c, files: files, log: log.states) }
+            for c in connections where !Task.isCancelled { await run(c, files: files, log: log.states, makeWay: makeWay) }
         } catch {
             Log.note("clouds: Drime could not be asked, nothing was copied")
         }
     }
 
-    private func run(_ c: Connection, files: CloudPhotos.Files, log: [String: DeletionLog.State]) async {
+    private func run(_ c: Connection, files: CloudPhotos.Files, log: [String: DeletionLog.State], makeWay: @Sendable () async -> Bool) async {
         guard let store = store(c) else { return }
         var state = state(c.id)
         let fetch = files.fetch, file = stateFile(c.id)
@@ -165,7 +174,7 @@ final class Clouds {
                 return CloudSource(file: to, temporary: true)
             },
             hash: { try FileDigest.of($0) }, now: Date().timeIntervalSince1970,
-            save: { s in try? JSONEncoder().encode(s).write(to: file, options: .atomic) })
+            save: { s in try? JSONEncoder().encode(s).write(to: file, options: .atomic) }, makeWay: makeWay)
         guard let i = connections.firstIndex(where: { $0.id == c.id }) else { return }
         connections[i].lastRun = Date().timeIntervalSince1970
         connections[i].files = files.photos.count
@@ -186,10 +195,19 @@ final class Clouds {
         let ledger = Ledger.shared
         var out: [CloudPhotos.Listed] = [], used = Set<Int64>()
         for r in ledger.records.values {
-            for (entry, sha) in [(r.entryID, r.sha256), (r.liveEntryID ?? 0, nil), (r.editedEntryID ?? 0, nil)] {
+            // "only another form": Drime's file is not these bytes
+            let original = r.alternateOnly == true ? nil : r.sha256
+            for (entry, sha) in [(r.entryID, original), (r.liveEntryID ?? 0, nil), (r.editedEntryID ?? 0, nil)] {
                 guard let item = ledger.cloud[entry] else { continue }
                 used.insert(entry)
                 out.append(Self.listed(item, photo: r.assetID, sha256: sha))
+            }
+        }
+        // a photo's other files (RAW, the frames of a burst) are that photo's
+        for r in ledger.records.values {
+            for f in r.files ?? [] {
+                guard let item = ledger.cloud[f.entry], used.insert(f.entry).inserted else { continue }
+                out.append(Self.listed(item, photo: r.assetID, sha256: f.sha))
             }
         }
         for item in ledger.cloud.values where !used.contains(item.entryID) {
@@ -208,24 +226,31 @@ final class Clouds {
     /// it. Asked right before they are removed. Empty without a cloud.
     func holding(_ records: [BackupRecord], now: Double = Date().timeIntervalSince1970) async -> Set<String> {
         guard !connections.isEmpty, !records.isEmpty else { return [] }
-        var clouds: [(connection: Connection, state: CloudState, sizes: [String: Int64]?)] = []
+        var clouds: [(connection: Connection, store: (any CloudStore)?, state: CloudState, files: [String: CloudFile]?)] = []
         for c in connections {
-            let files = try? await store(c)?.files()
-            clouds.append((c, state(c.id), files.map { Dictionary($0.map { ($0.path, $0.size) }, uniquingKeysWith: { a, _ in a }) }))
+            let store = store(c)
+            let files = try? await store?.files()
+            clouds.append((c, store, state(c.id), files.map { Dictionary($0.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a }) }))
         }
-        let byPhoto = Dictionary(grouping: CloudPhotos.files(listed()).photos) { CloudPhotos.photo(of: $0.id) }
-        let unknown = CloudPhotos.files(listed()).unknown
+        let entries = Dictionary(listed().map { ($0.entry, $0) }, uniquingKeysWith: { a, _ in a })
+        let drime = Ledger.shared.cloud
         var held = Set<String>()
         for r in records {
-            let mine = byPhoto[r.assetID] ?? []
-            let copies = clouds.map { cloud in
-                let proven = !mine.isEmpty && !unknown.contains(r.assetID) && mine.allSatisfy { f in
-                    guard let h = cloud.state.held[f.id], let size = cloud.sizes?[h.path] else { return false }
-                    return cloud.state.proven[h.path]?.size == size
+            let mine = [r.entryID] + [r.liveEntryID, r.editedEntryID].compactMap { $0 } + (r.files ?? []).map(\.entry)
+            let needed = CloudPhotos.needed(mine.map { drime[$0]?.hash }, in: entries)
+            var copies: [CopyRules.Copy] = []
+            for cloud in clouds {
+                var proven = needed != nil
+                for id in needed ?? [] where proven {
+                    // asked of the cloud now: what lies there may have been changed since it was copied
+                    guard let store = cloud.store, let h = cloud.state.held[id], let file = cloud.files?[h.path], let was = cloud.state.proven[h.path],
+                          was.size == file.size, let told = try? await store.digest(of: file) else { proven = false; break }
+                    // nil: the cloud tells no checksum (it was read back when it was copied)
+                    proven = told.same(as: was) != false
                 }
                 let state: CopyRules.State = Keychain.get(Self.secretKey(cloud.connection.id)) == nil && standIn == nil ? .neverSignedIn
-                    : cloud.sizes == nil || cloud.connection.failingSince != nil ? .failing(since: cloud.connection.failingSince ?? now) : .ready
-                return CopyRules.Copy(state: state, proven: proven)
+                    : cloud.files == nil || cloud.connection.failingSince != nil ? .failing(since: cloud.connection.failingSince ?? now) : .ready
+                copies.append(CopyRules.Copy(state: state, proven: proven))
             }
             // Drime's copy is proven by Free Up Space and Hide themselves
             if !CopyRules.mayFree([CopyRules.Copy(state: .ready, proven: true)] + copies, now: now) { held.insert(r.localID) }

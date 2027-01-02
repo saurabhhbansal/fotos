@@ -4,7 +4,7 @@ import Foundation
 /// can't check: then nothing is freed and no hide finished until the app is updated (fotos#233, answer 43). So far only Drime.
 @MainActor
 enum CloudGate {
-    static let reason = String(localized: "Your library uses a cloud this version of Fotos doesn’t know. Update Fotos to free up space.")
+    static let reason = String(localized: "Your library uses a cloud that isn’t connected in this app. Connect it, or update Fotos, to free up space.")
 
     /// Asked in Drime right before originals are removed. nil: Drime can't be reached. Whether each cloud has the photos is
     /// asked separately (`Clouds.holding`).

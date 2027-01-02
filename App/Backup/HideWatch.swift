@@ -19,7 +19,7 @@ enum HideTrouble: String {
         case .compare: String(localized: "A very large video: comparing it with its copy in Drime isn’t finished")
         case .held: String(localized: "Not tried yet")
         case .icloud: String(localized: "The original is in iCloud and hasn’t arrived on this iPhone yet")
-        case .clouds: String(localized: "Your library uses a cloud this version of Fotos doesn’t know. Update Fotos.")
+        case .clouds: String(localized: "Your library uses a cloud that isn’t connected in this app. Connect it, or update Fotos.")
         case .cloudCopy: String(localized: "Not copied to all your clouds yet")
         }
     }
