@@ -299,7 +299,9 @@ good, and only when the app is sure that a person deleted it.
 - Nothing counts without access to every photo, while the library can't be read completely, or after the history was lost (reinstall, another phone,
   another app ID): the app starts afresh then.
 - A photo that is gone without that proof (deleted before the update, moved to a locked folder or a computer) is collected and offered with one
-  tap. Nothing happens by itself.
+  tap (Android doesn't offer what vanished before the update). Nothing happens by itself.
+- With the backup switched off the app asks as well.
+- What is deleted in the app itself leaves the gallery, too: that is settled. Restored from Drime's trash, it is not deleted again.
 - The small copy of a freed photo counts like the photo.
 - If a photo of the same name and capture time is on the phone and not known to the backup yet, the app waits until it is.
 
@@ -313,7 +315,7 @@ An iPhone and an iPad with iCloud Photos share one library: Free Up Space on one
 
 | Field | |
 |---|---|
-| `freed` | File entries whose only original is in Drime, because this device removed it: freed and hidden photos with all their files. **Written before the originals are removed**, taken out only once they are back on the device or deleted by the owner. |
+| `freed` | File entries whose only original is in Drime, because this device removed it: freed and hidden photos with all their files. **Written before the originals are removed**, taken out only once they are back on the device or deleted by the owner. After a reinstall, what was said before stays as long as the device knows nothing else about it. |
 | `uses` | File entries outside this device's own folder that its photos rely on |
 | `unused` | Devices the owner says they no longer use, and when they said so. It ends when that device's `lastSeen` is later. |
 | `at` | When this was written. At least once a week while the app is used. |
@@ -324,9 +326,10 @@ Only the device itself writes its file. Unknown fields are written back.
 
 1. One hour has passed since the deletion was noticed, and the photo is still gone.
 2. The lists of all other devices in `fotos-devices.json` were read just now. One without a list (an older version), or whose list can't be read: nothing
-   happens by itself, the app offers it with one tap. Devices in `unused`, and those another device `replaces`, are left out.
+   happens by itself, the app offers it with one tap. Devices in `unused`, and those another device `replaces`, are left out. A list whose device is missing in `fotos-devices.json` still counts.
 3. Files that lie in another device's folder stay: that device decides. Nobody is left to decide about the folder of a device in `unused`: its
-   files are treated like those of no device.
+   files are treated like those of no device. Files in a folder nobody has claimed (a phone with an
+   older version) only go when the owner says so.
 4. An original that is in another device's `freed` was not deleted but freed there: it is shown as only in Drime. If it is the small copy that was
    deleted, the app waits until the other device has noticed it too.
 5. A file in another device's `uses` waits until it is gone from there. A list older than 30 days no longer counts for this, but its `freed` always does.

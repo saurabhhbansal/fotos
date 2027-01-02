@@ -29,6 +29,10 @@ final class GalleryDeletions {
     @ObservationIgnored private var compared = (revision: -1, at: Date.distantPast)
     /// What the last list of this device in Drime says
     @ObservationIgnored private var written: RelianceList?
+    /// Freed by an installation before this one, as the list in Drime said when it was first read
+    @ObservationIgnored private var earlier: Set<Int64> = []
+    /// With the backup off the owner is asked. (The self-test has it off and sends what it needs itself.)
+    @ObservationIgnored static var byItself: () -> Bool = { BackupEngine.shared.enabled }
     private enum Key { static let history = "gallery.history", own = "gallery.own", told = "gallery.told" }
 
     // MARK: What the app removes itself
@@ -172,14 +176,21 @@ final class GalleryDeletions {
         let others = GalleryRules.others(said.devices, lists: said.lists, me: me)
         let known = !said.incomplete && GalleryRules.allKnown(others, lists: said.lists)
         silent = Self.silent(others, said.lists)
+        let heard = GalleryRules.heard(said.devices, lists: said.lists, me: me)
         let alone = Set(others.map(\.id)), folders = Devices.shared.folders
         func foreign(_ e: Int64) -> Bool { ledger.cloud[e].flatMap { folders.foreign($0.folder) }.map(alone.contains) ?? false }
+        // a folder nobody has claimed may be that of a phone with an earlier version
+        let loose = Devices.shared.loose.map { LocationRules.shown([LocationRules.standard, $0]) }
+        func unclaimed(_ v: Vanished) -> Bool {
+            guard !loose.isEmpty, let r = ledger.record(local: v.id) else { return false }
+            return r.entries.contains { e in ledger.cloud[e].map { c in loose.contains { c.folder == $0 || c.folder.hasPrefix($0 + "/") } } ?? false }
+        }
         let twins = Self.notBackedUp()
         var going: [Vanished] = [], changed = false
         for v in due {
             guard let r = ledger.record(local: v.id) else { continue }
             switch GalleryRules.verdict(Set(r.entries), smallCopy: v.smallCopy, twin: !v.smallCopy && v.approved != true && twins.contains(Self.key(r, ledger.cloud[r.entryID])),
-                                        others: others, lists: said.lists, now: now) {
+                                        heard: heard, now: now) {
             case .wait: continue
             case .trash: going.append(v)
             case .freedElsewhere:
@@ -188,10 +199,12 @@ final class GalleryDeletions {
             }
         }
         let free = going.filter { $0.approved != true }
-        let ask = !known || GalleryRules.asks(free.count, of: ledger.records.count)
-        asking = ask ? free.map(\.id).sorted() : []
-        many = known && !asking.isEmpty
-        if ask { going.removeAll { $0.approved != true } }
+        let lots = GalleryRules.asks(free.count, of: ledger.records.count)
+        let ask = known && Self.byItself() && !lots ? free.filter(unclaimed) : free
+        let held = Set(ask.map(\.id))
+        asking = held.sorted()
+        many = known && Self.byItself() && lots
+        going.removeAll { held.contains($0.id) }
         if !going.isEmpty {
             let items = going.compactMap { v -> Departure.Item? in
                 guard let r = ledger.record(local: v.id) else { return nil }
@@ -300,7 +313,8 @@ final class GalleryDeletions {
         guard let id = Devices.shared.id else { return nil }
         let ledger = Ledger.shared, index = PhotoIndex.shared, folders = Devices.shared.folders
         var l = written ?? RelianceList(device: id)
-        l.freed = Set(leaving.flatMap(\.entries)); l.uses = []
+        let known = Set(ledger.records.values.flatMap(\.entries) + ledger.vanished.values.flatMap { $0.record?.entries ?? [] })
+        l.freed = GalleryRules.carried(earlier, known: known).union(leaving.flatMap(\.entries)); l.uses = []
         for r in ledger.records.values where ledger.vanished[r.localID] == nil {
             if r.freed || r.leaving != nil { l.freed.formUnion(r.entries) }
             else if index.id(forLocal: r.localID) != nil {
@@ -314,7 +328,7 @@ final class GalleryDeletions {
     /// Before originals leave Photos: the other devices must not take that for a deletion. Throws if it can't be said now.
     func announce(_ leaving: [BackupRecord]) async throws {
         guard !Devices.shared.others.isEmpty, let l = list(leaving: leaving) else { return }
-        try await write(l)
+        try await write(l, leaving: leaving)
     }
 
     /// Keeps this device's list up to date: at once if a file is no longer needed or newly only in Drime, else once a day.
@@ -329,13 +343,15 @@ final class GalleryDeletions {
         try await write(l)
     }
 
-    private func write(_ new: RelianceList) async throws {
+    private func write(_ new: RelianceList, leaving: [BackupRecord] = []) async throws {
         guard let root = try await DrimeLayout.shared.findRoot() else { return }
         let name = RelianceList.name(new.device), api = DrimeAPI.shared, session = api.accountSession
         let old = try await api.children(of: root).filter { !$0.isFolder && RelianceList.matches($0.name) && $0.name.lowercased().hasPrefix((name as NSString).deletingPathExtension) }
         var l = new
         if written == nil, new.unused.isEmpty, let f = old.max(by: { $0.id < $1.id }), let was = RelianceList.read(try await api.data(f.hash)), was.device == new.device {
-            l = was; l.freed = new.freed; l.uses = new.uses      // what the owner said about other devices, and fields of newer versions
+            earlier = was.freed
+            guard let now = list(leaving: leaving) else { return }
+            l = was; l.freed = now.freed; l.uses = now.uses      // what the owner said about other devices, and fields of newer versions
         }
         l.at = Date().timeIntervalSince1970
         guard try await api.replace(old.map(\.id), with: try l.data(), as: name, in: root, valid: { api.accountSession == session }) != nil else { throw CancellationError() }
@@ -355,7 +371,7 @@ final class GalleryDeletions {
 
     /// Disconnected, or another library
     func forget() {
-        written = nil; asking = []; missing = []; silent = []; many = false; asked = false; gathered = .distantPast; compared = (-1, .distantPast)
+        written = nil; earlier = []; asking = []; missing = []; silent = []; many = false; asked = false; gathered = .distantPast; compared = (-1, .distantPast)
         for k in [Key.history, Key.own, Key.told] { UserDefaults.standard.removeObject(forKey: k) }
     }
 }
