@@ -17,6 +17,7 @@ final class ShareInboxSender {
     }
 
     func send() async {
+        if let dir = AppGroup.shareInbox { ShareInbox.sweep(in: dir) }
         count()
         guard waiting > 0 else { return }
         if sending { again = true; return }

@@ -59,7 +59,11 @@ struct SmartAlbum: Codable, Identifiable, Hashable {
             case .live: all["isMotion"] = ["eq": c.flag]
             case .photo: all["type"] = ["eq": "IMAGE"]
             case .video: all["type"] = ["eq": "VIDEO"]
-            case .lastDays, .between: all["takenAt"] = c.span
+            case .lastDays, .between:
+                // several of them: what all allow. (All are written alike, so the later of two "from" is the greater text.)
+                var span = all["takenAt"] as? [String: String] ?? [:]
+                for (end, date) in c.span { span[end] = span[end].map { end == "gte" ? max($0, date) : min($0, date) } ?? date }
+                all["takenAt"] = span
             case .person: every("personIds", c.text)
             case .tag: every("tagIds", c.text)
             case .city: all["city"] = ["eq": c.text]

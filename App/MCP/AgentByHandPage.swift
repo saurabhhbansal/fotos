@@ -102,9 +102,10 @@ struct AgentByHandPage: View {
         guard let w = found else { return }
         let s = trimmed(secret), drime: AgentDrimeAccess = allowing ? .allow { try await ServerSignIn.run() } : .token(trimmed(token))
         work {
-            try await agents.connect(w, secret: s, drime: drime)
+            let left = try await agents.connect(w, secret: s, drime: drime)
             secret = ""; token = ""; found = nil
             AgentCloudflare.shared.clear()   // whatever was begun the other way
+            AgentCloudflare.shared.said = left
             Haptics.success()
             dismiss()
         }

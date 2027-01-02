@@ -237,6 +237,11 @@ final class Clock: @unchecked Sendable { var now = Date(timeIntervalSince1970: 1
             ShareInbox.remove(i, in: dir)
             expect(ShareInbox.list(in: dir).isEmpty, "removed")
         }
+        func cutOff() -> Int { ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasSuffix(".data") }.count }
+        ShareInbox.sweep(in: dir)
+        expect(cutOff() == 1, "a fresh cut-off copy stays")
+        ShareInbox.sweep(in: dir, now: Date().addingTimeInterval(8 * 86_400))
+        expect(cutOff() == 0, "and goes after a week")
     }
 
     static func exchange() async throws {

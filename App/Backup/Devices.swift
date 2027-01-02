@@ -411,7 +411,8 @@ final class Devices {
         guard asked == scope, api.accountSession == session else { return }
         let entry = try DrimeAPI.uploadResult(d, resp)
         guard try await api.verify(entry.id, sha256: sha) else { throw DrimeError.integrity }
-        guard asked == scope, api.accountSession == session, entry.name == DeviceList.name else { return }
+        guard asked == scope, api.accountSession == session else { return }
+        // Also when Drime numbered the new file's name ("fotos-devices (1).json"): numbered copies are read like any other
         try? await api.trash(old.filter { $0 != entry.id })
     }
 

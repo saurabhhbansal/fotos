@@ -218,12 +218,24 @@ enum ShareService {
         (kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFImageDescription),
         (kCGImagePropertyExifDictionary, kCGImagePropertyExifUserComment)]
 
+    /// The place in words, which other apps write beside the coordinates (in IPTC; XMP's fields are read as these, too)
+    nonisolated static let placeNames: [CFString] = [
+        kCGImagePropertyIPTCCity, kCGImagePropertyIPTCSubLocation, kCGImagePropertyIPTCProvinceState,
+        kCGImagePropertyIPTCCountryPrimaryLocationName, kCGImagePropertyIPTCCountryPrimaryLocationCode,
+        kCGImagePropertyIPTCContentLocationName, kCGImagePropertyIPTCContentLocationCode]
+
     /// Decoded and written anew with only the data that may go along. (XMP is not taken over: a place or a caption could be in it, too.)
     nonisolated private static func rewritePicture(_ file: URL, _ o: ShareOptions) -> URL? {
         guard let source = CGImageSourceCreateWithURL(file as CFURL, nil), let format = CGImageSourceGetType(source),
               let picture = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
         var data = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
-        if !o.location { data.removeValue(forKey: kCGImagePropertyGPSDictionary) }
+        if !o.location {
+            data.removeValue(forKey: kCGImagePropertyGPSDictionary)
+            if var words = data[kCGImagePropertyIPTCDictionary] as? [CFString: Any] {
+                for field in placeNames { words.removeValue(forKey: field) }
+                data[kCGImagePropertyIPTCDictionary] = words
+            }
+        }
         if !o.captions {
             for (block, field) in captionFields {
                 guard var fields = data[block] as? [CFString: Any] else { continue }

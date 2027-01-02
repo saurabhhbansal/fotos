@@ -990,7 +990,11 @@ final class BackupEngine {
                                                folder: folder.path, modified: (a.modificationDate ?? taken).timeIntervalSince1970,
                                                account: DrimeAccountStore.account?.id)
             do { entry = try await BackgroundUploader.shared.upload(up, meta: meta, handOff: handOff) }
-            catch { underWay = error is BackgroundUploader.HandedOff || error is CancellationError; throw error }
+            catch {
+                // Still with iOS: handed over, or called off while only the waiting ended. Called off before, it has no body left.
+                underWay = error is BackgroundUploader.HandedOff || error is CancellationError && FileManager.default.fileExists(atPath: body.path)
+                throw error
+            }
         }
         guard api.accountSession == session else { throw BackgroundUploader.TakenBack() }
         // (a part of a hidden photo is never listed)

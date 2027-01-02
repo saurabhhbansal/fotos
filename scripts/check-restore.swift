@@ -34,8 +34,10 @@ import Foundation
 
         // what is kept
         var s = RestoreState(active: true, devices: ["Old"], copies: ["a"], hidden: [7])
-        s.made["x"] = .init(lid: "l", done: [1, 2]); s.finished = Date(timeIntervalSince1970: 5)
+        s.made["x"] = .init(lid: "l", done: [1, 2]); s.finished = Date(timeIntervalSince1970: 5); s.unchecked = ["p": ["c"]]
         check(try JSONDecoder().decode(RestoreState.self, from: JSONEncoder().encode(s)) == s, "stored and read again")
+        let older = #"{"active":true,"paused":false,"devices":[],"albums":[],"done":3,"doneBytes":9,"copies":["a"],"hidden":[],"made":{},"problems":[]}"#
+        check((try? JSONDecoder().decode(RestoreState.self, from: Data(older.utf8)))?.done == 3, "a state stored by an earlier version is read")
 
         print(failed == 0 ? "all good" : "\(failed) failed")
         exit(failed == 0 ? 0 : 1)

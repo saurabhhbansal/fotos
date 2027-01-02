@@ -27,7 +27,11 @@ struct AgentWorker: Sendable {
         /// Can it redeem Drime's "Allow" itself?
         let drime_sign_in: Bool?
     }
-    struct Keys: Decodable, Sendable { let access_key: String; let manage_key: String; let mcp_url: String }
+    struct Keys: Decodable, Sendable {
+        let access_key: String; let manage_key: String; let mcp_url: String
+        /// Set up anew, it forgot a sign-in at Drime it had, without ending it
+        let had_signin: Bool?
+    }
     struct Rotated: Decodable, Sendable { let access_key: String; let mcp_url: String }
     struct Connected: Decodable, Sendable { let connected: Bool }
     struct Status: Decodable, Sendable {
