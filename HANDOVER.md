@@ -274,17 +274,31 @@ Albums shared between people who use this app, with Drime's own accounts and per
   CI invites anybody. **Not yet tried with two real accounts**: invitation mail, a member adding (copy or upload),
   the `users`/`permissions` fields of a listed folder (undocumented; the app says so when they are missing).
 
-## The menu under the profile picture (1.0)
+## The menu under the profile picture
 
-Under the name the Drime address with a small button that refreshes the library. If there is a newer version, a notice (`UpdateBanner`). Then
-one row per subject, every setting in exactly one place: **Backup** (`BackupPage`: switch, when, background, notifications,
-what holds it back, Recent Activity) · **Storage** (`StoragePage`: Drime bar, clips, Optimize, Free Up, previews) ·
-**Search & People** (`SearchAnalysisPage`) · **AI** (`AgentPage`: assistants, what they may do, photo editing) · view options ·
-**About Fotos** (`AboutPage`: icon and version, Support and GitHub as glass buttons, What's New, Share Log, developer) · **Disconnect Drime…**, always last
-("Disconnect and Erase Previews" is the former Sign Out). Shared albums are managed in Albums only. The status line of the Library opens
-`BackupView`, the same `BackupPage` in a sheet. What needs explaining has an ⓘ: texts in `InfoTopic.points` (short points, never
-paragraphs), rows with `InfoToggle` / `InfoLabel`. A new setting gets its place in one of these pages and, if its name is not enough, an ⓘ.
-Sections below that say "Backup & Offline" mean these pages.
+Under the picture the name and the Drime address with a small button that refreshes the library. If there is a newer version, a notice
+(`UpdateBanner`). Then three cards, every setting in exactly one place:
+- what the app does with the library: **Backup** (`BackupPage`: switch, when, background, notifications, what holds it back, Recent
+  Activity) · **Storage** (`StoragePage`: Drime bar, clips, Optimize, Free Up, previews) · **Search & People** (`SearchAnalysisPage`) ·
+  **AI** (`AgentPage`: assistants, what they may do, photo editing);
+- how it is set up: **Cloud** (`CloudsPage` → `DrimeAccountPage`: sign in again, Disconnect Drime, Delete Drime Account; "Disconnect
+  and Erase Previews" is the former Sign Out) · **View Options** · **Restore Originals** · Import / Move to the New App;
+- **About Fotos** (`AboutPage`: icon and version, Support and GitHub as glass buttons, What's New, Share Log, developer), always last.
+
+Shared albums are managed in Albums only. The status line of the Library opens `BackupView`, the same `BackupPage` in a sheet. What
+needs explaining has an ⓘ: texts in `InfoTopic.points` (short points, never paragraphs), rows with `InfoToggle` / `InfoLabel`. A new
+setting gets its place in one of these pages and, if its name is not enough, an ⓘ. Sections below that say "Backup & Offline" mean these pages.
+
+## Pages seen once, and the first start
+
+- **`SetupPage`** (`App/Core/SetupPage.swift`) is the look of every page that is seen once or rarely: picture, title and a sentence, rows
+  in the settings' cards, answers at the bottom (`AnswerButton`). Questions use `ConsentPage`, which is built on it.
+- **First start** (`OnboardingView`): Welcome → Choose Your Cloud (`CloudList`; connect one on its own page, come back, Next) → the question
+  about the backup (`BackupConsentView`). "Not Now" stays: Apple wants the app usable without an account.
+- **Clouds** (`CloudProvider`, order as in fotos#233): only Drime can be connected, the others are greyed out. The App Store build lists only
+  what works (guideline 2.1). Logos come from `CloudLogo-<name>` in the asset catalog, each from the company's own
+  brand files, unchanged and never faded (their rules). pCloud and OneDrive want consent, so their marks are our own drawings in
+  their colours, as the owner asked (`docs/app-store/README.md` has the open point).
 
 ## Backup & Offline (items 13, 15, 16, 26, 29)
 
@@ -497,6 +511,9 @@ Numbers, licences and limits: `docs/people-quality.md`. Photos' own People canno
   `MCPCore`, `Cloudflare`, `AgentConsent` – Foundation only, checked on Linux by `scripts/check-mcp.swift` (its file list is in `smoke.yml`; add new files there).
 - **App side**: `AgentCenter` (switches `agents.*`, sync, proposals, links), `AgentAdapter` (library), `AgentDrive` (folder `AI Assistants/`),
   `AgentOriginals` (files behind download links), `AgentWorker`, pages `AgentPage`, `AgentWorkerPage`, `AgentActivity`. State in `Application Support/Drime/agent/`.
+- **Several phones, one server** (docs/mcp-format.md, 8b; agreed with Fotos for Android: change it there first): `AgentPhones` (join code,
+  writer file), `AgentPhonesPage`. Only the phone named in `agent-writer-v1.json` writes the list or takes changes. Never send `DELETE /api/connection`
+  or clear the folder on a phone whose key is refused or that shares the server and only leaves.
 - **Never weaken**: no tool deletes; hidden, deleted and shared-album items do not exist for agents, also behind an old link; `AgentLibraryAdapter.exists`
   is the one check for that. Without "Share Locations" the app hands out no file with a place in it; when in doubt it refuses.
 - Every way to narrow what is shared calls `endLinks()` and an urgent export. A new switch has to do the same.
@@ -978,7 +995,8 @@ Everything that can be done without a developer account. What only the owner can
   `scripts/check-store-build.sh` looks into both finished apps. `scripts/compile.sh store` compiles it in every full test.
 - **Upload** (`.github/workflows/store.yml`, `scripts/store-build.sh`): an archive without a signature, signed by Apple when it is exported, checked, then sent. Needs four secrets and the
   word "upload".
-- **Tips** (`TipPage`, StoreKit 2): consumables that unlock nothing, only in the App Store build. `UITests/StoreTests` buys them from Xcode's own store.
+- **One price in the App Store (4.99 US$, may start free), no tips and no donations** (owner, 2 January 2027): `docs/app-store/price.md`. A finished tip page with StoreKit was taken out again; it is in the history
+  (`git log -- App/Collections/TipPage.swift`). The build for signer apps stays free and keeps its Support button.
 - **Encryption**: `ITSAppUsesNonExemptEncryption` is `false`, for the reasons in `docs/app-store/encryption.md`.
 - **Delete Drime Account** (`DeleteAccountPage`) says what is lost and opens Drime's page. Drime has no call for it that an app may use.
 - **Privacy**: `docs/app-store/privacy.md`, the manifest and the policy say the same. The iPhone's free space is no longer in the list for assistants.
@@ -986,7 +1004,8 @@ Everything that can be done without a developer account. What only the owner can
 - **Moving from the old app**: replaced on the same day, see the section about the new app ID.
 - **Screenshots** (`.github/workflows/screenshots.yml`): by hand. Name (Fotos), icon and look stay as they are (owner, 31 December 2026).
 - **Checks**: `StoreTests`. Not tried: a real upload, TestFlight, a real iPhone.
-- **Licence** (owner, 31 December 2026): all rights reserved, for this app only (`LICENSE`, README, About Fotos, `worker/`). Versions up to 1.2 stay under the GPL-3.0. Don't take in code under
+- **Licence** (owner, 31 December 2026): all rights reserved, for this app only (`LICENSE`, README, About Fotos, `worker/`, the notice in `Resources/agent-server.js`). Versions up to 1.2 stay under the GPL-3.0, as do copies of the server
+  that carried that notice (until 2 January 2027). Fotos for Android may take `agent-server.js` as of `cd8141e`, nothing newer without the owner's word (`docs/app-store/price.md`). Don't take in code under
   the GPL or AGPL, also not from Fotos for Android, and take in code by others only with their written OK. The MIT notice of HomeRoll stays in `LICENSE` and in the acknowledgements.
 
 ## 31 Dec 2026: an edit that is no longer used leaves Drime (#247)

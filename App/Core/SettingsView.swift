@@ -16,19 +16,32 @@ struct SettingsView: View {
     }
 }
 
-/// Look and playback in one short section (also in the account sheet): the same switches as in the library's menu.
+/// The same as a page of the menu behind the profile picture
+struct ViewOptionsPage: View {
+    var body: some View {
+        List { ViewOptionsSection(titled: false) }
+            .listStyle(.insetGrouped)
+            .navigationTitle("View Options")
+            .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Look and playback in one short section: the same switches as in the library's menu.
 struct ViewOptionsSection: View {
+    var titled = true
     @Environment(AppModel.self) private var app
 
     var body: some View {
         let app = Bindable(app)
-        Section("View Options") {
+        Section {
             Picker("Appearance", selection: app.look) {
                 ForEach(AppLook.allCases) { look in Text(look.name) }
             }
             .accessibilityIdentifier("view.theme")
             InfoToggle(title: "Autoplay Videos & Live Photos", topic: .autoplay, id: "view.autoplay", isOn: app.autoplay)
             InfoToggle(title: "Always Show Original (HDR)", topic: .original, id: "view.original", isOn: app.alwaysOriginal)
+        } header: {
+            if titled { Text("View Options") }
         }
     }
 }

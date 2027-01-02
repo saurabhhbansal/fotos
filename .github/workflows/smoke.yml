@@ -63,6 +63,7 @@ jobs:
           swiftc -parse-as-library App/Sharing/SharedManifest.swift App/Sharing/AlbumTalkRules.swift scripts/check-album-talk.swift -o /tmp/check-album-talk && /tmp/check-album-talk
           swiftc -parse-as-library App/Sharing/AlbumPostRules.swift scripts/check-album-post.swift -o /tmp/check-album-post && /tmp/check-album-post
           swiftc -parse-as-library App/Backup/RestoreRules.swift scripts/check-restore.swift -o /tmp/check-restore && /tmp/check-restore
+          swiftc -parse-as-library App/Library/GridDiff.swift scripts/check-grid.swift -o /tmp/check-grid && /tmp/check-grid
       - name: Check backup and preview rules
         run: |
           swiftc App/Backup/BackupRules.swift App/Backup/BackupScope.swift App/Core/PreviewPolicy.swift scripts/check-backup.swift -o /tmp/check-backup
@@ -101,7 +102,7 @@ jobs:
           swiftc -parse-as-library App/Drime/BackupLocation.swift App/Drime/DeviceList.swift App/Cloud/{SharedLibrary,DeletionLog,CloudStore,CloudPlan,CopyRules,LibraryMatch}.swift scripts/check-clouds.swift -o /tmp/check-clouds && /tmp/check-clouds
           swiftc -parse-as-library App/Backup/MoveBox.swift scripts/check-move.swift -o /tmp/check-move && /tmp/check-move
           swiftc App/Collections/SectionOrder.swift App/Collections/FeaturedRules.swift App/Library/LeftOutRules.swift scripts/check-collections.swift -o /tmp/check-collections && /tmp/check-collections
-          swiftc -parse-as-library App/MCP/{AgentModels,AgentApply,AgentDuplicates,AgentCatalog,AgentConsent,AgentExport,AgentFiles,AgentTools,Cloudflare,MCPJSON,MCPCore}.swift scripts/check-mcp.swift -o /tmp/check-mcp && /tmp/check-mcp
+          swiftc -parse-as-library App/MCP/{AgentModels,AgentApply,AgentDuplicates,AgentCatalog,AgentConsent,AgentExport,AgentFiles,AgentTools,Cloudflare,AgentPhones,MCPJSON,MCPCore}.swift scripts/check-mcp.swift -o /tmp/check-mcp && /tmp/check-mcp
           # the Worker's tests read files made by this exporter (worker/test/fixture): are they still what it writes?
           /tmp/check-mcp export /tmp/fixture
           python3 -c "import json,os,sys;r=lambda d:{f:json.load(open(d+'/'+f)) for f in os.listdir(d)};sys.exit(0 if r('/tmp/fixture')==r('worker/test/fixture') else 'worker/test/fixture is out of date: run check-mcp export worker/test/fixture')"

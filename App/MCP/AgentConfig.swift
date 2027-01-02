@@ -20,7 +20,7 @@ enum AgentConfig {
         return registeredDrimeServerClientID
     }
     #if !APPSTORE
-    /// The Support button in About Fotos. In the App Store build it opens the tips (`TipPage`).
+    /// The Support button in About Fotos. The App Store build has none.
     static let donate = "https://fotos.saurabhbansal.dev/donate/"
     #endif
 
