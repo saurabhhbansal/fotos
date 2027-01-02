@@ -14,7 +14,9 @@ enum LogText {
         (#"“[^”]*”|„[^“”]*[“”]|«[^»]*»|"[^"]*""#, "<name>"),                                            // quoted: names of files, albums, people
         (#"(?i)\bbearer\s+\S+"#, "<key>"),
         (#"(?:~|/(?:var|private|Users|tmp|Library))/\S+"#, "<file>"),
-        (#"(?i)[^\s/<>:,;()]+\.(?:heic|heif|jpe?g|png|gif|tiff?|dng|raw|webp|mov|mp4|m4v|avi|hevc|aae|plist|json|sqlite)\b"#, "<file>"),
+        // a name can have spaces: everything since the last punctuation goes with it, rather a word too many than half a name
+        (#"(?i)[^\s/<>:,;–·][^/<>:,;–·]{0,160}\.(?:heic|heif|avif|jpe?g|png|gif|tiff?|bmp|svg|psd|dng|raw|cr[23]|nef|arw|raf|orf|rw2|webp|mov|mp4|m4v|avi|mkv|webm|3gp|hevc|aae|"#
+            + #"m4a|mp3|wav|aac|pdf|txt|rtf|csv|docx?|xlsx?|pptx?|pages|zip|plist|json|sqlite)\b"#, "<file>"),
         (#"\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}(?:/L0/\d+)?"#, "<id>"),
         (#"\b(?=[A-Za-z0-9_\-+/=]*\d)(?=[A-Za-z0-9_\-+/=]*[A-Za-z])[A-Za-z0-9_\-+/=]{24,}"#, "<key>"),       // hashes, tokens
     ].compactMap { p, w in (try? NSRegularExpression(pattern: p)).map { ($0, w) } }

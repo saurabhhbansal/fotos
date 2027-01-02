@@ -1077,3 +1077,19 @@ Decided by Saurabh: nobody should have to clean up twice. The rule for both apps
 - A row in `vanished` with `trashed` keeps the record for 60 days: recovered in Photos, its files come back from Drime's trash.
 - **Checks**: `check-devices.swift` (lists and rules), `HiddenSelfTest.galleryDeletions`. Not tried: a real recovery in Photos (the test stands in for it), iCloud Photos with two real
   devices, and Photos forgetting its history.
+
+## 2 Jan 2027: editor, selection, date and place, sharing (#299, #298, #297, #300, #301)
+
+- **Made in the app** (copy, frame, edited video): `MadeItem.add` is the one way in. Names from `CatalogRules.madeName`, favorites, albums, caption and "hidden" come along (`ImmichClient.passOn`).
+  The stacks and the metadata route of the local server are gone.
+- **Long work** goes through `AppModel.stoppable`: one Cancel in the busy badge, `Task.isCancelled` in the loop, and what is half done is left out.
+- **Leaving the editor** from outside (widget, link, search, assistant): `AppModel.leavingEditor` asks first, or waits for a running save. Edits pasted on many photos ask iOS once per 50.
+- **What is gone** in Apple's Photos leaves the selection (`trimSelection`) and the open viewer (`dropGone`). Album actions say what came of them (`AlbumActions` returns a result).
+- **Date and place**: `Actions.adjust` is the one way, for photos in Photos as well as those only in Drime (`ItemExtra.place`). Other devices learn it from `taken` and `place` in the notes
+  (`docs/devices-format.md`, 7).
+- **Sharing without place or caption**: `CleanPicture` changes only the description where the format can do that, else writes all frames, the HDR map and the depth along, and looks at the result
+  again. Assistants' originals use the same check. RAW photos can't be written: they stay behind, and that is said.
+- **Memory video**: pictures are read one after the other, the iPhone stays awake, leaving the app is said as the reason. Print gets files.
+- **The log** (`LogText`) swallows whole file names with spaces. Days of birth are read the same in every calendar (`DateParsing.day`, `.here`).
+- **Checks**: `check-catalog.swift` (names), `check-log.swift`, `HiddenSelfTest.correctedDates`, `.cleanPictures`. Not tried on a device: real HDR, portrait and RAW photos through the share
+  sheet, AirPrint, a memory video with many pictures.

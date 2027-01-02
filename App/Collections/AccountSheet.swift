@@ -66,6 +66,7 @@ enum PhotoStorage {
 /// how it stands; every setting has exactly one place, and an ⓘ where its name doesn't say enough. What is about the app itself
 /// is on a page of its own, whose row comes last, below Disconnect.
 struct AccountSheet: View {
+    @AppStorage(AccountPhoto.key) private var photo = Data()
     let name: String
     /// Reloads Collections and the timeline
     let refresh: () async -> Void
@@ -166,7 +167,7 @@ struct AccountSheet: View {
                         UserDefaults.standard.set(jpg, forKey: AccountPhoto.key)
                     }
                 }
-            if !(UserDefaults.standard.data(forKey: AccountPhoto.key) ?? Data()).isEmpty {
+            if !photo.isEmpty {
                 Button(String(localized: "Remove Photo"), role: .destructive) { UserDefaults.standard.removeObject(forKey: AccountPhoto.key) }
                     .font(.footnote).padding(.top, 6)
             }

@@ -250,6 +250,15 @@ enum DateParsing {
         return f.date(from: String(s.prefix(10)))
     }
 
+    /// "1990-05-02" as midnight of this iPhone and back, for a date picker. In every calendar setting (without a locale of its own the year would be a Buddhist one)
+    private static let localDay: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+    static func here(_ s: String) -> Date? { localDay.date(from: String(s.prefix(10))) }
+    static func dayText(here d: Date) -> String { localDay.string(from: d) }
 }
 
 extension Calendar {
