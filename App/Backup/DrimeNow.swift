@@ -24,12 +24,13 @@ final class DrimeNow {
         return n
     }
 
-    /// The same one for two minutes, unless the app itself has put something into the trash since.
+    /// The same one for twenty seconds (many photos one after the other), unless the app itself has put something into the trash since.
     static func recent() async throws -> DrimeNow {
-        if let l = last, l.session == DrimeAPI.shared.accountSession, l.trashings == DrimeAPI.shared.trashings, Date().timeIntervalSince(l.read) < 120 { return l }
+        if let l = last, l.session == DrimeAPI.shared.accountSession, l.trashings == DrimeAPI.shared.trashings, Date().timeIntervalSince(l.read) < 20 { return l }
         return try await look()
     }
-    private static var last: DrimeNow?
+    /// (the self-test forgets it)
+    static var last: DrimeNow?
 
     /// As Drime has just described it
     func holds(_ e: DrimeEntry) async throws -> Bool {

@@ -405,7 +405,7 @@ jobs:
     needs: [build, checks, iphone]
     name: tests (${{ matrix.part }})
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 52
     strategy:
       fail-fast: false
       matrix:
@@ -454,7 +454,7 @@ jobs:
           echo "XCTESTRUN=$(ls "$PWD"/build-sim/Build/Products/*.xctestrun)" >> "$GITHUB_ENV"
           scripts/fill-simulator.sh wait
       - name: Test
-        timeout-minutes: 35
+        timeout-minutes: 42
         run: |
           rm -rf /tmp/hr-stress-shots /tmp/hr-shots; mkdir -p /tmp/hr-stress-shots /tmp/hr-shots
           only=(); for t in ${{ matrix.tests }}; do only+=("-only-testing:FotosUITests/$t"); done

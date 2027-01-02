@@ -1184,6 +1184,7 @@ enum HiddenSelfTest {
         if let r = ledger.record(local: d) {
             drime.change(r.entryID) { $0.trashed = true }
             drime.findsTrashed = true
+            DrimeNow.last = nil      // some time ago, on another device
             ledger.remove(local: d); ledger.removeCloud([r.entryID])
             await backUp([d])
             let now = ledger.record(local: d).flatMap { drime.file($0.entryID) }
