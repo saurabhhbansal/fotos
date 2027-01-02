@@ -1,1 +1,1 @@
-{"discover": false, "limit": 0, "test": [], "speed": []}
+{"discover": true, "limit": 300, "test": [{"model": "siglip2-b16", "sets": "coco xm words"}, {"model": "mobileclip-s0", "sets": "coco"}], "speed": []}
