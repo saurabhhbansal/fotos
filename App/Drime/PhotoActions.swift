@@ -347,7 +347,10 @@ enum Actions {
     /// Like iCloud Photos: removed from the iPhone (Photos asks; "Recently Deleted" keeps it 30 days) and the Drime
     /// copy moves to the Drime trash (restorable there).
     static func delete(_ ids: [String]) async throws {
-        try await PhotoIndex.shared.withoutLooking { try await remove(ids) }
+        do { try await PhotoIndex.shared.withoutLooking { try await remove(ids) } } catch let e as DeleteFailure where e.done {
+            WidgetFeeder.remove(Set(ids)); throw e
+        }
+        WidgetFeeder.remove(Set(ids))       // off the Home Screen now, not with the next refill
     }
 
     private static func remove(_ ids: [String]) async throws {

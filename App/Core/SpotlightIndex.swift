@@ -38,21 +38,38 @@ enum SpotlightIndex {
             attr.keywords = ["Memory", m.title]
             items.append(item("memory/\(m.id)", attr))
         }
-        let index = CSSearchableIndex.default()
-        let index2 = { index.indexSearchableItems(items) { _ in } }
-        // anderes Konto: alte Einträge weg (sonst führen sie zu fremden Alben)
+        let index = CSSearchableIndex.default(), d = UserDefaults.standard
+        let now = Dictionary(items.map { ($0.uniqueIdentifier, $0.attributeSet.title ?? "") }, uniquingKeysWith: { a, _ in a })
+        // another account, or an earlier version that didn't note what is in there: everything goes first
         let mark = domain + ":" + account
-        if UserDefaults.standard.string(forKey: "spotlight.account") != mark {
-            index.deleteSearchableItems(withDomainIdentifiers: domains) { _ in index2() }
-        } else {
-            index2()
+        guard d.string(forKey: accountKey) == mark, let before = d.dictionary(forKey: itemsKey) as? [String: String] else {
+            index.deleteSearchableItems(withDomainIdentifiers: domains) { _ in index.indexSearchableItems(items) { _ in } }
+            d.set(mark, forKey: accountKey); d.set(now, forKey: itemsKey); written = Date()
+            return
         }
-        UserDefaults.standard.set(mark, forKey: "spotlight.account")
+        // (they expire: once a day all of them again)
+        guard before != now || Date().timeIntervalSince(written) > 86_400 else { return }
+        // deleted, renamed, hidden or merged: not found any more
+        let gone = before.keys.filter { now[$0] == nil }
+        if !gone.isEmpty { index.deleteSearchableItems(withIdentifiers: gone) { _ in } }
+        index.indexSearchableItems(items) { _ in }
+        d.set(now, forKey: itemsKey); written = Date()
+    }
+    private static let accountKey = "spotlight.account", itemsKey = "spotlight.items"
+    private static var written = Date.distantPast
+
+    /// People were erased: their names are not found any more, whatever page is open.
+    static func forgetPeople() {
+        let d = UserDefaults.standard, all = d.dictionary(forKey: itemsKey) as? [String: String] ?? [:]
+        let people = all.keys.filter { $0.hasPrefix("fotos://person/") }
+        guard !people.isEmpty else { return }
+        CSSearchableIndex.default().deleteSearchableItems(withIdentifiers: people) { _ in }
+        d.set(all.filter { !$0.key.hasPrefix("fotos://person/") }, forKey: itemsKey)
     }
 
     /// Abmelden: nichts mehr in der iPhone-Suche
     static func clear() {
-        UserDefaults.standard.removeObject(forKey: "spotlight.account")
+        for k in [accountKey, itemsKey] { UserDefaults.standard.removeObject(forKey: k) }
         CSSearchableIndex.default().deleteSearchableItems(withDomainIdentifiers: domains) { _ in }
     }
 

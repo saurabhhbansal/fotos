@@ -67,8 +67,11 @@ struct CollectionDetail: View {
             }
             // deleted or hidden meanwhile (selection bar, viewer): gone here too; favourites and edits follow
             .onChange(of: PhotoIndex.shared.version) { _, _ in
-                guard let now = loaded else { return }
-                loaded = now.compactMap { a in PhotoIndex.shared.anyItem(a.id)?.asset }.filter { !$0.isHidden }
+                if let now = loaded { loaded = PhotoIndex.shared.current(now) }
+            }
+            // more photos of this person were confirmed, or another one joined them
+            .onReceive(NotificationCenter.default.publisher(for: .peopleChanged)) { _ in
+                if case .person(let p) = route, loaded != nil { Task { await loadPerson(p.id) } }
             }
     }
 
@@ -133,8 +136,8 @@ struct CollectionDetail: View {
     private func loadPerson(_ id: String) async {
         let api = ImmichClient.shared
         let counting = Task { let n = await api.personCount(id); if !Task.isCancelled { total = n } }
-        let all = try? await api.matches(["personIds": ["any": [id]]], newestFirst: newestFirst) { loaded = $0 }
-        loaded = all ?? loaded ?? []
+        let all = try? await api.matches(["personIds": ["any": [id]]], newestFirst: newestFirst) { if loaded == nil { loaded = $0 } }
+        if all != loaded { loaded = all ?? loaded ?? [] }
         counting.cancel()
         total = nil         // from here on the photos themselves are counted: one may be taken out
     }
@@ -504,6 +507,8 @@ struct MergePeopleSheet: View {
 /// Tippen öffnet das Raster der Fotos an diesem Ort.
 struct MapScreen: View {
     let markers: [MapMarkerDTO]
+    /// Without what was deleted or hidden since they were loaded
+    @State private var shown: [MapMarkerDTO] = []
     @Environment(TimelineStore.self) private var timeline
     @State private var position: MapCameraPosition = .automatic
     @State private var groups: [MapGroup] = []
@@ -571,11 +576,13 @@ struct MapScreen: View {
         }
         .task {
             // with many photos this takes a moment: not on the main thread
-            let start = await Task.detached(priority: .userInitiated) { [markers] in Self.start(of: markers) }.value
+            look()
+            let start = await Task.detached(priority: .userInitiated) { [shown] in Self.start(of: shown) }.value
             position = .region(start)
             recluster(start)
         }
-        .onChange(of: markers.count) { if let region { recluster(region) } }
+        .onChange(of: markers) { look() }
+        .onChange(of: PhotoIndex.shared.version) { look() }
         .navigationDestination(item: $opened) { g in
             AssetGridScreen(title: g.title, assets: assets(for: g.ids))
         }
@@ -620,9 +627,9 @@ struct MapScreen: View {
     private func recluster(_ r: MKCoordinateRegion) {
         region = r
         clustering?.cancel()
-        let markers = markers
+        let shown = shown
         clustering = Task {
-            let g = await Task.detached(priority: .userInitiated) { Self.cluster(markers, r) }.value
+            let g = await Task.detached(priority: .userInitiated) { Self.cluster(shown, r) }.value
             guard !Task.isCancelled else { return }
             groups = g
         }
@@ -681,6 +688,16 @@ struct MapScreen: View {
                             ids: idx.map { markers[$0].id },
                             title: places.max { $0.value < $1.value }?.key ?? String(localized: "Fotos"))
         }
+    }
+
+    private func look() {
+        let now = markers.filter { PhotoIndex.shared.shows($0.id) }
+        guard now != shown else { return }
+        shown = now
+        // (no pin shows a hidden photo for as long as the new ones are made)
+        let ids = Set(now.map(\.id))
+        groups.removeAll { !ids.contains($0.ids[0]) }
+        if let region { recluster(region) }
     }
 
     private func assets(for ids: [String]) -> [Asset] {

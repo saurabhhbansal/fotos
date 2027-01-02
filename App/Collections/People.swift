@@ -370,7 +370,6 @@ struct PeopleScreen: View {
         Task {
             for id in ids { try? await ImmichClient.shared.updatePerson(id, fields) }
             await reload()
-            NotificationCenter.default.post(name: .peopleChanged, object: nil)
         }
     }
 
@@ -383,7 +382,6 @@ struct PeopleScreen: View {
         Task {
             do { try await ImmichClient.shared.mergePeople(into: target, others) } catch { app.toast("Couldn’t merge these people") }
             await reload()
-            NotificationCenter.default.post(name: .peopleChanged, object: nil)
         }
     }
 }

@@ -1702,7 +1702,11 @@ enum HiddenSelfTest {
         let u = await photo(), iu = id(u)
         await backUp([u])
         let eu = entry(u) ?? 0
+        let listed = index.item(iu)?.asset
+        expect(listed.map { index.current([$0]).count } == 1 && index.shows(iu), "a list of a page has it")
         ledger.setHidden(iu, true)
+        await index.linkCopies()
+        expect(listed.map { index.current([$0]).isEmpty } == true && !index.shows(iu), "hidden: gone from the lists of all pages, and from the map")
         try await deleteInPhotos([u])
         await until { gallery.asking.contains(u) }
         gallery.keep([u])

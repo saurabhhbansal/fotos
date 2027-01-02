@@ -181,7 +181,7 @@ struct AlbumScreen: View {
         .onChange(of: app.selecting) { _, on in if !on { Task { await load() } } }
         // deleted or hidden meanwhile: gone here too
         .onChange(of: PhotoIndex.shared.version) { _, _ in
-            if let now = assets { assets = now.compactMap { PhotoIndex.shared.anyItem($0.id)?.asset }.filter { !$0.isHidden } }
+            if let now = assets { assets = PhotoIndex.shared.current(now) }
         }
         .onChange(of: app.viewer == nil) { _, closed in if closed { Task { await load() } } }
         .sheet(isPresented: $picker) {

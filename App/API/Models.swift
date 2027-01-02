@@ -175,7 +175,7 @@ struct PeopleDTO: Decodable {
     let total: Int
 }
 
-struct MapMarkerDTO: Decodable, Identifiable {
+struct MapMarkerDTO: Decodable, Identifiable, Equatable {
     let id: String
     let lat: Double
     let lon: Double
