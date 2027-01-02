@@ -365,6 +365,30 @@ typealias Photo = CloudPlan.Photo
 
         let kept = try JSONDecoder().decode(CloudState.self, from: JSONEncoder().encode(state))
         expect(kept == state, "the state is read back as written")
+
+        // ten that always fail must not stop the eleventh every time
+        let many = (0..<11).map { Photo(id: String(format: "p%02d", $0), sha256: "c\($0)", path: "Camera uploads/iPhone/\($0).jpg") }
+        let healthy: @Sendable (Photo) async throws -> CloudSource = { p in
+            if p.id != "p10" { throw CloudError.failed(-1) }
+            return try await source(p)
+        }
+        let stuck = FakeCloud(trash: false)
+        var t = CloudState()
+        r = await CloudSync.run(stuck, photos: many, log: [:], state: &t, source: healthy, hash: reading, now: now)
+        expect(r.copied == 0 && r.stopped != nil && t.failed?.count == 10, "ten in a row end a run: \(r)")
+        r = await CloudSync.run(stuck, photos: many, log: [:], state: &t, source: healthy, hash: reading, now: now + 1)
+        let paths = await stuck.paths
+        expect(r.copied == 1 && paths == [many[10].path] && t.failed?.count == 10, "the next run reaches the eleventh: \(r) \(paths)")
+        r = await CloudSync.run(stuck, photos: many, log: [:], state: &t, source: source, hash: reading, now: now + 2)
+        expect(r.copied == 10 && t.failed == nil, "copied once they can be: \(r)")
+
+        // something else waits (new photos): one photo, then make way; the next run goes on
+        let busy = FakeCloud(trash: false)
+        var u = CloudState()
+        r = await CloudSync.run(busy, photos: photos, log: [:], state: &u, source: source, hash: reading, now: now, makeWay: { true })
+        expect(r == CloudSyncReport(copied: 1), "made way after one: \(r)")
+        r = await CloudSync.run(busy, photos: photos, log: [:], state: &u, source: source, hash: reading, now: now + 1)
+        expect(r == CloudSyncReport(copied: 2), "and goes on: \(r)")
     }
 
     /// Which files a cloud has to hold, and what becomes of those of a photo Drime lists no longer
@@ -378,6 +402,12 @@ typealias Photo = CloudPlan.Photo
         let main = CloudPhotos.id("p", a), motion = CloudPhotos.id("p", b.lowercased())
         expect(files.photos.map(\.id) == [main, motion].sorted() && files.fetch[motion] == "e2" && files.unknown == ["q"], "files: \(files)")
         expect(CloudPhotos.photo(of: motion) == "p" && CloudPhotos.photo(of: "drime-7") == "drime-7", "whose file")
+
+        // what has to be on a cloud before originals go: every file of the photo, each one checkable
+        let entries = Dictionary(listed.map { ($0.entry, $0) }, uniquingKeysWith: { a, _ in a })
+        expect(CloudPhotos.needed(["e1", "e2"], in: entries) == [main, motion], "needed: both files")
+        expect(CloudPhotos.needed(["e1", nil], in: entries) == nil && CloudPhotos.needed(["e1", "e9"], in: entries) == nil
+            && CloudPhotos.needed(["e1", "e3"], in: entries) == nil && CloudPhotos.needed([], in: entries) == nil, "needed: not checkable")
 
         var log = DeletionLog()
         log.add(.delete, photo: "p", at: now)
